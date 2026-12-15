@@ -1,11 +1,12 @@
 # Known-reply breadth: does the predictor-free reply block hold across cells?
 
-> **Bottom line** — *Known-reply breadth* · kind `scope` · verdict `prepared`
+> **Bottom line** — *Known-reply breadth* · kind `experiment` · verdict `confirmed`
 > **Q:** Does the predictor-free reply block (zero fill) keep the predicted-reply profile, gains where it gained and never below reach, beyond the two Desert cells?
-> **A:** Prepared, not dispatched: 20 runs plus 40 chained evals on five more cells against a same-file reach rerun, about 103 lane-hours and 14 h wall; decision rule committed before any run.
+> **A:** Yes, rule branch "broad": gains on Jenner Desert +7.2 and Preta vs Hunchback Woodland +5.3, flat on the other three (+0.7 to +2.6), no cell below reach; 7-cell mean +5.6 at 1.3x a reach run.
 
-Date: 2026-12-09 · Status: **running** (dispatched 2026-12-15 02:35 UTC as inbox `99zb-known-reply-breadth.yaml`,
-`runs/queue__20261215_023544`; the box runs on a degraded mirror and may be taken down for a disk swap, see Runs)
+Date: 2026-12-09 · Status: **concluded 2026-12-15 — broad: no cell hurts, gains in both Jenner Desert and Preta vs
+Hunchback Woodland** (box, deploy master `ea68310`, inbox `99zb-known-reply-breadth.yaml`, `runs/queue__20261215_023544`,
+02:35–16:35 UTC; the box's RAID mirror was degraded throughout, no effect on results)
 Git: prepared on megamek-gym master (`c410f7e` + this commit): configs, queue file, a queue test and this entry; no code
 change. megamek unchanged (no Java). Deploy = master at dispatch time (not branch `retrain-batch`).
 
@@ -205,7 +206,7 @@ Per run: both eval seeds pooled (2,000 games), greedy W / L / D. Per cell and ar
 
 ## Runs
 
-Not dispatched. **Dispatch (for the director), after `99z-no-contact-cost.yaml` has drained:**
+Dispatched 2026-12-15 (below). **Dispatch plan as prepared (for the director), after `99z-no-contact-cost.yaml` had drained:**
 
 1. Deploy master (`git push box master`; container restart per the runbook if code changed since `753d2ef`). Check:
    the head contains `known_reply_channels` (any master since `cdd8675`); `git diff c410f7e <head> -- megamek_gym
@@ -242,6 +243,112 @@ left in `active/` on restart; interrupted runs restart from their beginning and 
 
 ## Results
 
+All 60 queue entries succeeded (20 training runs, 40 chained evals; `queue_state.yaml` status `finished`, every entry
+`success`, exit 0). Every run and eval on megamek-gym `ea68310` (clean), compiled pathfinder fingerprint
+`e1e5c75e49eaee4c` (built in the container at start; the same fingerprint the 2026-12-14 workstation gate passed
+IDENTICAL with). Numbers below are computed from the eval records (`runs/<run>/evals/*.json`, `summary`), training hours
+from `run.json` `progress.elapsed_seconds`.
+
+**Validity (rule step 0): passed.** Every run 616 updates, 2,996,224 steps, status `completed`. Game-hash gate IDENTICAL
+on both references in the box image at dispatch (Runs). Deploy-zone hash in every eval (`ba2eda63870c`; Grasslands
+`fac848fc546d`), equal to the `sb1202` / `pr1201` records'. No cell seed-sensitive (largest reach-kb seed spread 2.4,
+Jenner Desert). The kr1208 carry-over checks passed before dispatch (Runs). **Reproduction guard: reach-kb Jenner Desert
+= sbrep-nc1209 exactly**, both seeds: training totals (9401: 198,459 games, 89,884 / 103,689 / 4,886; 9402: 195,766,
+88,497 / 102,249 / 5,020) and both eval records (W / L / D, mean return, mean length) identical, on `ea68310` against
+`753d2ef`.
+
+### Per run (2,000 greedy games each, eval seeds 1 + 2 pooled)
+
+| Cell | Arm | Seed | W % | L % | D % | W − L | eval s1 / s2 W % | box h |
+|---|---|---|---|---|---|---|---|---|
+| Jenner Desert | reach-kb | 9401 | 60.80 | 37.05 | 2.15 | 23.75 | 58.6 / 63.0 | 4.37 |
+| | reach-kb | 9402 | 63.20 | 34.90 | 1.90 | 28.30 | 62.9 / 63.5 | 4.29 |
+| | kzero | 9401 | 69.70 | 26.10 | 4.20 | 43.60 | 66.7 / 72.7 | 7.70 |
+| | kzero | 9402 | 68.60 | 28.35 | 3.05 | 40.25 | 69.3 / 67.9 | 7.54 |
+| Preta vs Hunchback Woodland | reach-kb | 9501 | 82.00 | 9.25 | 8.75 | 72.75 | 81.1 / 82.9 | 3.81 |
+| | reach-kb | 9502 | 82.15 | 8.40 | 9.45 | 73.75 | 83.6 / 80.7 | 3.87 |
+| | kzero | 9501 | 86.90 | 7.60 | 5.50 | 79.30 | 87.3 / 86.5 | 5.19 |
+| | kzero | 9502 | 87.75 | 6.75 | 5.50 | 81.00 | 88.8 / 86.7 | 5.55 |
+| Hunchback Woodland | reach-kb | 9401 | 78.00 | 19.85 | 2.15 | 58.15 | 77.5 / 78.5 | 3.72 |
+| | reach-kb | 9402 | 78.75 | 18.70 | 2.55 | 60.05 | 79.1 / 78.4 | 3.80 |
+| | kzero | 9401 | 78.45 | 19.00 | 2.55 | 59.45 | 79.1 / 77.8 | 4.18 |
+| | kzero | 9402 | 79.70 | 18.35 | 1.95 | 61.35 | 79.6 / 79.8 | 4.12 |
+| UrbanMech Desert | reach-kb | 9401 | 51.90 | 14.00 | 34.10 | 37.90 | 52.3 / 51.5 | 2.24 |
+| | reach-kb | 9402 | 52.90 | 13.35 | 33.75 | 39.55 | 55.5 / 50.3 | 1.94 |
+| | kzero | 9401 | 55.25 | 12.10 | 32.65 | 43.15 | 56.2 / 54.3 | 3.24 |
+| | kzero | 9402 | 54.75 | 11.50 | 33.75 | 43.25 | 56.7 / 52.8 | 3.12 |
+| Hunchback Grasslands | reach-kb | 9401 | 78.60 | 19.40 | 2.00 | 59.20 | 78.5 / 78.7 | 7.37 |
+| | reach-kb | 9402 | 77.20 | 20.65 | 2.15 | 56.55 | 78.4 / 76.0 | 7.66 |
+| | kzero | 9401 | 79.05 | 18.60 | 2.35 | 60.45 | 79.0 / 79.1 | 7.60 |
+| | kzero | 9402 | 78.05 | 20.25 | 1.70 | 57.80 | 78.9 / 77.2 | 8.05 |
+
+### Per cell (rule step 1)
+
+G = kzero − reach-kb, two-seed means. P = the cell's old pred gain (cross-deploy, descriptive only).
+
+| Cell | reach-kb W | kzero W | **G** | Δ(W − L) | seeds separated | ΔD | P (old) | Reading |
+|---|---|---|---|---|---|---|---|---|
+| Jenner Desert | 62.00 | 69.15 | **+7.15** | +15.90 | yes (68.60 > 63.20) | +1.6 | +10.1 | **gains** |
+| Preta vs Hunchback Woodland | 82.08 | 87.33 | **+5.25** | +6.90 | yes (86.90 > 82.15) | −3.6 | +6.7 | **gains** (0.25 over the bar) |
+| Hunchback Woodland | 78.38 | 79.08 | **+0.70** | +1.30 | no | −0.1 | 0.0 | flat |
+| UrbanMech Desert | 52.40 | 55.00 | **+2.60** | +4.48 | yes (54.75 > 52.90) | −0.7 | +6.3 | flat, **small +** |
+| Hunchback Grasslands | 77.90 | 78.55 | **+0.65** | +1.25 | no | −0.05 | — | flat |
+| *Preta Desert (kr1208)* | 67.80 | 78.43 | +10.6 | +12.3 | yes | | +8.4 (like for like) | gains (carried) |
+| *Hunchback Desert (kr1208)* | 58.70 | 70.70 | +12.0 | +10.1 | yes | | +10.6 (like for like) | gains (carried) |
+
+**Rule step 2: no cell hurts (lowest G +0.65, lowest Δ(W − L) +1.25); kzero gains in both Jenner Desert and Preta vs
+Hunchback Woodland → branch "broad".** Preta vs Hunchback clears G ≥ 5 by 0.25 (a difference of two-seed means has SE
+≈ 1.7): the branch fired as written, but that cell's "gains" is the narrowest reading in the table, and with it read
+flat the branch would be "Desert-only", whose recommendation is the same. Across all seven cells kzero is never below
+reach: G mean +5.6 (+3.3 on the five new cells), gains in four, small + in one, flat in two.
+
+Where the gain came from: Jenner Desert's is losses (L 36.0 → 27.2, draws +1.6), the loss-driven profile the hypothesis
+doubted; Preta vs Hunchback's is mostly draws decided (D 9.1 → 5.5) plus losses (8.8 → 7.2). UrbanMech Desert's draws
+do not move (33.9 → 33.2): the known block does not remove the ridge stand, as pred did not; its +2.6 comes from
+losses (13.7 → 11.8). No cell's draws moved ≥ 5 points, so no `standoff_score.py` reading.
+
+### Always reported (rule step 3)
+
+- **reach-kb against the older reach columns** (seeded-trainer shift): Jenner Desert 62.00 vs `sb1202` 62.33 (−0.3),
+  Preta vs Hunchback 82.08 vs `pr1201` 82.15 (3 seeds; −0.1), Hunchback Woodland 78.38 vs 78.40 (−0.0), UrbanMech Desert
+  52.40 vs 54.10 (−1.7), Hunchback Grasslands 77.90 vs 78.78 (−0.9). All within ± 4.
+- **G against the old pred gain P** (cross-deploy): kzero reaches 71 % of P on Jenner Desert, 79 % on Preta vs
+  Hunchback, 41 % on UrbanMech Desert; on the two kr1208 cells, where pred was rerun like for like, kzero exceeded it.
+- **Cost** (box h, kzero / reach-kb): Jenner Desert 7.62 / 4.33 (1.76x), Hunchback Grasslands 7.83 / 7.52 (1.04x),
+  Preta vs Hunchback 5.37 / 3.84 (1.40x), Hunchback Woodland 4.15 / 3.76 (1.10x), UrbanMech Desert 3.18 / 2.09 (1.52x);
+  all arms 56.3 / 43.1 h (1.31x). 99.4 training lane-h (table: ~103); wall 14.0 h (table: ~14.3).
+
+### Predictions scored
+
+| Prediction | Outcome |
+|---|---|
+| G Jenner Desert ≥ 5, seeds separated, central +7 (60 %) | **right**: +7.15, separated |
+| G Preta vs Hunchback ≥ 5, seeds separated, central +4 (45 %) | **right**, barely: +5.25, separated |
+| G Hunchback Woodland within ± 3 (80 %) | **right**: +0.70 |
+| UrbanMech Desert "gains" (35 %; central G +3, Δ(W − L) +2) | **right that it does not gain**: G +2.6, Δ(W − L) +4.5 (centrals close) |
+| Hunchback Grasslands central +2; gains 25 %, hurts 10 % | flat, +0.65 (below the central) |
+| any cell hurts (15 %) | **right**: none |
+| reach-kb within ± 4 of the older column, each cell (70 %) | **right**: largest −1.7 |
+| reach-kb Jenner = sbrep exactly (85 %) | **right**: identical |
+| step-2 branch: broad 35 % | broad |
+| each run within ± 25 % of the cost table (60 %) | **wrong**: 3 of 20 outside (Preta vs Hunchback kzero −31 / −26 %, UrbanMech kzero s1 +30 %) |
+
 ## Conclusion
 
+The predictor-free reply block keeps the predicted-reply column's profile beyond the two Desert standoff cells: it gains
+where pred gained by fewer losses (Jenner Desert, +7.2, the jumper) and off Desert (Preta vs Hunchback Woodland, +5.3,
+narrowly), costs nothing where there is nothing to gain (Hunchback Woodland +0.7) and on a board no reply block had seen
+(Hunchback Grasslands +0.65), and is never below reach in seven cells. It does not solve the UrbanMech Desert stand
+(small +, draws unchanged). Decision rule branch: **broad**. Experimenter recommendation to the user, per the rule:
+`known_reply_channels: true` + `known_reply_fill: zero` as the reply block of the next full scoreboard retrain (a new
+column, reach kept); measured size: +5.6 win points mean over seven cells (range +0.65 to +12.0), at 1.31x a reach run's
+box time (1.04–1.76x per cell). This entry changes no default, config or BASELINES column. The caveat stands: the two
+expected-damage planes read the port of Princess's fire control, opponent-agnostic only while it fires both sides.
+
 ## Next steps
+
+- The user's decision whether kzero joins the default recipe (`docs/TODO.md` "Needs a user decision", T-240).
+- **D-028** Known reply on the cells not yet measured (Trebuchet Desert, Locust, Jenner / Preta Woodland, Downtown,
+  BF2): rides the next full scoreboard retrain as its column if the user adopts kzero; otherwise a 2-cell file
+  (Trebuchet Desert + Locust Desert, ~35 lane-h).
+- D-008 (oracle column on the seeded trainer) stays a candidate: it sizes kzero's remaining distance to the oracle.

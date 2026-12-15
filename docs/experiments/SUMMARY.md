@@ -47,7 +47,7 @@ The *reach channels* show where the enemy can legally move, a rules fact. *Predi
 - Predicted reply recovers most of the oracle's gain wherever there is one: 74 % on Preta vs Hunchback (88.8), gains in five of nine mirror cells measured, mean +6.6, never below reach. It costs 2 to 3.6 times a reach run plus a predictor per pairing ([pred arm](2026-12-01-pred-reply-arm.md), [round two](2026-12-06-oracle-gap-round-two.md)).
 - The predictor is not what carries that gain. Frozen predicted-reply policies keep 86 to 89 % of it with a predictor that says nothing, and lose 18 to 19 points only when the half of the block where the enemy has already moved is flattened ([pred share](2026-12-07-pred-share.md), [pred ablate](2026-12-07-pred-ablate.md)).
 - Known reply, trained, reproduces the predicted-reply gain with no predictor: 78.4 / 70.7 on Preta / Hunchback Desert against reach 67.8 / 58.7 and predicted reply 76.2 / 69.3 on the same deploy, every seed apart from reach, at 1.1 to 1.6 times a reach run. Filling the unknown half with "the enemy stays" adds nothing ([known reply](2026-12-08-known-reply.md)).
-- Known reply is the default candidate; whether it holds on the cells where predicted reply gained little is a prepared, undispatched experiment ([breadth](2026-12-09-known-reply-breadth.md)). Its enemy hex is a rules fact, but its two expected-damage planes come from the port of Princess's fire control that also fires the agent's weapons, so they stop being opponent-agnostic once firing is the agent's.
+- Known reply holds beyond the two Desert cells: +7.2 on Jenner Desert (fewer losses), +5.3 on Preta vs Hunchback Woodland, flat on Hunchback Woodland / Grasslands and UrbanMech Desert (the stand stays); never below reach in seven cells, mean +5.6, at 1.3 times a reach run ([breadth](2026-12-09-known-reply-breadth.md)). Its damage planes come from Princess's fire-control port, which also fires the agent: opponent-agnostic only until firing is the agent's.
 - How much a frozen policy depends on an input does not measure what the input adds in training: the same ablation costs 9 to 18 points in cells where the block gained 2 to 3, and a frozen bound of 71.5 / 65.4 was beaten by the trained arm ([pred ablate](2026-12-07-pred-ablate.md), [oracle ablate](2026-12-09-oracle-ablate.md)).
 - Prediction as a training signal alone does nothing: an auxiliary head learns Princess's hex 70 % of the time and the policy does not improve. The policy needs the consequence of the reply at each candidate hex as an input ([aux head](2026-11-10-aux-enemy-head.md)).
 - The observation's line of sight is a standing-height table and differs from what the firing phase computes on 0.6 to 2.7 % of decisions, all with a prone unit. A rule-height switch (`obs_los_rule`) rides the next full retrain ([LOS gap](2026-12-06-obs-los-gap-and-cap80-column.md)).
@@ -155,7 +155,7 @@ Roadmap order, by user decision: melee as a learned step, then firing control, s
 
 Main open questions:
 
-- Does known reply keep its gain beyond the two Desert cells, and does it become the default?
+- Does known reply (never below reach in seven cells) become the default recipe's reply block? The user's decision.
 - Can a stall price (no-contact cost with a grace period) end the Desert standoffs without taxing the Trebuchet?
 - What does a learned melee step add once movement trains with it, given that per-state choice adds nothing?
 - Is firing control still the right second step, with headroom shown on one unit only?
