@@ -119,4 +119,4 @@ jobs:
         run: python -m playwright install --with-deps chromium
 
       - name: Unit tests
-        run: python -m pytest --megamek-dir ../megamek -rfEs
+        run: python -m pytest -rfEs

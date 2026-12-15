@@ -512,7 +512,12 @@ class TestRules:
 
     def test_double_sum_is_compensated(self):
         vals = [0.1] * 10
-        assert java_double_sum(vals) == 1.0 != sum(vals)
+        # The control is a plain left-to-right addition, not the builtin: `sum()` of
+        # floats is itself compensated from Python 3.12 on (1.0 here).
+        naive = 0.0
+        for v in vals:
+            naive += v
+        assert java_double_sum(vals) == 1.0 != naive
 
     def test_direction_of_a_hex_to_itself(self):
         assert java_direction(4, 4, 4, 4) == 5
