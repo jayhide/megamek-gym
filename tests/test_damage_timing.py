@@ -111,7 +111,7 @@ def test_control_hit_counted_at_once(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# What the observation and Princess read (review finding F4; BACKLOG "Hit-now
+# What the observation and Princess read (review finding F4, "Hit-now
 # readers in the observation window", fixed 2026-12-09 on branch
 # hit-now-readers): Java's own methods before / after applyDamage on a Jenner
 # JR7-D, the raw output of tools/validation/DamageTimingObsProbe.java (megamek
