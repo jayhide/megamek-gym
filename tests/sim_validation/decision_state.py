@@ -28,7 +28,7 @@ One thing is deliberately not compared with Java's value here:
 * Java's per-move ``has_los`` where it is true, the sim's ``LosTable`` false
   and the line is divided (bearing an odd multiple of 30 degrees, the hex line
   runs between two hexes): Woodland (8,7) / (14,7) and (2,15) / (4,12) are
-  the two pairs seen (BACKLOG "LOS pair Woodland (8,7) → (14,7)").  Which
+  the two pairs seen (docs/TODO.md T-079, "LOS pair Woodland (8,7) → (14,7)").  Which
   pairs a trace reaches depends on its initiative rolls (the collectors run
   unseeded), so the exception is the class, not a list; every accepted pair
   is recorded in ``known_los_pairs``.  Every other per-move ``has_los`` must

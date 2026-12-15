@@ -90,7 +90,7 @@ def _chunks() -> list[list[int]]:
 # ---------------------------------------------------------------------------
 # status: "verified" = the cause is checked against Java source (file:line in
 # the entry's residual table); "unverified" = a lead; "known" = an open
-# BACKLOG / sim-status row from before this corpus.
+# docs/TODO.md / sim-status row from before this corpus.
 # PINNED-BEGIN
 PINNED: dict[str, tuple[str, int]] = {
     # --- RL legal-move list -------------------------------------------------
@@ -213,8 +213,8 @@ PINNED: dict[str, tuple[str, int]] = {
     # and the 160 stay: an allowance for the record, not for the sim.
     "F-breach": ("verified cause (hull breach, ported); this slice's records carry no breach state", 160),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
-    "F-prone-water-arc": ("known (BACKLOG, water-cover review)", 9),
-    "F-divided": ("known (BACKLOG 'LOS pair Woodland (8,7) -> (14,7)')", 25),
+    "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 9),
+    "F-divided": ("known (TODO.md T-079 'LOS pair Woodland (8,7) -> (14,7)')", 25),
     # 73 before B2: the plans of the 2 under-bridge fire states above
     # 71 before B4: 23 plans of the roof / inside states above follow Java's now
     "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 48),

@@ -15,7 +15,7 @@
 # with the Jenner block 42 runs, 276 lane-h, ~36 h wall. Band x0.85-1.15 on training.
 #
 # JENNER BLOCK: the 6 entries between the two marker lines below run only if the Jenner is
-# released for training (BACKLOG "Sim fire control: Jenner over-fires" / "Jenner heat per round,
+# released for training (former backlog rows "Sim fire control: Jenner over-fires" / "Jenner heat per round,
 # sim vs Java"). Not released -> delete them before dispatch:
 #   sed '/^# >>> JENNER BLOCK/,/^# <<< JENNER BLOCK/d' configs/queue_scoreboard_retrain.yaml > /tmp/q.yaml
 # They sit first because they are among the longest runs (longest-first order either way). Then the

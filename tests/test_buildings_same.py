@@ -32,7 +32,7 @@ What Java pins here:
 
 Not pinned by a Java record (from source): the to-hit of an RL unit's own
 attack on a unit inside the same building and its resolution (absorption)
--- the bridge has no RL physical declaration (BACKLOG).
+-- the bridge has no RL physical declaration (docs/TODO.md T-141).
 """
 from __future__ import annotations
 

@@ -461,7 +461,7 @@ COVERAGE = {
 # path (0 the term's fault). Those other terms are older than this port and
 # show here because every ranked path is compared, not the first 20, on
 # states the older fixtures do not hold -- her unit or the enemy in or at
-# the water, often lying in it (BACKLOG "Princess's ranks below the first 20
+# the water, often lying in it (former backlog row "Princess's ranks below the first 20
 # on water boards"; on Downtown also the building term and her estimates in
 # the depth-2 hex). "behaviour is not Java's": all 26 on BattleForce 2 with
 # her unit prone in the pond before her line of sight was Java's). Since

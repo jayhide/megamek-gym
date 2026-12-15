@@ -77,7 +77,7 @@ def test_moving_target_modifier_is_javas(walk_patrol_trace, run_patrol_trace,
     ``delta_distance`` (``Unit.moved_hexes``, which ``firing.compute_to_hit``
     and ``melee`` read for the target movement modifier) is Java's path count,
     exactly, in decisions where the displacement would give another modifier
-    (BACKLOG "Hexes moved: path length, not displacement"; the sim used the
+    (former backlog row "Hexes moved: path length, not displacement"; the sim used the
     displacement before 2026-11-25)."""
     for name, trace in (("walk_patrol_trace", walk_patrol_trace),
                         ("run_patrol_trace", run_patrol_trace),

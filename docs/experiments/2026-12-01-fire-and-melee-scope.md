@@ -340,7 +340,7 @@ or sim-only.
 
 ## Proposed BACKLOG rows
 
-Added to [BACKLOG.md](BACKLOG.md) after the firing rows (status *proposed*):
+Added to [BACKLOG.md](DIRECTIONS.md) after the firing rows (status *proposed*):
 
 - **Automatic RL melee (`rl_physical: princess`)**
 - **Learned-melee ceiling: rollout search over physical options (eval-only)**

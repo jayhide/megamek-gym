@@ -188,7 +188,7 @@ class TestAgainstJava:
     # enumeration, a superset of Java's by design), Java the one path per hex
     # and facing its ShortestPathFinder keeps, and where the straight lines
     # are closed by height some hex / facing pairs are not reached. All on
-    # Desert Mountain 2, the board with level-4 hexes. BACKLOG "Jump
+    # Desert Mountain 2, the board with level-4 hexes. docs/TODO.md T-054, "Jump
     # destinations: Java's ShortestPathFinder representatives".
     SIM_ONLY_JUMPS = {
         ("Desert", "Jenner", 0, 5, 0), ("Desert", "Jenner", 1, 3, 0), ("Desert", "Jenner", 1, 4, 0),
@@ -291,7 +291,7 @@ class TestAgainstJava:
         (``MovePathHandler.processMovement``: the end step is MOVE_ILLEGAL by
         the stacking violation, ``break`` at MovePathHandler.java:1512, before
         the position is updated). The sim leaves such paths out of her list
-        (``RoundPaths.after_enemy_move``): not ported, BACKLOG "enemy-hex paths"."""
+        (``RoundPaths.after_enemy_move``): not ported, docs/TODO.md T-056, "enemy-hex paths"."""
         on = {r["id"]: r for r in _classified() if r.get("on_enemy")}
         assert set(on) == self.ON_ENEMY_HEX
         ranked = {i for i, r in on.items()
@@ -339,7 +339,7 @@ class TestAgainstJava:
     def test_water_and_city_boards_are_not_exact(self):
         """BattleForce 2 (water, a bridge, the paved road) and City (Downtown):
         the same code, not Java's lists everywhere. Pinned by decision and
-        cause (docs/sim-status.md "Princess's candidate paths"; BACKLOG)."""
+        cause (docs/sim-status.md "Princess's candidate paths"; docs/TODO.md)."""
         enum, ranked, n, n_ranked = {}, {}, Counter(), Counter()
         dt_hexes: Counter = Counter()
         for r in _classified():

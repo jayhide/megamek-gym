@@ -318,7 +318,7 @@ def _skip_reason(rec, megamek_dir):
     if _fall_hex_on_deck(megamek_dir, rec) and _skid_stays_on_board(rec):
         # the failed roll's fall in place from a bridge deck: Java's height runs
         # from the deck (lastElevation), the sim's is 0 (older than this port:
-        # docs/sim-status.md "Skidding", BACKLOG "Fall heights the hull-breach
+        # docs/sim-status.md "Skidding", docs/TODO.md T-039, "Fall heights the hull-breach
         # port left unchecked"); it shows on the skidder's armor, which is not
         # compared when the skid takes the skidder off the board
         return "skidder falls on the bridge deck"

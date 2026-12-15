@@ -177,7 +177,7 @@ class TestSkidSuccessProbability:
     pinned roof probes, ``DOWNTOWN_ROOF_JAVA_ONLY``), Java's probability where
     the sim's move carries Java's path. Reported, not asserted: ``diff_path``,
     the variants whose sim path is not Java's (1-10 %: the search's queue
-    order, BACKLOG). Java's lists differ a little from run to run (the other
+    order, docs/TODO.md T-054 / T-035). Java's lists differ a little from run to run (the other
     unit's hex), so the counts are floors, not pins; measured 2026-11-28:
     542,353 Java moves over the five fixtures, 74,460 with a skid check."""
 
