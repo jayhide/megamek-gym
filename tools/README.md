@@ -2,6 +2,8 @@
 
 What each script does. Run from the repo root as `poetry run python <path>`; every script answers `--help`. Add a line here when you add a script.
 
+**Worktrees:** the shared virtualenv's editable install points at the main checkout, so in a worktree `poetry run pytest`, the bare `pytest` script and `python -m pytest` from another directory import the main checkout's `megamek_gym`; use `python -m pytest` with the worktree as cwd, or `PYTHONPATH=<worktree>`. A `tools/` script that imports repository code puts its own repo root first on `sys.path` (`ROOT = Path(__file__).resolve().parents[N]`; `sys.path.insert(0, str(ROOT))`) before that import, enforced by `tests/test_scripts_help.py`; root scripts need nothing (their directory is `sys.path[0]`).
+
 ## Root scripts
 
 - `train_ppo.py`: CleanRL-style PPO training script (update runs each minibatch in cache-sized chunks with accumulated gradients; docs/training.md "Update chunk")
