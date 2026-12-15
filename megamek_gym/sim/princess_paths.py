@@ -47,9 +47,9 @@ from __future__ import annotations
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order,
-    _facing_bfs_deque, _NO_WATER_ROLL, _SkidFactors, _stand_still_moves,
+    _facing_bfs_deque, _NO_WATER_ROLL, _PSR_PROBS, _SkidFactors, _stand_still_moves,
     _is_inside, _search_blocked_ok, run_damage_probability,
-    stacking_allowed, stacking_occupant,
+    stacking_allowed, stacking_occupant, water_psr_modifier,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -400,6 +400,34 @@ class RoundPaths:
         return got
 
 
+def _climb_off_landings(moves: list[dict], unit: Unit, board: Board) -> None:
+    """The water roll of a jump onto a bridge deck over water that
+    ``PathEnumerator.adjustPathForBridge`` (PathEnumerator.java:518-538)
+    gives her unit paths: a path through a bridge hex whose CF holds her
+    weight is wrapped in ``CLIMB_MODE_ON`` ... ``CLIMB_MODE_OFF``, so the
+    last step is out of climb mode, and the landing check skips the water
+    roll only for a last step in climb mode on a bridge hex
+    (``SharedUtility.doPSRCheck``, SharedUtility.java:637-641;
+    ``MovePathHandler``, :842-845, in the move itself): the unit lands on the
+    deck (``MoveStep``, :594-603) and rolls as in the water below. A bridge
+    her weight would collapse leaves the path as it is (no roll: the entity's
+    climb mode, on). Marked ``"climb_off"`` for the move's own roll.
+
+    The rule reads the first bridge hex of the path's coordinate set (a
+    ``HashSet``); the sim reads the landing hex, the same hex on a path with
+    one bridge hex (BattleForce 2)."""
+    cf, depth = board._bridge_cf, board._depth
+    weight = unit.template.tonnage
+    for m in moves:
+        if not m.get("is_jump"):
+            continue
+        x, y = m["dest_x"], m["dest_y"]
+        if depth[x][y] > 0 and cf[x][y] >= weight:
+            m["success_probability"] *= _PSR_PROBS.get(
+                unit.base_piloting_target() + water_psr_modifier(depth[x][y]), 0.0)
+            m["climb_off"] = True
+
+
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
                      occupants: dict | None = None, sprint: bool = False) -> list[dict]:
     # *occupants*: hex -> the stacking_occupant values of the units there
@@ -434,6 +462,7 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
         for m in moves:
             if m["mp_used"] > walk_mp and not m.get("is_jump"):
                 m["success_probability"] *= run_p
+    _climb_off_landings(moves, unit, board)
 
     # PathRanker.getMovePathSuccessProbability caches by MovePath.getKey(): end
     # hex, facing and prone / jumping / other -- not by path. Every path gets
@@ -653,10 +682,13 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
                 continue
         if structures and will_building_collapse(m, unit, board, others, enemy_xy):
             continue
-        if long_range:
-            p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
-            if p != m["success_probability"]:
-                m = dict(m, success_probability=p)
+        # getMovePathSuccessProbability's cache (PathRanker.java:392-438) is
+        # filled here, by the paths that reach the check (:258): a path the
+        # collapse rule dropped seeds nothing (a Trebuchet's walk over the
+        # BattleForce 2 bridge and back does not give her stand-still its rolls)
+        p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
+        if p != m["success_probability"]:
+            m = dict(m, success_probability=p)
         if reached is not None:
             reached.append(m)
         if m.get("success_probability", 1.0) < FALL_TOLERANCE:

@@ -760,12 +760,14 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
 #   ``RL_ELEVATION_BEHAVIOR``).
 # BattleForce 2 Preta: 'unit paths' 5 and 'set: unit paths ranked' 2 until
 # 2026-12-01; with the deck-to-water rule (movement._deck_water_steps) three
-# more decisions have Java's unit paths, their ranked sets still differ.
+# more decisions have Java's unit paths, their ranked sets still differ; the
+# five match since the success-probability cache is filled in validatePaths
+# order (a walk the collapse rule drops at the 50-ton Preta's bridge seeds
+# nothing, 2026-12-15).
 
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
- ('BattleForce', 'Preta'): {'ok': 39,
+ ('BattleForce', 'Preta'): {'ok': 44,
                             'set: long-range list': 2,
-                            'set: unit paths ranked': 5,
                             'unit paths': 2},
  ('BattleForce', 'Trebuchet'): {'ok': 22, 'unit paths': 2},
  ('Desert', 'Jenner'): {'ok': 34, 'unit paths': 7},

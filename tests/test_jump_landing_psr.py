@@ -315,3 +315,58 @@ class TestJumpEnumerationProbability:
                        if m.get("is_jump") and m["dest_x"] == 8 and m["dest_y"] == 5]
         # Should be filtered out by fall tolerance
         assert len(water_jumps) == 0
+
+
+class TestClimbOffDeckLanding:
+    """Princess's jump onto a bridge deck over water that her enumerator
+    wrapped in CLIMB_MODE_ON ... CLIMB_MODE_OFF (PathEnumerator
+    .adjustPathForBridge: a bridge whose CF holds her weight): the last step
+    is out of climb mode, so the landing rolls for the water below
+    (SharedUtility.java:637-641 in her path's success probability,
+    MovePathHandler.java:842-845 in the move). Pinned against stored Java
+    decisions by tests/test_princess_readiness.py (her UrbanMech's landings on
+    the BattleForce 2 deck (2, 6)); here the rule and the move's roll."""
+
+    BF2 = "Map Set 6/16x17 BattleForce 2"
+
+    def _board(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        return Board.from_file(root.parent / "megamek" / "megamek" / "data" / "boards"
+                               / (self.BF2 + ".board"))
+
+    def _deck(self, moves):
+        return [m for m in moves if m.get("is_jump") and (m["dest_x"], m["dest_y"]) == (2, 6)]
+
+    def test_candidates_roll_when_the_bridge_holds_her(self):
+        from megamek_gym.sim import princess_paths as pp
+        board = self._board()
+        assert board._bridge_cf[2][6] == 40 and board._depth[2][6] == 1
+        u = Unit(UNIT_TEMPLATES["UrbanMech UM-R60"], entity_id=1, owner=0)    # 30 t
+        u.reset_state()
+        u.x, u.y, u.facing = 1, 5, 2
+        deck = self._deck(pp.candidate_paths(u, board, []))
+        assert len(deck) == 6
+        assert all(m["climb_off"] and m["success_probability"] == _PSR_PROBS[4] for m in deck)
+        # the RL list (no bridge wrapping): no roll on the deck
+        assert all(m["success_probability"] == 1.0 for m in self._deck(enumerate_moves(u, board)))
+
+    @pytest.mark.parametrize("climb_off, fell", [(True, True), (False, False)])
+    def test_the_move_rolls(self, climb_off, fell):
+        game = Game(rl_unit_name="Jenner JR7-D", opponent_unit_names="Jenner JR7-D",
+                    rl_start=(1, 5), opp_starts=(12, 12), board=self._board(),
+                    rng=random.Random(1))
+        game.reset()
+        unit = game.rl_unit
+        unit.x, unit.y, unit.facing = 1, 5, 2
+        move = {"dest_x": 2, "dest_y": 6, "facing": 2, "mp_used": 1, "hexes_moved": 1,
+                "success_probability": _PSR_PROBS[4], "path": ((1, 5), (2, 6)),
+                "is_jump": True}
+        if climb_off:
+            move["climb_off"] = True
+        # 1+1 = 2 < 4: the water roll fails (then the fall's own dice)
+        game.rng = ReplayRng([1, 1] + [3] * 40)
+        result = game._execute_move(unit, [move], 0)
+        assert result["fell"] is fell
+        if fell:
+            assert result["psr_reason"] == "water_landing" and result["psr_target"] == 4
