@@ -1,0 +1,23 @@
+# Decisions
+
+Decisions the user has made that constrain future work. One dated line each, newest first, with a link to where the reasoning lives. Append only: when a decision is reversed, add the new line and mark the old one *(superseded YYYY-MM-DD)*. Decisions still waiting on the user are in [STATE.md](STATE.md), not here.
+
+| Date | Decision | Detail |
+|---|---|---|
+| 2026-12-06 | The Desert standoff is not a success: the model must not sit in a corner; the "Princess parked" label reports the standoff, it does not accept it | [entry](experiments/2026-12-06-desert-standoff-scope.md) |
+| 2026-12-06 | BASELINES reports W − L in every cell and labels Desert Mountain 2 draws by their measured "Princess parked" share; recipe, incentives and round cap unchanged | [entry](experiments/2026-12-06-parked-draws-and-sw-corner.md) |
+| 2026-12-06 | Downtown start (0,16) joins the Java-parking start list (UrbanMech opponent, south strip) | [entry](experiments/2026-12-06-parked-draws-and-sw-corner.md) |
+| 2026-12-06 | Flat and hierarchical-MLP agents are removed; their old checkpoints need not load | [assessment](architecture-trim-assessment.md) |
+| 2026-12-03 | Melee is a learned decision step after movement; automatic melee on Princess's rule (`rl_physical: princess`) is a comparison arm only, never the recipe | [design](melee-step-design.md) |
+| 2026-12-01 | Melee before firing control (reverses the 2026-11-28 order of those two) | [entry](experiments/2026-12-01-fire-and-melee-scope.md) |
+| 2026-12-01 | The RL list's extra paved-board moves are kept only if Java verifies them 100 % legal | `tests/test_rl_list_legality.py` |
+| 2026-12-01 | A unit stuck inside a building: port Java's behaviour | [entry](experiments/2026-11-29-buildings-and-paved-boards-scope.md) |
+| 2026-12-01 | Downtown start zones keep the 0.3 margin rule | [entry](experiments/2026-11-25-passive-opponent-starts.md) |
+| 2026-12-01 | After all retraining: a thorough review of the scoreboard (where the agent does well and where not) sets future direction | — |
+| 2026-11-28 | Roadmap order: firing control → melee + sprint *(these two swapped 2026-12-01)* → self-play → 1 vs N → agent-controlled lance → one generalist model → fog of war; charge / DFA, jump-as-action, path choice, optional equipment deferred | `CLAUDE.md` "Future Goals" |
+| 2026-11-28 | Multi-unit work (1 vs N, lance) runs on very few fixed lineups: it proves out the architecture, not lineup coverage | `CLAUDE.md` "Future Goals" |
+| 2026-11-28 | Measurements that need no implementation are dispatched by the director without asking | — |
+| 2026-11-26 | Compiled pathfinding is adopted, under the game-log hash gate (IDENTICAL in both pathfinder forms) | [entry](experiments/2026-11-26-fast-pathfinding.md) |
+| 2026-11-25 | Forced withdrawal is off on both backends: Princess fights to the death | [entry](experiments/2026-11-24-empty-bin-crossval.md) |
+| 2026-11-20 | Single-board specialists until the Generalization goal: `board_pool` stays opt-in, no pooled BASELINES column | [entry](experiments/2026-11-18-pool-vs-budget.md) |
+| 2026-11-10 | Saturate vs-Princess performance before other opponents; opponent-specific oracles (`princess_reply_channels`) stay off by default | [entry](experiments/2026-11-09-reply-woodland.md) |
