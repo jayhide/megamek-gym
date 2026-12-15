@@ -139,6 +139,9 @@ def _units(d: dict):
                     # so missing -- the limb was blown off (the sim's record
                     # reads it through ``blown_off``, reward.weapon_unusable)
                     u.blown_off_locs.add(w.location)
+    # the RL unit's weapons as she saw them, where the record has Java's
+    # readiness (the observation predates its move; T-206)
+    ps.impose_readiness(rl, d["rl"])
     # a jump jet hit is not in the observation: Java's jump MP, for both
     # units (the RL unit's from its observation's ``mp_jump``, Java's
     # ``getJumpMP()``: its potential locations and area read it)

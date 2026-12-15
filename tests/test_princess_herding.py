@@ -32,6 +32,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
 
+import princess_path_states as ps  # noqa: E402
+
 from megamek_gym.reward import hex_distance  # noqa: E402
 from megamek_gym.sim.battle_value import current_bv  # noqa: E402
 from megamek_gym.sim.game import Game  # noqa: E402
@@ -135,6 +137,7 @@ def _unit(d: dict) -> Unit:
 def _rl_unit(d: dict) -> Unit:
     from tests.sim_validation.reconstruct import reconstruct_unit
     u = reconstruct_unit(d["rl"], d["unit"])
+    ps.impose_readiness(u, d["rl"])           # Java's readiness, where recorded (T-206)
     _match_jets(u, d["rl"])
     u.pilot_hits = d["rl"].get("crit_state", {}).get("pilot_hits", 0)
     return u
@@ -438,7 +441,6 @@ class TestAgainstJava:
         logged doubles are the sim's bit for bit on every rank-exact decision."""
         import tests.test_princess_candidates as tc
         from megamek_gym.sim import princess
-        import princess_path_states as ps
         n = Counter()
         for d in _fixture()["decisions"]:
             if (_SHORT[d["board"]] != "Woodland" or not (d["rl_moved"] or d["rl_immobile"])

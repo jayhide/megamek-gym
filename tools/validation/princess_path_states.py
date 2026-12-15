@@ -60,7 +60,11 @@ J start jump).
 Each decision is stored with the units of the RL client's observation of the
 same round (her unit put back on the hex / facing / prone state of the dump
 when she moved first, the RL unit on the hex she saw it on), so the sim can
-enumerate her candidates for the same state. Output: the fixture of
+enumerate her candidates for the same state. The observation is from before
+the RL unit's move: with ``rl.debug.physk`` on (``enable_dump``) the RL unit
+also carries ``eweap``, its weapons' readiness as she saw them
+(``[rl-phys-state]``), which ``impose_readiness`` applies to the rebuilt unit
+(a fall or water entry in its own move; T-206). Output: the fixture of
 ``tests/test_princess_candidates.py``.
 
 usage:
@@ -127,6 +131,12 @@ def parse_log(log_path: Path) -> list[dict]:
                  "armor": int(mb.group(4)), "internal": int(mb.group(5)),
                  "broken": mb.group(6) == "true"})
             continue
+        i = line.find("[rl-phys-state] ")
+        if i >= 0:
+            # rl.debug.physk (``BasicPathRanker.rlPhysDump``), logged just
+            # before her decision's [rl-paths-state] line
+            pending["phys"] = parse_phys_state(line[i:])
+            continue
         lr = parse_long_range_line(line)
         if lr is not None:
             pending.setdefault("lr", {k: [] for k in LONG_RANGE_KEYS})[lr[0]].append(lr[1])
@@ -172,6 +182,67 @@ def parse_log(log_path: Path) -> list[dict]:
             else:
                 cur["hm" if kind == "state" else "hm_" + kind] = rec
     return [d for d in out if d["paths_in"] is not None and d["ranked"] is not None]
+
+
+_KV = re.compile(r"(\w+)=(\S+)")
+PHYS_KEYS = ("round", "mrange", "erange", "mrange0", "erange0")
+
+
+def parse_phys_state(line: str) -> dict:
+    """The fields of a ``[rl-phys-state]`` line (rl.debug.physk) kept with a
+    decision: the round, her and the enemy's maximum weapon range (cached:
+    ``mrange`` / ``erange``; live: ``...0``) and the per-weapon flags of her
+    unit (``mweap``) and the enemy's (``eweap``) in Java's weapon order, each
+    ``R`` ready / ``D`` destroyed / ``U`` used this round / ``F`` fired or
+    ``-``, as her ranker saw the units (``BasicPathRanker.rlWeapons``)."""
+    kv = dict(_KV.findall(line))
+    out = {k: int(kv[k]) for k in PHYS_KEYS if k in kv}
+    out.update(eweap=kv.get("eweap"), mweap=kv.get("mweap"))
+    return out
+
+
+def impose_readiness(unit, unit_obs: dict) -> list[int]:
+    """Java's weapon readiness as Princess saw the unit (``eweap`` of the RL
+    unit's record, set by ``attach_states`` from the physk dump) on a unit
+    rebuilt from its observation: a weapon that is not ready
+    (``Mounted.isReady``) and not used this round is out for her estimates --
+    destroyed (``D``), or breached / missing (a fall or water entry in the
+    unit's own move, after the observation the record is built from; T-206).
+    The sim's out weapon (as ``test_princess_physical._weapons``): destroyed
+    (``weapon_destroyed`` and the mount, which the unit's record and
+    ``reward.weapon_unusable`` read); the AMS (a weapon in Java's list,
+    equipment in the sim's) out for ``D``. Weapons are matched as
+    ``reconstruct_unit`` matches them (the n-th of a name and location). A
+    record without ``eweap`` is left alone. Returns the template weapon
+    indices turned out (not out before)."""
+    flags = [f for f in (unit_obs.get("eweap") or "").split(",") if f]
+    if not flags or flags == ["none"]:
+        return []
+    java = unit_obs.get("weapons", [])
+    if len(flags) != len(java):
+        raise ValueError(f"{len(flags)} readiness flags for {len(java)} weapons")
+    slots: dict[tuple, list[int]] = {}
+    for i, w in enumerate(unit.template.weapons):
+        slots.setdefault((w.name, int(w.location)), []).append(i)
+    taken: dict[tuple, int] = {}
+    out = []
+    for f, jw in zip(flags, java):
+        key = (jw.get("name"), jw.get("location"))
+        k = taken.get(key, 0)
+        taken[key] = k + 1
+        if f[0] == "R" or "U" in f or "F" in f:
+            continue
+        if jw.get("name") == "Anti-Missile System":
+            if "D" in f and not unit.ams_destroyed:
+                unit.ams_destroyed = True
+                unit.equipment_mount_destroyed[
+                    next(j for j, e in enumerate(unit.template.equipment) if e.name == "AMS")] = True
+            continue
+        i = slots[key][k]
+        if not unit.weapon_mount_destroyed[i]:
+            out.append(i)
+        unit.weapon_destroyed[i] = unit.weapon_mount_destroyed[i] = True
+    return out
 
 
 # her long-range paths (megamek branch rl-mtc-dump): the dump lines of one
@@ -378,6 +449,12 @@ def attach_states(trace, decisions: list[dict]) -> tuple[list[dict], int]:
                      heat=d["heat"], mp_used=d["mp_used"])
         rl_d = dict(_slim(rl_u), x=en["x"], y=en["y"], facing=en["facing"], prone=en["prone"],
                     mp_used=en["mp_used"], delta_distance=en["delta_distance"], moved=en["moved"])
+        phys = d.get("phys")
+        if phys and phys.get("round") == d["round"] and phys.get("eweap"):
+            # the RL unit's weapons as she saw them (rl.debug.physk): the
+            # observation is from before its move, a fall or water entry in
+            # that move is not in it (T-206); impose_readiness applies them
+            rl_d["eweap"] = phys["eweap"]
         rows.append({"round": d["round"], "k": k, "rl_moved": en["done"],
                      "rl_immobile": en["immobile"],
                      # the RL unit's hex when the round began (the observation is
@@ -678,10 +755,12 @@ def load_fixture(path: Path) -> tuple[dict, list[dict]]:
 
 
 def enable_dump() -> None:
-    """Turn on the bridge's ``rl.debug.paths`` dump for the JVMs this tool starts."""
+    """Turn on the bridge's ``rl.debug.paths`` dump for the JVMs this tool
+    starts, and ``rl.debug.physk`` (``[rl-phys-state]``: the units' weapon
+    readiness as her ranker saw them, ``attach_states``; logging only)."""
     names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
-    if "paths" not in names:
-        os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + ["paths"])
+    os.environ["MEGAMEK_RL_DEBUG"] = ",".join(
+        names + [n for n in ("paths", "physk") if n not in names])
 
 
 def main(argv=None) -> int:
