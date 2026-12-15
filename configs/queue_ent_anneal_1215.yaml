@@ -1,0 +1,64 @@
+# Entropy-coefficient anneal (D-015; docs/experiments/2026-12-15-ent-coef-anneal.md). Inbox name 99zc-ent-anneal.yaml.
+# NOT dispatched. Needs a deploy head with ent_coef_end (master since d4ba66f): git push box master + queue container
+# restart after the known-reply breadth queue drains.
+# Configs: configs/ent_anneal_1215/ = the cell's sb1202 config (open_board_retrain_1202/<cell>[_s9402].yaml) with
+# exp_name cnn-mir-<cell>-<arm>-ea1215; arm const = unchanged (ent_coef 0.05), lin = ent_coef_end 0.005, late =
+# ent_coef_end 0.005 + ent_anneal_start 0.5 (tests/test_ent_coef_anneal.py::test_queue_configs).
+# 3 cells x 3 arms x 2 seeds (9401, 9402) = 18 runs, longest cell first; evals: 2 x 1000 deterministic greedy episodes
+# per run (eval seeds 1, 2), own config, chained. 18 training + 36 eval entries = 54 commands.
+# Estimate: ~78 training lane-h + ~3 eval lane-h, ~12 h wall on 8 lanes (range 11-14 h; entry 'Cost').
+runs:
+- name: ea-jenner-woodland-const-s1
+  config: configs/ent_anneal_1215/jenner_woodland_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland constant ent_coef 0.05 | seed 9401'}
+- name: ea-jenner-woodland-lin-s1
+  config: configs/ent_anneal_1215/jenner_woodland_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea-jenner-woodland-late-s1
+  config: configs/ent_anneal_1215/jenner_woodland_late_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland ent_coef 0.05, -> 0.005 over the second half | seed 9401'}
+- name: ea-jenner-woodland-const-s2
+  config: configs/ent_anneal_1215/jenner_woodland_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland constant ent_coef 0.05 | seed 9402'}
+- name: ea-jenner-woodland-lin-s2
+  config: configs/ent_anneal_1215/jenner_woodland_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland ent_coef 0.05 -> 0.005 linear | seed 9402'}
+- name: ea-jenner-woodland-late-s2
+  config: configs/ent_anneal_1215/jenner_woodland_late_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner woodland ent_coef 0.05, -> 0.005 over the second half | seed 9402'}
+- name: ea-jenner-desert-const-s1
+  config: configs/ent_anneal_1215/jenner_desert_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert constant ent_coef 0.05 | seed 9401'}
+- name: ea-jenner-desert-lin-s1
+  config: configs/ent_anneal_1215/jenner_desert_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea-jenner-desert-late-s1
+  config: configs/ent_anneal_1215/jenner_desert_late_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert ent_coef 0.05, -> 0.005 over the second half | seed 9401'}
+- name: ea-jenner-desert-const-s2
+  config: configs/ent_anneal_1215/jenner_desert_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert constant ent_coef 0.05 | seed 9402'}
+- name: ea-jenner-desert-lin-s2
+  config: configs/ent_anneal_1215/jenner_desert_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert ent_coef 0.05 -> 0.005 linear | seed 9402'}
+- name: ea-jenner-desert-late-s2
+  config: configs/ent_anneal_1215/jenner_desert_late_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | jenner desert ent_coef 0.05, -> 0.005 over the second half | seed 9402'}
+- name: ea-treb-desert-const-s1
+  config: configs/ent_anneal_1215/treb_desert_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert constant ent_coef 0.05 | seed 9401'}
+- name: ea-treb-desert-lin-s1
+  config: configs/ent_anneal_1215/treb_desert_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea-treb-desert-late-s1
+  config: configs/ent_anneal_1215/treb_desert_late_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert ent_coef 0.05, -> 0.005 over the second half | seed 9401'}
+- name: ea-treb-desert-const-s2
+  config: configs/ent_anneal_1215/treb_desert_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert constant ent_coef 0.05 | seed 9402'}
+- name: ea-treb-desert-lin-s2
+  config: configs/ent_anneal_1215/treb_desert_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert ent_coef 0.05 -> 0.005 linear | seed 9402'}
+- name: ea-treb-desert-late-s2
+  config: configs/ent_anneal_1215/treb_desert_late_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal 2026-12 | treb desert ent_coef 0.05, -> 0.005 over the second half | seed 9402'}

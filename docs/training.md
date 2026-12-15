@@ -157,6 +157,7 @@ Run names/globs/prefixes all resolve (`cnn-1v2-firing`, `'cnn-1v2*'`, a full `ru
 ## Key Hyperparameters
 
 - `--ent-coef` (default 0.01) -- entropy bonus; increase if agent converges to a bad policy too quickly
+- `ent_coef_end` / `ent_anneal_start` (config only, default `null` / 0.0 = constant `ent_coef`) -- linear entropy-coefficient anneal from `ent_coef` to `ent_coef_end`, starting at that fraction of training (`train_ppo.ent_coef_at`; logged as `charts/ent_coef`). Opt-in experiment arm: [entry](experiments/2026-12-15-ent-coef-anneal.md).
 - `--num-envs` (default 4) -- more envs = more data per update, but more JVM processes
 - `--num-steps` (default 128) -- rollout length; longer = better advantage estimates but more memory
 - `--learning-rate` (default 3e-4) -- with `--anneal-lr` enabled by default
