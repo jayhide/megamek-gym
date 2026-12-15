@@ -4,7 +4,7 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
-| 2026-12-15 | At most one Fable agent at a time (was two): the usage window ran out with two running | — |
+| 2026-12-15 | At most one Fable agent at a time (was two): the usage window ran out with two running. With only Opus agents running, up to three at once | — |
 | 2026-12-15 | Workstation resource plan phase 1 approved on its recommendations: 22 GB job budget with 6 GB reserved and no swap for jobs, unit suite default `-n 6`, a project hook denying `pkill -f` / `killall`, the memory-pressure reaper stays on, `.wslconfig` unchanged | [plan](workstation-resource-plan.md) |
 | 2026-12-15 | Upstream MegaMek comes next, ahead of melee: finish and merge the code in flight, then bring the `../megamek` fork up to date, review upstream's changes and port them to the sim; all effort goes there | [survey](experiments/2026-12-15-upstream-megamek-survey.md) |
 | 2026-12-15 | Held branches merge into master without waiting for a scoreboard retrain or asking: `retrain-batch` lands now; merges of reviewed work are the director's call | — |
