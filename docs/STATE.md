@@ -6,18 +6,18 @@ Last updated: 2026-12-15.
 
 ## Box
 
-- Running `99zb-known-reply-breadth.yaml` (`runs/queue__20261215_023544`, 20 runs + 40 evals, ~14 h, dispatched 2026-12-15 02:35 UTC; [entry](experiments/2026-12-09-known-reply-breadth.md)) on master `ea68310`. Close-out per the entry when the inbox line `-> done/` arrives. Do not deploy master under it: master now carries `retrain-batch` (terminal-step reward, seeded-game changes).
+- Running `99zc-ent-anneal.yaml` (`runs/queue__20261215_164918`, D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h, 12-14 h, dispatched 2026-12-15 16:49 UTC; [entry](experiments/2026-12-15-ent-coef-anneal.md)) on master `45d7dae`. Close-out per the entry when the inbox line `-> done/` appears. No watcher is running (stopped by Claude Code for memory; restart only on the user's word): check `box_status.py --brief` by hand. The breadth queue `99zb` drained 2026-12-15; its close-out is with an agent ([entry](experiments/2026-12-09-known-reply-breadth.md)).
 - **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
 
 ## Prepared, not dispatched
 
-- `configs/queue_ent_anneal_1215.yaml` (D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h; [entry](experiments/2026-12-15-ent-coef-anneal.md)). Dispatch as `99zc-ent-anneal.yaml` after the breadth queue drains: `git push box master`, restart the queue container. The deploy also puts the former `retrain-batch` sim on the box. User, 2026-12-14: no full scoreboard retrain; box files are focused one-area experiments.
+- Nothing for the box. Next box candidate is not chosen: after D-015, pick from DIRECTIONS.md *Ready*.
 
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume (about 1 h, 6 processes) only on the user's word: `./dispatch.sh resume.txt` in the session scratchpad's `d009/`; [entry](experiments/2026-12-15-powered-firing-search.md). The box watcher is not running either: check `box_status.py --brief` by hand.
 
 ## Held branches
 
-- None. `retrain-batch` (`fa5653f`) merged into master 2026-12-15; its open rows are TODO.md T-215 to T-226 and DIRECTIONS.md D-025 / D-026.
+- `t011-ammo-explosion` (ammunition explosion damage, reviewed: no rule mismatch; review fixes and hash re-record in progress), `t234-rubble-collapse`, `t232-princess-residues` (in progress). All change seeded games: merge together, re-record the game-hash references once on the integrated tree, deploy only between queues. T-011 shifts returns on explosion endings (the reward sees the transferred damage).
 
 ## Waiting on the user
 

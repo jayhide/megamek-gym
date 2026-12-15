@@ -51,7 +51,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### PPO and architecture
 
 - **D-014** Feed base features to dest_head and widen the CNN receptive field: dest_head never sees the 187 base features (armor, heat, round/cap) and has a 7x7 field; destination is where oracle regret sits. *Next:* config-flagged FiLM/broadcast of base + dilated/global block; A/B 2 seeds on 2-3 cells; ~1 day code + box runs. [B-174](BACKLOG-archive.md#b-174)
-- **D-015** Anneal ent_coef over training (0.05 -> 0.005): 3M runs end at 1.75-2.9 nats entropy; ent term dwarfs pg loss; on-policy targets value noisy play (sampled vs greedy gap). *Next:* add opt-in ent_coef_end linear anneal; A/B 2-3 seeds judged by greedy eval; small code + box runs. [B-176](BACKLOG-archive.md#b-176) (prepared: [entry](2026-12-15-ent-coef-anneal.md))
+- **D-015** (running on the box, queue 99zc) Anneal ent_coef over training (0.05 -> 0.005): 3M runs end at 1.75-2.9 nats entropy; ent term dwarfs pg loss; on-policy targets value noisy play (sampled vs greedy gap). *Next:* add opt-in ent_coef_end linear anneal; A/B 2-3 seeds judged by greedy eval; small code + box runs. [B-176](BACKLOG-archive.md#b-176) (prepared: [entry](2026-12-15-ent-coef-anneal.md))
 
 ## Parked
 

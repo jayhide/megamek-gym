@@ -4,7 +4,7 @@
 > **Q:** Does lowering `ent_coef` over training (0.05 → 0.005) beat a constant-0.05 control trained in the same file on greedy eval?
 > **A:** Prepared, not dispatched: 18 runs + 36 chained evals (3 cells × constant / linear / late anneal × 2 seeds), ~81 lane-h, ~12.4 h wall on 8 lanes; decision rule committed before any run.
 
-Date: 2026-12-15 · Status: **prepared** (queue file `configs/queue_ent_anneal_1215.yaml`, inbox name
+Date: 2026-12-15 · Status: **running** (dispatched 2026-12-15 16:49 UTC on master `45d7dae`, `runs/queue__20261215_164918`; queue file `configs/queue_ent_anneal_1215.yaml`, inbox name
 `99zc-ent-anneal.yaml`; not dispatched: the box runs the known-reply breadth queue)
 Git: megamek-gym `d4ba66f` (the keys, tests, configs) + this commit (entry, queue file). megamek unchanged (no Java).
 Deploy = master at dispatch time, which carries the former `retrain-batch` (terminal-step reward, destroyed-location
