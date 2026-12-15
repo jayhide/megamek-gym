@@ -11,7 +11,7 @@ Last updated: 2026-12-14.
 
 ## Prepared, not dispatched
 
-- Nothing. The next box file is to be prepared while `99zb` runs.
+- Nothing yet. User, 2026-12-14: no full scoreboard retrain; the next box file is a focused one-area experiment. Lead candidate: the Desert standoff line (D-004 scripted pace on the workstation first, then D-013 grace period on the box).
 
 ## Held branches
 
