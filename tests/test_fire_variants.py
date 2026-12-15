@@ -131,3 +131,36 @@ def test_search_over_princess_only_is_the_princess_game(ckpt, monkeypatch):
     for b, g in zip(base, s):
         assert g["non_princess"] == 0 and g["searched"] == 0
         assert {k: b[k] for k in b} == {k: g[k] for k in b}
+
+
+def test_search_over_its_base_only_is_the_base_game(ckpt, monkeypatch):
+    r = fv.Runner(str(ckpt), rollouts=2, max_rollout_rounds=3, search_base="cool",
+                  rescore_rollouts=2)
+    base = r.run("cool", 2, 41)
+    monkeypatch.setattr(fv, "SEARCH_SET", ("cool",))
+    s = r.run("search", 2, 41)
+    for b, g in zip(base, s):
+        assert g["non_base"] == 0 and g["adv_win"] == 0.0 and g["decisions"] == []
+        assert {k: b[k] for k in b} == {k: g[k] for k in b}
+
+
+def test_rescore_measures_switches_only(ckpt):
+    r = fv.Runner(str(ckpt), rollouts=2, max_rollout_rounds=3, search_base="cool",
+                  rescore_rollouts=3)
+    s = r.run("search", 3, 51)
+    assert s == r.run("search", 3, 51)              # seeded
+    assert any(d["pick"] != "cool" for g in s for d in g["decisions"])   # a switch is re-scored
+    for g in s:
+        assert g["search_base"] == "cool"
+        assert g["adv_wl"] == pytest.approx(sum(d.get("adv_wl", 0.0) for d in g["decisions"]))
+        for d in g["decisions"]:
+            assert d["groups"] > 1
+            if d["pick"] == "cool":
+                assert "adv_wl" not in d and d["margin"] == 0
+            else:
+                assert d["margin"] > 0 and set(d["rescore"]) == {d["pick"], "cool"}
+                assert abs(d["adv_win"]) <= 1 and abs(d["adv_wl"]) <= 2
+    summ = fv.summarize(s)
+    assert {"adv_win", "se_adv_win", "adv_wl", "se_adv_wl", "non_base_choices"} <= set(summ)
+    with pytest.raises(ValueError):
+        fv.Runner(str(ckpt), search_base="hot")

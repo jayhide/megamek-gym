@@ -22,6 +22,12 @@ checkpoint under each:
                rollout seeds); the rest of each rollout fires with the automatic plan.
                An upper bound: it plans with the sim as a perfect model of the opponent
                (Princess is deterministic); no dice of the live game are used.
+               ``--search-base`` names the rule kept on ties and fired by every rollout
+               after its first round (default princess); ``--rescore-rollouts N``
+               re-scores each switch against the base on N fresh common seeds, which
+               never changes the pick: the per-game sum of those advantages is an
+               unbiased (performance-difference) estimate of search - base, with far
+               less noise than the live outcomes (docs/experiments/2026-12-15-powered-firing-search.md).
 
 Twist and arm flip stay Princess's choice in every variant (her plan already maximises
 its utility over them).
@@ -35,7 +41,8 @@ game (``--seed-base + i``, as ``heat_capacity_effect.py``). Nothing is written u
 Usage:
     python tools/analysis/fire_variants.py --checkpoint runs/<run>/checkpoints/latest.pt \
         --num-games 500 [--variants princess,alpha,cool] [--seed-base 1000] [--out x.json] \
-        [--rollouts 12] [--max-rollout-rounds 40]
+        [--rollouts 12] [--max-rollout-rounds 40] [--search-base cool] [--rescore-rollouts 48] \
+        [--games a:b]
 """
 from __future__ import annotations
 
@@ -146,7 +153,10 @@ def variant_fire_control():
 
 class Runner:
     def __init__(self, checkpoint: str, config_path: str | None = None,
-                 rollouts: int = 12, max_rollout_rounds: int = 40, search_seed: int = 1):
+                 rollouts: int = 12, max_rollout_rounds: int = 40, search_seed: int = 1,
+                 search_base: str = "princess", rescore_rollouts: int = 0):
+        if search_base not in SEARCH_SET:
+            raise ValueError(f"search base {search_base!r} is not in {SEARCH_SET}")
         if config_path:
             cfg = MegaMekConfig.load(config_path)
         else:
@@ -157,56 +167,93 @@ class Runner:
             cfg, checkpoint, OracleConfig(max_rollout_rounds=max_rollout_rounds))
         self.rollouts = rollouts
         self.search_seed = search_seed
+        self.search_base = search_base
+        self.rescore_rollouts = rescore_rollouts
 
     # -- search -------------------------------------------------------------
 
-    def _rollout_values(self, game, move_idx, fire_target, variants, seeds) -> dict:
-        """value (wins - losses) / n per distinct first-round plan; variants with the
-        same plan share one score."""
+    def _rollouts(self, game, move_idx, fire_target, variants, seeds) -> dict:
+        """Per variant, the outcome of each rollout (+1 win, -1 loss, 0 draw / capped):
+        the first round fires the variant, every later round the search base; common
+        rollout seeds across variants."""
         env, w = self.worker.env, self.worker
-        # Which plan does each variant fire this round? One probe clone per variant.
+        out = {v: [0] * len(seeds) for v in variants}
+        active = []
+        for v in variants:
+            for i, s in enumerate(seeds):
+                c = game.clone(s)
+                c._fire_variant = v
+                c._fire_probe = None
+                obs = c.step(move_idx, fire_target=fire_target)
+                c._fire_variant = self.search_base
+                active.append((v, i, c, obs, 1))
+        while active:
+            still = []
+            for v, i, c, obs, r in active:
+                if c.terminated or c.truncated:
+                    out[v][i] = {"WIN": 1, "LOSS": -1}.get(c.game_outcome, 0)
+                elif r < w.cfg.max_rollout_rounds:
+                    still.append((v, i, c, obs, r))
+            if not still:
+                break
+            encs = [env.encode_game(c, obs) for _, _, c, obs, _ in still]
+            acts = w.greedy_actions(encs)
+            active = []
+            for (v, i, c, _, r), enc, a in zip(still, encs, acts):
+                mi, ft = env.move_index_for(enc.lookup, a)
+                active.append((v, i, c, c.step(mi, fire_target=ft), r + 1))
+        return out
+
+    def _plan_groups(self, game, move_idx, fire_target, variants, seed) -> dict:
+        """Variants grouped by the plan they fire this round (one probe clone each)."""
         groups: dict = {}
         for v in variants:
-            c = game.clone(seeds[0])
+            c = game.clone(seed)
             c._fire_variant = v
             c._fire_probe = None
             c.step(move_idx, fire_target=fire_target)
             rl_plan = next((p for (a, _), p in c.__dict__.get("_fire_plans", {}).items()
                             if a == game.rl_unit.entity_id), firing.FirePlan())
             groups.setdefault(_plan_key(rl_plan), []).append(v)
+        return groups
+
+    def _rollout_values(self, game, move_idx, fire_target, variants, seeds) -> tuple[dict, int]:
+        """value (wins - losses) / n per distinct first-round plan; variants with the
+        same plan share one score."""
+        groups = self._plan_groups(game, move_idx, fire_target, variants, seeds[0])
         if len(groups) == 1:
-            return {v: 0.0 for v in variants}, 0
+            return {v: 0.0 for v in variants}, 1
         reps = [vs[0] for vs in groups.values()]
-        score = {v: 0 for v in reps}
-        active = []
-        for v in reps:
-            for s in seeds:
-                c = game.clone(s)
-                c._fire_variant = v
-                c._fire_probe = None
-                obs = c.step(move_idx, fire_target=fire_target)
-                c._fire_variant = "princess"
-                active.append((v, c, obs, 1))
-        while active:
-            still = []
-            for v, c, obs, r in active:
-                if c.terminated or c.truncated:
-                    score[v] += {"WIN": 1, "LOSS": -1}.get(c.game_outcome, 0)
-                elif r < w.cfg.max_rollout_rounds:
-                    still.append((v, c, obs, r))
-            if not still:
-                break
-            encs = [env.encode_game(c, obs) for _, c, obs, _ in still]
-            acts = w.greedy_actions(encs)
-            active = []
-            for (v, c, _, r), enc, a in zip(still, encs, acts):
-                mi, ft = env.move_index_for(enc.lookup, a)
-                active.append((v, c, c.step(mi, fire_target=ft), r + 1))
+        res = self._rollouts(game, move_idx, fire_target, reps, seeds)
         out = {}
         for vs in groups.values():
             for v in vs:
-                out[v] = score[vs[0]] / len(seeds)
+                out[v] = sum(res[vs[0]]) / len(seeds)
         return out, len(groups)
+
+    def search_decision(self, game, move_idx, fire_target, seed: int, decision: int) -> dict:
+        """One search decision: the pick (stage 1: ``rollouts`` per distinct plan, the
+        base unless another plan scores strictly better on W - L) and, when the pick is
+        not the base and ``rescore_rollouts`` > 0, its advantage over the base on fresh
+        common seeds (stage 2). Stage 2 never changes the pick: it is an unbiased
+        estimate of A_base(state, pick), free of the selection's winner's curse."""
+        base = self.search_base
+        seeds = [derive_seed(self.search_seed, seed, decision, r) for r in range(self.rollouts)]
+        vals, n_groups = self._rollout_values(game, move_idx, fire_target, SEARCH_SET, seeds)
+        best = max(SEARCH_SET, key=lambda v: (vals[v], v == base))
+        if vals[best] <= vals[base]:
+            best = base
+        rec = {"groups": n_groups, "pick": best, "margin": vals[best] - vals[base]}
+        if best != base and self.rescore_rollouts > 0:
+            seeds2 = [derive_seed(self.search_seed, seed, decision, r, "rescore")
+                      for r in range(self.rescore_rollouts)]
+            res = self._rollouts(game, move_idx, fire_target, [best, base], seeds2)
+            n = len(seeds2)
+            rec["adv_wl"] = (sum(res[best]) - sum(res[base])) / n
+            rec["adv_win"] = (sum(o == 1 for o in res[best]) - sum(o == 1 for o in res[base])) / n
+            rec["rescore"] = {v: [sum(o == 1 for o in res[v]), sum(o == -1 for o in res[v])]
+                              for v in (best, base)}
+        return rec
 
     # -- live game ----------------------------------------------------------
 
@@ -217,7 +264,9 @@ class Runner:
         obs, info = env.reset(seed=seed)
         game = env._game
         probe = {"seen": set(), "phases": 0, "differs": {}}
-        searched = choices = 0
+        searched = choices = non_base = 0
+        adv_wl = adv_win = 0.0
+        dec_log: list = []
         picks: dict = {}
         done = False
         decision = 0
@@ -227,17 +276,19 @@ class Runner:
             action = w.greedy_actions([enc])[0]
             if variant == "search":
                 mi, ft = env.move_index_for(enc.lookup, action)
-                seeds = [derive_seed(self.search_seed, seed, decision, r) for r in range(self.rollouts)]
                 state = g.rng.getstate()
-                vals, n_groups = self._rollout_values(g, mi, ft, SEARCH_SET, seeds)
+                d = self.search_decision(g, mi, ft, seed, decision)
                 if g.rng.getstate() != state:
                     raise RuntimeError("search touched the live game's RNG")
-                if n_groups > 1:
+                best = d["pick"]
+                if d["groups"] > 1:
                     searched += 1
-                best = max(SEARCH_SET, key=lambda v: (vals[v], v == "princess"))
-                if vals[best] <= vals["princess"]:
-                    best = "princess"
+                    d["round"] = g.round
+                    dec_log.append(d)
                 choices += best != "princess"
+                non_base += best != self.search_base
+                adv_wl += d.get("adv_wl", 0.0)
+                adv_win += d.get("adv_win", 0.0)
                 picks[best] = picks.get(best, 0) + 1
                 g._fire_variant = best
             else:
@@ -259,7 +310,9 @@ class Runner:
                    rounds=len(game.round_log), fire_phases=probe["phases"],
                    differs=probe["differs"], rl_dmg=rl_dmg, opp_dmg=opp_dmg, rl_heat10_rounds=heat10)
         if variant == "search":
-            rec.update(searched=searched, non_princess=choices, picks=picks)
+            rec.update(searched=searched, non_princess=choices, picks=picks,
+                       search_base=self.search_base, non_base=non_base,
+                       adv_wl=adv_wl, adv_win=adv_win, decisions=dec_log)
         return rec
 
     def run(self, variant: str, num_games: int, seed_base: int) -> list[dict]:
@@ -293,6 +346,14 @@ def summarize(games: list[dict]) -> dict:
             for v, c in g["picks"].items():
                 picks[v] = picks.get(v, 0) + c
         out["picks"] = picks
+        if "adv_win" in games[0]:
+            # Performance-difference estimate of search - base: per game, the sum of the
+            # re-scored advantages of the switches (0 where the base was kept).
+            for k in ("adv_win", "adv_wl"):
+                a = np.array([g[k] for g in games], dtype=float)
+                out[k] = 100 * float(a.mean())
+                out["se_" + k] = 100 * float(a.std(ddof=1) / np.sqrt(n)) if n > 1 else None
+            out["non_base_choices"] = sum(g["non_base"] for g in games)
     return out
 
 
@@ -322,14 +383,27 @@ def main(argv=None):
     ap.add_argument("--seed-base", type=int, default=1000)
     ap.add_argument("--rollouts", type=int, default=12, help="search: rollouts per distinct plan")
     ap.add_argument("--max-rollout-rounds", type=int, default=40)
+    ap.add_argument("--search-base", default="princess", choices=SEARCH_SET,
+                    help="search: the rule kept unless another plan scores strictly better, and "
+                         "the rule every rollout fires after its first round")
+    ap.add_argument("--rescore-rollouts", type=int, default=0,
+                    help="search: fresh common-seed rollouts re-scoring pick vs base (0 = off)")
+    ap.add_argument("--games", default=None,
+                    help="game index range a:b of the seed block (default 0:num-games), for "
+                         "splitting one arm over processes")
     ap.add_argument("--out", default=None, help="write summaries + per-game records as JSON")
     args = ap.parse_args(argv)
     variants = [v for v in args.variants.split(",") if v]
-    runner = Runner(args.checkpoint, args.config, args.rollouts, args.max_rollout_rounds)
+    runner = Runner(args.checkpoint, args.config, args.rollouts, args.max_rollout_rounds,
+                    search_base=args.search_base, rescore_rollouts=args.rescore_rollouts)
+    if args.games:
+        lo, hi = (int(x) for x in args.games.split(":"))
+        args.seed_base, args.num_games = args.seed_base + lo, hi - lo
     cfg = runner.cfg
     rec = {"checkpoint": args.checkpoint, "seed_base": args.seed_base, "rl_unit": cfg.rl_unit,
            "opponent_unit": list(cfg.opponent_unit), "board": cfg.board,
-           "rollouts": args.rollouts, "variants": {}}
+           "rollouts": args.rollouts, "rescore_rollouts": args.rescore_rollouts,
+           "search_base": args.search_base, "variants": {}}
     print(f"{cfg.rl_unit} vs {cfg.opponent_unit[0]} on {cfg.board}: {args.checkpoint}", flush=True)
     for v in variants:
         t0 = time.time()
