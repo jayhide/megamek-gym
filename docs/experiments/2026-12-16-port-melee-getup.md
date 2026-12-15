@@ -56,6 +56,19 @@ T-281 is settled on the same path and deleted. `test_val_pilot::TestCrewRollReco
 
 Behaviour: none in play. Recorded avoid targets of unconscious falls and the getting-up target of an unconscious pilot change value; no action mask, observation, reward or Princess change.
 
+### Stored old-Java fixtures the ported rules change (not re-collected; T-208)
+
+- `tests/test_princess_melee.py` `OLD_JAVA_RULES`: Trebuchet seed 6 rounds 7 / 9 / 10, UrbanMech seed 23 rounds 31 / 32, 15 Locust decisions (T-209).
+- `tests/test_princess_herding.py` `OLD_JAVA_CRIPPLED`: Woodland Locust seed 21 rounds 8 / 9, morale damage level 3 in the old record, 4 now (engine 1, gyro 2; T-301). Asserted to still disagree.
+- `tests/data/java_corpus_breach_expected.json`: two Downtown Jenner unit states (`topup/downtown_jenner_jenner_s1_1` 12, 14), `crippled: sim True java False`, recorded as residuals of the new mechanism `U-crippled-upstream` (pinned total 2; T-301).
+- Seeded sim pin moved: `tests/test_terminal_reward.py` Hunchback heat ending seed 142 → 624 (rescan 0-1000; the test's comment allows it).
+
+### Gates (measured, tree `ee850d3` and later)
+
+- Live validation on the new Java (`/home/jhyde/projects/megamek`, `39282d3e55`, JDK 21): `test_val_melee_rules` 10, `test_val_crippled` 2, `test_val_get_up_immobile` 4, `test_val_leg_loss` 6 of 7, `test_val_physical_exchange` + `test_val_melee_elevation` 44: pass. Failing, all in the sync entry's known list: `test_val_leg_loss::test_damage_roll_target`, `test_val_pilot` ×8, `test_val_get_up` ×3 (T-280 dice stream, T-282, T-284, B); `test_val_pilot[legged_prone_trace]` now stops at T-360 instead of T-281.
+- `outcome_parity.py gate --workers 4`: no group moved; no MOVED / BRANCH group.
+- `game_hash.py check`: `game_hashes.json` 22 of 320 games differ; `game_hashes_long.json` 3 of 88 (not re-recorded: `test_game_hash` fails on them until the integrated tree re-records).
+
 ## Conclusion
 
 The three upstream rules are in the sim and each is pinned live on the new Java by a test that failed before the port: kick / punch (`test_val_melee_rules.py`), crippled (`test_val_crippled.py`), the unconscious get-up and fall records (`test_val_get_up_immobile.py` unconscious case, `test_val_leg_loss.py`). The immobile get-up T-300 described is not offered by Java's RL list or by Princess; the sim already matched, now pinned. Behaviour changes in training: kick / punch to-hit and damage with damaged leg actuators, wet attackers and halved-to-0 damage (Princess's physical choice and the RL physical options follow); Princess's morale damage level with an engine hit and a destroyed gyro. No action mask, observation or reward change.
