@@ -36,11 +36,12 @@ Empty: pick from *Next*.
 
 ### Princess fidelity
 
-- **T-206** Stored Princess decisions rebuild the RL unit from its pre-move observation: falls / breaches in its own move are missing (20 of 7,789 decisions, R1 among them). *Next:* apply the physk dump's `eweap` readiness (or a post-move state) in `princess_path_states.attach_states`, re-pin fixtures. [2026-11-30 addendum](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-14-the-cached-weapon-range-t-013-does-not-occur-r1-is-the-harness)
+- **T-232** Princess success probability at the BF2 bridge / pond: a roll on one side only (rank ± 500 × (1 − p)) in 26 stored decisions. Sim-only on walk paths (11; 6 with her unit post-move, check first), Java-only on UrbanMech landings on deck (2,6) (14), one Jenner walk. *Next:* `princess_range_cache.py explain` on the fixture, then Java's roll reasons, ~2 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-the-rl-unit-as-princess-saw-it-t-206)
+- **T-233** Two Princess range-0 residues that are no roll: corner UrbanMech seed 3 round 28 (+1.1 to +2.6 on 80 end states west of the deck), corner Locust seed 4 round 25 (her weapons all out, −1.0 on her own hex). *Next:* `princess_range_cache.py explain … --ident corner,Locust,4,25,0`, score terms by elimination (or the T-099 dump); ~1 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-the-rl-unit-as-princess-saw-it-t-206)
 
 ### Validation and tests
 
-- **T-016** Java corpus slice: carry building state, re-verify M-inside residue: B3 re-pin attributed 4 of 7 states to missing building state without a check. *Next:* Slice 4df46c5cb8 corpus with bld, read it in compare_moves, re-pin, 2-3 h. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-290](experiments/BACKLOG-archive.md#b-290)
+- **T-234** Sim-only moves from a unit on rubble that Java refuses as a building collapse: Downtown Preta on rubble (1,14): 2 variants to (0,16) via (1,15), Java: building_collapse (4df46c5cb8 corpus `topup/downtown_preta_hbk_s2_3` obs 34 and 37). *Next:* Read Java's collapse check for a path starting on a collapsed hex, ~1 h. [2026-12-15](experiments/2026-12-01-buildings-b3.md#addendum-2026-12-15-javas-building-state-in-the-move-comparator-t-016) `tests/test_java_corpus_buildings.py`
 
 ### Tooling and infrastructure
 
@@ -52,7 +53,6 @@ Empty: pick from *Next*.
 
 ### Trainer and eval
 
-- **T-198** Box eval records do not reproduce off the box image: workstation `eval.py --seed 1` diverges from the box record at episode 338 of 1,000 and the single seeded stream carries it into every later game. *Next:* Seed each episode (seed + k) or document in training.md; ~1 h. [2026-12-14](experiments/2026-12-14-treb-desert-nc-spread.md)
 
 ## Later
 
@@ -254,8 +254,9 @@ Empty: pick from *Next*.
 - **T-137** Env-worker startup on the box: ~7 min before first update: 304 workers each build LOS tables etc. at load ~200. *Next:* Profile per-worker startup; share via fork-after-build or on-disk LOS cache. [B-269](experiments/BACKLOG-archive.md#b-269)
 - **T-138** outcome_parity: leg_round can exceed rounds: Final state indexed final_round + 1, so a last-round leg loss reports rounds + 1. *Next:* Document the index or report the last round; ~1 h. [2026-11-29](experiments/2026-11-29-hull-breach.md) [B-352](experiments/BACKLOG-archive.md#b-352)
 - **T-139** Memo LOS walks inside the reply planes' fire-plan search: Plan search is 66-92 % of the pred step; _intervening walked 3x per to-hit call. *Next:* Per-pair memo, game-hash IDENTICAL gate; ~half a day; predicted -20-35 % step. [2026-12-05](experiments/2026-12-05-pred-reply-followups.md) [B-384](experiments/BACKLOG-archive.md#b-384)
+- **T-235** Eager LOS table per new Board dominates slow unit tests: 32x17 Grasslands ~43 s at first reset (test_sim_env TestLargerBoard, test_oracle Grasslands eval), 0.3 s per 8x8 constructed board (test_rl_physical building tests, 400-800 boards, 60-90 s each); same cost as T-137. *Next:* on-disk table cache keyed by board + los.py fingerprint, or lazy tables for constructed boards (sim side).
 
 ### Docs
 
-- **T-140** CLAUDE.md test-suite timings are stale: Table says unit ~90 s / validation ~60 s; measured 2 min / 6.5 min. *Next:* Time each suite on a quiet machine and fix the table, ~20 min. [B-122](experiments/BACKLOG-archive.md#b-122)
+- **T-140** CLAUDE.md test-suite timings are stale: integration / validation / stochastic rows (validation measured 6.5 min, table ~60 s); the unit row was re-measured 2026-12-15 but never on an idle machine. *Next:* Time each suite on a quiet machine and fix the table, ~30 min. [B-122](experiments/BACKLOG-archive.md#b-122)
 - **T-150** `configs/sanity_check_sim.yaml` is referenced by nothing: left over from the 2026-12-06 fix batch.

@@ -33,9 +33,20 @@ def parse_args():
     parser.add_argument("--config", type=str, default=None)
     parser.add_argument("--port", type=int, default=9999)
     parser.add_argument("--seed", type=int, default=1,
-                        help="Seeds torch/numpy and the env's episode stream (deployment, initiative, dice); "
+                        help="Seeds torch/numpy and the env (deployment, initiative, dice); "
                              "same seed + --deterministic = identical episodes, so checkpoints can be compared paired")
-    parser.add_argument("--cuda", type=lambda x: bool(strtobool(x)), default=True, nargs="?", const=True)
+    parser.add_argument("--seeding", choices=SEEDING_SCHEMES, default="episode",
+                        help="episode (default since 2026-12-15): every episode reset with its own env seed, "
+                             "(seed - 1) * %d + k for episode k, so one changed game does not shift the "
+                             "games after it (T-198) and eval seed 1 plays the env-seed-k games of the "
+                             "analysis tools; stream: the first reset seeded, later episodes continue that "
+                             "stream (every record before 2026-12-15). The record names the scheme "
+                             "(run_records.eval_seeding)" % EPISODE_SEED_STRIDE)
+    parser.add_argument("--cuda", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
+                        help="Run the policy on CUDA when available (default off since 2026-12-15: batch-1 "
+                             "forwards gain nothing there, and a greedy near-tie resolved on the GPU changed a "
+                             "workstation eval against the CPU-only box image's record, T-198; the record "
+                             "names the device)")
     parser.add_argument("--verbose", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True)
     parser.add_argument("--override-facing", type=lambda x: bool(strtobool(x)), default=False, nargs="?", const=True,
                         help="Override agent facing to always point toward enemy (test facing quality)")
@@ -60,7 +71,34 @@ def parse_args():
         parser.error("--predictor needs a --checkpoint")
     if args.out and args.no_save:
         parser.error("Cannot use both --out and --no-save")
+    if args.seeding == "episode":
+        if args.seed < 1:
+            parser.error("--seeding episode needs --seed >= 1 (env seeds (seed - 1) * stride + k)")
+        if args.num_episodes > EPISODE_SEED_STRIDE:
+            parser.error(f"--seeding episode: at most {EPISODE_SEED_STRIDE} episodes per eval seed")
     return args
+
+
+# Eval seeding schemes (T-198, docs/training.md "Evaluation"). ``stream``: the
+# first reset is seeded with --seed and every later episode continues the env's
+# RNG streams, so the games after a changed one (another torch build resolving a
+# near-tie differently) all change too. ``episode``: episode k is reset with its
+# own seed, ``episode_env_seed(seed, k)``; seed 1 gives env seeds 1, 2, ... (the
+# games ``loss_anatomy.py`` / ``weapon_loss.py`` play at env seed k), seed 2
+# starts at 1,000,001, so two eval seeds never share a game.
+SEEDING_SCHEMES = ("episode", "stream")
+EPISODE_SEED_STRIDE = 1_000_000
+
+
+def episode_env_seed(seed: int, k: int, scheme: str) -> int | None:
+    """The env seed of episode *k* (1-based) of an eval with --seed *seed*:
+    ``(seed - 1) * EPISODE_SEED_STRIDE + k`` under ``episode``; under ``stream``
+    *seed* for the first episode and None (continue the stream) after it."""
+    if scheme == "episode":
+        return (seed - 1) * EPISODE_SEED_STRIDE + k
+    if scheme == "stream":
+        return seed if k == 1 else None
+    raise ValueError(f"unknown seeding scheme {scheme!r}")
 
 
 def override_predictor(cfg: MegaMekConfig, path: str) -> dict:
@@ -242,14 +280,21 @@ if __name__ == "__main__":
     pred_hits = pred_valid = 0  # predicted-reply channels: predictor hex vs the enemy's actual hex
 
     for ep in range(1, args.num_episodes + 1):
-        # Seed the env on the first reset so the episode sequence (deployment,
-        # initiative, dice) is a deterministic function of --seed; later resets
-        # continue that stream.  Without this the sim env's RNGs come from OS
-        # entropy and two "same-seed" evals are independent samples.  The
-        # deployment draws share one stream (_deploy_rng), so on a pairing whose
-        # opponent zone changed (exclude_passive_opponent_starts) every episode
-        # after the first starts differently, the RL unit's hex included.
-        obs, info = env.reset(seed=args.seed if ep == 1 else None)
+        # The episode sequence (deployment, initiative, dice) is a deterministic
+        # function of --seed and --seeding (episode_env_seed). Under ``stream``
+        # later resets continue the first one's stream: the deployment draws
+        # share one stream (_deploy_rng), so on a pairing whose opponent zone
+        # changed (exclude_passive_opponent_starts) every episode after the
+        # first starts differently, the RL unit's hex included. Under
+        # ``episode`` torch / numpy / random are reseeded with the env seed too,
+        # so a sampled (non-deterministic) episode does not depend on the
+        # episodes before it either.
+        env_seed = episode_env_seed(args.seed, ep, args.seeding)
+        if args.seeding == "episode":
+            random.seed(env_seed)
+            np.random.seed(env_seed)
+            torch.manual_seed(env_seed)
+        obs, info = env.reset(seed=env_seed)
         done = False
         episode_return = 0.0
         episode_length = 0
@@ -322,6 +367,7 @@ if __name__ == "__main__":
                     "num_episodes": args.num_episodes,
                     "deterministic": args.deterministic,
                     "seed": args.seed,
+                    "seeding": args.seeding,
                     "override_facing": args.override_facing,
                     "config": args.config,
                     "label": args.label,
@@ -344,6 +390,11 @@ if __name__ == "__main__":
                     "planes": (list(cfg.princess_reply_ablate_planes)
                                if cfg.princess_reply_ablate_planes is not None else [0, 1, 2, 3]),
                 } } if getattr(cfg, "princess_reply_ablate", "none") != "none" else {}),
+                # episode / stream (records without the key: stream; run_records.eval_seeding)
+                "seeding": args.seeding,
+                # where the policy ran: a greedy near-tie can resolve differently on
+                # CUDA and CPU and change a game (T-198)
+                "device": str(device),
                 "git": run_records.collect_git(args.megamek_dir),
                 # the compiled pathfinder or the Python body (same games)
                 "pathfind": (run_records.pathfind_info() if cfg.backend == "sim" else None),

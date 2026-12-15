@@ -325,3 +325,32 @@ with the same digests) in both forms. `test_buildings_inside.py` + `test_princes
 two `jenner_downtown_sprint` game-hash cases. The fourth, `test_checkpoints::test_final_checkpoint_written_off_save_boundary`,
 is an artifact of the run: its subprocess loads the main checkout's stale build while `MEGAMEK_EXPECT_COMPILED_PATHFIND`
 is set. It passes without that variable (18 / 18). Nothing re-recorded; gate not re-run (no digest changed).
+
+## Addendum 2026-12-15: Java's building state in the move comparator (T-016)
+
+**Change (harness only).** `corpus.compare_moves` reads the record's building state where it has one
+(`board_with_buildings`: Java's rubble hexes collapsed on a board snapshot, then CF / phase CF / basement / basement
+collapse per differing hex, a bridge's CF); fixture move states carry it (`fixture_state`, `state_record`). The
+`ce1c938d5f` slice of `tests/test_java_corpus.py` has none: its numbers do not move.
+
+**Re-verification** on the `4df46c5cb8` corpus (`runs/java_corpus/4df46c5cb8`, 466 games, 16,492 move states compared;
+`java_corpus.py compare` + `report`, measured this session):
+
+| mechanism | board file | Java's building state |
+|---|---|---|
+| M-inside | 64,975 in 735 states | **0** |
+| move states with the unit inside, variant-exact both ways | 2,264 of 2,947 | 2,946 (the other: M-pilot-out) |
+| M-rubble | 775 in 6 states | 76 in 6 |
+| M-building | 3,287 | 2,723 |
+| M-path / M-variant | 46,633 / 9,762 | 44,760 / 9,565 |
+| M-prob | 33,029 | 33,570 (+541: variants now shared, through Java's rubble) |
+
+So the attribution of the B3 re-pin holds where it can be checked: with Java's building state no inside residue is
+left. The 7 `M-inside` states of the `ce1c938d5f` slice themselves cannot be re-checked (that collection keeps no
+building state); their 633 stay, now labelled verified. New fixture `tests/data/java_corpus_building_states.json.gz`
+(`java_corpus.py slice-buildings`: the 58 played move states, sets `topup` / `skid`, whose comparison the building
+state changes; the other 715 are the inside probes `test_buildings_inside.py` already pins with Java's state), test
+`tests/test_java_corpus_buildings.py`: both comparisons pinned (M-inside 3,290 → 0; variant-exact 3 → 48 of 58).
+What is left there: every success-probability difference (596) is a path through a hex that is rubble in Java, the
+sim higher (no rubble roll, T-009), and two sim-only variants of a Preta standing on rubble that Java refuses as a
+building collapse (TODO.md T-234). T-016 deleted.

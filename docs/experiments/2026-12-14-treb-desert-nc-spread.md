@@ -122,6 +122,11 @@ Against the stored `sb1202` instead: `nc01` −4.0 [−6.2, −1.8], `nc02` −6
   differently by the two torch builds [I, not traced]. It does not bear on the spread (each tool's games come from the
   same distribution; the rule's env-seed reading was on the workstation for every arm alike), but box eval records
   are only reproducible on the box image.
+  *Correction (2026-12-15, T-198):* not the platform. The workstation eval ran on CUDA (`eval.py --cuda` defaulted
+  on; the job script did not pass `--cuda false`): replayed on CUDA it gives the workstation record exactly, on the CPU
+  (one or eight torch threads, AVX2 kernels, another PYTHONHASHSEED) the box record exactly through episode 340. Two
+  greedy near-ties flip on the GPU (episodes 296 and 337, CPU logit gaps 4e-4 and 2.3e-5); the second moves the stream.
+  `eval.py` now runs on the CPU by default, records its `device`, and seeds every episode (`--seeding episode`).
 
 ### Decision rule: which branch fired
 

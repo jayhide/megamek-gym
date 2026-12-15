@@ -318,3 +318,38 @@ no game is affected. R1's own game cannot be replayed (Java's Princess is not re
 second movement decision in a round, which the sim does not produce. A port would be a per-game dict per unit in the
 sim's Princess, cleared at the firing phase, read by `score_move_parts`' moved-enemy gates and `validate_paths`. T-013
 deleted; the harness gap is TODO.md T-206.
+
+## Addendum 2026-12-15: the RL unit as Princess saw it (T-206)
+
+**Change (harness only, no sim rule).** `princess_path_states.parse_log` reads the physk dump's `[rl-phys-state]`
+line with each decision, `attach_states` stores Java's readiness of the RL unit's weapons (`eweap`) with the RL unit,
+and `impose_readiness` turns out on the rebuilt unit every weapon Java's ranker saw not ready (shared reconstructions
+`test_princess_longrange._units`, `test_princess_candidates._units`, `test_princess_herding._rl_unit`).
+`enable_dump` turns `physk` on with `paths`, so every collection of these tools carries it from now on. The collection
+of the addendum above (7,789 decisions, `runs/princess_range_cache/`) is the only stored set with the flags; the
+older checked-in fixtures were collected without them and do not change (their suites pass unchanged; R1 in
+`test_princess_hazard` stays as described above). New fixture `tests/data/princess_readiness_states.json.gz`
+(`princess_range_cache.py build`, 171 decisions: the 20 whose readiness differs, the 151 others with a live range 0),
+test `tests/test_princess_readiness.py`: with the flags the rebuilt RL unit's weapons are usable exactly where Java's
+were ready on all 171 (as collected: 20 differ).
+
+**Residues, measured this session** (`princess_range_cache.py compare --flagged [--as-collected]` on both files; the
+fixture's test pins the same numbers):
+
+| class | decisions compared | every rank exact: as collected → with readiness | end states exact |
+|---|---|---|---|
+| readiness differs | 18 (2 more: her unit has moved) | 7 → 17 | 2,990 → 4,028 of 4,143 |
+| live range 0, readiness equal | 148 (3 not compared) | 121 → 121 | 12,152 of 12,384 both |
+
+Gone with Java's readiness: R1's class (+4.2 on every rank) in `bridge` UrbanMech seed 4 round 6, Woodland UrbanMech
+seed 0 round 8, `bridge` Trebuchet seed 285 round 2; +0.84 (a Locust's machine gun or the Preta's AMS × 0.42) in
+`bridge` Locust 8/19 and 19/3, `pond` Locust 13/8, `corner` Locust 16/12, Woodland Locust 4/9 and Preta 15/4; +2.52 in
+`north` Trebuchet 11/16 (seed/round). Left: 28 decisions, none a readiness or range term. 26 are a path's success
+probability counted on one side only (Java's rank = the sim's ± 500 × (1 − p), her fall shame: 42 = one roll at
+0.916, 80.472 = two): the sim rolls on walk paths around the bridge (2,6) and the pond's west bank that Java does not
+(11: `north` Trebuchet 18, `corner` Trebuchet 13, `north` Locust 17, `bridge` Trebuchet 155 and 180), Java rolls on
+her UrbanMech's jump landings on the deck (2,6) (14: `bridge` 6, `pond` 17 and 9, `corner` 3) and on the readiness
+class's Jenner MoveToContact walks (`bridge` 14/11) where the sim does not (TODO.md T-232). Two are no roll:
+`corner` UrbanMech 3/28 (+1.1 to +2.6 on 80 end states) and `corner` Locust 4/25 (her weapons all out, −1.0 on her own
+hex) (T-233). Reproduce any of them with `princess_range_cache.py explain
+tests/data/princess_readiness_states.json.gz --ident SCENARIO,UNIT,SEED,ROUND,K`. T-206 deleted.

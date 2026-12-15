@@ -14,6 +14,42 @@ import pytest
 
 logger = logging.getLogger(__name__)
 
+
+def pytest_configure(config):
+    """On an xdist worker: one torch thread, in this process and in the trainer /
+    eval subprocesses the tests start. With -n auto every worker is a process
+    already; torch's default pool (one thread per physical core) in each of
+    them, and a trainer subprocess taking half the logical CPUs
+    (``resources.torch_threads``), oversubscribed the machine: the 12 s
+    ``test_final_checkpoint_written_off_save_boundary`` took 148 s in the suite
+    (measured 2026-12-15). Tests that need another value pass it explicitly or
+    ``monkeypatch.delenv`` it (``test_train_queue.py``)."""
+    if not hasattr(config, "workerinput"):
+        return
+    import os
+    os.environ.setdefault("MEGAMEK_TORCH_THREADS", "1")
+    try:
+        import torch
+        torch.set_num_threads(1)
+    except ImportError:
+        pass
+
+
+def pytest_report_header(config):
+    """Which form of the movement search the session runs. A stale compiled
+    pathfinder (``movement.py`` / ``board.py`` edited without
+    ``tools/build_pathfind.py``) falls back to the Python body, and the unit
+    suite then runs slower; this line says so up front (shown without ``-q``)."""
+    try:
+        from megamek_gym.run_records import pathfind_info
+        info = pathfind_info()
+    except Exception as exc:  # noqa: BLE001 -- a header never fails the session
+        return f"pathfinder: unknown ({exc!r})"
+    if info.get("form") == "compiled":
+        return f"pathfinder: compiled ({info.get('fingerprint')})"
+    return (f"pathfinder: {info.get('form')} -- {info.get('reason')}: every sim test runs the "
+            "Python body, slower (a stale build: `poetry run python tools/build_pathfind.py`)")
+
 MOUNTAIN_BOARD = "Map Set 3/16x17 Desert Mountain 2"
 BF2_BOARD = "Map Set 6/16x17 BattleForce 2"
 DOWNTOWN_BOARD = "Map Set 6/16x17 City (Downtown)"

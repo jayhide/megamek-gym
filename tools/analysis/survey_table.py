@@ -97,7 +97,7 @@ def load(runs_dir: str, prefix: str, suffix: str, seed: int) -> dict:
                 continue  # another predictor (eval.py --predictor) or the block ablated: not the checkpoint's own
             s = e.get("summary", e)
             evs.append(((e.get("args") or {}).get("seed"), s["win_rate"], s["wins"], s["losses"], s["draws"],
-                        s["avg_length"], zones_tag(e)))
+                        s["avg_length"], zones_tag(e), run_records.eval_seeding(e)))
         evs.sort(key=lambda x: (x[0] is None, x[0]))
         met = r.get("metrics") or {}
         out[(m.group(1), m.group(2))] = dict(
@@ -166,6 +166,16 @@ def zones_marker(v: dict) -> str:
     if tags <= {"old"}:
         return ""
     return "§" if tags & {FIRST_FILTER_COMMIT, "unknown"} else "†"
+
+
+def seeding_marker(v: dict) -> str:
+    """'' when every eval of the pairing is stream-seeded (every record before
+    2026-12-15); '°' every eval seeded per episode; '¶' the two schemes mixed
+    (``run_records.eval_seeding``, T-198)."""
+    tags = {x[7] if len(x) > 7 else "stream" for x in v["evs"]}
+    if len(tags) > 1:
+        return "¶"
+    return "°" if tags == {"episode"} else ""
 
 
 # Boards whose draw share is labelled with its measured "Princess parked" share (user
@@ -332,7 +342,10 @@ def cap80_table(R: dict, boards: list[tuple[str, str]], cap80: dict) -> str:
 
 ZONES_NOTE = ("Zones: † every eval on changed opponent zones (exclude_passive_opponent_starts cut hexes); "
               "‡ evals on different zones mixed in the cell; § zones not recorded (eval made with the "
-              "first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones.")
+              "first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones. "
+              "Seeding: ° every eval seeded per episode (eval.py --seeding episode, the default since "
+              "2026-12-15); ¶ per-episode and stream-seeded evals mixed in the cell (the same game "
+              "distribution, different games). No marker: stream-seeded.")
 
 
 def tables(R: dict, boards: list[tuple[str, str]], parked: dict | None = None,
@@ -353,9 +366,9 @@ def tables(R: dict, boards: list[tuple[str, str]], parked: dict | None = None,
             split = len(sw) > 1 and max(sw) - min(sw) > SEED_SPLIT
             win = " / ".join(f"{w:.1f}" for w in sw) if split else f"{a['win']:.1f}"
             if split:   # no pooled value of a seed-split cell: the per-seed tables carry its numbers
-                cells.append(f"**{win}**{zones_marker(R[(u, b)])} (seed-split: per-seed tables)")
+                cells.append(f"**{win}**{zones_marker(R[(u, b)])}{seeding_marker(R[(u, b)])} (seed-split: per-seed tables)")
                 continue
-            cells.append(f"**{win}**{zones_marker(R[(u, b)])} ({a['draw']:.0f} % d"
+            cells.append(f"**{win}**{zones_marker(R[(u, b)])}{seeding_marker(R[(u, b)])} ({a['draw']:.0f} % d"
                          f"{parked_text(b, _names(R[(u, b)]), parked)}, {a['rounds']:.0f} r; W−L {a['wl']:+.1f}"
                          f"{cap80_suffix(_names(R[(u, b)]), cap80)})")
         main += f"| {un} | " + " | ".join(cells) + (f" | {sum(ws) / len(ws):.1f} |\n" if ws else " | — |\n")

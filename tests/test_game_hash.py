@@ -56,8 +56,8 @@ Both re-recorded whole again on retrain-batch 36f76aa (2026-12-09, sim
 critical roll of the same hit on a location it took finds no slot; damage of
 this phase counts in MP / hip crit / landing roll from Java's applyDamage on),
 compiled and pure-Python forms identical; 157 / 320 and 44 / 88 games changed,
-one reward digest (classification in docs/experiments/BACKLOG.md, the
-retrain-batch paragraph).
+one reward digest (classification in the retrain-batch paragraph of the
+former docs/experiments/BACKLOG.md, git history before 391551e).
 """
 
 from __future__ import annotations
