@@ -7,10 +7,11 @@ Two checks, both exact:
    when written) and every cell the sim can look up is compared with
    ``Compute.missilesHit`` (Compute.java:5406-5457: ``nRoll += nMod``, clamped to
    2..12 without advanced AMS, then the row whose first entry is the rack size):
-   every rack size a sim template fires and every column ``unit.CLUSTER_HITS``
-   carries, every modified roll from -12 to 24 (the sim's only modifier is AMS,
-   -4: MissileWeaponHandler.java:268 ``getAMSHitsMod``). Skips without the megamek
-   source tree (CI checks out boards only).
+   the sim carries every row Java has (racks 1-30 and 40) and no other, and each
+   is compared on every modified roll from -12 to 24 (the sim's only modifier is
+   AMS, -4: MissileWeaponHandler.java:268 ``getAMSHitsMod``); a rack size without
+   a row (Java splits it and rolls again, :5449-5454) is refused. Skips without
+   the megamek source tree (CI checks out boards only).
 
 2. Stored Java records. Every missile attack in the stored roll logs
    (``tests/data``) whose ``cluster_hits`` is set must be a value the sim's table
@@ -43,10 +44,9 @@ RECORD_FILES = ("building_fire_states", "building_same_attack_states", "sprint_s
 AMS_MOD = -4   # MissileWeaponHandler.getAMSHitsMod, one standard AMS
 
 # Rack sizes the sim can be asked about: every cluster weapon of a template, every
-# column of the table.
+# row of the table.
 SIM_RACKS = sorted({w.cluster_size for t in UNIT_TEMPLATES.values()
-                    for w in t.weapons if w.is_cluster}
-                   | {rack for row in CLUSTER_HITS.values() for rack in row})
+                    for w in t.weapons if w.is_cluster} | set(CLUSTER_HITS))
 
 
 def parse_cluster_table(source: str) -> tuple[dict[int, list[int]], int]:
@@ -91,6 +91,20 @@ class TestJavaTableSource:
         assert sorted(table) == list(range(1, 31)) + [40]
         # the rows are the rack sizes' own maxima at 11-12
         assert all(row[-1] == rack for rack, row in table.items())
+
+    def test_sim_has_every_java_row(self, java_table):
+        table, line = java_table
+        assert sorted(CLUSTER_HITS) == sorted(table), f"Compute.java:{line}"
+
+    @pytest.mark.parametrize("rack", [0, 31, 35, 39, 41, 60])
+    def test_rack_without_a_row_is_refused(self, java_table, rack):
+        """Java splits such a rack into a 30- or 40-rack and the rest and rolls
+        the rest again (Compute.missilesHit, the second loop): the sim's
+        one-roll lookup refuses it rather than answer from another row."""
+        table, _ = java_table
+        assert rack not in table
+        with pytest.raises(ValueError):
+            cluster_hits(7, rack)
 
     @pytest.mark.parametrize("rack", SIM_RACKS)
     def test_column_matches_java(self, java_table, rack):
