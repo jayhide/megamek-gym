@@ -337,7 +337,7 @@ def cmd_show(args):
                     fmt_pct(s.get("win_rate")),
                     f"{s.get('avg_return', '—')}",
                     ("det" if a.get("deterministic") else "sample")
-                    + ("/ep" if run_records.eval_seeding(e) == "episode" else "/stream"),
+                    + SEEDING_LABEL.get(run_records.eval_seeding(e), "/" + run_records.eval_seeding(e)),
                     run_records.altered_eval_label(e) + (a.get("label") or ""),
                 ])
             print_table(["WHEN", "CKPT", "EPS", "WIN%", "RETURN", "MODE", "LABEL"], rows)
@@ -349,13 +349,18 @@ def cmd_show(args):
 # compare
 # ---------------------------------------------------------------------------
 
+# ``show``'s MODE suffix per seeding scheme (run_records.eval_seeding, T-198)
+SEEDING_LABEL = {run_records.EVAL_SEEDING_EPISODE_STREAMS: "/ep", "stream": "/stream",
+                 run_records.EVAL_SEEDING_COUPLED: "/ep-coupled"}
+
+
 def seeding_note(schemes: list[str]) -> str | None:
     """A warning line when the eval records compared were played under different
-    episode-seeding schemes (``run_records.eval_seeding``, T-198): the same game
-    distribution, but not the same games, so a paired reading does not apply."""
+    episode-seeding schemes (``run_records.eval_seeding``, T-198): not the same
+    games, so a paired reading does not apply."""
     if len(set(schemes)) > 1:
         return ("NOTE: the eval records compared mix seeding schemes (" + ", ".join(sorted(set(schemes)))
-                + "): eval.py --seeding; the same game distribution, not the same games")
+                + "): eval.py --seeding; not the same games")
     return None
 
 

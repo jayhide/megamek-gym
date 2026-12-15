@@ -168,14 +168,19 @@ def zones_marker(v: dict) -> str:
     return "§" if tags & {FIRST_FILTER_COMMIT, "unknown"} else "†"
 
 
-def seeding_marker(v: dict) -> str:
-    """'' when every eval of the pairing is stream-seeded (every record before
-    2026-12-15); '°' every eval seeded per episode; '¶' the two schemes mixed
-    (``run_records.eval_seeding``, T-198)."""
-    tags = {x[7] if len(x) > 7 else "stream" for x in v["evs"]}
-    if len(tags) > 1:
+def seeding_mark(tags: set[str]) -> str:
+    """'' when every eval is stream-seeded (every record before 2026-12-15); '°'
+    every eval seeded per episode with independent streams (``episode-streams``);
+    '¶' schemes mixed, or the coupled 6f672b8 ``episode`` scheme among them
+    (``run_records.eval_seeding``, T-198 / T-237)."""
+    if len(tags) > 1 or run_records.EVAL_SEEDING_COUPLED in tags:
         return "¶"
-    return "°" if tags == {"episode"} else ""
+    return "°" if tags == {run_records.EVAL_SEEDING_EPISODE_STREAMS} else ""
+
+
+def seeding_marker(v: dict) -> str:
+    """``seeding_mark`` of a pairing's evals."""
+    return seeding_mark({x[7] if len(x) > 7 else "stream" for x in v["evs"]})
 
 
 # Boards whose draw share is labelled with its measured "Princess parked" share (user
@@ -343,9 +348,10 @@ def cap80_table(R: dict, boards: list[tuple[str, str]], cap80: dict) -> str:
 ZONES_NOTE = ("Zones: † every eval on changed opponent zones (exclude_passive_opponent_starts cut hexes); "
               "‡ evals on different zones mixed in the cell; § zones not recorded (eval made with the "
               "first, pooled lists, 44d9392 until the per-strip fix). No marker: the pre-filter zones. "
-              "Seeding: ° every eval seeded per episode (eval.py --seeding episode, the default since "
-              "2026-12-15); ¶ per-episode and stream-seeded evals mixed in the cell (the same game "
-              "distribution, different games). No marker: stream-seeded.")
+              "Seeding: ° every eval seeded per episode (eval.py --seeding episode-streams, the default since "
+              "2026-12-15: each game its own seed, starts and dice drawn independently, as in training and in "
+              "every stream game after the first); ¶ seeding schemes mixed in the cell, or the coupled "
+              "per-episode scheme of 6f672b8 (different games). No marker: stream-seeded.")
 
 
 def tables(R: dict, boards: list[tuple[str, str]], parked: dict | None = None,

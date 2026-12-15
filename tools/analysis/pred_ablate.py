@@ -40,6 +40,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
+from megamek_gym import run_records  # noqa: E402
 from tools.analysis.pred_share import aggregate, reach_wins  # noqa: E402
 
 # arm -> (predicted_reply_ablate, kind, planes) ; own = no ablation
@@ -160,16 +161,18 @@ def _records(directory: Path, arm_of=None) -> list[dict]:
     return rows
 
 
-def _run_eval_ref(run_dir: Path, seed: int, n_games: int) -> list:
-    """The run's own stored eval records (``evals/``) of eval seed ``seed`` and
-    ``n_games`` games, unaltered (``run_records.is_altered_eval``)."""
-    from megamek_gym.run_records import is_altered_eval
+def _run_eval_ref(run_dir: Path, seed: int, n_games: int, seeding: str) -> list:
+    """The run's own stored eval records (``evals/``) of eval seed ``seed``,
+    ``n_games`` games and seeding scheme ``seeding`` (``run_records.eval_seeding``:
+    one seed plays different games under different schemes), unaltered
+    (``run_records.is_altered_eval``)."""
     out = []
     for f in sorted((run_dir / "evals").glob("eval_*.json")):
         e = json.loads(f.read_text())
         a = e.get("args") or {}
         if (a.get("seed") == seed and a.get("num_episodes") == n_games and a.get("deterministic")
-                and not a.get("config") and not is_altered_eval(e)):
+                and not a.get("config") and not run_records.is_altered_eval(e)
+                and run_records.eval_seeding(e) == seeding):
             out.append(f)
     return out
 
@@ -181,11 +184,13 @@ def cmd_same_run_evals(out: Path) -> int:
     bad = n = 0
     for f in sorted((out / "records").glob("*__own__seed*.json")):
         cell, tag, _, seed = f.stem.split("__")
-        a = json.loads(f.read_text())["episodes"]
-        refs = _run_eval_ref(runs[(cell, tag)], int(seed.removeprefix("seed")), len(a))
+        rec = json.loads(f.read_text())
+        a = rec["episodes"]
+        refs = _run_eval_ref(runs[(cell, tag)], int(seed.removeprefix("seed")), len(a),
+                             run_records.eval_seeding(rec))
         n += 1
         if not refs:
-            print(f"{f.stem}: no stored own-eval record of that seed and size")
+            print(f"{f.stem}: no stored own-eval record of that seed, size and seeding scheme")
             bad += 1
             continue
         b = json.loads(refs[0].read_text())["episodes"]
