@@ -29,6 +29,16 @@ Stored decisions from the old Java that now disagree (`tests/test_princess_melee
 
 Behaviour: changes only with a damaged leg actuator, a wet attacker or a damage that halves to 0. Princess's physical-phase choice moves with it (same functions). Her path-score kick estimate (`princess_physical.py`) does not read these functions (Java's `PhysicalInfo` uses floor(weight / 5) and FireControl's own guessed to-hit): no change there; its upstream rework is T-213.
 
+### Crippled: an engine hit with any gyro hits (T-301)
+
+Java (new): `Mek.isCrippled(boolean)` "Engine + Gyro hit" is `getEngineHits() >= 1 && getGyroHits() >= 1` (Mek.java:6975; before `== 1` each). `isDmgHeavy` keeps `== 1` for engine and gyro (Mek.java:7122, 7127; unchanged), so engine 1 + gyro 2 moves from HEAVY to CRIPPLED.
+
+Sim: `Unit.is_crippled` (`engine_hits >= 1 and gyro_hits >= 1`). Consumers: `princess_morale.damage_level` (through `is_crippled`: her morale target), Princess's long-range paths (`game_movement` / `reply`: `rl.is_crippled()`), nothing else. No observation field reads it.
+
+Test: `tests/test_val_crippled.py` (new): a gyro-destroyed RL Trebuchet without center-torso armor shot by Princess's Locust until an engine hit; Java's `crippled` flag = `Unit.is_crippled()` at every step. The pre-merge rule is the seeded control and is caught (Java `crippled` true, sim false on the engine 1 + gyro 2+ steps), measured. `test_ammo_rules.py` pins engine 1 + gyro 2 without a JVM.
+
+Behaviour: an engine hit with a destroyed gyro now raises Princess's morale target by one level (damage level 4); with forced withdrawal off nothing else acts on it.
+
 ## Conclusion
 
 In progress.
