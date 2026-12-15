@@ -15,8 +15,7 @@ Last updated: 2026-12-14.
 
 ## Held branches
 
-- `retrain-batch` (head `2a873f1`; not on master, not on the box): every change to the training reward or seeded games, to land with the next full scoreboard retrain together with `obs_los_rule: true`. Reviewed, gates green on the branch. To land: merge master into it, re-run the gates, merge, deploy once, eval-only pass, retrain. It carries its own backlog rows, to be folded into TODO.md when it lands.
-- `t001-arm-armor` (`e6771aa`, off `retrain-batch`; worktree in the session scratchpad): T-001, arm of a destroyed side torso reads as blown off. Changes 157 of 320 gate games; hash references not re-recorded. Reviewed 2026-12-14: rule matches Java, merge after the hash references are re-recorded. T-201 (destroyed torso / blown-off head armor, comparator mask removed) is on the same branch as `060da98` (305 gate games change, parity gate: no group moved), in review; then, one re-record on the integrated tree, merge into `retrain-batch`, delete T-001 / T-201 from TODO.md.
+- `retrain-batch` (head `fa5653f`; not on master, not on the box): every change to the training reward or seeded games, to land with the next full scoreboard retrain together with `obs_los_rule: true`. Reviewed, gates green on the branch; the destroyed-location fixes (`t001-arm-armor`: a destroyed side torso's arm, destroyed locations and the blown-off head read empty) merged and both hash references re-recorded on it. To land: merge master into it, re-run the gates, merge, deploy once, eval-only pass, retrain. It carries its own backlog rows, to be folded into TODO.md when it lands.
 - Worktree `megamek-gym-learned-melee` (the user's uncommitted learned-melee work) overlaps `retrain-batch` in `sim/game_combat.py`. Agents stay out of `game_combat.py`, `sim/env.py`, `config.py` and `agent.py` until it is committed.
 
 ## Waiting on the user
