@@ -959,12 +959,16 @@ def enumerate_moves(unit: Unit, board: Board,
     if unit.destroyed or not unit.deployed:
         return []
 
-    # Shutdown: exactly 1 legal move (stand still), matching Java's
-    # RLBotClient.enumerateLegalMoves() which always adds an empty MovePath
-    # before pathfinding.  getRunMP() returns 0 for shutdown units, so only
-    # the stand-still survives.
-    # An unconscious pilot likewise (Entity.isImmobile: MoveStep.java:3146
-    # leaves every step of the path illegal, so the mek stands still).
+    # Immobile (shut down, or the pilot unconscious): exactly 1 legal move,
+    # the stand-still (the empty MovePath RLBotClient.enumerateLegalMoves
+    # always adds). isMovementPossible refuses every other step
+    # (MoveStep.java:3169-3170). A prone unit's GET_UP skips that check
+    # (isInPlaceAction, MoveStep.java:3164-3168) and walk MP ignore a
+    # shutdown, so the bridge's search finds it, but its success probability
+    # is 0 (the automatic base's description lacks "getting up",
+    # RLBotClient.java:1982, TargetRoll.getDesc) and the fall-tolerance
+    # filter drops it; Princess searches nothing for an immobile unit
+    # (princess_paths). Pinned live: tests/test_val_get_up_immobile.py.
     if unit.shutdown or unit.unconscious:
         return _stand_still_moves(unit)
 

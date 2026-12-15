@@ -117,11 +117,14 @@ def automatic_base_avoid_target(unit: "Unit") -> int | None:
     standing mek skill + 6, both legs destroyed (in earlier phases:
     ``Unit.destroyed_leg_piloting_modifier``) skill + 10, a mek shut down in an
     earlier phase ``IMPOSSIBLE`` (the hit without a roll). An unconscious pilot
-    is ``IMPOSSIBLE`` outright (Entity.java:7886-7888), which ``removeAutos``
-    keeps. With such a base ``resolvePilotingRolls`` falls with the base roll
-    alone, not the triggers' modifiers (TWGameManager.java:17712-17739)."""
+    takes the hit without a roll whatever the fall's roll: upstream
+    ``checkPilotAvoidFallDamage`` builds it as ``AUTOMATIC_FAIL`` "Pilot
+    unconscious" (TWGameManager.java:25310-25312, merged megamek; before the
+    merge the base's ``IMPOSSIBLE``). With such a base ``resolvePilotingRolls``
+    falls with the base roll alone, not the triggers' modifiers
+    (TWGameManager.java:17712-17739)."""
     if unit.unconscious:
-        return IMPOSSIBLE
+        return AUTOMATIC_FAIL
     skill = unit.template.piloting
     if unit.gyro_hits >= 2 and not unit.prone:
         return skill + 6
@@ -158,13 +161,14 @@ def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
 def pilot_avoid_fall_damage(unit: "Unit", avoid_target: int, fall_height: int,
                             rng=None) -> dict:
     """Java ``checkPilotAvoidFallDamage`` + ``resolvePilotDamageFromFall`` for a
-    mek: +1 per level fallen beyond the first; ``IMPOSSIBLE`` takes the hit
-    without a roll; otherwise 2d6, the hit on a roll below the target."""
+    mek: +1 per level fallen beyond the first; ``IMPOSSIBLE`` or
+    ``AUTOMATIC_FAIL`` takes the hit without a roll (TWGameManager.java:25322);
+    otherwise 2d6, the hit on a roll below the target."""
     r = rng or random
     target = avoid_target
     if target < AUTOMATIC_FAIL and fall_height > 1:
         target += fall_height - 1
-    if target >= IMPOSSIBLE:
+    if target >= AUTOMATIC_FAIL:
         roll = None
         hit = True
     else:

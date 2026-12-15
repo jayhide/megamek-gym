@@ -198,6 +198,15 @@ class TestFall:
         info = game._apply_fall(u, u.x, u.y, 0, 0)
         assert info["pilot_avoid_roll"] is None and u.pilot_hits == 1
 
+    def test_unconscious_pilot_is_an_automatic_fail(self):
+        """Upstream records an unconscious pilot's roll as AUTOMATIC_FAIL "Pilot
+        unconscious", whatever the fall's roll (TWGameManager.java:25310-25312;
+        live: test_val_leg_loss). Its getting-up roll is the base, IMPOSSIBLE."""
+        u = _unit()
+        u.unconscious = True
+        assert crew.fall_avoid_target(u, IMPOSSIBLE) == AUTOMATIC_FAIL
+        assert crew.pilot_avoid_fall_damage(u, AUTOMATIC_FAIL, 0, ReplayRng([]))["pilot_hit"]
+
     def test_shut_down_mek_takes_the_hit_without_a_roll(self):
         u = _unit()
         u.shutdown = True
