@@ -17,6 +17,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-147** Expected-melee term for the RL unit under reward_mode: expected: Reward charges Princess's expected kicks, not the RL unit's (0.08-0.49 per episode, 0.7-1.4x charged term). *Next:* User picks: symmetric term, actual reward for melee arms, or leave. [2026-12-04](experiments/2026-12-04-melee-baseline-arms.md) [B-381](experiments/BACKLOG-archive.md#b-381)
 - **T-148** Recipe-wide 6M budget decision: fold in Desert cells: b6m adds Preta Desert +18.5 and UrbanMech Desert +4.6 W-L to the 6M evidence. *Next:* Fold into budget-6M per-cell table when the user decides; minutes. [2026-12-06](experiments/2026-12-06-desert-standoff-scope.md) [2026-12-04](experiments/2026-12-04-budget-6m.md) [B-413](experiments/BACKLOG-archive.md#b-413)
 - **T-149** Action space: sprint unselectable where walk / run reaches same (hex, facing): 40-61 % of sprint end states hidden on Woodland; no per-destination sprint channel either. *Next:* User picks: mode dimension, sprint plane + choice, or keep. [B-423](experiments/BACKLOG-archive.md#b-423)
+- **T-208** Rebase our `../megamek` fork onto upstream MegaMek: 3,593 commits / 9 months behind; upstream now defaults `rules_system` to Core Rules, so the harness must set Total Warfare; 20 files conflict, ~120 roll-log hooks to re-seat. *Next:* User picks a slot (user's fork); then set `RULES_TW` in RLGameRunner, recompile, re-validate, re-collect Java corpora, then T-209..T-214 as one sim batch. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 
 ## Now
 
@@ -51,7 +52,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Tooling and infrastructure
 
-- **T-207** Upstream MegaMek master may have moved past our `../megamek` base: rules or Princess changes there are not in the sim or our fork (user, 2026-12-15). *Next:* `git fetch upstream`, list commits since the merge base touching rules / Princess / `client/bot`, one T- line per change worth porting; ~1 h, read-only.
 - **T-018** Speed: measure inside.py share of a Downtown step; mirror in C if material: Locust Downtown 6.0 -> 10.6 ms/step after B3 (not a clean A/B). *Next:* Measure on the 2,660 inside probes, 1-2 h; C mirror 8-12 h if needed. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-292](experiments/BACKLOG-archive.md#b-292)
 
 ### Docs
@@ -66,6 +66,9 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Sim rules
 
+- **T-209** Melee rules moved upstream: kick actuator to-hit and damage count both legs, wet kick / punch halve rounding down, minimum damage 1 (KickAttackAction / PunchAttackAction). *Next:* After T-208, port to `melee.py` (Princess's estimates reuse it); S. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
+- **T-210** Cover rules moved upstream: depth-1 water gives +1 to-hit cover, short-building cover only at roof level and no longer stacks with line cover, inside-building hit table uses attacker elevation. *Next:* After T-208, port to `firing.py`; S-M (Downtown parity moves). [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
+- **T-211** Upstream jump-into-water PSR drops the depth modifier; basement roll 9 becomes an infantry-only basement (meks: depth 0). *Next:* After T-208, port to `game_movement.py` (`_resolve_jump_water_psr`, `_roll_basement`); S. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 - **T-202** `is_crippled` counts a side torso destroyed this phase at once: Java's `isLocationBad` turns true only after `applyDamage` (Entity.java:4190-4193); no in-phase caller exists today (review 2026-12-14). *Next:* Recheck when a same-phase reader is added (e.g. a learned melee step), ~1 h. On `retrain-batch`
 - **T-199** Cluster table: rack sizes without their own column fall back to the next smaller one: Java has exact rows for racks 1-30 and 40; no current template fires such a rack, a new unit would be wrong silently. *Next:* Transcribe Java's rows or refuse the rack at template load, ~0.5 h, on retrain-batch. `tests/test_cluster_table_java.py`
 - **T-022** Engine slots stay hittable after the third engine hit: critical_pool drops CT engine slots at engine_hits>=3, Java keeps them; skews same-roll crit odds (ammo vs not) on a dying unit. *Next:* keep 6-engine_slot_hits regardless; fire-exchange replay of a third-engine-hit duel; ~1 h. [B-167](experiments/BACKLOG-archive.md#b-167)
@@ -112,6 +115,9 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Princess fidelity
 
+- **T-212** Upstream Princess fixes and fire control: deterministic `RankedPath` tie-break (drops our stand-in), heat-map hot spot distance fix, 6-facing `getEntitiesWithLocation`, no double own mass on collapse check, heat tolerance minus move / engine heat, kill chance on damage-if-hit, split pooled ammo, sprint-path scoring. *Next:* After T-208, port in `princess*.py` / `firing.py`; S each. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
+- **T-213** Upstream Princess physical and water estimates reworked: max of kick / punches priced with crits and kill odds, no P > 0.5 gate; water PSR forgiveness, type-aware breach weights, standing-in-water hazard, MoveToContact wading cost. *Next:* After T-208, port to `princess_physical.py` / `princess_hazard.py` / `princess_longrange.py`; M. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
+- **T-214** Upstream Princess rank terms not in the sim: closing incentive with square-up facing, posture AUTO/DEFEND, hold credit, unmoved-enemy cover / movement discounts, DamageProfile sustain. *Next:* After T-208, port to `princess.py` / `princess_area.py` against new Java decisions; L. [2026-12-15](experiments/2026-12-15-upstream-megamek-survey.md)
 - **T-049** Multi-target fire control for 1 vs N: Sim keeps closest-enemy heuristic; Java plans per enemy. *Next:* Port + 1v2 fixture when 1 vs N returns. [2026-11-25](experiments/2026-11-25-fire-plan-parity.md) [B-80](experiments/BACKLOG-archive.md#b-80)
 - **T-050** Princess heat map: HashMap treeified buckets: Only reachable on Grasslands past 48 entries; 200 games never passed 19. *Next:* Port only if a Grasslands game reports princess_heatmap_treeified. [2026-11-26](experiments/2026-11-26-princess-herding.md) [B-120](experiments/BACKLOG-archive.md#b-120)
 - **T-051** Princess parks out of sight on BattleForce 2 north / west: check in Java: Desert and Downtown stalls confirmed as Java's own play; BattleForce 2 still unchecked. *Next:* ~20 stationary-target Java games on BattleForce 2, ~1 min each. [2026-11-25](experiments/2026-11-25-passive-opponent-starts.md) [2026-12-04](experiments/2026-12-04-desert-princess-parking.md) [B-142](experiments/BACKLOG-archive.md#b-142)
