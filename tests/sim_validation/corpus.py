@@ -1305,6 +1305,11 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("F-other", "fire, other", (("fire |",),)),
     ("U-doomed", "MP with a location lost in the current phase (Java counts it after the phase)",
      (("unit |", "(doomed"),)),
+    ("U-crippled-upstream", "old-Java record: an engine hit with a destroyed gyro is crippling "
+     "upstream (Mek.java:6975, T-301 ported; re-collect with T-208)",
+     # the breach slice's two Jenner states; java_corpus_expected.json's one
+     # "never in water" case predates the port and stays U-other
+     (("unit | value | unit", "crippled: sim True java False (unit submerged)"),)),
     ("U-other", "unit MP / flag, other", (("unit |",),)),
 ]
 

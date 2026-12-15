@@ -317,10 +317,13 @@ JENNER = "Jenner JR7-D"
 # ammunition explosions in the heat phase of units with engine hits (the
 # engine's +5 per hit added in ``_resolve_heat`` since melee-parity). Found by a
 # scan of seeds 0-400 on retrain-batch (2026-12-09); a sim change that moves
-# these games changes the pins, not the rule checked.
+# these games changes the pins, not the rule checked. The Hunchback's moved
+# with the upstream melee and crippled rules (port-melee-getup, T-209 /
+# T-301): seeds 0-1000
+# rescanned, 624 is the first heat ending.
 LATE_ENDINGS = [
     pytest.param(URBIE, 258, "right_punch", id="urbie-right-punch-258"),
-    pytest.param(HBK, 142, "heat", id="hbk-heat-142"),
+    pytest.param(HBK, 624, "heat", id="hbk-heat-624"),
     pytest.param(JENNER, 251, "heat", id="jenner-heat-251"),
     pytest.param(URBIE, 274, "heat", id="urbie-heat-274"),
 ]

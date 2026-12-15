@@ -74,6 +74,9 @@ PINNED: dict[str, tuple[str, int]] = {
     # seats Java's elevation under the bridge and the state's line of sight
     # agrees with Java
     "U-other": ("unverified (jump MP of a Jenner with a destroyed jet slot, sim lower)", 1),
+    # an engine hit with a destroyed gyro: crippled upstream, HEAVY in the old
+    # Java's record (T-301 ported); the two states of one Jenner, until T-208
+    "U-crippled-upstream": ("known: old-Java record, Mek.isCrippled ported (T-301)", 2),
 }
 
 # The four classes of the groundwork entry on this slice when the units carry
