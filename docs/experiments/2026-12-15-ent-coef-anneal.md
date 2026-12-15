@@ -51,7 +51,11 @@ configs (`configs/cnn_low_ent*.yaml`, constant 0.01) predate the CNN recipe and 
   `None` = `cfg.ent_coef`). Set: the banner prints `Ent: 0.05 -> 0.005 from 0%`.
 - Tests: `tests/test_ent_coef_anneal.py` (schedule values, validation, YAML round trip, a pre-key config loads
   constant, the minibatch gradient with `None` equals the one with `cfg.ent_coef` bit for bit and differs with
-  another value, the queue's configs differ from their control only in the keys).
+  another value, the queue's configs differ from their control only in the keys; after review: a 4-update
+  `train_ppo.py` run, fresh and resumed from its update-2 checkpoint, hands every minibatch `ent_coef_at`'s value;
+  the gradient is linear in the coefficient with the entropy bonus's sign; each `const` config equals its
+  `sb1202` source but `exp_name`, and the queue's paths and seeds match). The two keys are in the run echo
+  (`run_records.IMPORTANT_CONFIG_KEYS`).
 
 **Bit-identity evidence (2026-12-15).** The same seeded short run (Jenner Desert `sb1202` config shrunk to 2 envs ×
 32 steps × 4 updates, seed 11, CPU, `MEGAMEK_TORCH_THREADS=1`) trained in clean worktrees at `e9b54f0` (before the
@@ -100,19 +104,26 @@ Woodland / Jenner Desert / Trebuchet Desert), Jenner Desert under 3. A risk: the
 cost exploration on Jenner Desert (`lin`) and turn wins into draws on the Desert cells.
 
 **Metric.** Per run, greedy win % = mean of the two 1000-game evals; W − L the same way. Per cell, an arm's Δ = mean
-over the two seeds of (arm − `const`, same seed). Pooled Δ = mean of the three cells' Δ (six seed pairs). One arm at a
-time against `const`:
+over the two seeds of (arm − `const`, same seed). One arm at a time against `const`, in this order:
 
-- **Confirmed** (recipe candidate, brought to the user): pooled Δwin ≥ +2.5 **and** pooled Δ(W − L) ≥ +4 **and** at
-  least 5 of the 6 seed pairs positive **and** no cell's Δwin ≤ −2.
+1. **Validity, per cell and arm.** The entropy comparison is same-seed: the anneal run's final entropy (mean of its
+   last 20 updates) against the `const` run of the same seed and cell. A cell is valid for an arm when the anneal
+   run's is at least 0.5 nats below the control's on both seeds. A cell failing validity is reported (per seed, with its Δ) but
+   leaves the pool.
+2. **Pool.** The pool is the arm's valid cells only: pooled Δ = mean of the valid cells' Δ, over their seed pairs
+   (two per cell). Fewer than 2 valid cells: the arm's verdict is **inconclusive**, whatever the numbers.
+3. **Harm check, every cell.** No cell's Δwin ≤ −2, valid or not.
+
+- **Confirmed** (recipe candidate, brought to the user): pooled Δwin ≥ +2.5 **and** pooled Δ(W − L) ≥ +4 **and**
+  every valid seed pair but at most one positive (Δwin > 0) **and** the harm check holds.
 - **Rejected:** pooled Δwin ≤ +1.0 (negative included; ≤ −2.5 is recorded as harmful). If both arms are rejected,
   one row in `SUMMARY.md` "Tried and rejected".
-- **Inconclusive:** anything between. No recipe change; a follow-up direction only if one cell gains ≥ +4 on both
-  seeds (then that cell alone with three more seeds).
-- **Validity:** an anneal arm whose final entropy (last 20 updates) is not at least 0.5 nats below its cell's
-  control on both seeds did not change what it was meant to change; its cell is reported, not counted.
+- **Inconclusive:** anything between, or fewer than 2 valid cells. No recipe change; a follow-up direction only if
+  one cell gains ≥ +4 on both seeds (then that cell alone with three more seeds).
 - If both arms are confirmed, the one with the larger pooled Δ(W − L) is the candidate; within 2 points, `lin`
   (one key).
+- Two arms are each compared with the same control and no multiple-comparison correction is applied: with two
+  shots at the +2.5 bar, a confirmation is a candidate for the user, not a settled result.
 
 Noise: one run's greedy win has a seed spread of ~2 points (Woodland Trebuchet 81.2 ± 1.9; BASELINES: `s` 1.51 over
 46 retrain seed pairs), so a seed-pair difference has an sd of ~2.7 and the mean of six ~1.1: +2.5 is about 2.3

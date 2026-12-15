@@ -95,3 +95,135 @@ def test_queue_configs():
             assert diff == {"exp_name", *keys}
             assert all(other[k] == v for k, v in keys.items())
             MegaMekConfig.from_dict(other)
+
+
+# --- review follow-ups (2026-12-15) ------------------------------------------
+
+def _entropy_grad(agent, batch, mb):
+    """Gradient of the entropy term as the loss defines it: the minibatch mean
+    of the policy entropy (the loss subtracts ``ent_coef`` times it)."""
+    agent.zero_grad()
+    _, _, entropy, _ = agent.get_action_and_value(
+        batch["obs"][mb], batch["dest_masks"][mb], batch["facing_masks"][mb], batch["actions"][mb])
+    entropy.mean().backward()
+    return grads_of(agent)
+
+
+def test_coefficient_sign_and_size_in_the_loss():
+    """g(c) = g(0) - c * grad(mean entropy): g(0) - g(c) = c * the entropy gradient
+    (an anneal lowers the bonus, not the penalty), and the gradient is linear in c."""
+    cfg = make_cfg()
+    mb = np.arange(N_MB)
+    g = {}
+    for c in (0.0, 0.05, 0.1):
+        agent, batch = make_spatial(seed=5)
+        agent.zero_grad()
+        ppo_minibatch_backward(agent, cfg, batch, mb, 0, ent_coef=c)
+        g[c] = grads_of(agent)
+    agent, batch = make_spatial(seed=5)
+    e = _entropy_grad(agent, batch, mb)
+    assert g[0.0].keys() == g[0.05].keys() == g[0.1].keys()
+    moved = 0
+    for k in g[0.0]:
+        ek = e.get(k, torch.zeros_like(g[0.0][k]))
+        torch.testing.assert_close(g[0.0][k] - g[0.05][k], 0.05 * ek, rtol=1e-4, atol=1e-7)
+        torch.testing.assert_close(g[0.1][k] - g[0.05][k], g[0.05][k] - g[0.0][k],
+                                   rtol=1e-4, atol=1e-7)
+        moved += bool((ek.abs() > 1e-6).any())
+    assert moved, "the entropy term has no gradient (no control)"
+
+
+#: Runs train_ppo.py as __main__ with ppo_minibatch_backward wrapped to append the
+#: ent_coef keyword of every call to $MB_LOG (tests/test_trainer_hygiene.py's harness).
+_COEF_LOGGER = r'''
+import sys
+path = sys.argv[1]
+sys.argv = sys.argv[1:]
+src = open(path).read()
+marker = 'if __name__ == "__main__":'
+assert src.count(marker) == 1
+hook = """
+def _coef_record(f):
+    def g(*a, **k):
+        with open(__import__("os").environ["MB_LOG"], "a") as fh:
+            fh.write(repr(k["ent_coef"]) + "\\n")
+        return f(*a, **k)
+    return g
+ppo_minibatch_backward = _coef_record(ppo_minibatch_backward)
+"""
+exec(compile(src.replace(marker, hook + marker), path, "exec"), {"__name__": "__main__", "__file__": path})
+'''
+
+
+def test_trainer_passes_the_schedule(tmp_path, pytestconfig):
+    """A 4-update train_ppo.py run with the anneal set hands ppo_minibatch_backward
+    ent_coef_at(cfg, u, 4) on every minibatch of every update u; resumed from its
+    update-2 checkpoint, the session's updates 3 and 4 get the same values."""
+    import os
+    import subprocess
+    import sys
+
+    from megamek_gym.pytest_plugin import megamek_dir_for
+    n_env, n_steps, epochs, n_mb, n_up = 2, 24, 2, 3, 4
+    cfg = {"backend": "sim", "megamek_dir": str(megamek_dir_for(pytestconfig)),
+           "rl_unit": "Trebuchet TBT-5S", "opponent_unit": "Trebuchet TBT-5S",
+           "board": "Map Set 6/16x17 Woodland", "randomize_start": True, "swap_start_sides": True,
+           "exp_name": "ent-anneal-test", "cuda": False, "seed": 7,
+           "num_envs": n_env, "num_steps": n_steps, "num_minibatches": n_mb,
+           "update_epochs": epochs, "max_game_rounds": 6, "target_kl": None,
+           "total_timesteps": n_up * n_env * n_steps, "save_interval": 2,
+           "ent_coef": 0.05, "ent_coef_end": 0.005, "ent_anneal_start": 0.25}
+    (tmp_path / "cfg.yaml").write_text(yaml.safe_dump(cfg))
+    (tmp_path / "logger.py").write_text(_COEF_LOGGER)
+    mcfg = MegaMekConfig.from_dict({k: v for k, v in cfg.items() if k != "megamek_dir"})
+    want = [ent_coef_at(mcfg, u, n_up) for u in range(1, n_up + 1)]
+    assert len(set(want)) == 3            # held, held, then two decayed values
+
+    def train(log, *args):
+        env = {**os.environ, "MEGAMEK_TORCH_THREADS": "1", "PYTHONPATH": str(ROOT),
+               "MB_LOG": str(tmp_path / log)}
+        proc = subprocess.run([sys.executable, "logger.py", str(ROOT / "train_ppo.py"), *args],
+                              cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
+        assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+        return [float(x) for x in (tmp_path / log).read_text().split()]
+
+    per_update = epochs * n_mb
+    got = train("fresh.log", "--config", "cfg.yaml")
+    assert got == [c for c in want for _ in range(per_update)]
+
+    (run,) = list((tmp_path / "runs").glob("ent-anneal-test__*"))
+    mid = run / "checkpoints" / f"step_{2 * n_env * n_steps}.pt"
+    assert torch.load(mid, map_location="cpu", weights_only=False)["update"] == 2
+    got = train("resumed.log", "--resume", str(mid))
+    assert got == [c for c in want[2:] for _ in range(per_update)]
+
+
+def test_controls_equal_their_sources_and_queue_paths():
+    """Each const config = its open_board_retrain_1202 source except exp_name; the
+    queue file names existing configs whose seed matches the _s1 / _s2 suffix."""
+    d = ROOT / "configs/ent_anneal_1215"
+    src_dir = ROOT / "configs/open_board_retrain_1202"
+    controls = sorted(d.glob("*_const_s*.yaml"))
+    assert len(controls) == 6
+    for c in controls:
+        cell, s = c.stem.split("_const_")
+        src = src_dir / (f"{cell}.yaml" if s == "s1" else f"{cell}_s9402.yaml")
+        a, b = yaml.safe_load(c.read_text()), yaml.safe_load(src.read_text())
+        assert {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)} == {"exp_name"}, c.name
+    queue = yaml.safe_load((ROOT / "configs/queue_ent_anneal_1215.yaml").read_text())
+    paths = [r["config"] for r in queue["runs"]]
+    assert len(paths) == len(set(paths)) == 18
+    assert set(paths) == {str(p.relative_to(ROOT)) for p in d.glob("*.yaml")}
+    for p in paths:
+        seed = yaml.safe_load((ROOT / p).read_text())["seed"]
+        assert seed == {"s1": 9401, "s2": 9402}[Path(p).stem.rsplit("_", 1)[1]], p
+
+
+def test_run_echo_shows_the_keys():
+    """experiments.py show / compare echo IMPORTANT_CONFIG_KEYS: the anneal keys are
+    among them, and every key there is a config field."""
+    import dataclasses
+
+    from megamek_gym.run_records import IMPORTANT_CONFIG_KEYS
+    assert {"ent_coef", "ent_coef_end", "ent_anneal_start"} <= set(IMPORTANT_CONFIG_KEYS)
+    assert set(IMPORTANT_CONFIG_KEYS) <= {f.name for f in dataclasses.fields(MegaMekConfig)}
