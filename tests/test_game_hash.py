@@ -107,10 +107,11 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: retrain-batch 4e0df7f, megamek_gym last changed in 060da98: crit-rules,
-#: master 753d2ef, the critical-timing review follow-ups, hit-now-readers and
-#: T-001 / T-201, destroyed and blown-off locations read empty)
-REFERENCE_SIM = "060da98"
+#: sim-fixes-1215 9d1b2c2, megamek_gym last changed in 8ae77ad, the merge of
+#: master 2c6614c: T-006, a failed stand-up after a fall entering water falls
+#: in place, and T-227, Princess reads Java's -3 for armor a hit overflowed;
+#: before, retrain-batch 4e0df7f / 060da98)
+REFERENCE_SIM = "8ae77ad"
 
 
 def test_reference_covers_the_cells(reference):
