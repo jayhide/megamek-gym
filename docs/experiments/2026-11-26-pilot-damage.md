@@ -1,5 +1,9 @@
 # Pilot damage and consciousness: sizing from Java's records, the rule from source, the sim port
 
+> **Bottom line** — *Pilot damage and consciousness: sizing, Java's rule, sim port* · kind `sim-port` · verdict `ported`
+> **Q:** How much do pilot hits weigh in Java's Woodland mirrors, what is Java's exact rule, and does a sim port match?
+> **A:** 1.5-2.7 RL pilot hits a game, mostly from falls. Ported and merged; with it every Woodland cell is within 2.2 sigma of Java and pilot hits within 15 % per side. Observation features left to the user.
+
 Date: 2026-11-26 · Status: concluded 2026-11-26; **merged into master (`58e891a`) with Princess's candidate paths** after a third review round (third addendum: heat phase and mid-move stand-up after Java's `applyDamage`, the fall tolerance on the base roll and Java's odds table, the RL list's running roll, port 0, collectors on CRASH). First reading with both: every Woodland cell within 2.2 σ of the pooled Java cells, every pilot-hit cell-side within ±15 %; the Hunchback gap is Princess movement, not pilot rules; the Locust RL excess is the ejection after an ammo explosion. Earlier status: concluded 2026-11-26 for the sim side; second review round done (second addendum: no aim at a covered target, Java's base piloting roll everywhere, the game ends in the END phase; against the pooled Java cells 12 of 12 cell-sides within ±20 %) — **(a): ported; the sim's pilot hits per game are Java's in 11 of 12 cell-sides (±15 %, UrbanMech Princess +25 %, z +1.9), pilot / cockpit deaths match; the Preta cell's RL win share moves 13.1 → 16.9 (Java 19.0). Branch `pilot-damage` not merged; Java cross-validation written, waits for a bridge field; observation change is the user's decision**
 Git: megamek-gym `1d3cb02` (branch base), branch `pilot-damage` head `a69cf84` (sim `abe1ef2`), megamek `041b16ef6c` (read only, not edited, no JVM run)
 

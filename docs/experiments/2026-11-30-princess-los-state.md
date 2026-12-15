@@ -1,5 +1,9 @@
 # Princess's line of sight at the units' current state
 
+> **Bottom line** — *Princess's line of sight at the units' current state* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's cached line of sight (floor-height table, units at current height) make Princess's stored ranks Java's?
+> **A:** Yes: Java's expected damage on 34,107 of 34,111 stored paths; hazard-fixture mismatches 26 to 13 (BattleForce 2), 20 to 1 (Downtown). Parity gate: 507 of 25,000 games differ, every group within 1.5 points.
+
 Date: 2026-11-30 · Status: **concluded: ported, pinned exactly; gate rules 1 and 3 hold, rule 2's Downtown game-count
 prediction did not (414 games, predicted ≤ 300; group moves ≤ 1.5 points as predicted), no verdict changes**
 (rule, pin and the decision rule written before any gate or game-hash run; results below)

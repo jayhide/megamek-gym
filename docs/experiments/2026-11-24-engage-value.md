@@ -1,5 +1,9 @@
 # What is engaging the parked opponent worth? (Hunchback, Downtown cul-de-sac starts)
 
+> **Bottom line** — *What is engaging the parked opponent worth? (Hunchback, Downtown)* · kind `diagnostic` · verdict `confirmed`
+> **Q:** When Princess parks in the Downtown cul-de-sac and the specialist waits, what do scripted go-round arms score, and what time cost would make engaging pay?
+> **A:** Engaging beats the draw: best script 55 % wins vs the specialist's 12 % from those starts (+44 wins, W minus L unchanged). Break-even time cost 0.09 to 0.19 at gamma 0.9; no draw penalty works.
+
 Date: 2026-11-24 · Status: concluded (2026-11-24)
 Git: megamek-gym `cba54b0` (entry, tool; measured on it), megamek unchanged
 

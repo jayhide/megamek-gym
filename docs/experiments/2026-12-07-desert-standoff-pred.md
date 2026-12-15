@@ -1,5 +1,9 @@
 # Desert standoff vs the reply blocks: standoff share of the pred and oracle checkpoints (Preta, Hunchback Desert)
 
+> **Bottom line** — *Desert standoff vs the reply blocks* · kind `diagnostic` · verdict `measured`
+> **Q:** By the standoff-share measure, what do the predicted-reply and oracle checkpoints do to the Preta and Hunchback Desert standoff vs reach?
+> **A:** Pred solves Preta (standoff 19.6 to 4.4 %, W-L +23.4) and nearly Hunchback (26.9 to 5.2 %, +12.0); the oracle solves both. The removed draws become wins; UrbanMech pred does not.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07** (design committed `425b7e3` before any game was played)
 Git: megamek-gym worktree at `7f0ab81` (branch `standoff-pred`; no code change), main checkout's venv interpreter,
 compiled pathfinder built into a scratch dir from this tree, ≤ 6 processes, one torch thread each. megamek: not used

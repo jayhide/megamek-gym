@@ -1,5 +1,9 @@
 # Princess's water hazard
 
+> **Bottom line** — *Princess's water hazard* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's water-hazard term change Princess's picks, and leave the BattleForce 2 Princess cells where they are?
+> **A:** Exact on 67,622 stored paths; 11 of 25,000 parity-gate games differ, no verdict change. Readiness clause failed as written: 21 of 97 BattleForce 2 decisions still off Java's rank through older score terms.
+
 Date: 2026-11-30 · Status: **concluded: port exact, gate rules 1-3 hold, no verdict changes; the readiness clause
 fails as written on its rank half (21 BattleForce 2 decisions, another term of her score, older than the port)**
 (rule, first measurement and the decision rule written before any gate run; results below)

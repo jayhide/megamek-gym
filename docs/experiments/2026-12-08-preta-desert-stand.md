@@ -1,5 +1,9 @@
 # Preta Desert: the standoff a stall price does not reach
 
+> **Bottom line** — *Preta Desert stand* · kind `diagnostic` · verdict `measured`
+> **Q:** What are the Preta Desert standoff games, and why does time_cost not remove them?
+> **A:** A disarmed retreat: the Preta lost its Snub-Nose PPC in 96-100 % of standoffs and broke contact itself. A stall cost would push a disarmed Preta into a losing fight; at 6M the cost brings more arm losses (13 to 27 %).
+
 Date: 2026-12-08 · Status: **concluded 2026-12-08 — a disarmed stand the policy walks into**: in 95–100 % of the Preta's
 standoff games the RL unit has lost its Snub-Nose PPC (right arm) when contact breaks, Princess's is intact in ~99 %, and
 the RL unit's own move breaks contact (92–97 %), at 1–3 hexes; a no-contact cost reaches the decision, but it would

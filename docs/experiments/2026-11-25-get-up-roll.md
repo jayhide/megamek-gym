@@ -1,5 +1,9 @@
 # The "getting up" piloting roll, the last round of a Java game, and five review findings
 
+> **Bottom line** — *The getting-up piloting roll and the last round of a Java game* · kind `sim-port` · verdict `ported`
+> **Q:** Does the sim roll piloting when a prone unit stands, as Java does, and what else did the Java traces and a review find?
+> **A:** Get-up roll ported, exact on Java's dice; ejection, CASE, engine-slot and Princess heat-budget errors fixed. Replays moved cells within about 8 points (UrbanMech +10); leg-loss game end left for later.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25
 Git: megamek-gym `a61cbcb` → `c8b120e` → `367da2a` (sim, after the third review), megamek `17b785f961` → `adf8f69edb`
 

@@ -1,5 +1,9 @@
 # Melee baseline follow-ups: the Locust rule gain (movers or tool?) and Jenner Desert's missing RL options
 
+> **Bottom line** — *Melee follow-ups: Locust rule gain, Jenner Desert options* · kind `diagnostic` · verdict `measured`
+> **Q:** Why did two checkpoints differ in the Locust melee-rule gain, and why does the RL Jenner have so few physical options on Desert?
+> **A:** The Locust difference was a small sample (+5.6 on the same protocol, tool path identical). On Jenner Desert the RL unit has no option in 83 % of her kicks: arc after moving first, prone, or elevation.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04** — A: not the movers and not the attack path; the `sb1129` Locust movers gain +5.6 ± 1.1 W − L from the rule on the baseline protocol (`sb1202` +6.2 ± 1.2), the scope's +0.0 was a 500-game-per-cell sample on other seeds, pooled with Desert and quoted in ΔW. B: on Jenner Desert the RL unit has no option in 83 % of her attacks because she stands outside its forward arc after moving second (40 %) or it lies prone (38 %); elevation blocks the kick in 17 %. Contrast: on Woodland elevation is the cause (78 %, she kicks down from one level up)
 Git: megamek-gym entry committed before any game; games played in the clean worktree at `9ebcbce` (compiled pathfinder,
 fingerprint as the [melee baseline arms](2026-12-04-melee-baseline-arms.md)); no file under `megamek_gym/` or `tools/`

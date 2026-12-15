@@ -1,5 +1,9 @@
 # How often the Java harness's LOS-table short-circuit changes Princess's moves
 
+> **Bottom line** — *Java harness LOS-table short-circuit* · kind `validation` · verdict `measured`
+> **Q:** How often does the Java harness's cached LOS-table short-circuit change Princess's moves vs upstream MegaMek?
+> **A:** Rarely: 0.52 % of her move decisions on Downtown (roofs, buildings, water, stale table), none on BattleForce 2 or Woodland. Accepted and documented.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07: decision rule branch 1 (accept and document); the short-circuit changes 0.52 % of Princess's Downtown move decisions, none on BattleForce 2 or Woodland; when a line differs it decides her move in 14 % of those decisions**
 Git: megamek-gym branch `los-shortcircuit` from master `3b13a2c`; megamek branch `rl-los-shortcircuit-probe` from
 `main` `f31740309d` (logging-only probe, off by default)

@@ -104,3 +104,56 @@ def test_cited_ids_exist():
                 if i not in known:
                     missing.append(f"{f.relative_to(ROOT)}:{n}: {i}")
     assert not missing, "cited ids not in docs/TODO.md / DIRECTIONS.md:\n" + "\n".join(missing)
+
+
+# --- experiment log: generated index, bounded summary (pass 2, 2026-12-14) ---
+
+SUMMARY = ROOT / "docs" / "experiments" / "SUMMARY.md"
+SUMMARY_LINES_MAX, SUMMARY_BYTES_MAX, SUMMARY_LINE_MAX = 300, 30_000, 500
+
+
+def _index_tool():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "experiment_index", ROOT / "tools" / "analysis" / "experiment_index.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_every_entry_has_a_bottom_line_and_the_index_is_generated():
+    """Each entry's three-line Bottom line block is within its caps and README.md's
+    table is exactly what the generator writes from them (never edited by hand)."""
+    errors = _index_tool().check()
+    assert not errors, "\n".join(errors)
+
+
+def test_index_tool_rejects_a_long_or_missing_bottom_line(tmp_path):
+    tool = _index_tool()
+    good = ("# T\n\n> **Bottom line** — *Short* · kind `experiment` · verdict `rejected`\n"
+            "> **Q:** Why?\n> **A:** Because.\n\nbody\n")
+    assert tool.bottom_line(good) == (dict(title="Short", kind="experiment", verdict="rejected",
+                                           question="Why?", answer="Because."), None)
+    assert tool.bottom_line("# T\n\nbody\n")[1].startswith("no Bottom line")
+    assert "cap 220" in tool.bottom_line(good.replace("Because.", "x" * 221))[1]
+    assert "kind" in tool.bottom_line(good.replace("`experiment`", "`essay`"))[1]
+    assert "verdict" in tool.bottom_line(good.replace("`rejected`", "`fine`"))[1]
+    (tmp_path / "2026-01-02-a.md").write_text(good)
+    (tmp_path / "2026-01-03-b.md").write_text(good.replace("Short", "Later"))
+    (tmp_path / "README.md").write_text(f"x\n{tool.BEGIN}\nold\n{tool.END}\ny\n")
+    assert tool.check(tmp_path) and "stale" in tool.check(tmp_path)[0]
+    tab, errors = tool.table(tmp_path)
+    assert not errors and tab.splitlines()[2].startswith("| 2026-01-03 | [Later](2026-01-03-b.md)")   # newest first
+    (tmp_path / "README.md").write_text(tool.render((tmp_path / "README.md").read_text(), tab))
+    assert tool.check(tmp_path) == []
+
+
+def test_summary_is_bounded():
+    text = SUMMARY.read_text()
+    lines = text.splitlines()
+    assert len(lines) <= SUMMARY_LINES_MAX, f"SUMMARY.md has {len(lines)} lines (cap {SUMMARY_LINES_MAX}): edit claims, do not append"
+    assert len(text.encode()) <= SUMMARY_BYTES_MAX, f"SUMMARY.md is {len(text.encode())} bytes (cap {SUMMARY_BYTES_MAX})"
+    long = [n for n, l in enumerate(lines, 1) if len(l) > SUMMARY_LINE_MAX]
+    assert not long, f"SUMMARY.md lines over {SUMMARY_LINE_MAX} characters: {long}"
+    missing = [t for t in re.findall(r"\]\(([^)#\s]+\.md)", text) if not (SUMMARY.parent / t).exists()]
+    assert not missing, f"SUMMARY.md links to missing files: {missing}"

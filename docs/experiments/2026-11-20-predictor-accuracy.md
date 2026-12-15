@@ -1,5 +1,9 @@
 # Predictor accuracy: what it is worth and how much is available (Preta vs Hunchback, Woodland)
 
+> **Bottom line** — *Predictor accuracy: worth and ceiling* · kind `diagnostic` · verdict `rejected`
+> **Q:** What is a more accurate reply predictor worth to the predicted-reply policies, and how accurate can it be made?
+> **A:** About 1.1 win points per 10 accuracy points, linear. Fine-tuning reached 0.81 accuracy, worth +0.7 against a +1.5 bar, and scored 49.4 vs 50.0 under frozen policies. Predictor line closed without training.
+
 Date: 2026-11-20 · Status: concluded (2026-11-21)
 Git: megamek-gym `86a8442` (arm a), `e5bae97` (arm c), megamek `840699c` (no Java changes)
 

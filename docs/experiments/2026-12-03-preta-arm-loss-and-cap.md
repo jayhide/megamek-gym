@@ -1,5 +1,9 @@
 # Preta vs Hunchback: how the Preta loses its right arm, and what the 40-round cap costs
 
+> **Bottom line** — *Preta arm loss and round-cap sensitivity* · kind `diagnostic` · verdict `measured`
+> **Q:** How does the Preta lose its Snub-Nose arm vs Hunchback, how do reach / pred / oracle differ there, and how much of the draws is the round cap?
+> **A:** One AC/20 hit on the arm (77-83 % of losses), dice on the exposure; info arms are hit less, not shot at less. Mostly the cap: 61-73 % of cap draws decided by round 80, 9 in 10 as wins (reach 83.9 to 88.3 %).
+
 Date: 2026-12-03 → 12-04 · Status: **concluded 2026-12-04** — A: **the arm is one AC/20 hit, dice on the measured exposure; the arms differ in the to-hit number of the AC/20 shots they take** (60–80 % of the gap: longer range and more hexes moved), not in how often they are shot at; B: **mostly the cap**: 61 / 71 / 73 % of the cap-40 draws are decided by round 80, 92 / 92 / 89 % of those as wins, the same with the round feature held at 1.0 ("Conclusion"). Entry, tool and rule committed (`f3ee3f9`) before any quoted game.
 Git: megamek-gym: entry and tool committed before any quoted game; games played in a clean worktree at
 that commit (sim = last commit under `megamek_gym/`: `39f3d84`, the `pr1201` runs' own sim). megamek

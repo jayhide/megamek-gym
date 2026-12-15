@@ -1,5 +1,9 @@
 # RL-side heat tolerance on every unit (eval-only)
 
+> **Bottom line** — *RL-side heat tolerance on every unit* · kind `diagnostic` · verdict `mixed`
+> **Q:** Does a cooler fixed heat rule or a heat-neutral cap for the RL unit's fire win more on any unit's retrained mover?
+> **A:** Only on heat-bound units: Jenner cooler rule +3.7 pooled over five open cells, heat-neutral cap -14.5; Hunchback and Trebuchet flat, other units' plans never change on heat. No all-unit heat rule adopted.
+
 Date: 2026-11-28 · Status: **concluded 2026-11-28** — heat-bound units only: `cool` gains on the Jenner alone (+3.7 ± 1.2 pooled over its five open cells, half the stale movers' +7.7), every other unit flat; `neutral` costs the Jenner 14.5; the Preta, Locust and UrbanMech have no heat decision at all (< 1.5 % of firing phases)
 Git: measured on a clean `git worktree` at megamek-gym `66b3f73` (the scoreboard retrain's deploy
 head; `git diff 632bfc5..66b3f73 -- megamek_gym/` is empty, so the sim is `632bfc5`, the sim every

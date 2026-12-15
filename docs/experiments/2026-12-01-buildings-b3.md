@@ -1,5 +1,9 @@
 # Units and buildings, step B3: moves out of a building
 
+> **Bottom line** — *Buildings B3: moves out of a building* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's moves from inside a building reproduce Java's legal lists and executed moves?
+> **A:** Ported, exact: all 2,660 inside probes, all 286 decisions inside and 21 executed exits on Java's dice. Left: the floor rule for a unit on the street stepping backward onto a roof.
+
 Date: 2026-12-01 · Status: **concluded: ported; exact on every compared Java list and replay of a unit inside**; review fixes in the addendum (F1 clip, Princess's lists from inside 427 / 429 exact)
 (game-hash and gate readings below; nothing re-recorded)
 Git: megamek-gym branch `buildings-b3` from `buildings-b2` (`e33a724`): review follow-ups `63f322a`..`07017a6`, port

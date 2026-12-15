@@ -1,5 +1,9 @@
 # Scoreboard round cap: what the cap-40 draws become when the same policies play on
 
+> **Bottom line** — *Scoreboard round cap: cap-40 draws played on* · kind `diagnostic` · verdict `measured`
+> **Q:** How many cap-40 draws per scoreboard cell are decided when the same policies play to 160 rounds, and what is left?
+> **A:** Mostly not the cap: 54 % of cap draws are Desert standoffs, 2-8 % decided by round 80 (Princess parked out of sight 66 %). Mean gain +1.2 win points at cap 80; Locust Desert one seed +15.1.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04** — the draws are mostly not the cap: 54 % of the 3,071 cap-40 draws
 sit in four Desert Mountain 2 cells (+ a small Jenner BattleForce 2 one) where 2–8 % are decided by round 80 and the rest
 is a no-contact standoff (Princess parked out of sight 66 % of what no cap ends, evasion 24 %, a disarmed in-sight

@@ -1,5 +1,9 @@
 # Distribution-carrying predicted-reply planes on Preta vs Hunchback (Woodland)
 
+> **Bottom line** — *Distribution-carrying predicted-reply planes* · kind `experiment` · verdict `rejected`
+> **Q:** Is the gap from the argmax predicted-reply arm (50.0) to the oracle (56.1) the decisions where the block asserts a wrong hex?
+> **A:** No: carrying the predictor's uncertainty scored 50.4 (expectation over top hexes) and 49.4 (confidence plane) vs 50.0 for argmax, same win/loss/draw. Hedging a wrong hex buys nothing.
+
 Date: 2026-11-11 → 11-12 · Status: done — **rejected: neither form of the predictor's uncertainty beats the argmax planes (expect 50.4 ± 2.3, conf 49.4 ± 1.4 vs argmax 50.0 ± 1.2)**
 Git: megamek-gym `d5d7ce2`, megamek `840699c` (no Java changes)
 

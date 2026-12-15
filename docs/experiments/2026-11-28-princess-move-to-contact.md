@@ -1,5 +1,9 @@
 # Princess's `MoveToContact` switch and long-range paths: port, per-decision pins, Downtown re-read
 
+> **Bottom line** — *Princess's MoveToContact switch and long-range paths* · kind `sim-port` · verdict `ported`
+> **Q:** Can the sim's Princess rank Java's long-range list decision by decision, and does that close the Downtown stall cells?
+> **A:** Exact per decision on boards without buildings; Trebuchet and Locust Downtown gaps closed (draw gap +19.2 to +0.1), Preta overshot past Java, pocket stalls gone. Leveling target and buildings not ported.
+
 Date: 2026-11-28 → 11-29 · Status: concluded 2026-11-29, review fixes applied the same day — **ported; exact per decision on the boards without buildings (501 of 501), ranks and pick bit-exact where the lists agree; Trebuchet Downtown closed (DRAW +19.2 → +0.1), Locust Downtown closed after the collapse-rule fix (WIN −8.3 → +0.3, LOSS +8.2 → +1.1), Preta Downtown moved past Java (DRAW +13.3 → −7.5; LOSS +5.1, z +1.7 — see the Downtown split before reading it as a regression), pocket stalls gone**
 Git: megamek-gym branch `princess-mtc` (first port `5993ada`, sim code final at `fb982c4` after the review fixes; on `batch-integration` `55be2c4`: master + skid rule, deep-water jump, water cover, unmoved-enemy estimate); megamek `ce1c938d5f` for the game (main checkout, untouched) and branch `rl-mtc-dump` `4496dba65f` (own worktree, logging only) for the Java collections
 

@@ -1,5 +1,9 @@
 # Predicted-reply channels on Preta vs Hunchback (Woodland)
 
+> **Bottom line** — *Predicted-reply channels (Preta vs Hunchback)* · kind `experiment` · verdict `confirmed`
+> **Q:** Does the oracle's gain come from the privileged hex or from deriving the reply's consequences, computable from a learned enemy-hex predictor?
+> **A:** Bar met: predicted-reply planes score 50.0 vs reach 42.7 vs oracle 56.1, recovering 54 % of the oracle's gain, every seed above reach, at 1.35x step cost. Became the default candidate.
+
 Date: 2026-11-11 · Status: done — **bar met: 54% of the oracle's gain from a learned, opponent-agnostic source**
 Git: megamek-gym `6e16073`, megamek `840699c` (no Java changes)
 

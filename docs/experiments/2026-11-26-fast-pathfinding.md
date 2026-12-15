@@ -1,5 +1,9 @@
 # Faster pathfinding under a game-log hash gate
 
+> **Bottom line** — *Faster pathfinding under a game-log hash gate* · kind `infra` · verdict `confirmed`
+> **Q:** How much faster can movement enumeration be made with every game bit-identical, and by which technique?
+> **A:** An optional C extension of the search is 11x on the search and 1.1-1.9x on the env step (Locust fastest), every gated game identical; tight pure Python only 1.06-1.14x. Adopted by user decision.
+
 Date: 2026-11-26 · Status: concluded (first reading; review fixes in the addendum)
 Git: megamek-gym branch `fast-pathfinding` off master `56321d0` (sim = master's sim commit
 `632bfc5`): gate `f052c90`, pure Python `0ed785e`, compiled `3606338`; no Java change.

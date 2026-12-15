@@ -1,5 +1,9 @@
 # Learned-melee ceiling: rollout search over the RL unit's physical options
 
+> **Bottom line** — *Learned-melee ceiling: rollout search over physical options* · kind `diagnostic` · verdict `rejected`
+> **Q:** With movers frozen, is choosing among the RL unit's physical options per state by rollout search worth more than Princess's rule or never attacking?
+> **A:** No: search vs the rule -1.1 W-L pooled, no cell above threshold; the rule itself +3.5 over never attacking. A learned melee step's case rests on co-training or self-play, not per-state headroom.
+
 Date: 2026-12-02 · Status: concluded 2026-12-03 — **rejected: the per-state search does not beat the automatic rule (search − `rlphys` −1.1 ± 0.5 pooled, no cell above T; it departs from the rule in a quarter of decisions, almost always to not attacking, on margins inside its own noise); the rule itself beats never attacking by +3.5 ± 0.8 (UrbanMech +6 to +7.5)**
 Git: megamek-gym branch `melee-ceiling` off master `c27adfb` (sim = `39f3d84`'s, no diff under
 `megamek_gym/sim/`); clean worktree, compiled pathfinder built from its sources; no Java, no training

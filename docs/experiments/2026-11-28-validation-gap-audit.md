@@ -1,5 +1,9 @@
 # Validation-gap audit: what the reviews of 2026-11-28 caught that the tests did not
 
+> **Bottom line** — *Validation-gap audit* · kind `validation` · verdict `decided`
+> **Q:** Which test should have caught each error the day's code reviews found, why did it not, and what would?
+> **A:** Seven structural gaps (pristine-state coverage, one-sided comparisons, proxies, no scope check, no whole-game or speed gate, no suite-integrity check, unvalidated tools); led to a ten-item costed plan.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **the suite compares the states its authors arranged, in one direction, and nothing stands between a port and its review but the author.** Of the 19 findings audited (4 more were found while auditing; a finding can sit under two gaps), 7 trace to state coverage (pristine units on dry open ground, Woodland), 5 to one-sided comparisons, 4 to proxies or floors, 4 to changes outside a port's declared scope, 3 to missing gates (whole-game, speed), 4 to suite integrity. A no-JVM run of the suite's own legal-move validator over 36 stored Java games (602 observations) found Java-only end states in 10 observations, 9 of them in states no fixture covers (prone on pavement, on a building hex, pilot out), and sim-only ones in 114. Plan: 10 items, ranked and costed; no test written here
 Git: entry on master `23e3b73`; branches read: `skid-rule` `e851b09` (+ the uncommitted fallback removal in its worktree, read only), `princess-unmoved` `2660e16`, `water-cover` `f746476`; megamek `ce1c938d5f` (read only, no JVM started)
 

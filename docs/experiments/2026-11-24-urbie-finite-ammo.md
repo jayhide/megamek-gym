@@ -1,5 +1,9 @@
 # The UrbanMech column under finite ammo
 
+> **Bottom line** — *The UrbanMech column under finite ammo* · kind `experiment` · verdict `superseded`
+> **Q:** What does the recipe score for the UrbanMech mirror once its AC/10 has ten rounds of ammunition?
+> **A:** Open boards averaged 49.9 % wins (vs 76.8) with many dry-bin stalls, but the runs trained on a sim with since-fixed ammo and to-hit errors; the same policy scores 54.5 on the corrected sim. Scoreboard unchanged.
+
 Date: 2026-11-24 · Status: concluded (2026-11-25)
 Git: megamek-gym `e7f94fe` (the ammo fix; box code `563699d`, entry launched at `1031758`), megamek `06515dd384`
 

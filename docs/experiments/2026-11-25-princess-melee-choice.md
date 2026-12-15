@@ -1,5 +1,9 @@
 # Princess's physical-attack choice and to-hit, ported from Java
 
+> **Bottom line** — *Princess's physical-attack choice and to-hit, ported* · kind `sim-port` · verdict `ported`
+> **Q:** Do the sim's kick and punch choice and to-hit match Java's physical calculator after porting the review's findings?
+> **A:** Pinned exactly on 627 real-Princess decisions. Whole games mixed: hit rate equals Java's in every cell, physical damage moves toward Java in 5 of 6 units (Preta away); RL wins Preta -7.8, Locust +3.3.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25 — **ported and pinned exactly on 627 real-Princess decisions; whole games: mixed by the rule — Princess's physical hit rate now matches Java's in every cell (Preta 0.63 → 0.74, Java 0.74), physical damage per game moves toward Java in 5 of 6 cells and away in the Preta's (37.5 → 42.7, Java 37.3: more attacks per game, not the rule); RL wins Preta −7.8 (z −4.3), Locust +3.3 (z +3.2), others within 2**
 Git: megamek-gym branch `melee-choice` off `b553e35`; megamek `81194c0c13` + scratch hook
 `scratch/melee-dump` (scratch worktree, main `../megamek` not touched)

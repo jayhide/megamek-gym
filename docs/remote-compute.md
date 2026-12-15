@@ -244,7 +244,7 @@ What each `box_status.py` flag means and what to do:
 When the inbox file is in `done/` (every entry succeeded) or `failed/` (something did not; the watcher's `queue:` lines carry the `-- parent <run> failed` reason for skipped dependents):
 
 1. The records are already home (the `inbox:` line came from the synced copy; `sync_runs.py pull box:megamek-gym/runs` to be sure), then `experiments.py show <run>` / `compare`; evals are in `runs/<run>/evals/eval_<ts>.json` (`summary.win_rate`, `avg_return`, lengths).
-2. Fill in the entry's Runs and Results tables, write the conclusion, add the index row in `docs/experiments/README.md`, delete the direction's line in `docs/experiments/DIRECTIONS.md` and add any follow-ups as new one-line directions (to-dos to `docs/TODO.md`). The dated progress lines written during the loop are the Runs log; keep them.
+2. Fill in the entry's Runs and Results tables, write the conclusion, write the entry's Bottom line and regenerate the index (`tools/analysis/experiment_index.py build`), delete the direction's line in `docs/experiments/DIRECTIONS.md` and add any follow-ups as new one-line directions (to-dos to `docs/TODO.md`). The dated progress lines written during the loop are the Runs log; keep them.
 3. Stop the watcher and the health loop. Nothing is deleted on the box; the next experiment's file can be dropped right away.
 
 ### Step 5 result (2026-11-07)

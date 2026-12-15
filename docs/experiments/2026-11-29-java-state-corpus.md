@@ -1,5 +1,9 @@
 # Java state corpus and two-sided comparators (validation-gap audit, plan item 2)
 
+> **Bottom line** — *Java state corpus and two-sided comparators* · kind `validation` · verdict `measured`
+> **Q:** What does the sim get differently from Java on states whole games reach (damaged, prone, water, buildings, bridge), in both directions?
+> **A:** To-hit 99.94 % and fire plan 99.1 % exact on 31,139 firing reports; legal-move mask exact in 88.7 % of 18,773 decisions (Woodland 99.1, Downtown 75.3); 19 mechanisms ranked, building interiors first.
+
 Date: 2026-11-29 · Status: first full reading 2026-11-29 — **on 18,773 Java decisions and 31,139 firing reports the sim's to-hit numbers are Java's in 99.94 % and its fire plans in 99.1 %; its legal-move mask is Java's in 88.7 % of decisions (99.1 % Woodland, 75.3 % Downtown). 19 mechanisms cover every difference, ranked below; none fixed here.** Design committed (`c34c3b4`) before the first comparison run
 Git: megamek-gym branch `validation-corpus` from `batch-integration` `55be2c4`; megamek `ce1c938d5f` (read only, no bridge change)
 

@@ -1,5 +1,9 @@
 # Downtown horizon: does a 60-round cap change the never-met draws?
 
+> **Bottom line** — *Downtown horizon at 60 rounds* · kind `experiment` · verdict `rejected`
+> **Q:** Are the survey's Downtown never-met draws an artefact of the 40-round cap?
+> **A:** No: the same policies draw as often with 20 more rounds, and retraining at 60 leaves the Trebuchet unchanged (47.0) and makes the Hunchback wait more (25.1 vs 31.2). The standoff is positional, about line of sight.
+
 Date: 2026-11-14 · Status: concluded (2026-11-15)
 Git: megamek-gym `2f94c57` (+ this entry's configs), megamek `984a23338e`
 

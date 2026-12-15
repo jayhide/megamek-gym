@@ -1,5 +1,9 @@
 # Partial cover and line of sight in water (and to prone meks), against Java
 
+> **Bottom line** — *Partial cover and line of sight in water and to prone meks* · kind `sim-port` · verdict `ported`
+> **Q:** When does a mek in water get partial cover, and when is the line to or from a prone or submerged mek blocked?
+> **A:** Water covers the legs but never adds +1; the +1 is line cover at the units' own heights; no cover on a deck; no line from submerged to land. Port matches Java on 8,136 comparisons bar 14; a parking-cell gap 15.4 to 5.8.
+
 Date: 2026-11-28 · Status: concluded 2026-11-28 — **source reading confirmed on every Java record; fix on branch `water-cover` (`13845c2`), not merged.**
 Git: megamek-gym `62c2d34` (measured sim), megamek `ce1c938d5f` (read-only)
 

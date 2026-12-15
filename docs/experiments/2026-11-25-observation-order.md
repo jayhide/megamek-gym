@@ -1,5 +1,9 @@
 # Observation order: the sim asks for the RL move after the opponent's, when the opponent moves first
 
+> **Bottom line** — *Observation order* · kind `sim-port` · verdict `ported`
+> **Q:** Does the sim ask for the RL move when Java does, after an opponent that moves first has moved?
+> **A:** Fixed: decision-time state now equals Java's on replayed dual-bot games. Frozen policies lose 4 to 14 points on four Woodland mirrors, Preta vs Hunchback gains 8; small mirror gaps remain from other causes.
+
 Date: 2026-11-25 · Status: concluded 2026-11-25
 Git: megamek-gym `9681c36` (before) → `f6983d3` (fix), megamek `98da86c89a` (traces; no Java change)
 Venue: workstation (JVM ports 41000+). No training.

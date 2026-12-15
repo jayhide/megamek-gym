@@ -1,5 +1,9 @@
 # Does 6M teach protecting the main gun? Preta facing, Hunchback and UrbanMech Desert
 
+> **Bottom line** — *Arm protection at 6M* · kind `diagnostic` · verdict `rejected`
+> **Q:** Is the Preta Desert 6M left-side presentation a facing choice, and does 6M teach protecting the main gun in other one-sided-gun cells?
+> **A:** Preta: a facing choice, not a response to arm hits. Elsewhere no: 6M loses the gun more often (Hunchback AC/20 1.32x, UrbanMech AC/10 1.70x) with no left-side shift; the Preta's is one cell's accident.
+
 Date: 2026-12-08 · Status: **concluded 2026-12-08 — Preta's is one cell's accident**: the Preta's 6M left-side
 presentation is a facing choice (92 % of the shift within the same hex and bearing), but in Hunchback and UrbanMech Desert
 the 6M policies lose their main gun *more* often than 3M (R = 1.32 / 1.70, every seed pair) and do not turn the gun side

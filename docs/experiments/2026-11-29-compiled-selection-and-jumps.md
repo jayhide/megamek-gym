@@ -1,5 +1,9 @@
 # GC tuning, compiled jump enumeration and move-dict output
 
+> **Bottom line** — *GC tuning, compiled jump enumeration and move output* · kind `infra` · verdict `confirmed`
+> **Q:** Which output-identical speed-ups of the sim step can land before the open-board retrain?
+> **A:** Freezing the garbage collector cuts step time 8 to 18 % on most cells; compiled jump and move output adds 7 to 8 % on two Jenner cells only. Together Jenner steps 24 to 25 % faster; every game identical.
+
 Date: 2026-11-29 · Status: concluded (items 0 and 2; item 1 postponed by the user)
 Git: megamek-gym branch `speed-c` on master `edb8196` (started on `legal-list-fixes` `a1a2e8d`, whose
 `movement.py` / `_pathfind.c` / `board.py` are master's): item 0 `eaf8021`, item 2 the commit after

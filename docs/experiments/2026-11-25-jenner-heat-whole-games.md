@@ -1,5 +1,9 @@
 # Jenner heat per round, sim vs Java, whole games
 
+> **Bottom line** — *Jenner heat per round, sim vs Java, whole games* · kind `validation` · verdict `mixed`
+> **Q:** Does the sim's Jenner run as hot as Java's over whole games under one scripted policy, to release it for training?
+> **A:** Both-scripted games match (heat 10+ in 5.3 vs 5.4 % of rounds), so Jenner heat rules and fire control are Java's; against Princess the sim's Jenner runs hotter, pointing at Princess. Jenner stays held, release open.
+
 Date: 2026-11-25 · Status: concluded
 Git: megamek-gym `db2516f` (sim as of `9b3b5e3`, clean worktree), megamek `d395ccd52c` (own
 worktree, compiled there)

@@ -1,5 +1,9 @@
 # UrbanMech Desert pocket: what is a static stand in the open worth?
 
+> **Bottom line** — *UrbanMech Desert pocket: a static stand in the open* · kind `diagnostic` · verdict `measured`
+> **Q:** What is a scripted all-game stand on an open hex worth to the UrbanMech in the Desert pocket, compared with the Hunchback?
+> **A:** As much as to the Hunchback (+18.8 vs +15.6 W-L): the open is not worse for the slow unit, and the training reward pays the stand too.
+
 Date: 2026-12-07 · Status: **concluded 2026-12-07** — **smaller, on the boundary**: the best stand (`stay:0,5`) beats the
 UrbanMech reply policies' own pocket play by Δ(W − L) **+9.7 ± 4.4** per 100 pocket games (> 0 on 4 / 4, threshold +10),
 the reach UrbanMech's by **+18.5 ± 4.4** (comparable). Policy-free, the open position is worth **as much to the UrbanMech

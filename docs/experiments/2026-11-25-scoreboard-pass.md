@@ -1,5 +1,9 @@
 # Eval-only scoreboard pass on the corrected sim
 
+> **Bottom line** — *Eval-only scoreboard pass on the corrected sim* · kind `diagnostic` · verdict `mixed`
+> **Q:** After the frozen-drop attribution: does the wave-B gate fire, what is the Downtown zone change worth, does the time cost survive, how stale are checkpoints?
+> **A:** Gate fired (reach draws 17.2 %); zone cut gave Hunchback +6 to +9 wins, below the predicted band; time-cost draws 2.7-4.9 % narrowly miss the 3 % bar; frozen checkpoints 13-55 points stale. Scoreboard unchanged.
+
 Date: 2026-11-25 · Status: **concluded 2026-11-26** (86 / 86 entries ok, queue `queue__20261126_194749`, ~6 h 49 wall; records of sim `1d3cb02`, **not** of the retrain sim `632bfc5`; see "Conclusion"); was: running (dispatched 2026-11-26 on the box at sim `1d3cb02`); was: prepared, not dispatched; **reduced 2026-11-25** after the frozen-drop attribution (see "Revision"; 86 entries, ~31 lane-h); waits for the leg-rule removal to be merged and reviewed
 Git: prepared at megamek-gym `372ee0a`; **pass commit: `1d3cb02`** ← the dispatcher fills this one field
 with the master commit that contains the leg-rule removal (the sim the pass measures; `git diff

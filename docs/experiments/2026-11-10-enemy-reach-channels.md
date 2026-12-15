@@ -1,5 +1,9 @@
 # Enemy reachable-set channels on Woodland (Preta vs Hunchback + mirror)
 
+> **Bottom line** — *Enemy reachable-set channels on Woodland* · kind `experiment` · verdict `mixed`
+> **Q:** How much of the reply-oracle ceiling does a rules-derived feature, where the enemy can be at firing time, recover?
+> **A:** Mirror: all of it (81.2 vs off 78.8). Preta vs Hunchback: 23 % (42.7 vs 39.0, oracle 54.8); draws barely move. Free in step cost, but below the default bar on the Preta.
+
 Date: 2026-11-10 · Status: concluded
 Git: megamek-gym `4eb1fb6`, megamek `840699c` (no Java changes)
 

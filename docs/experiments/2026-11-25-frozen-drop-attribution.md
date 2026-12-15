@@ -1,5 +1,9 @@
 # Frozen-policy drop between the box sim and master: per-commit attribution
 
+> **Bottom line** — *Frozen-policy drop: which commit since the box sim?* · kind `diagnostic` · verdict `measured`
+> **Q:** Which sim commits cost frozen checkpoints up to 40 points, by how much, and is any a sim error?
+> **A:** No sim error: three Java-pinned fixes carry it, observation order (up to -18), the hit-table fix (Locust -14) and fire control (-10). The frozen pass measures staleness, not regressions.
+
 Date: 2026-11-25 · Status: concluded — no suspicious commit; the drop is the observation order (`f6983d3`), the hit-table / damage-resolution merge (`8525c46`) and fire control (`054ebdd`), all Java-pinned, on policies fitted to the old rules
 Git: measured at megamek-gym first-parent commits `56d3c70` (box checkout; sim = `367da2a`) …
 `9b3b5e3` (sim of master `9bb8f5a`), clean worktrees; written at `87ff19f`

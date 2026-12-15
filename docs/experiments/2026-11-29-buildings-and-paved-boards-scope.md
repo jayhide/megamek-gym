@@ -1,5 +1,9 @@
 # Units and buildings, and the paved-board residue: scope of the port (design, no code)
 
+> **Bottom line** — *Units and buildings, and the paved-board residue: scope* · kind `scope` · verdict `decided`
+> **Q:** What must be ported for units inside buildings and the paved-board residue before the Downtown and BattleForce 2 cells can be retrained, and in what order?
+> **A:** A mek never walks from the street inside a building; units get inside by skids. Staged plan: paved batch (hull breach, deck, skid into a unit) in about 17 to 33 agent-hours, buildings steps in about 64 to 90.
+
 Date: 2026-11-29 · Status: **scoping document** — no sim change, no JVM run, no test run. Read on master
 `5e153e9` (sim `7830c0d`), megamek `ce1c938d5f`. Evidence: the Java source, the stored Java state corpus
 (`runs/java_corpus/ce1c938d5f/`: 1,030 slim games and the raw records of the 26 `skid` Downtown games, which

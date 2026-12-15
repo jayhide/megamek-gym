@@ -1,5 +1,9 @@
 # Units and buildings, step B2: a skid into a building, the basement, a unit inside
 
+> **Bottom line** — *Buildings B2: skid into a building, basement, unit inside* · kind `sim-port` · verdict `ported`
+> **Q:** Does an exact port of Java's skid into a building, basement rules and a unit's stay inside reproduce Java's records on Java's dice?
+> **A:** Ported, exact: 53 skids into a building, 254 stay-only lists and 243 moves inside, and 6 skid-into-unit building cases match. Moves out of a building left to B3.
+
 Date: 2026-12-01 · Status: **concluded: ported; exact on Java's dice on every compared arrival and decision inside**
 (game-hash and gate readings below; nothing re-recorded)
 Git: megamek-gym branch `buildings-b2` = `skid-into-unit` (`b28da46`) + `unit-elevation-merged` (`006aaf1`), merge

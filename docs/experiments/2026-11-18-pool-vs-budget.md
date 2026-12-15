@@ -1,5 +1,9 @@
 # Pool vs budget: 6M multi-board replication, 6M specialists, and the pool under `cover_requires_los`
 
+> **Bottom line** — *Pool vs budget* · kind `experiment` · verdict `mixed`
+> **Q:** Does the 6M multi-board pool result replicate, is the Locust's 3M to 6M gain the pool or the steps, and does the pool learn Downtown with LOS-gated cover?
+> **A:** Pool replicated on a second seed, but the gain is steps: 6M Locust specialists gain +7 to +11 and beat the pool by 1 to 4 points per board. LOS-gated cover does not make the 3M pool learn Downtown.
+
 Date: 2026-11-18 · Status: concluded (2026-11-20)
 Git: megamek-gym `a81b71c` (+ this entry's commit), megamek `984a23338e`
 

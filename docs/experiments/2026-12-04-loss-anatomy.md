@@ -1,5 +1,9 @@
 # Loss anatomy: what the scoreboard's losses are
 
+> **Bottom line** — *Loss anatomy: what the scoreboard's losses are* · kind `diagnostic` · verdict `measured`
+> **Q:** How is the RL unit destroyed in the mirror cells' losses, is Princess's melee involved, and how much is dice vs a chosen position?
+> **A:** Of 11,241 losses 60 % are dice from a sound position, 34 % melee, 5 % bad position; ammo explosions end half of them. Melee dominates Locust and UrbanMech flat-board losses; none are mostly position.
+
 Date: 2026-12-04 · Status: **concluded 2026-12-04** — the losses are mostly dice from positions the policy entered with the
 better expected exchange (60 % of all losses), a third melee-involved (34 %), almost none out-exchanged from the start
 (5 %); half of all losses end in an ammunition explosion, and the kill mechanism matches Princess's in the agent's wins.
