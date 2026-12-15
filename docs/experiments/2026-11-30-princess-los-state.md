@@ -349,7 +349,73 @@ probability counted on one side only (Java's rank = the sim's ± 500 × (1 − p
 0.916, 80.472 = two): the sim rolls on walk paths around the bridge (2,6) and the pond's west bank that Java does not
 (11: `north` Trebuchet 18, `corner` Trebuchet 13, `north` Locust 17, `bridge` Trebuchet 155 and 180), Java rolls on
 her UrbanMech's jump landings on the deck (2,6) (14: `bridge` 6, `pond` 17 and 9, `corner` 3) and on the readiness
-class's Jenner MoveToContact walks (`bridge` 14/11) where the sim does not (TODO.md T-232). Two are no roll:
+class's Jenner MoveToContact walks (`bridge` 14/11) where the sim does not (T-232). Two are no roll:
 `corner` UrbanMech 3/28 (+1.1 to +2.6 on 80 end states) and `corner` Locust 4/25 (her weapons all out, −1.0 on her own
-hex) (T-233). Reproduce any of them with `princess_range_cache.py explain
+hex) (T-233; both closed in the next addendum). Reproduce any of them with `princess_range_cache.py explain
 tests/data/princess_readiness_states.json.gz --ident SCENARIO,UNIT,SEED,ROUND,K`. T-206 deleted.
+
+## Addendum 2026-12-15 (b): T-232 and T-233 closed
+
+Branch `t232-princess-residues` from master `45d7dae`; Java read from megamek `9d1d9e9efe` (read only). Measured with
+`princess_range_cache.py explain` on `tests/data/princess_readiness_states.json.gz` and on the full collection
+(`runs/princess_range_cache/raw1/raw2`).
+
+**T-232 (a), the sim's extra rolls (11 decisions), a cache-seeding rule.** `PathRanker.getMovePathSuccessProbability`
+caches by `MovePath.getKey()` (end hex, facing, prone / jump / other; PathRanker.java:392-438, MovePath.java:164-166)
+and is first called in `validatePaths` *after* the legality, range and collapse checks (:216-258). The sim seeded its
+cache from every candidate. On BattleForce 2 a 50-ton Trebuchet's walk over the CF 40 deck (2,6) and back (two water
+rolls) is dropped by the collapse rule in Java, but seeded the sim's cache, so her stand-still and short walks to the
+same end states inherited p = 0.839 (+80.472) or 0.916 (+42). Fix: `validate_paths` fills the cache in its own order
+from the paths that reach the check (the long-range list already did). All 10 Trebuchet decisions exact.
+
+**T-232 (b), Java's extra roll on her UrbanMech's deck landings (14), a climb-mode rule.**
+`PathEnumerator.adjustPathForBridge` (PathEnumerator.java:518-538) wraps every unit path through a bridge whose CF
+holds her weight in `CLIMB_MODE_ON` ... `CLIMB_MODE_OFF`. The jump's landing check skips the water roll only for a
+last step in climb mode on a bridge hex (`SharedUtility.doPSRCheck`, SharedUtility.java:637-641); the last step is
+`CLIMB_MODE_OFF`, so a jump landing on the deck (2,6) over depth-1 water rolls at TN 4 although `MoveStep` puts the
+mek on the deck (MoveStep.java:594-603). Every one of the 726 UrbanMech deck landings in the collection carries it.
+The move makes the same roll (`MovePathHandler`, :842-845). Fix: `princess_paths._climb_off_landings` (her jump
+candidates onto a water hex whose bridge CF ≥ her tonnage: the roll, flag `climb_off`), and `game_movement` rolls it
+for a move with the flag. The RL list is not wrapped (no roll, as before). Long-range jump paths start with
+`CLIMB_MODE_ON` and have no `OFF` step: no roll, as before. All 14 decisions exact, the small companions (−0.095,
+−0.756, +2.53 on the same decisions) with them.
+
+**Left of T-232.** `bridge` Jenner 14/11 (MoveToContact): the decorations come from `PathDecorator`'s
+`HashSet<MovePath>` (PathDecorator.java:60-153), whose order is the `MoveStep` identity hashes: which of two
+decorations to an end state seeds the cache (a skidding run or a plain walk, −42 / −83.5) is fixed per JVM run, not
+by the rules. Not reproducible; already TODO.md T-068's class. `north` Locust 17/35: not a probability rule; the
+sim's forward search keeps four run paths entering the deck from (1,5) that Java's list does not hold, and their
+skid roll seeds the cache (+42); T-250.
+
+**T-233, no roll: Princess's precognition thread behind the game.** Both residues are the flank-kick term of
+`evaluateUnmovedEnemy` (ceil(weight / 5) × 0.25, BasicPathRanker.java:209-290) read from
+`PathEnumerator.getUnitPotentialLocations` of an *earlier* state of the RL unit: `corner` UrbanMech 3/28 is exact
+on all 109 end states with the RL unit's reach computed prone (it stood up in place in round 27: same hex and
+facing, so `Precognition.ensureUpToDate` does not mark it dirty, Precognition.java:407-441; her own unit had not
+moved either, and her ranked paths hold the old entity, `same_entity` false), `corner` Locust 4/25 on all 9 with the
+reach from its round-24 hex (2,12) facing 3 (the −1.0 is the Locust's flank kick, 20 / 5 × 0.25, not her weapons).
+Whether the refresh happens depends on the precognition thread processing the movement-phase event
+(`processGameEvents`, :515-575) before `continueMovementFor` pauses it (Princess.java:2620): a race. Across the
+collection, of the 11 decisions where the RL unit's reach changed in place since her previous decision, 9 match the
+fresh reach and 2 the stale one (the third, `bridge` Trebuchet 291/23, outside the fixture). The sim keeps the fresh
+reach; both residues stay pinned in `test_princess_readiness.py` with this cause. No new line: the unmoved-estimate
+row of `sim-status.md` already lists the cached potential set as not reproduced.
+
+**Effect on the pinned suites** (all exact comparisons, measured): readiness fixture range-0 class every-rank-exact
+121 → 145 of 148, end states exact 12,152 → 12,298 of 12,384; hazard fixture BattleForce 2 decisions every-rank-exact
+117 → 125, end states without a hazard exact 20,526 → 20,586 (20,650 compared, was 20,617), Downtown 21,035 → 21,046;
+long-range BattleForce 2 Preta 'ok' 39 → 44 ('set: unit paths ranked' 5 → 0); sprint cell `c1_bf_eng` 'decision ok'
+83 → 84; line-of-sight state 21,238 → 21,267 exact paths. Which test should have caught them: these same suites
+pinned the 25 decisions as residues with the cause unknown; the collapse-rule seeding was a documented
+simplification in `princess_paths` (no test compared the cache against a dropped path); no fixture held a
+jump-capable mek under 41 tons landing on a deck until the readiness collection. New rule tests:
+`test_jump_landing_psr.py` `TestClimbOffDeckLanding`.
+
+**Incidental behaviour change.** `game_movement`'s PSR quick exit now reads the path's own probability (`psr_raw`)
+instead of the cached one: before, a Princess path whose same-key predecessor had p = 1 skipped its own water or
+bridge rolls in the move.
+
+**Gates** (tree `6881921`): `outcome_parity.py gate --workers 4`: no group moved (25,000 sim games, every group
+`ok`; no MOVED or BRANCH group). `game_hash.py check`: 41 of 320 games differ (`game_hashes.json`; 14 cells, Downtown
+included: the cache rule acts at buildings too) and 11 of 88 (`game_hashes_long.json`); references not re-recorded.
+

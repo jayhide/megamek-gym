@@ -36,8 +36,7 @@ Empty: pick from *Next*.
 
 ### Princess fidelity
 
-- **T-232** Princess success probability at the BF2 bridge / pond: a roll on one side only (rank ± 500 × (1 − p)) in 26 stored decisions. Sim-only on walk paths (11; 6 with her unit post-move, check first), Java-only on UrbanMech landings on deck (2,6) (14), one Jenner walk. *Next:* `princess_range_cache.py explain` on the fixture, then Java's roll reasons, ~2 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-the-rl-unit-as-princess-saw-it-t-206)
-- **T-233** Two Princess range-0 residues that are no roll: corner UrbanMech seed 3 round 28 (+1.1 to +2.6 on 80 end states west of the deck), corner Locust seed 4 round 25 (her weapons all out, −1.0 on her own hex). *Next:* `princess_range_cache.py explain … --ident corner,Locust,4,25,0`, score terms by elimination (or the T-099 dump); ~1 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-the-rl-unit-as-princess-saw-it-t-206)
+- **T-250** Princess forward search on BF2 keeps four run paths entering the deck (2,6) from (1,5) that Java's list lacks (`north` Locust 17/35); their skid roll seeds the cache of same-key walks (+42). *Next:* replay that node's deque against Java's `[rl-paths-in]` order; ~2 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-b-t-232-and-t-233-closed)
 
 ### Validation and tests
 
