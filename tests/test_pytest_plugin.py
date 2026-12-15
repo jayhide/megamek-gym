@@ -67,19 +67,20 @@ def test_the_default_checkout_is_this_package_s_tree():
     assert (root / "megamek_gym" / "pytest_plugin.py").is_file()
 
 
-def test_jvm_suites_turn_xdist_off():
+def test_jvm_suites_turn_xdist_off(tmp_path, monkeypatch):
     """``-m validation`` / ``integration`` / ``stochastic`` run in one process:
     the JVM pool is bounded by ``--trace-workers`` alone. xdist >= 3 has already
     turned ``-n`` into ``dist`` / ``tx`` when ``pytest_configure`` runs; with
     only ``numprocesses`` reset, ``-n auto`` kept 8 workers with a pool each
     (48 JVMs, 2026-12-15)."""
+    monkeypatch.setenv("MEGAMEK_WS_DIR", str(tmp_path / "ws"))   # the port lease: not the machine's
     opts = types.SimpleNamespace(markexpr="validation", numprocesses=8, dist="load",
-                                 tx=["popen"] * 8)
+                                 tx=["popen"] * 8, port=0)
     cfg = types.SimpleNamespace(option=opts, addinivalue_line=lambda *a: None,
                                 getoption=lambda name, default=None: getattr(opts, name, default))
     plugin.pytest_configure(cfg)
     assert (opts.numprocesses, opts.dist, opts.tx) == (0, "no", [])
-    unit = types.SimpleNamespace(markexpr="", numprocesses=8, dist="load", tx=["popen"] * 8)
+    unit = types.SimpleNamespace(markexpr="", numprocesses=8, dist="load", tx=["popen"] * 8, port=0)
     cfg.option = unit
     cfg.getoption = lambda name, default=None: getattr(unit, name, default)
     plugin.pytest_configure(cfg)
@@ -150,6 +151,7 @@ def test_a_real_n2_session(tmp_path, markexpr, test):
     env.pop("PYTEST_ADDOPTS", None)
     root = str(Path(plugin.__file__).resolve().parents[1])
     env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH")) if p)
+    env["MEGAMEK_WS_DIR"] = str(tmp_path / "ws")       # its port lease: not in the machine's registry
     res = subprocess.run(
         [sys.executable, "-m", "pytest", "-n", "2", *(["-m", markexpr] if markexpr else []),
          "-p", "no:cacheprovider",
@@ -160,3 +162,5 @@ def test_a_real_n2_session(tmp_path, markexpr, test):
     assert f"PASSED test_probe.py::{test}" in out, out
     assert "1 passed" in out, out
     assert ("created: 2/2 workers" in out) == (test == "test_unit"), out
+    leased = list((tmp_path / "ws" / "ports").glob("block-*"))
+    assert len(leased) == (1 if test == "test_jvm_suite" else 0), leased
