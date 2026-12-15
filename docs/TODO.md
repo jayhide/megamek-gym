@@ -64,6 +64,10 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-020** Buildings scope: a jump-capable unit (Jenner) is not locked in: Prone Jenner jumps out of 65 of 74 'locked' hexes; scope and B2/B3 text say stay / get-up only. *Next:* Amend scope section 1 and B2/B3 notes; ~0.5 h. [2026-11-29](experiments/2026-11-29-bridge-fields-and-breach.md) [B-338](experiments/BACKLOG-archive.md#b-338)
 - **T-021** Document the LOS-table short-circuit as accepted harness behaviour: Downtown only, 0.52 % of her move decisions; classes known. *Next:* Javadoc + docs/java-bridge.md pitfall + sim-status Princess row. [2026-12-07](experiments/2026-12-07-los-table-shortcircuit.md) [B-432](experiments/BACKLOG-archive.md#b-432)
 
+### Trainer and eval
+
+- **T-198** Box eval records do not reproduce off the box image: workstation `eval.py --seed 1` diverges from the box record at episode 338 of 1,000 and the single seeded stream carries it into every later game. *Next:* Seed each episode (seed + k) or document in training.md; ~1 h. [2026-12-14](experiments/2026-12-14-treb-desert-nc-spread.md)
+
 ## Later
 
 ### Sim rules
