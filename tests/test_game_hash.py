@@ -107,12 +107,15 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: t011-ammo-explosion dd358fd, megamek_gym last changed in a41bc7e -- the
-#: pytest plugin; the sim itself in 133a9da, T-011: an ammunition explosion's
-#: damage through apply_damage, armor skipped, a critical roll per location,
-#: inward unless CASE; 109 / 320 and 29 / 88 games changed, each with an
-#: explosion; before, sim-fixes-1215 9d1b2c2 / 8ae77ad)
-REFERENCE_SIM = "a41bc7e"
+#: sim-integ-1215b 7ad3b60, megamek_gym last changed in a51d051 -- t011's
+#: ammunition-explosion damage, t232's Princess cache order and climb-off deck
+#: landings, t234's searches entering weak buildings, and psr_raw kept on the
+#: cached-probability copies of validate_paths / unvalidated_list; 95 / 320 and
+#: 25 / 88 games changed against a41bc7e: BattleForce 2 and Downtown cells, plus
+#: locust_grassew seed 1002, whose digest moves only because the folded move
+#: lists carry the new psr_raw key (no game changes with it stripped); before,
+#: t011-ammo-explosion dd358fd / a41bc7e)
+REFERENCE_SIM = "a51d051"
 
 
 def test_reference_covers_the_cells(reference):

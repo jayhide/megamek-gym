@@ -82,6 +82,7 @@ All of these are in `133a9da`; each was reviewed against Java, none is a separat
 - Game-hash references **[fixer]**: before recording, 109 of 320 (main) and 29 of 88 (long) games
   differ, the same sets in the compiled and the pure-Python pathfinder, as the author reported;
   re-recorded on `dd358fd` (sim `a41bc7e`), then IDENTICAL on both references in both forms.
+- Integrated with the other two 2026-12-15 sim branches on `sim-integ-1215b` (T-011 ammunition explosions, T-232 / T-233 Princess cache order and climb-off landings, T-234 weak buildings in the RL search; tree `7ad3b60`, sim `a51d051`): parity gate (`--workers 6`, 61 cells, 25,000 games) **no group moved**; game-hash references re-recorded there, 95 / 320 and 25 / 88 games differing from the T-011 references before recording (BattleForce 2 and Downtown cells, plus `locust_grassew` seed 1002, a digest-only change from the `psr_raw` key on Princess's cached-probability copies); `test_pred_reply.py::TestOracleHex` re-pinned to 290 decisions, 290 valid / 28 with a fall (new trajectories from seed 98, the RL list's path through the BattleForce 2 water).
 
 ## Next steps
 
