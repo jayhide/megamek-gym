@@ -334,6 +334,36 @@ def building_state(obs: dict, board: Board) -> dict | None:
     return out
 
 
+def board_with_buildings(obs: dict, board: Board) -> Board:
+    """The board as Java's record has it (``bld``, megamek branch
+    ``rl-building-fields``): on a snapshot of the file's board, the building
+    hexes that are rubble in Java collapsed, then each differing building
+    hex's current / phase CF, basement type and basement collapse
+    (``building_states.apply_state``), a bridge's CF. *board* itself for a
+    record without the fields or with nothing that differs (T-016)."""
+    bld = obs.get("bld")
+    if not bld or not (bld["d"] or bld["r"]):
+        return board
+    from megamek_gym.sim.board import BASEMENT_NAMES
+    b = board.snapshot()
+    for x, y, _level in bld["r"]:
+        if b.has_building(x, y):
+            b.collapse_building(x, y)
+    for x, y, cf, pcf, bas, col in bld["d"]:
+        if b.has_bridge(x, y):
+            b._bridge_cf[x][y] = cf
+            if cf <= 0:
+                b.collapse_bridge(x, y)
+            continue
+        if not b.has_building(x, y):
+            continue
+        b._bldg_cf[x][y] = cf
+        b._bldg_phase_cf[x][y] = pcf
+        b._bldg_basement[x][y] = BASEMENT_NAMES.index(bas)
+        b._bldg_basement_collapsed[x][y] = bool(col)
+    return b
+
+
 def collapsed_hexes(obs: dict, board: Board) -> set:
     """Building hexes of the board file that Java's record shows as rubble."""
     st = building_state(obs, board)
@@ -516,6 +546,8 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
     enemies = [rebuild_unit(u) for u in obs["units"]
                if u.get("id") != ju["id"] and u.get("crit_state") is not None
                and unit_name(u) in UNIT_TEMPLATES]
+    # the buildings as Java's record has them, where it carries them (T-016)
+    board = board_with_buildings(obs, board)
     sim = (enumerate_fn or enumerate_moves)(me, board, enemies or None)
     jm = obs["moves"]
     jv = java_variants(jm)
@@ -1075,6 +1107,9 @@ _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation"
               "jj_br")
 
 BREACH_FIXTURE = REPO / "tests" / "data" / "java_corpus_breach_states.json.gz"
+# move states whose comparison Java's building state changes (T-016;
+# java_corpus.py slice-buildings, tests/test_java_corpus_buildings.py)
+BUILDING_FIXTURE = REPO / "tests" / "data" / "java_corpus_building_states.json.gz"
 
 
 def fixture_unit(u: dict) -> dict:
@@ -1108,6 +1143,8 @@ def fixture_state(kind: str, game_rel: str, game: dict, i: int, wet=()) -> dict:
         st["units"] = [fixture_unit(u) for u in o["units"]]
         st["moves"] = {k: v for k, v in o["moves"].items() if k != "los"}
         st["pre"] = fixture_pre(o.get("pre"), o["moves"])
+        if o.get("bld"):
+            st["bld"] = o["bld"]        # Java's building state (board_with_buildings)
     elif kind == "fire":
         fr = o["fr"]
         pre = next(p for j, p, f in fire_states(game) if j == i)
@@ -1127,7 +1164,7 @@ def state_record(st: dict) -> dict:
     board = board_for(st["board"])
     if st["k"] == "move":
         o = {"units": st["units"], "active_entity_id": st["active"], "moves": st["moves"],
-             "pre": st.get("pre")}
+             "pre": st.get("pre"), "bld": st.get("bld")}
         rec = move_record(o, board, st["i"])
     elif st["k"] == "fire":
         rec = fire_record(st["units"], st["fr"], board, los_for(st["board"]), st.get("wet", ()), st["i"],
@@ -1222,9 +1259,9 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
                "(own mass: ported 2026-11-29)",
      (("move |", "state on-roof"),)),
     ("M-rubble", "unit on a building hex that has collapsed to rubble in Java (records with building "
-                 "state only; the comparator's board is the board file)",
+                 "state only; the rubble roll, T-009)",
      (("move |", "state on-rubble"), ("fire |", " on-rubble"))),
-    ("M-inside", "unit inside a building or basement (the sim has no such state)",
+    ("M-inside", "unit inside a building or basement, on a record without Java's building state",
      (("move |", "state in-b"), ("fire |", " in-b"), ("fire |", "level unknown"))),
     ("F-roof", "fire to or from a roof", (("fire |", " on-roof"),)),
     ("M-under-bridge", "unit in the water under a bridge (the sim takes it to be on the deck)",

@@ -33,7 +33,19 @@ usage:
   python tools/validation/princess_range_cache.py collect --megamek-dir D \\
       --scenario bridge=bf2:6,6:2,7 --units "Trebuchet TBT-5S" --games 10 \\
       --out raw.json.gz [--port 33999 --lanes 5]
-  python tools/validation/princess_range_cache.py compare raw.json.gz ...
+  python tools/validation/princess_range_cache.py compare raw.json.gz ... [--flagged] [--as-collected]
+  python tools/validation/princess_range_cache.py build raw.json.gz ... \\
+      --out tests/data/princess_readiness_states.json.gz
+  python tools/validation/princess_range_cache.py explain tests/data/princess_readiness_states.json.gz \\
+      [--ident bridge,UrbanMech,6,6,0]
+
+Since T-206 the RL unit of each row carries ``eweap`` (Java's readiness of
+its weapons as she saw them, ``princess_path_states.attach_states``);
+``compare`` imposes it on rows collected before (``with_readiness``), or
+leaves it out with ``--as-collected``. ``build`` keeps the decisions whose
+readiness differs from the observation or with a live range of 0 (the
+fixture of tests/test_princess_readiness.py); ``explain`` lists the end
+states off Java's rank with the sim path's success probability.
 """
 from __future__ import annotations
 
@@ -178,6 +190,39 @@ def _ranks(d: dict, choice, opp, keys) -> tuple[int, int, list[float]]:
     return n, exact, diffs
 
 
+def with_readiness(d: dict) -> dict:
+    """The record with the RL unit's weapon readiness as Princess saw it
+    (``ranges.eweap`` as the RL unit's ``eweap``, what ``attach_states``
+    stores since T-206; a collection made before it holds the logged flags
+    in ``ranges`` only)."""
+    g = d.get("ranges") or {}
+    if "eweap" in d["rl"] or not g.get("eweap"):
+        return d
+    return dict(d, rl=dict(d["rl"], eweap=g["eweap"]))
+
+
+def as_collected(d: dict) -> dict:
+    """The record with the RL unit rebuilt from its observation alone (before
+    its move: no ``eweap``), as before T-206."""
+    return dict(d, rl={k: v for k, v in d["rl"].items() if k != "eweap"})
+
+
+def readiness_differs(d: dict) -> bool:
+    """Does Java's readiness turn out a weapon of the RL unit that its
+    observation calls usable (a fall or water entry in its own move)?"""
+    import tests.test_princess_longrange as tl
+    from megamek_gym.reward import weapon_unusable
+    d = with_readiness(d)
+    if "eweap" not in d["rl"]:
+        return False
+
+    def out(rec):
+        o = tl._units(rec)[1].to_obs_dict()
+        return [weapon_unusable(w, o) for w in o["weapons"]], o.get("ams_ready")
+
+    return out(as_collected(d)) != out(d)
+
+
 def compare_decision(d: dict) -> dict:
     """The sim's decision on a stored state against Java's ranks, as is and
     with the logged cached ranges imposed on the moved-enemy estimates."""
@@ -229,10 +274,17 @@ def cmd_compare(args) -> int:
         tally[f"decisions: {cls}"] += 1
         if e_stale and g["erange"] == 0:
             tally["decisions: enemy range cached 0"] += 1
-        if args.flagged and cls == "cached = live" and g["erange0"] and g["mrange0"]:
+        ready = readiness_differs(d)
+        tally["decisions: Java's readiness turns out an RL weapon the observation calls usable"] += ready
+        if (args.flagged and cls == "cached = live" and g["erange0"] and g["mrange0"]
+                and not ready):
             continue
         if cls == "cached = live" and not (g["erange0"] and g["mrange0"]):
             cls = "cached = live, a range 0"
+        if ready:
+            cls += ", readiness differs"
+        # the RL unit as she saw it (T-206), or rebuilt from its observation
+        d = as_collected(d) if args.as_collected else with_readiness(d)
         r = compare_decision(d)
         if r["skip"]:
             tally[f"{cls}: not compared ({r['skip']})"] += 1
@@ -257,6 +309,88 @@ def cmd_compare(args) -> int:
     return 0
 
 
+def selected(d: dict) -> str | None:
+    """The class a collected decision is kept in the fixture for (None: not
+    kept): Java's readiness of an RL weapon is not its observation's
+    (``readiness``), or a live maximum weapon range is 0 (``range 0``), or a
+    cached range is not the live one (``stale``)."""
+    g = d.get("ranges")
+    if g is None:
+        return None
+    if readiness_differs(d):
+        return "readiness"
+    if not (g["erange0"] and g["mrange0"]):
+        return "range 0"
+    if g["erange"] != g["erange0"] or g["mrange"] != g["mrange0"]:
+        return "stale"
+    return None
+
+
+def cmd_build(args) -> int:
+    """The fixture of tests/test_princess_readiness.py: the collected
+    decisions ``selected`` keeps, the RL unit with Java's readiness
+    (``with_readiness``)."""
+    rows, metas = [], []
+    for f in args.raw:
+        raw = json.loads(gzip.decompress(Path(f).read_bytes()))
+        rows += raw["decisions"]
+        metas.append(raw["meta"])
+    keep = []
+    n = Counter()
+    for d in rows:
+        cls = selected(d)
+        n[cls] += 1
+        if cls is not None:
+            keep.append(dict(with_readiness(d), cls=cls))
+    keep.sort(key=lambda r: (r["scenario"], r["unit"], r["seed"], r["round"], r["k"]))
+    meta = {"source": "tools/validation/princess_range_cache.py build",
+            "megamek_git": sorted({m["megamek_git"] for m in metas}),
+            "scenarios": metas[0]["scenarios"], "max_rounds": metas[0]["max_rounds"],
+            "collected": len(rows), "compact_of": [Path(f).name for f in args.raw]}
+    Path(args.out).write_bytes(gzip.compress(json.dumps({"meta": meta, "decisions": keep},
+                                                        separators=(",", ":")).encode(), mtime=0))
+    print(dict(n), f"-> {len(keep)} decisions, {args.out} ({Path(args.out).stat().st_size / 1e3:.0f} kB)")
+    return 0
+
+
+def cmd_explain(args) -> int:
+    """Per decision not rank-exact (with Java's readiness): each end state
+    whose Java rank is not among the sim's, with its hex, movement type,
+    Java - sim and the sim path's success probability (her fall shame is
+    500 x (1 - p): a difference of 42 is one roll at 0.916 counted on one side
+    only)."""
+    import tests.test_princess_hazard as th
+    rows = []
+    for f in args.raw:
+        rows += json.loads(gzip.decompress(Path(f).read_bytes()))["decisions"]
+    want = tuple(args.ident.split(",")) if args.ident else None
+    for d in rows:
+        ident = (d["scenario"], d["unit"].split()[0], d["seed"], d["round"], d["k"])
+        if want and tuple(str(v) for v in ident) != want:
+            continue
+        d = with_readiness(d)
+        skip, choice, opp, obs, _keys_fn = th._sim_decision(d)
+        if skip:
+            continue
+        sim: dict = {}
+        for m, k in zip(choice.paths, choice.keys):
+            sim.setdefault(ps.sim_path_key(m, opp, obs), []).append(
+                (k[0], m.get("success_probability", 1.0)))
+        off = Counter()
+        for packed, rank, _hz, _seq, _jump, _bldg in th._java_paths(d):
+            if packed not in sim or any(r == rank for r, _p in sim[packed]):
+                continue
+            u = ps.unpack_path(packed)
+            r, prob = min(sim[packed], key=lambda v: abs(v[0] - rank))
+            off[(u["x"], u["y"], u["type"], round(rank - r, 3), round(prob, 4))] += 1
+        if off:
+            print(*ident, d["java"]["behavior"], f"her hex {d['opp']['x']},{d['opp']['y']}",
+                  f"RL {d['rl']['x']},{d['rl']['y']}{' prone' if d['rl']['prone'] else ''}")
+            for (x, y, t, diff, prob), c in sorted(off.items()):
+                print(f"   ({x},{y}) {t:10s} java-sim {diff:+9.3f}  sim p {prob}  x{c}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -275,8 +409,21 @@ def main(argv=None) -> int:
     m = sub.add_parser("compare")
     m.add_argument("raw", nargs="+")
     m.add_argument("--flagged", action="store_true",
-                   help="only decisions with a cached range that is not the live one or a range 0")
+                   help="only decisions with a cached range that is not the live one, a range 0, or "
+                        "Java's readiness of an RL weapon not the observation's")
+    m.add_argument("--as-collected", action="store_true",
+                   help="rebuild the RL unit from its observation alone (before its move), as "
+                        "before T-206; default: with Java's logged readiness (eweap)")
     m.set_defaults(fn=cmd_compare)
+    b = sub.add_parser("build", help="write the fixture of tests/test_princess_readiness.py")
+    b.add_argument("raw", nargs="+")
+    b.add_argument("--out", required=True)
+    b.set_defaults(fn=cmd_build)
+    e = sub.add_parser("explain", help="the end states off Java's rank, per decision")
+    e.add_argument("raw", nargs="+")
+    e.add_argument("--ident", default=None, metavar="SCENARIO,UNIT,SEED,ROUND,K",
+                   help="one decision, e.g. bridge,UrbanMech,6,6,0")
+    e.set_defaults(fn=cmd_explain)
     args = ap.parse_args(argv)
     return args.fn(args)
 
