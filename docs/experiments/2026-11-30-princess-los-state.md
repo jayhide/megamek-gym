@@ -281,3 +281,40 @@ tests, controls and the floor table pinned exactly, no floors), pins moved towar
 long-range list holds more often than the sim's as "end state listed more often in Java's list" (pinned: 1) instead of
 a hazard difference — newly compared with this port, a list-composition difference, not the hazard term (the value
 check is unchanged; the sim-side controls still report).
+
+## Addendum 2026-12-14: the cached weapon range (T-013) does not occur; R1 is the harness
+
+**Question.** Follow-up 1: is Princess's cached maximum weapon range (`FireControlState.weaponRanges`, cleared only
+in `initFiring`) ever stale or 0 when she ranks, and does it explain R1?
+
+**Collection** (measured; megamek main `9d1d9e9efe`, `MEGAMEK_RL_DEBUG=paths,physk`;
+`tools/validation/princess_range_cache.py`, raw files in `runs/princess_range_cache/`): **800 Java games, 7,789
+decisions** with the `[rl-phys-state]` ranges. 600 games: scenarios `bridge`, `pond`, `north`, `corner` (BattleForce 2)
+and Woodland (8,1) / (8,16), six units, 20 seeds each; 200 more of R1's own cell (`bridge` Trebuchet, seeds 100-299).
+
+| | decisions |
+|---|---|
+| enemy's cached range ≠ live (`erange` ≠ `erange0`) | **0** |
+| her own cached range ≠ live | 1 (`pond` Trebuchet seed 10 round 3, her second decision of the round, her weapons out in the pond since the first: cached 9, live 0; her unit has moved: the sim has no such decision) |
+| a live range of 0 (enemy 96, her own 59) | 152 |
+
+**Sim against Java on the range-0 decisions** (`compare --flagged`, every end state Java ranked, Java's rank among the
+sim's values): imposing Java's logged ranges on the sim's estimates changes **one** decision (`bridge` UrbanMech seed 4 round 6: 6 → 111 of 111 end states exact,
+every other rank +4.2 as is; Java's live range 0 there, the stored observation's 15). Elsewhere the sim's live range is Java's.
+
+**R1** (`bridge` Trebuchet seed 4 round 9; carried over: 43 Java entries, one decision; measured on today's fixture:
+35 end states compared, every one Java = sim + 4.2, all 35 exact with the enemy's range set to 0) is that same class, and
+it is **the test harness, not the cache and not a sim rule**: `princess_path_states.attach_states` rebuilds the RL unit
+from the round's observation taken *before* its move (only hex, facing, prone and MP from her dump), so damage, a
+breach or a blown-off location from a fall or water entry during the RL unit's own move is missing. In R1 the RL unit
+ran 1 MP and ended prone: it fell in that move. Measured: in 20 of the 7,789 decisions Princess's view of the RL
+unit's weapons (`eweap`) has a weapon not ready that the stored observation calls usable (the RL unit fell or
+entered water in its move; 9 of 11 checked are breached in the next observation); with Java's readiness imposed
+17 of 18 compared decisions are rank-exact (7 as is; end states 2,990 → 4,028 exact), among them three +4.2
+twins of R1 (the UrbanMech above, Woodland UrbanMech seed 0 round 8, `bridge` Trebuchet seed 285 round 2: 1 → 245 of 245). In a sim game the sim reads the unit's current state, so
+no game is affected. R1's own game cannot be replayed (Java's Princess is not reproducible); consistent, not shown.
+
+**Reading.** No port: the cache is never stale for the enemy in her rankings here, and the one own-range case is a
+second movement decision in a round, which the sim does not produce. A port would be a per-game dict per unit in the
+sim's Princess, cleared at the firing phase, read by `score_move_parts`' moved-enemy gates and `validate_paths`. T-013
+deleted; the harness gap is TODO.md T-206.
