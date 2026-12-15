@@ -22,7 +22,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-006** Draw-slope screen to pick cells for a longer budget: Win slope did not predict 6M gains (rho 0.10); Locust Desert's falling draw share did. *Next:* Read sb1202 / sb1130 event files for draw slope <= -0.1/M; no training, < 1 h. [2026-12-04](2026-12-04-budget-6m.md) [B-376](BACKLOG-archive.md#b-376)
 
 ## Candidate
 
