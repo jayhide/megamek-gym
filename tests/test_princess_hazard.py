@@ -43,6 +43,7 @@ sys.path.insert(0, str(ROOT / "tools" / "validation"))
 import princess_hazard_states as hs  # noqa: E402
 import princess_path_states as ps  # noqa: E402
 
+from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess, princess_hazard as ph  # noqa: E402
 from megamek_gym.sim import princess_longrange as lr  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
@@ -304,7 +305,7 @@ def _sim_decision(d: dict):
         return "jump MP not reproducible", None, None, None, None
     if (opp.walk_mp, opp.run_mp, opp.jump_mp) != tuple(d["java"][k] for k in ("wmp", "rmp", "jmp")):
         return "MP not Java's", None, None, None, None
-    obs = opp.to_obs_dict()
+    obs = princess_view(opp)
     if ph.bare_locations(obs) != _bare(d) or opp.prone != d["path_prone"]:
         # the observation is the round's, the ranker's entity can be older
         # (the round a location is destroyed by inject_state) or the armor
@@ -320,7 +321,7 @@ def _sim_decision(d: dict):
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
         reach = {(x, y) for x, y, _f in ends}
     anchor = tuple(d["anchor"]) if d["anchor"] else None
-    rl_obs, hexes, los = rl.to_obs_dict(), b.to_obs_hexes(), _los(d["board"])
+    rl_obs, hexes, los = princess_view(rl), b.to_obs_hexes(), _los(d["board"])
     dmg = princess._sum_weapon_damage(obs, 1)
 
     def keys_fn(moves):
@@ -643,7 +644,7 @@ def _strip(u: Unit, *locs) -> Unit:
 
 
 def _ctx(u: Unit, board):
-    return ph.hazard_context(u.to_obs_dict(), board)
+    return ph.hazard_context(princess_view(u), board)
 
 
 def _paths(u: Unit, board) -> list[dict]:
@@ -675,16 +676,16 @@ class TestRules:
         """``Entity.getArmor(loc)``: the front armor; ``ARMOR_DESTROYED`` for
         a destroyed location. Rear armor and a breach are not looked at."""
         u = _unit()
-        assert ph.bare_locations(u.to_obs_dict()) == frozenset()
+        assert ph.bare_locations(princess_view(u)) == frozenset()
         u.armor[Location.CT][1] = 0                    # rear armor gone
-        assert ph.bare_locations(u.to_obs_dict()) == frozenset()
+        assert ph.bare_locations(princess_view(u)) == frozenset()
         _strip(u, Location.LL)
-        assert ph.bare_locations(u.to_obs_dict()) == {LL}
+        assert ph.bare_locations(princess_view(u)) == {LL}
         u.armor[Location.RA] = [3, 0, 0]               # destroyed with armor left on it
         u.loc_destroyed[Location.RA] = True
-        assert ph.bare_locations(u.to_obs_dict()) == {LL, RA}
+        assert ph.bare_locations(princess_view(u)) == {LL, RA}
         # Java's observation of a destroyed location: -3 everywhere
-        obs = u.to_obs_dict()
+        obs = princess_view(u)
         obs["armor"][Location.LA].update(armor=-3, internal=-3)
         assert ph.bare_locations(obs) == {LL, RA, LA}
 
@@ -705,7 +706,7 @@ class TestRules:
         assert not u.destroyed
         assert u.loc_destroyed[Location.LT] and u.loc_destroyed[Location.LA]
         assert u.armor[Location.LA] == [0, 0, 0]    # gone with its armor and structure
-        obs = u.to_obs_dict()
+        obs = princess_view(u)
         assert ph.bare_locations(obs) == {LT, LA}
         # every location in the depth-2 hex: 50 for the torso and 50 for its arm
         assert ph.hex_hazard(2, False, ph.bare_locations(obs)) == 100
@@ -883,10 +884,10 @@ class TestRules:
         opp, rl = g.opp_unit, g.rl_unit
         opp.x, opp.y, opp.facing = 6, 13, 5
         moves = pp.candidate_paths(opp, g.board, [rl])
-        args = (rl.to_obs_dict(), g.board, g.board_hexes, g.los_table, True, None, set(), None)
-        before = princess._order_keys(moves, opp.to_obs_dict(), *args)
+        args = (princess_view(rl), g.board, g.board_hexes, g.los_table, True, None, set(), None)
+        before = princess._order_keys(moves, princess_view(opp), *args)
         _strip(opp, Location.LL, Location.RL)      # both: her facing bias stays where it was
-        obs = opp.to_obs_dict()
+        obs = princess_view(opp)
         after = princess._order_keys(moves, obs, *args)
         ctx = ph.hazard_context(obs, g.board)
         hz = [ph.path_hazard(m, ctx) for m in moves]

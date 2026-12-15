@@ -119,12 +119,13 @@ def test_java_armor_sentinels_of_destroyed_locations_rebuild_as_zero():
     a sentinel) is all zeros in the sim (``firing._destroy_location``): every
     unit of the checked-in Java corpus slice rebuilds it as zeros, marked
     destroyed, a doomed one (-2) ``locs_lost_this_phase``. A live location's
-    overflowed armor (ARMOR_DESTROYED, TWDamageManager.java:3561) is Java
-    state the sim does not keep (TODO.md T-227) and rebuilds as Java's."""
+    overflowed armor (ARMOR_DESTROYED, TWDamageManager.java:3561) rebuilds as
+    0 with ``Unit.armor_overshot`` set (front and rear), the only negative
+    armor a live location carries."""
     from megamek_gym.sim.unit import LOC_NAMES, Location
     from tests.sim_validation.corpus import load_fixture, unit_name
 
-    seen = {"dead -2": 0, "dead -3": 0, "live armor -3": 0}
+    seen = {"dead -2": 0, "dead -3": 0, "live armor -3": 0, "live rear -3": 0}
     for st in load_fixture()["states"]:
         for d in st["units"]:
             unit = reconstruct_unit(d, unit_name(d))
@@ -140,6 +141,10 @@ def test_java_armor_sentinels_of_destroyed_locations_rebuild_as_zero():
                     if raw[2] < 0:
                         seen[f"dead {raw[2]}"] += 1
                 else:
-                    assert list(unit.armor[i]) == raw, (st["g"], st["i"], a)
+                    assert all(v >= 0 or v == -3 for v in raw[:2]), (st["g"], st["i"], a)
+                    assert list(unit.armor[i]) == [max(0, raw[0]), max(0, raw[1]), raw[2]], \
+                        (st["g"], st["i"], a)
+                    assert unit.armor_overshot[i] == [raw[0] == -3, raw[1] == -3], (st["g"], st["i"], a)
                     seen["live armor -3"] += raw[0] == -3
+                    seen["live rear -3"] += raw[1] == -3
     assert all(seen.values()), seen

@@ -152,7 +152,6 @@ Empty: pick from *Next*.
 - **T-191** Her unit's state read from a stale path entity (~2 %) not reproduced: Java reads path.getEntity(), older than the game's object; sim reads her current state. From sim-status "Moved / unmoved enemy evaluation". [2026-11-30](experiments/2026-11-30-princess-los-state.md)
 - **T-192** Java's cached enemy potential-location set not reproduced: Recomputed in Java only when the enemy's hex / facing changes; also feeds the flank-kick term. From sim-status "Moved / unmoved enemy evaluation". [2026-11-28](experiments/2026-11-28-princess-unmoved-estimate.md)
 - **T-193** 1 v N: Precognition.markUnitAsDirty recompute rule not ported: Sim recomputes every opponent decision, so later units can read a different area from Java's. From sim-status "Moved / unmoved enemy evaluation". [2026-11-28](experiments/2026-11-28-princess-unmoved-estimate.md)
-- **T-227** Overflowed armor reads 0, Java's ARMOR_DESTROYED (-3): a hit larger than a live location's armor leaves -3 in Java (TWDamageManager.java:3561), 0 exactly used up; the sim holds 0 either way, so Princess's facing bias (`princess._armor_bias`) sums 0 where Java sums -3 (replays rebuilt with 0 lose Java-exact ranks). *Next:* Keep a per-location overflow flag in `Unit`, read it in `to_obs_dict` / `_armor_bias`. `tests/sim_validation/reconstruct.py`
 
 ### Validation and tests
 

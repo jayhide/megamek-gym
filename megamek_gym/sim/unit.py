@@ -815,10 +815,22 @@ class Unit:
     # Breach rolls and breaches, in order (sim-only record, as ``crew_log``):
     # {"kind": "roll" | "breach", "loc", "cause", "target", "roll", "success"}
     breach_log: list = field(default_factory=list)
+    # Per location, [front, rear]: a hit larger than the armor left there
+    # (``firing.apply_damage``). Java then writes ARMOR_DESTROYED (-3) as the
+    # armor of the live location (TWDamageManager.java:3561; exactly used up
+    # it writes 0, :3492-3507, and armor at 0 or below is not hit again,
+    # :3342), which Princess reads where Java does not clamp it: her facing
+    # bias (``princess._armor_bias``, through ``obs_with_elevation``) and her
+    # aimed-shot threshold (``firing.resolve_volley``). Princess-only: the
+    # armor reads 0 everywhere else -- the observation (``to_obs_dict``), the
+    # rewards. Meaningless once the location is destroyed (cleared there).
+    armor_overshot: list = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.armor:
             self.reset_state()
+        if not self.armor_overshot:
+            self.armor_overshot = [[False, False] for _ in Location]
         if not self.loc_status:
             self.loc_status = [0] * 8
 
@@ -830,6 +842,7 @@ class Unit:
             front, rear, internal = t.armor[loc]
             self.armor.append([front, rear, internal])
         self.loc_destroyed = [False] * 8
+        self.armor_overshot = [[False, False] for _ in Location]
         self.weapon_destroyed = [False] * len(t.weapons)
         self.ammo_remaining = [a.shots for a in t.ammo]
         self.ammo_slot_hit = [False] * len(t.ammo)

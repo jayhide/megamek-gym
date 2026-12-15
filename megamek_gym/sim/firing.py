@@ -1172,8 +1172,11 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
                    if can_aim_at_immobile(w)]
         loc = aimed_shot_location(target, aimable, volley.side == "rear")
         if loc is not None:
-            # Princess.java:1099-1100: armor (rear from behind) + structure of it
-            threshold = (target.armor[loc][1 if (volley.side == "rear" and loc in _TORSOS) else 0]
+            # Princess.java:1099-1103: armor (rear from behind) + structure of
+            # it, ``getArmor`` unclamped: ARMOR_DESTROYED (-3) for armor a hit
+            # overflowed (Unit.armor_overshot)
+            idx = 1 if (volley.side == "rear" and loc in _TORSOS) else 0
+            threshold = ((-3 if target.armor_overshot[loc][idx] else target.armor[loc][idx])
                          + target.armor[loc][2])
             for k, shot in enumerate(volley.shots):
                 w = weapons[shot.weapon_index]
@@ -1528,6 +1531,12 @@ def apply_damage(target: Unit, loc: Location, damage: int,
 
         armor = target.armor[current_loc][armor_idx]
         if armor > 0:
+            # a hit larger than the armor: Java's armor reads ARMOR_DESTROYED
+            # (-3) from here on (TWDamageManager.java:3548-3561), exactly
+            # used up 0 (:3492-3507); the sim keeps 0 and the flag, which
+            # only Princess reads (Unit.armor_overshot)
+            if remaining > armor:
+                target.armor_overshot[current_loc][armor_idx] = True
             absorbed = min(armor, remaining)
             target.armor[current_loc][armor_idx] -= absorbed
             remaining -= absorbed
@@ -2010,6 +2019,7 @@ def _destroy_location(target: Unit, loc: Location) -> None:
     [0, 0, 0] (T-201: the front / rear armor a hit did not use stayed).
     """
     target.armor[loc] = [0, 0, 0]
+    target.armor_overshot[loc] = [False, False]
     target.locs_lost_this_phase.add(loc)
     # Java Entity.destroyLocation marks every slot of the location *hit* (not
     # destroyed; that comes when the phase is over).  A slot that was still
