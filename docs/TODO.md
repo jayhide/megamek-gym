@@ -60,9 +60,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 ### Docs
 
-- **T-019** Correct java-state-corpus entry: no mek walks into a building from the street: Mechanism 1 cause column still says 'verified: takes the floor', which is wrong. *Next:* Amend cause column of mechanisms 1 and 10, ~0.5 h. [2026-11-29](experiments/2026-11-29-java-state-corpus.md) [2026-11-29](experiments/2026-11-29-buildings-and-paved-boards-scope.md) [B-319](experiments/BACKLOG-archive.md#b-319)
-- **T-020** Buildings scope: a jump-capable unit (Jenner) is not locked in: Prone Jenner jumps out of 65 of 74 'locked' hexes; scope and B2/B3 text say stay / get-up only. *Next:* Amend scope section 1 and B2/B3 notes; ~0.5 h. [2026-11-29](experiments/2026-11-29-bridge-fields-and-breach.md) [B-338](experiments/BACKLOG-archive.md#b-338)
-- **T-021** Document the LOS-table short-circuit as accepted harness behaviour: Downtown only, 0.52 % of her move decisions; classes known. *Next:* Javadoc + docs/java-bridge.md pitfall + sim-status Princess row. [2026-12-07](experiments/2026-12-07-los-table-shortcircuit.md) [B-432](experiments/BACKLOG-archive.md#b-432)
+- **T-021** Javadoc for the LOS-table short-circuit as accepted harness behaviour: `LosLookupTable` / `BasicPathRanker.getCachedLos` in `../megamek` (docs/java-bridge.md pitfall and the sim-status Princess row are done). *Next:* the Javadoc, ~0.25 h. [2026-12-07](experiments/2026-12-07-los-table-shortcircuit.md) [B-432](experiments/BACKLOG-archive.md#b-432)
 
 ### Trainer and eval
 
