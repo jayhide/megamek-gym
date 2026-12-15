@@ -17,7 +17,8 @@ Last updated: 2026-12-15.
 
 ## Held branches
 
-- `t011-ammo-explosion` (ammunition explosion damage, reviewed: no rule mismatch; review fixes and hash re-record in progress), `t234-rubble-collapse`, `t232-princess-residues` (in progress). All change seeded games: merge together, re-record the game-hash references once on the integrated tree, deploy only between queues. T-011 shifts returns on explosion endings (the reward sees the transferred damage).
+- `sim-integ-1215b` (`fc368fe`, worktree `scratchpad/integ/wtb`): the three reviewed branches merged (`t011-ammo-explosion` ammunition explosion damage, `t232-princess-residues` Princess cache order + deck landings, `t234-rubble-collapse` weak-building paths), review leftovers applied, hash references re-recorded, unit suite and parity gate green. **Not merged: JVM validation fails** `test_val_bf2::TestBF2FallToleranceOnTheBase::test_gyro_hit` and `test_val_downtown` Trebuchet / Jenner `test_all_positions` (log `scratchpad/integ/val.txt`); suspect t234, which never ran the JVM suite. Next: diagnose, fix on the branch, rerun `-m validation`, then fast-forward master; deploy only between queues. T-011 shifts returns on explosion endings; t234 shifts the action mask and reach planes on Downtown / BattleForce 2.
+- `t235-los-table-cache` (`0fb8b32`): LOS table cache (unit suite 542 s -> 357 s cold), reviewed, review fixes committed, fix agent's gate report pending; merge after master takes the integration (docs conflicts only expected).
 
 ## Waiting on the user
 
