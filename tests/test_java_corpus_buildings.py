@@ -243,7 +243,10 @@ class TestWeakBuildings:
                 == [False, False, False, True]
             assert board._bldg_cf[0][15] < 40 + 10       # the Preta's weight + 10
 
-    def test_sim_offers_no_variant_java_refuses_as_collapse(self):
+    def test_sim_only_collapse_variants_are_the_two_tie_order_ones(self):
+        """The sim-only variants Java refuses as building_collapse: none of
+        the Preta-on-rubble pair, exactly the two of ``COLLAPSE_SIM_ONLY``
+        (tie order, TODO.md T-245)."""
         got = _collapse_sim_only()
         assert not set(got) & set(_PRETA_ON_RUBBLE)
         assert got == COLLAPSE_SIM_ONLY

@@ -193,6 +193,12 @@ def test_judged_moves_against_java():
     counts, bad = compare(_fixture()["states"], _all_sim_moves())
     assert not bad, bad[:5]
     assert dict(counts) == {k: n for k, n in PINNED.items() if n}
+    # The judged moves the sim carries on another path skip the probability
+    # check above (176 + 63 + 46 since 2026-12-15, T-234: 164 + 1 + 46 before):
+    # pinned as one figure too, so a growth of the unchecked share shows.
+    unchecked = sum(n for (_m, _b, verdict), n in counts.items()
+                    if verdict.startswith(ANOTHER_PATH))
+    assert unchecked == 285, unchecked
 
 
 def test_illegal_moves_have_no_legal_path_to_their_end_state():

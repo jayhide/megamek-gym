@@ -471,13 +471,13 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
     # jumps), in the validation and in the rank's fall term alike.
     # Seeding order: Java fills the cache in validatePaths, for the paths that
     # reach the check (PathRanker.java:208-251: after isMoveLegal, validRange
-    # and the collapse rule; the cache is cleared per rankPaths, :110); the
-    # sim seeds it from every candidate. The range rule reads the end hex,
-    # part of the key, so only the collapse rule can tell them apart (a path
-    # dropped there seeds the sim's cache, not Java's): boards with buildings.
-    # ``psr_raw`` keeps the path's own probability: when she ranks her
-    # long-range list instead (``princess_longrange``), the cache is filled
-    # again in that list's order (``validate_paths(long_range=True)``).
+    # and the collapse rule; the cache is cleared per rankPaths, :110). The
+    # value set here, seeded from every candidate in the enumerator's order,
+    # is what a caller that skips the validation reads; ``validate_paths``
+    # fills the cache again from ``psr_raw`` (the path's own probability) with
+    # only the paths that reach the check, for her unit-path list and her
+    # long-range list (``princess_longrange``) alike, so a path the collapse
+    # rule drops seeds nothing there, as in Java.
     cached: dict = {}
     for m in moves:
         key = (m["dest_x"], m["dest_y"], m["facing"],
@@ -654,10 +654,13 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
 
     *long_range*: *moves* is her long-range list (``princess_longrange``).
     Its paths may be no legal move (``"illegal"``: dropped first,
-    PathRanker.java:218-220); and the success-probability cache, cleared for
-    this ranking (PathRanker.java:110), is filled in this list's order from
-    the paths that reach the check: the returned dicts are copies where the
-    probability is not the path's stored one.
+    PathRanker.java:218-220).
+
+    For either list the success-probability cache, cleared for this ranking
+    (PathRanker.java:110), is filled in the list's order from the paths that
+    reach the check, keyed by ``_path_key``: the returned dicts are copies
+    where the cached probability is not the path's stored one, each keeping
+    its own in ``psr_raw`` (the move rolls on its own steps).
 
     *reached*: receives the paths that reach the fall-tolerance check (legal,
     the range rule and the collapse rule passed), in order: the ones whose
@@ -686,9 +689,14 @@ def validate_paths(moves: list[dict], unit: Unit, board: Board,
         # filled here, by the paths that reach the check (:258): a path the
         # collapse rule dropped seeds nothing (a Trebuchet's walk over the
         # BattleForce 2 bridge and back does not give her stand-still its rolls)
-        p = cached.setdefault(_path_key(m), m.get("psr_raw", m["success_probability"]))
+        own = m.get("psr_raw", m["success_probability"])
+        p = cached.setdefault(_path_key(m), own)
         if p != m["success_probability"]:
-            m = dict(m, success_probability=p)
+            # ``psr_raw``: the path's own probability, which the move reads
+            # (game_movement's quick exit: Java's MovePathHandler rolls every
+            # step whatever the ranker cached, e.g. a pond walk listed after a
+            # dry walk to the same key)
+            m = dict(m, success_probability=p, psr_raw=own)
         if reached is not None:
             reached.append(m)
         if m.get("success_probability", 1.0) < FALL_TOLERANCE:

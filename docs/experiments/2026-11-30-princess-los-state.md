@@ -366,7 +366,10 @@ and is first called in `validatePaths` *after* the legality, range and collapse 
 cache from every candidate. On BattleForce 2 a 50-ton Trebuchet's walk over the CF 40 deck (2,6) and back (two water
 rolls) is dropped by the collapse rule in Java, but seeded the sim's cache, so her stand-still and short walks to the
 same end states inherited p = 0.839 (+80.472) or 0.916 (+42). Fix: `validate_paths` fills the cache in its own order
-from the paths that reach the check (the long-range list already did). All 10 Trebuchet decisions exact.
+from the paths that reach the check (the long-range list already did). All 10 Trebuchet decisions exact. On the
+integration branch the copies `validate_paths` and `unvalidated_list` make with a cached probability keep the path's
+own in `psr_raw`, so the move rolls on its own steps (a pond walk listed after a dry walk to the same key still makes
+its water roll, as `MovePathHandler`; `test_princess_longrange.py::TestRules::test_cached_dry_probability_does_not_skip_the_water_roll`).
 
 **T-232 (b), Java's extra roll on her UrbanMech's deck landings (14), a climb-mode rule.**
 `PathEnumerator.adjustPathForBridge` (PathEnumerator.java:518-538) wraps every unit path through a bridge whose CF
@@ -376,8 +379,9 @@ last step in climb mode on a bridge hex (`SharedUtility.doPSRCheck`, SharedUtili
 mek on the deck (MoveStep.java:594-603). Every one of the 726 UrbanMech deck landings in the collection carries it.
 The move makes the same roll (`MovePathHandler`, :842-845). Fix: `princess_paths._climb_off_landings` (her jump
 candidates onto a water hex whose bridge CF ≥ her tonnage: the roll, flag `climb_off`), and `game_movement` rolls it
-for a move with the flag. The RL list is not wrapped (no roll, as before). Long-range jump paths start with
-`CLIMB_MODE_ON` and have no `OFF` step: no roll, as before. All 14 decisions exact, the small companions (−0.095,
+for a move with the flag. The RL list is not wrapped (no roll, as before). Long-range jump paths get no climb step
+(only the long-range ground paths start with `CLIMB_MODE_ON`) and take the entity's default climb mode, on: no roll,
+as before. All 14 decisions exact, the small companions (−0.095,
 −0.756, +2.53 on the same decisions) with them.
 
 **Left of T-232.** `bridge` Jenner 14/11 (MoveToContact): the decorations come from `PathDecorator`'s

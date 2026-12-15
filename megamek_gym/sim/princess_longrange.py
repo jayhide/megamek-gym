@@ -1347,9 +1347,11 @@ def unvalidated_list(unit: Unit, board: Board, paths: list[dict], reached: list[
         c = clip_move(unit, board, m, run_p, ctx)
         if c is None:
             continue
-        p = cached.setdefault(_path_key(m), c.get("psr_raw", c["success_probability"]))
+        own = c.get("psr_raw", c["success_probability"])
+        p = cached.setdefault(_path_key(m), own)
         if p != c["success_probability"]:
-            c = dict(c, success_probability=p)
+            # the move rolls on the path's own steps (``psr_raw``, validate_paths)
+            c = dict(c, success_probability=p, psr_raw=own)
         out.append(c)
     return out
 
