@@ -7,7 +7,7 @@ replays it applies ``pre_merge_rules`` (a ``monkeypatch``): every other rule
 stays the sim's, so the record still checks all of them exactly. The merged
 Java's rules are pinned live (``tests/test_val_water_cover.py``,
 ``tests/test_val_building_cover.py``, ``tests/test_val_water_jump.py``,
-``tests/test_val_basement.py``). Remove a switch with the re-collection of the
+``tests/test_val_basement.py``; T-350). Remove a switch with the re-collection of the
 records that use it.
 
 * ``cover`` (T-210): no +1 for the depth-1 water a mek stands in; short-building
@@ -16,6 +16,7 @@ records that use it.
   attacker's firing height (1 standing, 0 prone).
 * ``jump_water`` (T-211): a jump landing in water takes the walking table
   (depth 1 -1, 2 0, 3+ +1).
+* ``pre_merge_basement`` (T-211): a basement roll of 9 is no basement.
 """
 from __future__ import annotations
 
@@ -68,3 +69,28 @@ def merged_rules(m) -> None:
     m.setattr(firing, "water_cover_plus", NEW_WATER_PLUS)
     for mod in (movement, game_movement, princess_paths):
         m.setattr(mod, "jump_water_psr_modifier", NEW_JUMP_WATER)
+
+
+def _old_roll_basement(self, x: int, y: int):
+    """The pre-merge ``basementTypeForRoll``: a 9 is no basement."""
+    from megamek_gym.sim import board as B
+    from megamek_gym.sim.firing import d6
+    b = self.board
+    if b._bldg_basement[x][y] != B.BASEMENT_UNKNOWN:
+        return None
+    roll = d6(2, self.rng)
+    kind = {2: B.BASEMENT_TWO_DEEP_FEET, 3: B.BASEMENT_ONE_DEEP_FEET,
+            4: B.BASEMENT_ONE_DEEP_NORMAL, 10: B.BASEMENT_ONE_DEEP_NORMAL,
+            11: B.BASEMENT_ONE_DEEP_HEAD, 12: B.BASEMENT_TWO_DEEP_HEAD}.get(roll, B.BASEMENT_NONE)
+    b._bldg_basement[x][y] = kind
+    return {"roll": roll, "basement": B.BASEMENT_NAMES[kind]}
+
+
+NEW_ROLL_BASEMENT = game_movement.MovementPhaseMixin._roll_basement
+
+
+def pre_merge_basement(m) -> None:
+    """The pre-merge basement table (a 9 is none, T-211) with the
+    ``monkeypatch`` *m*."""
+    if game_movement.MovementPhaseMixin._roll_basement is NEW_ROLL_BASEMENT:
+        m.setattr(game_movement.MovementPhaseMixin, "_roll_basement", _old_roll_basement)

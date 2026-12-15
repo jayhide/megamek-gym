@@ -150,6 +150,15 @@ def _jump_diff(states, enumerate_fn=_sim_moves):
     return out
 
 
+@pytest.fixture
+def _pre_merge_java_TestProneJump(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestProneJump")
 class TestProneJump:
     def test_fixture(self):
         fx = _fixture()

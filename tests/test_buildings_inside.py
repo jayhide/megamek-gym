@@ -269,6 +269,15 @@ def _skid_skip(rec, megamek_dir) -> str | None:
     return None
 
 
+@pytest.fixture
+def _pre_merge_java_TestSkidIntoBuilding(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's basement table
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_basement
+    pre_merge_basement(monkeypatch)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestSkidIntoBuilding")
 class TestSkidIntoBuilding:
 
     def test_fixture(self, fixture):
@@ -599,6 +608,15 @@ def probe_failures(megamek_dir, data, only=None) -> list:
     return bad
 
 
+@pytest.fixture
+def _pre_merge_java_TestInsideProbes(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestInsideProbes")
 class TestInsideProbes:
     """Java's RL list of a pristine unit inside every Downtown building hex
     (tests/data/building_probe_states.json.gz: 2,660 probes, a Jenner, a

@@ -129,6 +129,15 @@ def java_moves(request):
     return megamek_dir, load_fixture()
 
 
+@pytest.fixture
+def _pre_merge_java_TestAgainstJava(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's basement table
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_basement
+    pre_merge_basement(monkeypatch)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestAgainstJava:
     """416 Java moves with a skid check (570 checks, 75 moves with a failed
     one), six units, both paved boards."""
