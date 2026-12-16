@@ -671,7 +671,8 @@ def _job_child_setup(tty):
 # that tells the supervisor the scope started (`STARTED_ENV`).
 _SHIM = ('d=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup); u=$1; shift; '
          'case "$d" in */"$u") echo 1 > "$d/memory.oom.group" 2>/dev/null;; esac; '
-         '[ -n "$MEGAMEK_WS_STARTED" ] && : > "$MEGAMEK_WS_STARTED"; exec "$@"')
+         '[ -n "$MEGAMEK_WS_STARTED" ] && : > "$MEGAMEK_WS_STARTED"; unset MEGAMEK_WS_STARTED; '
+         'exec "$@"')
 STARTED_ENV = "MEGAMEK_WS_STARTED"
 
 
@@ -781,9 +782,9 @@ def run_job(cmd, cap=None, label=None, kind="job", wait=None):
     try:
         rc, peak, kills = _supervise(scope_argv(unit, cap, cmd), env, cg=cg)
         scoped = os.path.exists(started)
-        if not scoped:
+        if not scoped and rc > 0:
             # systemd refused the scope (the shim never ran, so neither did the
-            # command): run it anyway, without a cap but still counted, since
+            # command; a signal instead means the job was stopped): run it anyway, without a cap but still counted, since
             # this job's record stays while this supervisor lives.
             _warn("=" * 72)
             _warn(f"systemd-run could not start the scope {unit} (exit {rc}; its message is "
