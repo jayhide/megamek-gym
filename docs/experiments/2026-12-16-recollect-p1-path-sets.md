@@ -187,3 +187,7 @@ Triage of the other lines (no port):
 - **T-605**: replay artifact. Both decisions have the RL unit moving second. The stored weapons are the after-move
   observation's: a left-arm weapon destroyed after her decision, intact in the previous round's record. Java's 14 / 13
   is that record's value. Owner T-562 (her own state before the move).
+
+Gates: the six P1 files, both rank-term modules and `test_princess_scorer_inputs` (606 passed); the unit suite
+(4,367 passed, 724 s at `-n 6`); `ruff check .`; `test_tracking_docs.py` and `test_doc_consistency.py`. The P2
+files (hazard, LOS state, readiness, sprint) were not edited; they call `_units(d)`, whose signature is unchanged.
