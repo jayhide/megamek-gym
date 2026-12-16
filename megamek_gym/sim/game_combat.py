@@ -228,6 +228,14 @@ class CombatPhaseMixin:
             for o in self.opp_units
         ]
 
+        # TWGameManager.java:10538: the server sets the spotter on its spot
+        # action (T-340); +1 on its physical attacks this round
+        # (PhysicalAttackAction.java:253), which the melee term below reads:
+        # her physical attack comes after this firing phase
+        for opp in self.opp_units:
+            if opp.entity_id in getattr(self, "_spotters", ()) and not self.rl_unit.destroyed:
+                opp.spotting = True
+
         # Compute expected melee damage per opponent (for ExpectedDamageReward)
         report["opp_melee_expected"] = []
         for i, opp in enumerate(self.opp_units):
@@ -353,11 +361,7 @@ class CombatPhaseMixin:
                    if rl_target is not None and not self.rl_unit.destroyed else None)
         opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
                      for opp in self.opp_units]
-        for opp in self.opp_units:
-            # TWGameManager.java:10538: the server sets the spotter on its spot
-            # action (T-340); +1 on its physical attacks this round
-            if opp.entity_id in self._spotters and not self.rl_unit.destroyed:
-                opp.spotting = True
+        # (the spotters' ``spotting`` was set by the firing report above)
 
         def declare(attacker, target, plan, aim=False):
             return declare_fire(

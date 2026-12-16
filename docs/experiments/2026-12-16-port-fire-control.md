@@ -220,7 +220,16 @@ pre-merge rule (measured above); T-212, T-339 and T-340 are deleted. The new liv
 megamek branch `rl-firectl-dump` (additive reads only: `ammo_shots`, `heat_buildup`,
 `roll_log.fire_actions`), which must be merged into megamek `main` and compiled (T-370); on the main
 checkout they skip with that reason. Behaviour changes: Princess's plans (all four rules) and the RL
-unit's own automatic fire (the same plan: T-212, T-339; not T-340). Size on whole games: the parity
+unit's own automatic fire (the same plan: T-212, T-339; not T-340). The observation and the reward
+move with the plans: the `ExpectedDamage` reward counts only planned weapons
+(`game_combat._apply_heat_filter` marks the rest `can_fire=False`, `reward._calc_expected_damage`
+skips them), so T-212 / T-339 change both sides' expected damage and a spotting Princess's weapon
+term is 0; the expected-damage planes of both reply blocks (`reply.expected_damage` ->
+`select_weapons_under_heat` on ghosts, whose movement now counts against the tolerance) shift too.
+Her expected melee in that reward now carries the spot's +1 (fixed after review: Java sets the
+spotter in the firing phase and her physical to-hit reads it, PhysicalAttackAction.java:253; the
+reward's melee term already reads the plan's twist and fired arms, so the spot belongs with them;
+`test_fire_control.py::TestSpotInsteadOfTrivialFire::test_reward_melee_term_carries_the_spot`). Size on whole games: the parity
 gate above (two Jenner groups move against the pre-merge Java references) and the game hashes (196 of
 320, 48 of 88 differ); the RL unit's share was not measured separately.
 

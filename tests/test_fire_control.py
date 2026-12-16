@@ -308,6 +308,41 @@ class TestSpotInsteadOfTrivialFire:
         locust.clear_turn_state()
         assert not locust.spotting               # Entity.newRound
 
+    def test_reward_melee_term_carries_the_spot(self):
+        """The ExpectedDamage reward's ``opp_melee_expected`` is her physical
+        attack after this firing phase (it already takes the plan's twist and
+        fired arms): a spotting Princess kicks at +1 (PhysicalAttackAction.java:
+        253; the spot is set in the firing phase, physical attacks come after).
+        Adjacent Locust, one machine gun left, sensors hit: a 0.83 plan."""
+        import random
+
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.game_combat import _arms_that_will_fire
+        from megamek_gym.sim.melee import select_best_physical
+        g = Game(rl_unit_name=TBT, opponent_unit_names=LCT, rng=random.Random(1))
+        g.reset()
+        rl, loc = g.rl_unit, g.opp_units[0]
+        loc.x, loc.y, loc.facing = 8, 8, 0
+        rl.x, rl.y, rl.facing = 8, 7, 3
+        for u in (rl, loc):
+            u.prone, u.heat, u.movement_type, u.moved_hexes = False, 0, "walk", 3
+        loc.weapon_destroyed[0] = loc.weapon_destroyed[1] = True
+        loc.sensor_hits = 1
+        g._fire_plans, g._spotters = {}, set()
+        report = g._build_firing_report()
+        assert loc.entity_id in g._spotters
+
+        def kick(spotting):
+            loc.spotting = spotting
+            best = select_best_physical(
+                loc, rl, None, arms_fired=_arms_that_will_fire(report["opp_weapons"][0]),
+                board=g.board, secondary_facing=loc.facing, arms_flipped=False)
+            return best["plain_expected_damage"]
+
+        spotted, plain = kick(True), kick(False)
+        assert spotted < plain
+        assert report["opp_melee_expected"] == [spotted]
+
     def test_rl_unit_fires_its_trivial_plan(self):
         g = self._game(LCT, TBT)
         rl_res, _ = g._resolve_firing()
