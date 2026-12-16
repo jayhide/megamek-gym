@@ -1,10 +1,10 @@
 # Princess's success probability away from water: Java's search pushes illegal roof climbs (T-454, T-471)
 
-> **Bottom line** — *Princess success probability off water: illegal roof climbs (T-454)* · kind `sim-port` · verdict `in-progress`
+> **Bottom line** — *Princess success probability off water: illegal roof climbs (T-454)* · kind `sim-port` · verdict `ported`
 > **Q:** Why does Princess's path success probability differ from Java's on Downtown (T-454) and the BattleForce 2 roads (T-471)?
-> **A:** Running.
+> **A:** Java's search queues illegal roof climbs (dead ends) that reorder routes and skids; ported: Downtown success probability off on 3 / 1 decisions (was 77 / 168), utility 62 / 74 (108 / 211).
 
-Date: 2026-12-16 · Status: in-progress
+Date: 2026-12-16 · Status: concluded
 Git: megamek-gym branch `port-t454-psr` (from `princess-integ` `0db0080`), megamek `39282d3e55` (read); trace build on
 megamek branch `rl-t454-search-trace` (from `rl-rank-term-dump` `3954a1b63b`)
 
@@ -64,12 +64,82 @@ megamek `rl-rank-term-dump`; trace: `rl-t454-search-trace` with `RL_DEBUG_SEARCH
 
 ## Results
 
-Pending.
+All measured on `port-t454-psr` (compiled pathfinder; the pure-Python form gives the same searches: 800 random
+Downtown / BattleForce 2 searches with the building steps identical, `test_building_steps_match_the_python_body`).
+
+Search traces: Java's and the sim's forward pass pop for pop, Downtown round 1: Jenner from (8,16) facing 0 875 / 875
+pops identical, Locust 1,200 / 1,200 (before: the Jenner parts at pop 0).
+
+Downtown set (`test_princess_rank_terms_terrain`), decisions off, moved / unmoved, before → after:
+
+| term | before | after | owner after |
+|---|---|---|---|
+| successProbability, fallMod | 77 / 168 | **3 / 1** | T-521 / T-520 |
+| braveryMod | 80 / 123 | 62 / 73 | T-038, T-213, T-451, T-453 + the 4 above |
+| utility | 108 / 211 | 62 / 74 | as above + T-480 |
+| myAttackFiring, rlEnemyFire, rlEnemyPhys (unmoved) | 19, 13, 42 | 18, 10, 38 | T-451 |
+| damageExpectedTotal (unmoved) | 71 | 70 | T-038, T-213, T-451, T-453 |
+| positionQuality / positionHoldMod (moved) | 13 / 3 | 9 / 2 | T-038, T-213 |
+| her pick differs (`CHOICE`) | 40 | 21 | as utility |
+| kept Java paths not a sim candidate (`FILTER`) | 329 | 253 | below |
+| ranked set same / both / Java extra / sim extra | 453 / 156 / 95 / 18 | 666 / 27 / 11 / 18 | T-338 (collapse), T-520-T-522 |
+| flank kick off Java's (unmoved, `FACING5`) | 42 | 38 | T-451 |
+
+Unchanged (as predicted): the water and BF2 open sets (BattleForce 2 has no building hex), the sprint set
+(Woodland), every long-range-list pin of the terrain module.
+
+The 4 residual decisions are all the Locust: one starting in a building (s3 r8, T-520: the rule needs a ground start),
+three running beside the RL unit standing inside a 2-level building (s0 r2, s4 r6, s5 r6: routes off Java's, cause not
+read, T-521).
+
+**T-471** (BF2 open set, 6 decisions): unchanged by the port. 5 are the open module's replay (cache seeded from the raw
+candidates); the sixth (Preta s3 r14) is a route with more skid rolls than Java's on a board without buildings, so
+another route cause. Left to T-471 (rescoped); the replay fix is in `tests/test_princess_rank_terms.py`'s helper,
+another branch's file.
+
+**Candidate gaps after the port** (Downtown, 253 kept Java paths not a sim candidate, by cause, decisions in brackets):
+jump 98 (3; T-054), her unit starts in a building 140 (5; T-520), a building entered 13 (7: 7 paths in the two T-521
+decisions, 6 one-hex walks into a 2-level building, T-522), no building 2 (2; a backward walk and a stand-up walk,
+below T-522's bar: not filed). No kept path of this set enters a building her weight would collapse
+(`willBuildingCollapse`, T-338): the collapse gap shows only on the old-Java UrbanMech set (38 decisions,
+`test_princess_candidates`).
+
+**Old-Java stored sets** (the pre-merge Java searched the same way): every one replays closer to Java. Re-pinned:
+`test_princess_candidates` Downtown enumerations not Java's 39 → 38; `test_princess_los_state` exact paths 21,267 /
+12,926 → 21,454 / 12,965 (controls +3 each); `test_princess_hazard` Downtown decisions with every rank exact 129 → 153.
+Not re-pinned (another agent's pins, long-range / sprint): `test_princess_longrange` `DECISIONS` Downtown
+(Hunchback ok 44 → 54, Jenner 4 → 5, Locust 2 ok for 2 `set: unit paths ranked`, Preta ok 18 → 96, Trebuchet ok
+102 → 116 with `set: unit paths ranked` 3 → 11) and `test_ranks_and_pick_of_the_long_range_list` (Trebuchet s4 r8
+now reaches the rank check and differs); `test_princess_sprint` cells `c1_dt_eng` (rank exact 18 → 26) and
+`c1_dt_park` (41 → 59). The passive-starts data (`passive_opponent_starts.json`) was measured by the sim before the
+port: replayed under the new `pre_merge` switch `bsteps` (off by default), with a control that hex (11,16) moves
+from 142 / 123 to 143 / 124 games without it.
+
+Timing, the Downtown set's replay (722 decisions): `princess._order_keys` 0.61 s before and after (731 calls);
+`candidate_paths` 1.34 → 1.44 s (2,205 calls); the search 0.23 → 0.27 s (3,742 calls).
+
+## Behaviour changes
+
+- Princess's candidate paths on any board with a building hex, from a ground start: other routes per node (skid
+  rolls, hence her success probability and ranking), and backward steps onto low roofs from the ground. City (Downtown) is the only
+  supported board with a building hex. `game_hash.py check`: 320 of 320 games differ from the stored digests (as on
+  the base, after the upstream merge; not re-recorded); compiled and pure-Python identical. Against the water port's
+  own digests, 55 games moved, all on Downtown cells (hbk 7, jenner 8, jenner sprint 8, locust 8, preta 8, treb 8,
+  urbie 4, urbie rlphys 4).
+- Unit suite (`-n 6`): 4,253 passed, 57 failed = the base's 48 + 9: the 8 long-range / sprint old-Java pins above
+  (held) and `test_tracking_docs` (fixed). No seeded sim test newly red.
+- Not changed: the RL unit's legal-move list (it never passes `java_bsteps`), the game's movement rules, every other
+  Princess search (long-range, jumps). No game rule changed: the RL list and `movement.py`'s rules for executing a
+  move are untouched; the change is in the search order Princess's enumerator emulates.
 
 ## Conclusion
 
-Pending.
+Confirmed and ported: the prediction held exactly (3 / 1). The success-probability gap off water was never the
+probability rule: it was the route her search keeps per node, which follows from Java's queue holding illegal roof
+climbs. Decision rule met: no other pin rose, compiled and pure forms agree, every residue has an owner.
 
 ## Next steps
 
-Pending.
+1. T-520: a building start (the largest remaining Downtown candidate gap, 140 paths): trace one with `RL_DEBUG_SEARCH`.
+2. T-521 / T-522: one `[rl-search]` trace each.
+3. Re-pin the long-range / sprint old-Java counts above when `port-small-terrain` lands.
