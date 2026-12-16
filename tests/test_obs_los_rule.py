@@ -893,6 +893,12 @@ class TestReplyGhostPlayed:
             x, y = near[rng.integers(len(near))]
             e.place(x, y, hex_elevation(b, x, y))
             e.prone = True
+            if seed % 2:
+                # a destroyed gyro: she cannot stand, her paths stay down. Able
+                # to stand she stands: a stay ties with a stand and the stand
+                # comes first in her list (T-335; none of these games kept her
+                # down since)
+                e.gyro_hits = 2
             vec, _ = _rebuild(env)
             moves = game._cached_rl_moves
             reps = representative_moves(moves, b, e.x, e.y)

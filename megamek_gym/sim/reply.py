@@ -1,10 +1,9 @@
 """Princess-reply prediction for per-destination observation channels.
 
-The sim's Princess is deterministic given the game (her last tie-break key,
-``princess.tie_break_key``, is keyed by the game's ``princess_tie_seed``, the
-round and the unit, and this module passes the same context), so her movement
-reply to any destination the RL unit might pick is computable at observation
-time.
+The sim's Princess is deterministic given the game (a full tie goes to the
+first path of her list, as Java's ``RankedPath`` creation order), so her
+movement reply to any destination the RL unit might pick is computable at
+observation time.
 ``predict_replies`` returns, for every reachable RL destination hex, the
 enemy's predicted position at the firing phase and the exchange that
 follows from it:
@@ -212,6 +211,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             crippled = rl.is_crippled()
             # her herding anchor (Game.princess_anchor; 1v1: no allies' centre)
             anchor = game.princess_anchor(opp) if hasattr(game, "princess_anchor") else None
+            # her enemy heat map's hot spots (her MoveToContact destinations)
+            hot_spots = game.princess_hot_spots() if hasattr(game, "princess_hot_spots") else None
     # the ghost variant guesses her movement state from her legal moves, as
     # the predicted-reply block does (pred_reply.enemy_legal_moves)
     by_hex = cheapest_moves_by_hex(
@@ -232,6 +233,10 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                          mp_used=mg.mp_used, prone=bool(stays_prone),
                          delta_distance=mg.moved_hexes,
                          elevation=move_end_elevation(rl, board, move))
+            # her posture as her ranking after this move would resolve it
+            # (Game.princess_defends with the RL unit at the hex; T-330)
+            defend = (game.princess_defends_preview((hx, hy))
+                      if hasattr(game, "princess_defends_preview") else False)
             # as Game._opponent_moves: the list she ranks last (her valid unit
             # paths, or her long-range list: princess_longrange.ranked_list)
             choice = ranked_list(
@@ -239,15 +244,15 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 # both called inside ranked_list, in this iteration
                 lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),  # noqa: B023
                 lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,  # noqa: B023
-                                       True, anchor, set(), None),
-                damage_at_1, max_range, calc_enemy_xy=round_paths.calc_hex((hx, hy)),
-                others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint)
+                                       True, anchor, set(), None, defend),  # noqa: B023
+                damage_at_1, max_range, calc_enemy_xy=round_paths.search_hex((hx, hy)),
+                others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint,
+                contact_paths=lambda: round_paths.contact_paths((hx, hy), damage_at_1, hot_spots))  # noqa: B023
             cands = choice.paths
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=anchor,
                                    enemy_reachable_hexes=set(),
-                                   tie_break=game.princess_tie_break(opp),
-                                   keys=choice.keys)]
+                                   keys=choice.keys, defend=defend)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
                 opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule, game)

@@ -45,7 +45,11 @@ def test_standing_on_dry_ground_reads_the_table():
     assert not game.rl_unit.prone and not game.opp_units[0].prone
     d = olg.decision_reading(game, _chosen(game), reach_on=True)
     assert d["n_dest"] > 0 and d["n_cand"] == d["n_dest"]
-    assert d["diff"] == {} and d["chosen"] == {} and d["cur"] is None and d["reach_diff"] == {}
+    # the one gap left on dry ground: a divided line, where the rule's cover is
+    # the side Java takes and the table's either side's (docs/TODO.md T-023);
+    # seed 3: 7 destinations, offensive cover
+    assert {f: dict(c) for f, c in d["diff"].items()} == {"off_cover": {"divided line": 7}}
+    assert d["chosen"] == {} and d["cur"] is None and d["reach_diff"] == {}
     env.close()
 
 

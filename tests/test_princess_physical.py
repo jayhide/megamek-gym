@@ -1,16 +1,21 @@
 """Princess's physical-attack terms of the path score against Java's, per path.
 
-Java's ``BasicPathRanker`` scores her own kick (``calculateMyKickDamagePotential``),
-the enemy's kick against her (``calculateKickDamagePotential``) and, when the enemy
-has not moved, the enemy flanking and kicking her (``canFlankAndKick``); the sim's
-port is ``megamek_gym/sim/princess_physical.py``. The fixture
-(``tests/data/princess_physical_states.json.gz``, written by
+Java's ``BasicPathRanker`` scores her best physical attack
+(``calculateMyPhysicalDamagePotential``: right kick, both punches or a club, at
+expected damage), the enemy's physical threat against her
+(``calculateEnemyPhysicalThreat``: the same attacks priced with crits, pilot
+hits and kill odds) and, when the enemy has not moved, the enemy flanking and
+kicking her (``canFlankAndKick``); the sim's port is
+``megamek_gym/sim/princess_physical.py`` (T-213, upstream 9ce93f8d46). The
+fixture (``tests/data/princess_physical_states.json.gz``, written by
 ``tools/validation/princess_physical_states.py`` on a megamek build with the
-``rl.debug.physk`` dump, megamek ``RLDebug``) holds, per real-Princess decision from Java games, both units'
-state as she saw it and Java's value of each term for every ranked path within one
-hex of the enemy (unmoved enemy: every end hex / facing with its flank flag, and
-the enemy's potential end positions). The sim's terms must equal Java's exactly on
-every path the sim can represent.
+``rl.debug.physk`` dump, megamek ``RLDebug``) holds, per real-Princess decision
+from Java games, both units' state as she saw it, both units' dicts of the
+round's observation, and Java's value of each term for every ranked path
+within one hex of the enemy, with both right kicks' guessed to-hit numbers
+(unmoved enemy: every end hex / facing with its flank flag, and the enemy's
+potential end positions). The sim's terms must equal Java's exactly on every
+path the sim can represent.
 
 Not representable, counted and skipped: paths ending in the enemy's hex (Java ranks
 some; the sim's moves never end there) and paths on which a prone Princess turns
@@ -67,10 +72,25 @@ def _weapons(flags: str) -> list[dict]:
     return [{"destroyed": f[0] != "R"} for f in flags.split(",") if f]
 
 
-def obs_pair(st: dict) -> tuple[dict, dict]:
+def _round_view(obs: dict, unit: str) -> dict:
+    """What the physical terms read of a unit beyond the logged state, from
+    its dict of the round's observation (``princess_physical_states``'s
+    ``rl`` / ``opp``): armor and structure by location, the arms' actuators,
+    the clubs, the locations lost (an arm lost with its side torso blown
+    off, ``reconstruct.arms_lost_with_torso``)."""
+    from tests.sim_validation.reconstruct import arms_lost_with_torso, reconstruct_unit
+    u = reconstruct_unit(obs, unit)
+    arms_lost_with_torso(u, obs)
+    v = pp.princess_view(u)
+    return {k: v[k] for k in ("armor", "arms", "clubs", "loc_bad", "chassis", "model")}
+
+
+def obs_pair(st: dict, d: dict | None = None) -> tuple[dict, dict]:
     """Princess's and the enemy's observation dicts from Java's logged state
     (their elevations as Java logged them: ``Entity.getElevation()``, which
-    the physical guess reads)."""
+    the physical guess reads); with the decision *d* of a collection that
+    keeps the round's observation (``opp`` / ``rl``), what the merged terms
+    read besides (``_round_view``)."""
     me = {"weapons": _weapons(st["mweap"]), "x": st["me"][0], "y": st["me"][1],
           "facing": st["f"], "prone": st["prone"], "shutdown": st["immobile"],
           "tonnage": st["w"], "piloting": st["pil"], "mp_walk": st["wmp"], "mp_run": st["rmp"],
@@ -81,6 +101,9 @@ def obs_pair(st: dict) -> tuple[dict, dict]:
           "mp_walk": st["ewmp"], "mp_run": st["ermp"], "crit_state": _legs(st["erl"], st["ehip"]),
           "elevation": st["eelev"],
           "moved": st["emoved"], "delta_distance": st["edd"]}
+    if d is not None and "opp" in d:
+        me.update(_round_view(d["opp"], d["unit"]))
+        en.update(_round_view(d["rl"], d["unit"]))
     return me, en
 
 
@@ -91,6 +114,15 @@ def _move(r: dict) -> dict:
 
 def _tn(v: int):
     return None if v > _IMPOSSIBLE else v
+
+
+# moved_cases: the decisions compared, and what is left out by reason
+# (decisions; "enemy hex" / "prone turn": paths), pinned by test_coverage
+MOVED_COMPARED = 334
+MOVED_SKIPPED = {"a location lost since the last round": 66,
+                 "the enemy stood up or fell after its observation": 33,
+                 "club in an arm lost without its torso": 10,
+                 "prone turn": 25}
 
 
 @lru_cache(maxsize=1)
@@ -104,7 +136,19 @@ def moved_cases():
         st = d["state"]
         if not st["moved"]:
             continue
-        me, en = obs_pair(st)
+        if "opp" in d and _older_observation(d):
+            skipped["the enemy stood up or fell after its observation"] += 1
+            continue
+        if _club_arm_lost(d):
+            skipped["club in an arm lost without its torso"] += 1
+            continue
+        if "opp" in d and (d["lost_since"] is None or any(d["lost_since"])) and _any_lost(d):
+            # lost in the last round's damage phases: Java's isLocationBad
+            # waits for the next applyDamage (Entity.java:8349-8370) when the
+            # loss was in its last one, which the dicts do not tell (T-420)
+            skipped["a location lost since the last round"] += 1
+            continue
+        me, en = obs_pair(st, d)
         ctx = pp.physical_context(me, en, board, True)
         rows = []
         for p in d["paths"]:
@@ -119,6 +163,37 @@ def moved_cases():
             rows.append((r, _move(r)))
         out.append((d, me, en, ctx, rows))
     return out, skipped
+
+
+def _older_observation(d: dict) -> bool:
+    """The round's dicts come from the RL unit's movement-turn observation,
+    before its move; an enemy that stood up or fell on its way (prone then,
+    not at her decision, or the reverse) may have taken fall damage after it
+    (TODO.md T-420). Not compared."""
+    return d["state"]["moved"] and d["rl"]["prone"] != d["state"]["eprone"]
+
+
+def _any_lost(d: dict) -> bool:
+    return any(a["internal"] == -3 for obs in (d["opp"], d["rl"]) for a in obs["armor"])
+
+
+def _club_arm_lost(d: dict) -> bool:
+    """A unit's club (the Preta's retractable blade, left arm) sits in an arm
+    lost while its side torso stands: Java's club guess adds the arm's
+    actuator modifiers when the arm was destroyed by damage (slots hit) and
+    none when a critical blew it off (slots missing, ``Entity.destroyLocation``,
+    Entity.java:13897-13960); the observation reads -3 for both (TODO.md
+    T-420). Not compared."""
+    from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES
+    if "opp" not in d:
+        return False
+    club_arms = {LOC_NAMES[int(e.location)] for e in UNIT_TEMPLATES[d["unit"]].equipment
+                 if e.name in pp._CLUBS}             # a mirror: one template
+    for obs in (d["opp"], d["rl"]):
+        gone = {a["location"] for a in obs["armor"] if a["internal"] == -3}
+        if any(arm in gone and {"RA": "RT", "LA": "LT"}[arm] not in gone for arm in club_arms):
+            return True
+    return False
 
 
 def _rebuild_unmoved(d: dict):
@@ -165,24 +240,31 @@ class TestFixture:
                     n["other level"] += 1
                 if st["prone"]:
                     n["Princess prone"] += 1
-                if 0 < r["my"] < ctx.my_dmg:
-                    n["own kick P < 1"] += 1
+                if r["my"] > 0 and r["my"] != pp.expected_damage(_tn(r["my_tn"]), ctx.my_kick_dmg):
+                    n["own punches / club best"] += 1
                 if r["their"] > 0:
-                    n["enemy kick credited"] += 1
-                if _tn(r["their_tn"]) is not None and r["their"] == 0:
-                    n["enemy kick gated (P <= 0.5)"] += 1
+                    n["enemy threat credited"] += 1
+                if r["their"] > 0 and _tn(r["their_tn"]) is None:
+                    n["enemy threat without its kick"] += 1
+                if r["their"] > max(ctx.their_kick_dmg, 2 * ctx.their_punch_dmg):
+                    n["enemy threat above its damage (crits, pilot, kill)"] += 1
                 if pp.board_woods_level(board, *st["en"]) and sum(st["losMe"]):
                     n["wooded target + woods on the line"] += 1
         assert n["paths"] >= 5000
         for k in ("target in side / rear hex", "prone target", "other level", "Princess prone",
-                  "enemy kick credited", "enemy kick gated (P <= 0.5)",
+                  "own punches / club best", "enemy threat credited",
+                  "enemy threat without its kick",
+                  "enemy threat above its damage (crits, pilot, kill)",
                   "wooded target + woods on the line"):
             assert n[k] >= 20, (k, n)
-        assert skipped["prone turn"] > 0
+        # what the replay leaves out, by reason, exactly: a decision (of the
+        # 443 moved-enemy ones; 334 compared) or, for the last two, a path
+        assert len(cases) == MOVED_COMPARED
+        assert dict(skipped) == MOVED_SKIPPED
 
-    def test_java_ranker_uses_the_logged_own_kick(self):
-        """Java's ranked path carries ``myAttackPhysical`` = the own-kick value
-        (1v1: the maximum over one enemy)."""
+    def test_java_ranker_uses_the_logged_own_physical(self):
+        """Java's ranked path carries ``myAttackPhysical`` = her best physical
+        attack (1v1: the maximum over one enemy)."""
         cases, _ = moved_cases()
         for d, me, en, ctx, rows in cases:
             for r, _m in rows:
@@ -202,10 +284,17 @@ class TestInputs:
                                          (st["eweap"], st["erange"], st["erange0"])):
                 ws = [f for f in flags.split(",") if f] if flags != "none" else []
                 assert all(f[2:] == "--" and not (f[0] == "R" and f[1] == "D") for f in ws), flags
-                assert cached == fresh
+                if cached != fresh:
+                    # Java's cached range lags a location lost in the last
+                    # round (TODO.md T-422); the physical terms read the fresh
+                    # one (``_in_weapon_range``), and such decisions are not
+                    # compared (``moved_cases``)
+                    assert d["lost_since"] is None or any(d["lost_since"]), d
+                    n["cached range stale"] += 1
                 assert (fresh >= 1) == any(f[0] == "R" for f in ws)
                 n["no ready weapon"] += not any(f[0] == "R" for f in ws)
         assert n["no ready weapon"] >= 1
+        assert n["cached range stale"] == 3
 
     def test_ams_is_a_ready_weapon(self):
         """``Entity.getMaxWeaponRange`` loops every ``WeaponMounted``, the AMS
@@ -258,29 +347,53 @@ class TestInputs:
 
 
 class TestAgainstJava:
-    def test_own_kick_per_path(self):
+    def test_own_physical_per_path(self):
+        """Her right kick's guessed to-hit number and her best physical
+        attack (``calculateMyPhysicalDamagePotential``: kick, both punches,
+        club; T-213), exact per path."""
         cases, _ = moved_cases()
         board = _board(_data()["meta"]["board"])
         bad = []
         for d, me, en, ctx, rows in cases:
             for r, m in rows:
                 tn = pp.my_kick_tn(m, me, ctx, board)
-                v = pp.my_kick_damage(m, me, ctx, board)
+                v = pp.my_physical_damage(m, me, ctx, board)
                 if tn != _tn(r["my_tn"]) or v != r["my"]:
                     bad.append((d["unit"], d["seed"], d["round"], r, tn, v))
         assert not bad, bad[:5]
 
-    def test_enemy_kick_per_path(self):
+    def test_enemy_threat_per_path(self):
+        """The enemy's right kick's guessed to-hit number and its physical
+        threat (``calculateEnemyPhysicalThreat``: kick, both punches, club,
+        each priced with crits, pilot hits and kill odds; T-213), exact per
+        path."""
         cases, _ = moved_cases()
         board = _board(_data()["meta"]["board"])
         bad = []
         for d, me, en, ctx, rows in cases:
             for r, m in rows:
                 tn = pp.their_kick_tn(m, me, ctx, board)
-                v = pp.their_kick_damage(m, me, ctx, board)
+                v = pp.their_physical_threat(m, me, ctx, board)
                 if tn != _tn(r["their_tn"]) or v != r["their"]:
                     bad.append((d["unit"], d["seed"], d["round"], r, tn, v))
         assert not bad, bad[:5]
+
+    def test_the_kick_only_rule_differs(self):
+        """The pre-merge Java's kick-only, gated terms (``pre_merge``'s
+        ``physical`` rule) are not these values: the collection pins the
+        merged rule."""
+        from tests.sim_validation import pre_merge as pm
+        cases, _ = moved_cases()
+        board = _board(_data()["meta"]["board"])
+        n = Counter()
+        for d, me, en, ctx, rows in cases:
+            old = pm.OldPhysicalContext(ctx, ctx.tgt_elev + (0 if en["prone"] else 1),
+                                        0 if me["prone"] else 1)
+            for r, m in rows:
+                n["my"] += pm.old_my_kick_damage(m, me, old, board) != r["my"]
+                n["their"] += pm.old_their_kick_damage(m, me, old, board) != r["their"]
+        # paths whose kick-only value differs from Java's merged term
+        assert n == {"my": 2270, "their": 5091}, n
 
     def test_flank_kick_per_end_position(self):
         """Unmoved enemy: the flank-kick term of every end hex / facing Java
@@ -311,9 +424,12 @@ class TestAgainstJava:
     # Not reproduced. (Until 2026-11-28 the game fed the RL unit's legal end
     # positions, movement.enumerate_moves, which also missed prone turns and
     # held an end position more in three further decisions.)
-    KNOWN_CACHED = {("Jenner JR7-D", 14, 2), ("Hunchback HBK-4G", 13, 11),
-                    ("Preta C-PRT-O Invictus", 11, 8), ("Trebuchet TBT-5S", 2, 9),
-                    ("UrbanMech UM-R60", 14, 17)}
+    # (The collection on megamek rl-rank-term-dump 3954a1b63b, T-213: seven
+    # decisions, each Java set of another enemy hex / facing.)
+    KNOWN_CACHED = {("Hunchback HBK-4G", 13, 2), ("Locust LCT-1V", 17, 32),
+                    ("Locust LCT-1V", 18, 9), ("Trebuchet TBT-5S", 2, 17),
+                    ("Trebuchet TBT-5S", 4, 3), ("Trebuchet TBT-5S", 9, 12),
+                    ("UrbanMech UM-R60", 11, 7)}
 
     def test_enemy_potential_end_positions(self):
         """The game feeds the flank term (and the unmoved-enemy area,
@@ -338,7 +454,7 @@ class TestAgainstJava:
                 continue
             n += 1
         assert stale == self.KNOWN_CACHED
-        assert n == 145
+        assert n == 233
 
 
 # ---------------------------------------------------------------------------
@@ -384,7 +500,11 @@ class TestScoreWiring:
         # Java: TN = piloting 5 - 2 - 4 (dummy immobile target) + 1 (walked) = 0
         assert dmg_front - dmg_rear == math.floor(opp.template.tonnage / 5)
 
-    def test_enemy_kick_needs_her_in_the_enemy_forward_arc(self):
+    def test_enemy_threat_needs_her_in_the_enemy_arcs(self):
+        """The enemy's threat (T-213): its kick (TN 5 - 2 + 0 enemy stood + 0
+        TMM = 3) or both punches (TN 5 each), priced with crits, pilot hits
+        and kill odds, so at least the kick's expected damage; nothing once it
+        turns its back on her (no arm or forward arc)."""
         g = _duel()
         (ax, ay), (tx, ty), d = _open_pair(g)
         opp, rl = g.opp_unit, g.rl_unit
@@ -393,10 +513,28 @@ class TestScoreWiring:
         out = []
         for rf in ((d + 3) % 6, d):         # the enemy faces her / turns its back
             rl.x, rl.y, rl.facing = tx, ty, rf
-            ctx = pp.physical_context(opp.to_obs_dict(), rl.to_obs_dict(), g.board, True)
-            out.append(pp.their_kick_damage(move, opp.to_obs_dict(), ctx, g.board))
-        # facing her: TN 5 - 2 + 0 (enemy stood) + 0 (TMM) = 3
-        assert out == [math.floor(rl.template.tonnage / 5) * pp.to_hit_probability(3), 0.0]
+            ctx = pp.physical_context(pp.princess_view(opp), pp.princess_view(rl), g.board, True)
+            assert pp.their_kick_tn(move, opp.to_obs_dict(), ctx, g.board) == (3 if rf != d else None)
+            out.append(pp.their_physical_threat(move, pp.princess_view(opp), ctx, g.board))
+        # Facing her, by hand from the Java rule: calculateEnemyPhysicalThreat
+        # (BasicPathRanker.java:704-721) takes the best of the kick and the two
+        # punches together; each is physicalThreatValue (:731-742): expected
+        # damage + criticals x 30 + pilot hits x 100 + kill odds x 1000, from
+        # PhysicalInfo.initDamage (PhysicalInfo.java:189-357). Level, both
+        # standing: punches on the punch table, the kick on the kick table,
+        # from the front (direction 0). A punch: TN 5 (piloting 5), P = 83.3 / 100
+        # (Compute.oddsAbove, Compute.java:438-439), damage ceil(50 / 10) = 5,
+        # criticals 0.028 x 0.611 x P (PhysicalInfo.java:306-307,
+        # ProbabilityCalculator.java:201-202; no location of the pristine
+        # Hunchback has armor below 5), pilot hits 1/6 x P (the head's share
+        # of the front punch table, ProbabilityCalculator.java:54;
+        # PhysicalInfo.java:317-318), no kill. The kick (TN 3, P = 0.972,
+        # damage 10 on legs with 20 armor, no head on the kick table) is
+        # 10.22, below the punches' 36.95.
+        p = 83.3 / 100
+        punch = p * 5 + (0.028 * 0.611 * p) * 30.0 + ((1 / 6) * p) * 100.0 + 0.0 * 1000
+        assert out[0] == punch + punch
+        assert out[1] == 0.0
 
     def test_game_passes_the_enemy_end_positions(self, monkeypatch):
         """Moving first, Princess scores the flank kick against the RL unit's

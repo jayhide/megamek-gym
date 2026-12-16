@@ -233,14 +233,16 @@ class TestSim:
         which her unit loses a leg before the last round (seed 278, round 6
         of 8, until the roll for running with a damaged hip or gyro,
         2026-11-30: seeded games in which such a unit runs change; now seed
-        120 itself, round 7 of 9). Re-pinned with her unmoved-enemy estimate
+        120 itself, round 7 of 9; seed 257, round 7 of 9, since her closing
+        incentive, T-214, 2026-12-16; seed 281, round 19 of 41, since the
+        2026-12-16 upstream-port integration). Re-pinned with her unmoved-enemy estimate
         (2026-11-28, branch
         princess-unmoved: her moves change, so the seeded games do; seed 291,
         round 3 of 7, from the merge of her herding anchor, 2026-11-27; seed
         214, round 23 of 27, after the pilot-damage merge; seed 120 on the
         herding branch alone; seed 131 before both)."""
-        r = op.play_sim_game(CELL, 120)
-        assert r["sides"]["opp"]["leg_round"] == 7 and r["rounds"] == 9
+        r = op.play_sim_game(CELL, 281)
+        assert r["sides"]["opp"]["leg_round"] == 19 and r["rounds"] == 41
         assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):

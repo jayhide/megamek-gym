@@ -63,12 +63,12 @@ from megamek_gym.agent import OUTCOME_MAP, load_config_from_checkpoint, load_spa
 from megamek_gym.config import MegaMekConfig  # noqa: E402
 from megamek_gym.sim import firing  # noqa: E402
 from megamek_gym.sim.elevation import hex_elevation, move_end_elevation, unit_elevation  # noqa: E402
-from megamek_gym.sim.los import los_in_building  # noqa: E402
+from megamek_gym.sim.los import _degree, los_in_building  # noqa: E402
 from megamek_gym.sim.obs_los import hex_representatives  # noqa: E402
 from megamek_gym.sim.env import MegaMekSimEnv  # noqa: E402
 from megamek_gym.sim.reach import enemy_reachable_hexes  # noqa: E402
 
-CAUSES = ("enemy prone", "self prone", "water", "deck", "building", "other")
+CAUSES = ("enemy prone", "self prone", "water", "deck", "building", "divided line", "other")
 DEST_FEATURES = ("los", "def_cover", "off_cover", "def_cover_los", "off_cover_los", "def_line", "off_line")
 REACH_FEATURES = ("reach_frac", "reach_dmin")
 
@@ -91,6 +91,10 @@ def cause(a, b, board) -> str:
         return "deck"
     if board.has_building(a.x, a.y) or board.has_building(b.x, b.y):
         return "building"
+    if _degree(a.x, a.y, b.x, b.y) % 60 == 30:
+        # the rule takes one side's woods and cover (Java's losDivided), the
+        # table either side's cover (docs/TODO.md T-023)
+        return "divided line"
     return "other"
 
 

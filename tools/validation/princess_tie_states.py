@@ -13,7 +13,8 @@ dump needed); the heat-phase inputs ``roll_log.heat_breakdown`` that the heat
 entry's runner read come from the ``rl.debug.heat`` dump (``MEGAMEK_RL_DEBUG=heat``).
 
 The output is the fixture of ``tests/test_princess_tie_break.py``
-(``TestJavaTieBreak``): on each stored state the sim ranks its own legal
+(``TestJavaTieBreak``, collected on the old Java whose full ties went by
+identity hash): on each stored state the sim ranks its own legal
 moves, and where Java's move is among the sim's moves tied for the best rank
 the sim's deterministic tie keys (hexes moved, expected damage) must not put
 another tied move above it.
@@ -27,6 +28,19 @@ usage:
   poetry run python tools/validation/princess_tie_states.py --megamek-dir D \\
       --unit "Jenner JR7-D" --games 40 --out tests/data/princess_tie_states.json.gz \\
       [--port 24000 --lanes 4 --append]
+
+``--order RAW...`` (no games) builds the fixture of ``TestJavaTieOrder``
+(``tests/data/princess_tie_order_states.json.gz``) from files collected with
+``tools/validation/princess_path_states.py`` (raw, not ``--compact``: only
+the raw files keep her list in its order): per decision the units, her list
+as Java handed it to the ranker (``[rl-paths-in]``) as a digest of its packed
+paths in order and of the same paths sorted (``order_record``), and Java's first full tie
+(``[rl-paths-ranked]``: equal rank, hexes moved and expected damage, the
+``RankedPath`` order since upstream ``RankedPath.compareTo`` breaks such a tie
+on creation order, the earliest ranked path first).
+
+  python tools/validation/princess_tie_states.py --order RAW... \\
+      --out tests/data/princess_tie_order_states.json.gz
 """
 from __future__ import annotations
 
@@ -179,9 +193,91 @@ def _lane(args, i: int, seeds: list[int]) -> list[dict]:
     return out
 
 
+def order_digest(packed: list[int]) -> str:
+    """The digest of a path list in order (``princess_path_states.pack_path``
+    integers): the fixture keeps the order without the list."""
+    import hashlib
+    return hashlib.blake2b(json.dumps(packed).encode(), digest_size=8).hexdigest()
+
+
+def order_record(r: dict, board) -> dict:
+    """One raw ``princess_path_states`` decision for the tie-order fixture.
+
+    ``list``: ``long`` when the decision built her long-range list (the
+    bridge's ``[rl-mtc-list]`` lines: handed in, or switched to on
+    ``MoveToContact``), else ``unit`` (her unit paths). ``tie_in_order``:
+    every group of full ties of the ranked set comes in the order of the list
+    handed in (None for a ranked path that is not in it): the reading that the
+    winner of a tie is the earliest ranked path. ``top``: Java's first full
+    tie, packed, in her order; ``top_damage``: its expected damage."""
+    import princess_path_states as ps
+    pin, rk = r["paths_in"], r["ranked"]
+    pool: dict = {}
+    for i, p in enumerate(pin):
+        pool.setdefault(tuple(p), []).append(i)
+    idx = []
+    for p in rk:
+        got = pool.get(tuple(p[:10]))
+        idx.append(got.pop(0) if got else None)
+    in_list = all(i is not None for i in idx)
+
+    def key(p):
+        return (p[10], p[4], p[11])
+    tie_in_order = None
+    if in_list:
+        tie_in_order = all(idx[a] > idx[a - 1] for a in range(1, len(rk))
+                           if key(rk[a]) == key(rk[a - 1]))
+    top = [p for p in rk if key(p) == key(rk[0])] if rk else []
+    o = r["opp"]
+    rec = {k: r[k] for k in ("unit", "board", "seed", "round", "k", "rl_moved", "rl_immobile",
+                             "rl_was")}
+    for side in ("opp", "rl"):
+        u = dict(r[side])
+        if "crit_state" in u:
+            u["crit_state"] = {k: v for k, v in u["crit_state"].items() if k != "crit_slots"}
+        rec[side] = u
+    packed = [ps.pack_path(p) for p in pin]
+    rec.update(
+        java={f: r["java"][f] for f in ("wmp", "rmp", "jmp", "behavior")},
+        best=ps.pack_path(r["java"]["best"]),
+        list="long" if (r.get("lr") or {}).get("lists") else "unit",
+        stale=not all(ps.replays(p, o["x"], o["y"], o["facing"], board) for p in pin + rk),
+        n_in=len(pin), in_digest=order_digest(packed), set_digest=order_digest(sorted(packed)),
+        tie_in_order=tie_in_order,
+        top=[ps.pack_path(p) for p in top], top_damage=top[0][11] if top else 0.0)
+    return rec
+
+
+def build_order_fixture(files: list[str], out: Path) -> int:
+    from megamek_gym.config import MegaMekConfig
+    from megamek_gym.sim.env import MegaMekSimEnv
+    boards: dict = {}
+    recs, metas = [], []
+    for f in files:
+        raw = json.loads(gzip.decompress(Path(f).read_bytes()))
+        metas.append(raw["meta"])
+        for r in raw["decisions"]:
+            if r["board"] not in boards:
+                boards[r["board"]] = MegaMekSimEnv._load_board(
+                    MegaMekConfig(board=r["board"], backend="sim"))
+            recs.append(order_record(r, boards[r["board"]]))
+    recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
+    meta = {"source": "tools/validation/princess_tie_states.py --order",
+            "collected_with": "tools/validation/princess_path_states.py",
+            "megamek_git": sorted({m.get("megamek_git") for m in metas if m.get("megamek_git")}),
+            "order_of": [Path(f).name for f in files]}
+    out.write_bytes(gzip.compress(json.dumps({"meta": meta, "decisions": recs},
+                                             separators=(",", ":")).encode(), mtime=0))
+    print(f"{len(recs)} decisions -> {out} ({out.stat().st_size / 1e3:.0f} kB)")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--megamek-dir", required=True)
+    ap.add_argument("--megamek-dir")
+    ap.add_argument("--order", metavar="RAW", nargs="+",
+                    help="build the tie-order fixture --out from princess_path_states.py "
+                         "collections (no games)")
     ap.add_argument("--unit", default="Jenner JR7-D")
     ap.add_argument("--games", type=int, default=40)
     ap.add_argument("--seed0", type=int, default=0)
@@ -190,6 +286,10 @@ def main(argv=None) -> int:
     ap.add_argument("--lanes", type=int, default=4)
     ap.add_argument("--append", action="store_true")
     args = ap.parse_args(argv)
+    if args.order:
+        return build_order_fixture(args.order, Path(args.out))
+    if not args.megamek_dir:
+        ap.error("--megamek-dir is required to play games")
     seeds = list(range(args.seed0, args.seed0 + args.games))
     with ThreadPoolExecutor(args.lanes) as ex:
         parts = list(ex.map(lambda i: _lane(args, i, seeds[i::args.lanes]), range(args.lanes)))

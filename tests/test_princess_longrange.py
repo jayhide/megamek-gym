@@ -432,7 +432,104 @@ def _compare_decision(rec: dict) -> str:
     return "set: unit paths ranked"
 
 
+def _long_range_cases() -> tuple[dict, dict, list]:
+    """``test_ranks_and_pick_of_the_long_range_list``'s comparison: the
+    counts, the decisions not exact with their cause, and the compared ones
+    whose stored ranks are not the sim's (``"ranks"``) or whose Java pick is
+    not first (``"pick"``)."""
+    n, known, bad = Counter(), {}, []
+    for board, unit in CELLS:
+        for rec in _cell(board, unit):
+            if rec["skip"]:
+                continue
+            d, opp = rec["d"], rec["opp"]
+            choice, same, obs = _decide(rec, anchor=True)
+            if (not same or choice.behavior != d["java"]["behavior"]
+                    or choice.long_range is None or choice.long_range.result != "long"):
+                continue
+            n["decisions"] += 1
+            sim: dict = {}
+            for m, k in zip(choice.paths, choice.keys):
+                sim.setdefault(ps.sim_path_key(m, opp, obs), Counter())[(k[0], k[2])] += 1
+            java: dict = {}
+            for v, rank, dmg in d["top"]:
+                java.setdefault(v, Counter())[(rank, dmg)] += 1
+            if not all(v in sim for v in java):
+                # the ranked sets differ (test_behaviour_and_ranked_set)
+                n["a stored path is not in the sim's list"] += 1
+                if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
+                    known[rec["id"]] = "ranks"
+                continue
+            if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
+                                        for a in d["opp"]["armor"]):
+                known[rec["id"]] = "stored units later than the decision"
+                continue
+            if any(cnt - sim[v] for v, cnt in java.items()):
+                bad.append((rec["id"], "ranks"))
+                continue
+            n["exact"] += 1
+            n["stored paths"] += len(d["top"])
+            best = max(choice.keys)
+            first = {ps.sim_path_key(m, opp, obs)
+                     for m, k in zip(choice.paths, choice.keys) if k == best}
+            if d["java"]["best"] not in first:
+                bad.append((rec["id"], "pick"))
+            n["no valid unit path"] += choice.no_valid
+    return dict(n), known, bad
+
+
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+    from tests.sim_validation.pre_merge import pre_merge_longrange
+    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["closing"]
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["unmoved"]
+
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["physical"]
+
+    def test_the_merged_longrange_rule_differs(self, monkeypatch):
+        """Under the merged Java's long-range search (built at first
+        use, MoveToContact to her hot spots or the far edge; wading
+        cost on every step) the pre-merge records no longer replay as pinned:
+        the ``longrange`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_longrange
+        merged_longrange(monkeypatch)
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["longrange"]
+
     def test_fixture_and_skips(self):
         """The fixture's shape, and every decision left out of the
         comparisons, by reason."""
@@ -596,46 +693,12 @@ class TestAgainstJava:
         the expected damage of each stored path are the sim's bit for bit (an
         end state listed several times: Java's values among the sim's
         entries of that state, as multisets), and Java's pick is first under
-        the sim's whole order (rank, hexes moved, expected damage) up to the
-        tie-break stand-in. ``RANKS``: the counts; ``RANKS_KNOWN``: the
+        the sim's whole order (rank, hexes moved, expected damage) up to a
+        full tie (identity hash in the Java these decisions come from). ``RANKS``: the counts; ``RANKS_KNOWN``: the
         decisions that are not exact, with cause."""
-        n = Counter()
-        known = {}
-        for board, unit in CELLS:
-            for rec in _cell(board, unit):
-                if rec["skip"]:
-                    continue
-                d, opp = rec["d"], rec["opp"]
-                choice, same, obs = _decide(rec, anchor=True)
-                if (not same or choice.behavior != d["java"]["behavior"]
-                        or choice.long_range is None or choice.long_range.result != "long"):
-                    continue
-                n["decisions"] += 1
-                sim: dict = {}
-                for m, k in zip(choice.paths, choice.keys):
-                    sim.setdefault(ps.sim_path_key(m, opp, obs), Counter())[(k[0], k[2])] += 1
-                java: dict = {}
-                for v, rank, dmg in d["top"]:
-                    java.setdefault(v, Counter())[(rank, dmg)] += 1
-                if not all(v in sim for v in java):
-                    # the ranked sets differ (test_behaviour_and_ranked_set)
-                    n["a stored path is not in the sim's list"] += 1
-                    if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
-                        known[rec["id"]] = "ranks"
-                    continue
-                if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
-                                            for a in d["opp"]["armor"]):
-                    known[rec["id"]] = "stored units later than the decision"
-                    continue
-                assert not any(cnt - sim[v] for v, cnt in java.items()), rec["id"]
-                n["exact"] += 1
-                n["stored paths"] += len(d["top"])
-                best = max(choice.keys)
-                first = {ps.sim_path_key(m, opp, obs)
-                         for m, k in zip(choice.paths, choice.keys) if k == best}
-                assert d["java"]["best"] in first, rec["id"]
-                n["no valid unit path"] += choice.no_valid
-        assert dict(n) == RANKS
+        n, known, bad = _long_range_cases()
+        assert bad == [(k, v[0]) for k, v in RANKS_BAD.items()]
+        assert n == RANKS
         assert known == {k: v[0] for k, v in RANKS_KNOWN.items()}
         # Downtown Trebuchet seed 2 round 5: Java's record holds the leveling
         # target, and every stored path with expected damage ends next to it
@@ -766,6 +829,12 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
 # order (a walk the collapse rule drops at the 50-ton Preta's bridge seeds
 # nothing, 2026-12-15).
 
+# Downtown since her search takes Java's building steps (T-454,
+# 2026-12-16-port-success-probability): Hunchback ok 44 -> 54, Jenner 'set:
+# unit paths ranked' 2 -> 0, Locust ok 4 -> 5, Preta ok 18 -> 96 (long-range
+# list 12 -> 0, ranked 10 -> 1), UrbanMech unchanged; Trebuchet ok 102 -> 116
+# but 'set: unit paths ranked' 3 -> 11 (seed 4 rounds 18-36, newly compared:
+# TODO.md T-571).
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('BattleForce', 'Preta'): {'ok': 44,
                             'set: long-range list': 2,
@@ -775,17 +844,16 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('Desert', 'Locust'): {'ok': 90, 'unit paths': 2},
  ('Desert', 'Trebuchet'): {'ok': 47},
  ('Desert', 'UrbanMech'): {'ok': 59},
- ('Downtown', 'Hunchback'): {'ok': 44, 'unit paths': 13},
- ('Downtown', 'Jenner'): {'set: unit paths ranked': 2, 'unit paths': 40},
- ('Downtown', 'Locust'): {'ok': 4, 'unit paths': 38},
- ('Downtown', 'Preta'): {'ok': 18,
-                         'set: long-range list': 12,
-                         'set: unit paths ranked': 10,
-                         'unit paths': 106},
- ('Downtown', 'Trebuchet'): {'ok': 102,
+ ('Downtown', 'Hunchback'): {'ok': 54, 'unit paths': 3},
+ ('Downtown', 'Jenner'): {'ok': 2, 'unit paths': 40},
+ ('Downtown', 'Locust'): {'ok': 5, 'unit paths': 37},
+ ('Downtown', 'Preta'): {'ok': 96,
+                         'set: unit paths ranked': 1,
+                         'unit paths': 49},
+ ('Downtown', 'Trebuchet'): {'ok': 116,
                              'set: long-range list': 1,
-                             'set: unit paths ranked': 3,
-                             'unit paths': 36},
+                             'set: unit paths ranked': 11,
+                             'unit paths': 14},
  ('Downtown', 'UrbanMech'): {'ok': 11, 'unit paths': 40},
  ('Woodland', 'Hunchback'): {'ok': 28},
  ('Woodland', 'Jenner'): {'ok': 32},
@@ -810,8 +878,20 @@ RL_ELEVATION_BEHAVIOR: dict = {}
 # the decision.
 # (146 / 135 / 2,574 until 2026-11-30: the decision whose behaviour became Java's
 # with her line of sight at the units' current state is compared since, exact.)
-RANKS: dict = {"decisions": 147, "exact": 136, "stored paths": 2594, "no valid unit path": 2,
-               "a stored path is not in the sim's list": 10}
+# Since her search takes Java's building steps (T-454): 175 decisions, 172
+# exact (3,299 stored paths), 1 with a stored path not in the sim's list, and
+# one whose stored ranks are not the sim's (``RANKS_BAD``).
+RANKS: dict = {"decisions": 175, "exact": 172, "stored paths": 3299, "no valid unit path": 2,
+               "a stored path is not in the sim's list": 1}
+# Compared decisions whose stored ranks are not the sim's: (what, owner).
+# Downtown Trebuchet seed 4 round 8: compared since T-454's port (its unit
+# paths became Java's), ranks off (TODO.md T-571)
+RANKS_BAD: dict = {("Downtown", "Trebuchet", 4, 8, 0): ("ranks", "T-571")}
+# Under each merged rule alone (the old-record controls): the compared
+# decisions still exact, and the ones whose stored ranks are no longer the
+# sim's / whose pick is not first: the rank term the switch owns
+LONG_RANGE_MERGED = {"closing": (34, Counter({"ranks": 139})), "unmoved": (158, Counter({"ranks": 15})),
+                     "physical": (171, Counter({"ranks": 2})), "longrange": (159, Counter({"pick": 2, "ranks": 2}))}
 RANKS_KNOWN: dict = {
     # Java's record of the list holds a leveling target, (10,16), and the
     # stored paths that end next to it have expected damage 4.17 / 18.34 where
@@ -957,18 +1037,23 @@ class TestRules:
         assert all(c is not None and not c.get("illegal") and c["mp_used"] <= opp.run_mp
                    for c in clipped)
 
-    def test_clipped_path_is_scored_where_java_reads_the_path_as_listed(self):
+    def test_clipped_path_is_scored_where_java_reads_the_path_as_listed(self, monkeypatch):
         """A path cut to its legal steps in a list ranked unvalidated
         (``clip_move``, ``"clipped_from"``): Java cuts the copy it stores
         (``BasicPathRanker.rankPath``: ``pathCopy``, :833, clipped by
         ``calculateMovePathPSRDamage`` at :851) and still reads the path as
         listed for the unmoved-enemy estimate (:891: end hex and facing) and
-        for the distance of the aggression term (:974). Against a moved enemy
-        only the aggression term differs from the clipped end's score;
-        against an unmoved one the damage estimates are those of the end as
-        listed, the facing term the clipped end's."""
+        for the distance of the aggression term (:974) and of the closing
+        incentive (:2101, T-214). Against a moved enemy only those two terms
+        (and the facing term, when the incentive decides square-up
+        differently) differ from the clipped end's score; against an unmoved
+        one the damage estimates are those of the end as listed, the facing
+        term the clipped end's; her own estimate's movement discount (T-332)
+        is the listed path's last step's, ``MOVE_ILLEGAL``: none (1.0)."""
         g = _game("Trebuchet TBT-5S", WOODLAND)
         opp, rl = g.opp_unit, g.rl_unit
+        # her hex fixed (the game's first round moves her by her own rank)
+        opp.x, opp.y, opp.facing = 7, 12, 0
         b = g.board
         rl_xy = (rl.x, rl.y)
         paths = pp.RoundPaths(opp, b, rl_xy)
@@ -981,9 +1066,11 @@ class TestRules:
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
         reach = {(x, y) for x, y, _f in ends}
 
-        def parts(m, moved):
+        def parts(m, moved, terms=None):
             return princess.score_move_parts(m, oo, ro, b, g.board_hexes, g.los_table, moved,
-                                             None, reach, ends)
+                                             None, reach, ends, parts=terms)
+
+        melee = princess.estimated_melee_damage(oo)
 
         def facing_mod(x, y, f):
             return princess._FACING_MOD_MULTIPLIER * princess._facing_diff(x, y, f, *rl_xy, oo, b)
@@ -997,16 +1084,28 @@ class TestRules:
             d_list = b.hex_distance(ux, uy, *rl_xy)
             assert d_clip != d_list and min(d_clip, d_list) > 0
             # a moved enemy: evaluateMovedEnemy reads the clipped copy
-            got, got_dmg = parts(c, True)
-            want, want_dmg = parts(at_clip, True)
+            gt, wt = {}, {}
+            got, got_dmg = parts(c, True, gt)
+            want, want_dmg = parts(at_clip, True, wt)
             assert got_dmg == want_dmg
-            assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION, abs=1e-9)
-            # an unmoved enemy: the estimate of the end as listed
-            got, got_dmg = parts(c, False)
-            want, want_dmg = parts(as_listed, False)
+            close = princess.close_range_incentive(oo, d_list, melee, {})[0]
+            assert gt["closeRangeIncentive"] == close
+            assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION
+                                        + close - wt["closeRangeIncentive"]
+                                        - gt["facingMod"] + wt["facingMod"], abs=1e-9)
+            # an unmoved enemy: the estimate of the end as listed, whose last
+            # step is illegal (no movement discount)
+            gt, wt = {}, {}
+            got, got_dmg = parts(c, False, gt)
+            assert gt["rlMoveDiscount"] == 1.0
+            assert princess.attacker_movement_damage_discount(at_clip, oo) < 1.0
+            with monkeypatch.context() as m:
+                m.setattr(princess, "attacker_movement_damage_discount", lambda *_a: 1.0)
+                want, want_dmg = parts(as_listed, False, wt)
             assert got_dmg == want_dmg
-            assert got == pytest.approx(want + facing_mod(ux, uy, uf)
-                                        - facing_mod(c["dest_x"], c["dest_y"], c["facing"]), abs=1e-9)
+            assert gt["closeRangeIncentive"] == wt["closeRangeIncentive"] == close
+            assert gt["facingMod"] == facing_mod(c["dest_x"], c["dest_y"], c["facing"]) or gt["rlSquareUp"]
+            assert got == pytest.approx(want + wt["facingMod"] - gt["facingMod"], abs=1e-9)
             damage_differs += got_dmg != parts(at_clip, False)[1]
         assert damage_differs == 1
 
@@ -1147,23 +1246,6 @@ class TestRules:
                            lambda: paths.long_paths(rl_xy, 27.0, True), miss, 27.0)
         assert c.behavior == lr.NO_PATH and c.long_range.result == "nopath"
         assert c.paths == pp.validate_paths(cands, opp, g.board, rl_xy)
-
-    def test_copies_are_numbered_for_the_tie_stand_in(self):
-        g = _game("Trebuchet TBT-5S", WOODLAND)
-        opp, rl = g.opp_unit, g.rl_unit
-        rl_xy = (rl.x, rl.y)
-        paths = pp.RoundPaths(opp, g.board, rl_xy)
-        c = lr.ranked_list(opp, g.board, paths.base, rl_xy,
-                           lambda: paths.long_paths(rl_xy, 27.0, False),
-                           lambda ms: [(0.0, 0, 0.0)] * len(ms), 27.0)
-        ident = Counter((m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m.get("copy", 0))
-                        for m in c.paths)
-        assert max(ident.values()) == 1 and any(m.get("copy") for m in c.paths)
-        tb = princess.TieBreak(7, 3, 0)
-        a = next(m for m in c.paths if m.get("copy"))
-        twin = dict(a)
-        del twin["copy"]
-        assert princess.tie_break_key(a, tb) != princess.tie_break_key(twin, tb)
 
     def test_game_switches_and_leaves_no_state(self):
         """In a game: a Hunchback out of range of an unmoved enemy has no

@@ -22,6 +22,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -71,10 +72,15 @@ def _ident(d: dict) -> tuple:
     return (_SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
 
-def _units(d: dict):
-    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
+def _units(d: dict, seat=None):
+    """The stored units rebuilt; *seat* a board: re-seated at the elevation
+    the live game holds them at (``reconstruct.seat_as_live``)."""
+    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit, seat_as_live
     opp = reconstruct_unit(d["opp"], d["unit"])
     rl = reconstruct_unit(d["rl"], d["unit"])
+    if seat is not None:
+        seat_as_live(opp, seat)
+        seat_as_live(rl, seat)
     ps.impose_readiness(rl, d["rl"])          # Java's readiness, where recorded (T-206)
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]
@@ -172,10 +178,92 @@ def _tie_case(rec: dict) -> bool | None:
     return all(k[1:] <= pick[1:] for v, k in zip(packed, keys) if v in sim_tie)
 
 
+def _pick_cases() -> tuple[dict, list]:
+    """``test_java_pick_is_first_under_the_sim_keys``'s comparison: per board
+    the decisions compared (ranked set Java's, both rankers' best-rank tie
+    the same), and the ones whose Java pick is not first under the sim's
+    remaining keys."""
+    n, bad = Counter(), []
+    for r in _classified():
+        d = r["d"]
+        if (r["skip"] or d["other"] or d["java"]["behavior"] == "MoveToContact"
+                or not r["ranked_equal"]):
+            continue
+        res = _tie_case(r)
+        if res is None:
+            continue
+        n[r["id"][0]] += 1
+        if not res:
+            bad.append(r["id"])
+    return dict(n), bad
+
+
+# _pick_cases: decisions compared per board (the pre-merge rules), and under
+# each merged rule alone (decisions compared, picks not first): each switch's
+# rank term changes which decisions' best-rank ties are Java's (the picks
+# stay first under the remaining keys)
+PICK_FIRST = {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
+PICK_MERGED = {
+    "closing": ({"Woodland": 91, "Desert": 53, "Downtown": 21, "BattleForce": 12}, 0),
+    "unmoved": ({"Woodland": 182, "Desert": 105, "Downtown": 23, "BattleForce": 22}, 0),
+    "physical": ({"Woodland": 173, "Desert": 151, "Downtown": 31, "BattleForce": 19}, 0),
+    "hold": ({"Woodland": 220, "Desert": 155, "Downtown": 35, "BattleForce": 24}, 0),
+}
+
+
+def _merged_pick_cases() -> tuple[dict, int]:
+    n, bad = _pick_cases()
+    return n, len(bad)
+
+
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
     """The sim's lists on real-Princess decisions (Java games, megamek
     ``f7057d5b41``: 8 games per unit on Woodland, 6 on Desert Mountain 2 for
     three units, 3 each on BattleForce 2 and City (Downtown) for two)."""
+
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        assert _merged_pick_cases() == PICK_MERGED["closing"]
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        assert _merged_pick_cases() == PICK_MERGED["unmoved"]
+
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        assert _merged_pick_cases() == PICK_MERGED["physical"]
+
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        assert _merged_pick_cases() == PICK_MERGED["hold"]
 
     # Java's jump MP is below the sim's: a jump jet is hit, which the sim's
     # unit does not model (docs/sim-status.md). Not compared.
@@ -334,8 +422,10 @@ class TestAgainstJava:
     # City (Downtown): Java's enumerator enters light buildings (CF 15) the
     # UrbanMech's weight would collapse, and validatePaths' collapse rule
     # drops them before ranking; the sim's search does not enter them. Java
-    # holds paths the sim lacks, never the reverse.
-    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 29, (6, 13): 6, (6, 14): 4, (10, 16): 3,
+    # holds paths the sim lacks, never the reverse. Since her search takes
+    # Java's building steps (T-454, 2026-12-16) one decision fewer differs
+    # (39 -> 38; (5, 10) 29 -> 28).
+    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 28, (6, 13): 6, (6, 14): 4, (10, 16): 3,
                            (4, 8): 1, (4, 0): 1}
 
     def test_water_and_city_boards_are_not_exact(self):
@@ -371,7 +461,7 @@ class TestAgainstJava:
         assert n == {"BattleForce": 39, "Downtown": 80}
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
-        assert len(enum["Downtown"]) == 39 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
+        assert len(enum["Downtown"]) == 38 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
         assert ranked.get("BattleForce", set()) == self.BF2_RANKED      # 35 / 35 (33 until 2026-12-01)
         assert set(ranked) <= {"BattleForce"}                           # Downtown 78 / 78
         assert self.BF2_RANKED <= self.BF2_ENUM
@@ -408,17 +498,8 @@ class TestAgainstJava:
         Java's pick on the sim's next keys (hexes moved, expected damage). The
         tie fixture's two keys-above cases and four fewer-hexes cases
         (``test_princess_tie_break.py``) were of this kind with the RL list."""
-        n = Counter()
-        for r in _classified():
-            d = r["d"]
-            if (r["skip"] or d["other"] or d["java"]["behavior"] == "MoveToContact"
-                    or not r["ranked_equal"]):
-                continue
-            res = _tie_case(r)
-            if res is None:
-                continue
-            n[r["id"][0]] += 1
-            assert res, r["id"]
+        n, bad = _pick_cases()
+        assert bad == []
         # Re-pinned on the merged batch (skid rule + no jump from depth-2 water
         # + water cover + unmoved-enemy estimate, 2026-11-28): each branch
         # alone gave 172 / 91 / 20 / 20 (skid + deep water) and 219 / 157 /
@@ -432,7 +513,7 @@ class TestAgainstJava:
         # 17 on that branch before the facing term)
         # BattleForce 2 23 -> 25 with the deck-to-water rule (2026-12-01): the two
         # ranked sets above are Java's now
-        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
+        assert n == PICK_FIRST
 
 
 # ---------------------------------------------------------------------------

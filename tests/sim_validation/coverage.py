@@ -140,8 +140,10 @@ def pilot_ko_rl(trace) -> list[str]:
 
 
 def pilot_ko_princess(trace) -> list[str]:
-    """TestUnconsciousPrincess: a firing phase with her out, a shot at her
-    then, a wake-up roll."""
+    """TestUnconsciousPrincess: she is out before her first move (the RL unit
+    moves first in round 1, where the injection lands: seed-repins entry, seed 8 lost
+    that on the new Java), a firing phase with her out, a shot at her then, a
+    wake-up roll."""
     out = shots = 0
     for o in _obs(trace):
         st = (o.get("firing_report") or {}).get("opp_entity") or {}
@@ -149,7 +151,9 @@ def pilot_ko_princess(trace) -> list[str]:
             out += 1
             shots += sum(1 for a in (o.get("roll_log") or {}).get("weapon_attacks", [])
                          if a["target_id"] == st["entity_id"])
-    return _need({"a firing phase out": out, "a shot at her while out": shots,
+    first = _obs(trace)[0].get("rl_moves_first", False) if trace.steps else False
+    return _need({"the RL unit moves first in round 1": first,
+                  "a firing phase out": out, "a shot at her while out": shots,
                   "a wake-up roll": _crew(trace, "wake_up")})
 
 
@@ -177,6 +181,23 @@ def roll_log_game(trace) -> list[str]:
                   "a rolled consciousness roll": _crew(trace, "consciousness")})
 
 
+def princess_spot(trace) -> list[str]:
+    """princess_spot_trace (test_val_fire_plan.TestPrincessFireTurn): a phase
+    where the sim's plan has a weapon and Java's Princess spots instead (T-340),
+    and one where she fires. Met at once on a Java build without
+    ``roll_log.fire_actions`` (the tests skip)."""
+    if not any("fire_actions" in log for log in _logs(trace)):
+        return []
+    from megamek_gym.sim.board import BOARD
+    from megamek_gym.sim.los import LosTable
+    from tests.sim_validation.fire_plan import trace_unit_names, validate_princess_fire_trace
+    res = validate_princess_fire_trace(trace.steps, trace_unit_names(trace.steps), BOARD,
+                                       LosTable(BOARD))
+    return _need({"a spot instead of a trivial shot": any(
+                      r.spot_instead_of_fire and r.java[1] for r in res.records),
+                  "a phase she fires": any(r.java[0] for r in res.records)})
+
+
 #: fixture name -> requirement
 REQUIREMENTS = {
     "java_trace": asked_order,
@@ -193,6 +214,7 @@ REQUIREMENTS = {
     "pilot_ko_princess_trace": pilot_ko_princess,
     "melee_trace": melee_game,
     "roll_log_trace": roll_log_game,
+    "princess_spot_trace": princess_spot,
 }
 
 

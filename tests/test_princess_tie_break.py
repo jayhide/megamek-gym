@@ -1,21 +1,28 @@
 """Princess's order among equally ranked paths (Java ``RankedPath.compareTo``).
 
-Java's ``PathRanker.rankPaths`` keeps the ranked paths in a reverse-ordered
-``TreeSet`` and moves along ``first()`` (PathRanker.java:124, 286): the highest
-rank, then the most hexes moved, then the most expected damage
-(RankedPath.java:88-106), then the sign of an identity hash (:107) — the
-sim's stand-in for that last key is ``princess.tie_break_key``, a uniform
-pick among the moves still tied (a modelling choice, not Java's rule).
+Java's ``PathRanker.rankPaths`` ranks the paths of her list one after the
+other and keeps them in a reverse-ordered ``TreeSet``; she moves along
+``first()`` (PathRanker.java:196-205, 286): the highest rank, then the most
+hexes moved, then the most expected damage (RankedPath.java:98-125), then,
+since upstream gave ``RankedPath`` a creation counter, the path ranked first
+-- the earliest in her list. The sim's ``select_move`` keeps the first of
+fully tied paths, so the rule is exact when her list
+(``princess_paths.candidate_paths``) comes in Java's order.
 
+``TestJavaTieOrder`` pins that on Java's own lists and ties
+(``tests/data/princess_tie_order_states.json.gz``, built by
+``tools/validation/princess_tie_states.py --order`` from
+``princess_path_states.py`` collections on megamek ``39282d3e55``).
 ``TestJavaTieBreak`` pins the deterministic keys on real-Princess decisions
-from Java games (``tests/data/princess_tie_states.json.gz``, written by
-``tools/validation/princess_tie_states.py``).
+of the old Java (``tests/data/princess_tie_states.json.gz``, identity-hash
+tie rule; the keys it checks do not depend on that rule).
 """
 from __future__ import annotations
 
 import gzip
 import json
-import random
+import sys
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -23,11 +30,14 @@ import pytest
 from megamek_gym.sim.princess_physical import princess_view
 from megamek_gym.sim import princess
 from megamek_gym.sim.game import Game
-from megamek_gym.sim.movement import enumerate_moves
-from megamek_gym.sim.princess import TieBreak, rank_moves, select_move, tie_break_key
+from megamek_gym.sim.princess import rank_moves, select_move
 from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
 
+# ``princess_path_states`` lives in tools/validation (as in test_princess_candidates).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
+
 FIXTURE = Path(__file__).parent / "data" / "princess_tie_states.json.gz"
+ORDER_FIXTURE = Path(__file__).parent / "data" / "princess_tie_order_states.json.gz"
 
 
 def _move(i, rank, hexes, dmg):
@@ -41,11 +51,11 @@ def scored(monkeypatch):
     monkeypatch.setattr(princess, "score_move_parts",
                         lambda m, *a, **k: (m["_rank"], m["_dmg"]))
 
-    def pick(moves, tie_break=None):
-        return select_move(moves, {}, {}, None, [], None, tie_break=tie_break)
+    def pick(moves):
+        return select_move(moves, {}, {}, None, [], None)
 
-    def order(moves, tie_break=None):
-        return rank_moves(moves, {}, {}, None, [], None, tie_break=tie_break)
+    def order(moves):
+        return rank_moves(moves, {}, {}, None, [], None)
     return pick, order
 
 
@@ -60,7 +70,6 @@ class TestOrderKeys:
         pick, _ = scored
         moves = [_move(0, 5.0, 0, 9.0), _move(1, 5.0, 3, 0.0), _move(2, 5.0, 2, 9.0)]
         assert pick(moves) == 1
-        assert pick(moves, TieBreak(1, 1, 0)) == 1
 
     def test_expected_damage_breaks_equal_hexes(self, scored):
         pick, _ = scored
@@ -73,11 +82,12 @@ class TestOrderKeys:
         moves = [_move(0, 5.0, 0, 0.0), _move(1, 5.0 - 1e-12, 4, 0.0)]
         assert pick(moves) == 0
 
-    def test_without_context_first_of_fully_tied(self, scored):
+    def test_first_of_fully_tied(self, scored):
+        """The creation counter: the earliest ranked of fully tied paths."""
         pick, order = scored
-        moves = [_move(i, 5.0, 3, 1.0) for i in range(4)]
-        assert pick(moves) == 0
-        assert order(moves) == [0, 1, 2, 3]
+        moves = [_move(9, 5.0, 2, 9.0)] + [_move(i, 5.0, 3, 1.0) for i in range(4)]
+        assert pick(moves) == 1
+        assert order(moves) == [1, 2, 3, 4, 0]
 
     def test_rank_moves_follows_the_order(self, scored):
         pick, order = scored
@@ -86,69 +96,184 @@ class TestOrderKeys:
         assert order(moves) == [4, 3, 2, 1, 0]
         assert order(moves)[0] == pick(moves)
 
-    def test_last_key_spreads_over_the_fully_tied(self, scored):
-        """With a decision context every fully tied move gets picked in some
-        decisions, and the deterministic keys still decide first."""
-        pick, order = scored
-        moves = [_move(i, 5.0, 3, 1.0) for i in range(4)] + [_move(9, 5.0, 2, 9.0)]
-        picks = [pick(moves, TieBreak(7, r, 0)) for r in range(1, 200)]
-        assert set(picks) == {0, 1, 2, 3}
-        for r in (1, 2, 3):
-            ctx = TieBreak(7, r, 0)
-            assert order(moves, ctx)[0] == pick(moves, ctx)
-            assert order(moves, ctx)[-1] == 4
-
-    def test_last_key_is_a_function_of_move_and_context(self):
-        m = _move(3, 0.0, 2, 0.0)
-        ctx = TieBreak(11, 4, 0)
-        assert tie_break_key(m, ctx) == tie_break_key(dict(m, path=((1, 1),)), ctx)
-        assert tie_break_key(m, ctx) != tie_break_key(m, TieBreak(11, 5, 0))
-        assert tie_break_key(m, ctx) != tie_break_key(m, TieBreak(12, 4, 0))
-        assert tie_break_key(m, None) == 0
-
 
 class TestGameWiring:
-    def test_tie_seed_draws_no_dice(self):
-        g = Game(rng=random.Random(5))
-        g.reset(seed=5)
-        fresh = random.Random(5)
-        fresh_state = fresh.getstate()
-        g2 = Game(rng=random.Random(0))
-        g2.reset(seed=5)
-        assert g.princess_tie_seed == g2.princess_tie_seed
-        # the seed is read before the round opens; the RNG is the plain seeded stream
-        g3 = Game()
-        g3.rng = random.Random(5)
-        from megamek_gym.sim.game import _tie_seed
-        assert _tie_seed(g3.rng) == g.princess_tie_seed
-        assert g3.rng.getstate() == fresh_state
+    def test_full_tie_goes_to_the_first_path_of_her_list(self, monkeypatch):
+        """Through the game (``_opponent_moves`` / ``_select_opponent_move``):
+        with every path tied on all three keys she takes the first of the list
+        she ranks, in every game and round -- no seed, no per-game key (the
+        stand-in it replaces, ``princess_tie_seed``, picked uniformly)."""
+        from megamek_gym.sim import game_movement
 
-    def test_seed_differs_between_games(self):
-        a, b = Game(), Game()
-        a.reset(seed=1)
-        b.reset(seed=2)
-        assert a.princess_tie_seed != b.princess_tie_seed
-
-    def test_clone_keeps_the_seed(self):
-        g = Game()
-        g.reset(seed=3)
-        assert g.clone(99).princess_tie_seed == g.princess_tie_seed
+        def tied(moves, *a, **k):
+            return [(0.0, 0, 1.0)] * len(moves)
+        monkeypatch.setattr(game_movement, "_order_keys", tied)
+        monkeypatch.setattr(princess, "_order_keys", tied)
+        for seed in range(1, 6):
+            g = Game()
+            g.reset(seed=seed)
+            opp = g.opp_units[0]
+            moves = g._opponent_moves(opp, rl_has_moved=True)
+            assert len(moves) > 1
+            assert g._select_opponent_move(opp, moves, rl_has_moved=True) == 0
 
     def test_game_selection_is_select_move_with_context(self):
-        g = Game(rng=random.Random(3))
+        g = Game()
         g.reset(seed=3)
         opp = g.opp_units[0]
+        from megamek_gym.sim.movement import enumerate_moves
         moves = enumerate_moves(opp, g.board, [g.rl_unit])
         args = (moves, princess_view(opp), princess_view(g.rl_unit), g.board, g.board_hexes,
                 g.los_table)
-        kw = dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set(),
-                  tie_break=g.princess_tie_break(opp))
+        kw = dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set())
         assert g._select_opponent_move(opp, moves, rl_has_moved=True) == select_move(*args, **kw)
         assert rank_moves(*args, **kw)[0] == select_move(*args, **kw)
 
 
 # ---------------------------------------------------------------------------
-# Real Princess (Java) decisions
+# Java's list order and ties (megamek 39282d3e55: creation-order tie rule)
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=1)
+def _order_fixture() -> list[dict]:
+    return json.loads(gzip.decompress(ORDER_FIXTURE.read_bytes()))["decisions"]
+
+
+@lru_cache(maxsize=None)
+def _order_game(unit: str, board: str) -> Game:
+    from tests.test_princess_candidates import _game
+    return _game(unit, board)
+
+
+def _ident(d: dict) -> tuple:
+    return (d["board"].split("/")[-1], d["unit"].split()[0], d["seed"], d["round"], d["k"])
+
+
+@lru_cache(maxsize=1)
+def _order_cases() -> list[dict]:
+    """Each unit-list decision of the order fixture that the sim can rebuild
+    (her list from a fresh start: no partial move, every stored path replays,
+    the sim's MP Java's) with the sim's candidate list and the list it ranks."""
+    import princess_path_states as ps
+    from megamek_gym.sim import princess_paths as pp
+    from tests.test_princess_candidates import _java_mp, _mp, _units
+    from tools.validation.princess_tie_states import order_digest
+    out = []
+    for d in _order_fixture():
+        if d["list"] != "unit" or d["opp"]["mp_used"] > 0 or d["stale"]:
+            continue
+        g = _order_game(d["unit"], d["board"])
+        opp, rl = _units(d)
+        if _mp(opp) != _java_mp(d):
+            continue
+        was = tuple(d["rl_was"]) if d["rl_moved"] else None
+        cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
+        ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
+                                   others={(rl.x, rl.y): rl.template.tonnage}) or cands
+        obs = princess_view(opp)
+        packed = [ps.sim_path_key(m, opp, obs) for m in cands]
+        out.append({"d": d, "id": _ident(d), "opp": opp, "obs": obs, "g": g,
+                    "ranked": ranked, "ranked_packed": [ps.sim_path_key(m, opp, obs) for m in ranked],
+                    "same_set": order_digest(sorted(packed)) == d["set_digest"],
+                    "same_order": order_digest(packed) == d["in_digest"]})
+    return out
+
+
+def _jumps(d: dict) -> bool:
+    return d["unit"].startswith(("Jenner", "UrbanMech"))
+
+
+class TestJavaTieOrder:
+    """Upstream's tie rule on Java's own lists: her ties go to the earliest
+    path of the list she ranks, and the sim's list is Java's, in Java's order.
+
+    Ties are compared on order only: the sim's rank terms are validated on
+    their own sets (``test_princess_rank_terms*.py``; this set was measured
+    before those ports), so the pick test gives the sim's list Java's own keys
+    (rank, hexes moved, expected damage per path, from ``[rl-paths-ranked]``)
+    and asks which path of Java's first full tie the sim takes."""
+
+    # Decisions whose sim list holds Java's paths in another order.
+    # Woodland: ground paths of a unit whose enemy had moved, two paths of one
+    # HashMap bucket swapped (insertion order; T-380). Desert Mountain: jump
+    # lists of the Jenner and the UrbanMech (T-381), as unit -> seed -> rounds
+    # (all k = 0).
+    KNOWN_ORDER = {
+        ("16x17 Woodland", "Hunchback", 6, 2, 0),
+        ("16x17 Woodland", "Trebuchet", 9, 6, 0),
+    }
+    KNOWN_ORDER_DESERT_JUMP = {
+        "Jenner": {0: [5], 1: [7], 2: [16, 19, 20], 3: [8], 4: [3]},
+        "UrbanMech": {0: [2, 4, 5, 6, 7, 8, 9, 10, 11, 12], 1: [2, 3, 4, 5, 6, 7],
+                      2: [2, 7, 8, 9, 10, 11], 3: [2, 4, 5, 8], 4: [3, 5, 6, 7, 8, 15],
+                      5: [2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 15]},
+    }
+
+    @classmethod
+    def known_desert_jump_ids(cls) -> set:
+        return {("16x17 Desert Mountain 2", unit, seed, rnd, 0)
+                for unit, seeds in cls.KNOWN_ORDER_DESERT_JUMP.items()
+                for seed, rounds in seeds.items() for rnd in rounds}
+    # The one tie the sim gives another path: a Desert jump list (T-381).
+    KNOWN_TIE = [("16x17 Desert Mountain 2", "UrbanMech", 5, 6, 0)]
+
+    def test_fixture(self):
+        decs = _order_fixture()
+        assert len(decs) == 1298
+        ties = [d for d in decs if len(d["top"]) > 1]
+        assert len(ties) == 524
+        assert sum(d["list"] == "unit" for d in ties) == 423
+
+    def test_java_ties_follow_her_list(self):
+        """In every decision whose ranked paths are all in the list handed
+        in, each group of full ties comes in list order (Java's ``TreeSet``
+        order is the creation order): upstream's rule, read on the bridge's
+        dumps."""
+        read = [d for d in _order_fixture() if d["tie_in_order"] is not None]
+        assert len(read) == 1159
+        assert all(d["tie_in_order"] for d in read)
+
+    def test_sim_list_is_javas_in_javas_order(self):
+        """Where the sim's candidate list holds Java's paths (1,014 of 1,064
+        rebuilt unit-list decisions; the other 50 are candidate-set gaps of
+        their own), it holds them in Java's order, the known cases apart."""
+        cases = _order_cases()
+        same_set = [c for c in cases if c["same_set"]]
+        assert (len(cases), len(same_set)) == (1064, 1014)
+        off = [c for c in same_set if not c["same_order"]]
+        desert_jump = [c for c in off if "Desert" in c["id"][0] and _jumps(c["d"])]
+        assert {c["id"] for c in off} - {c["id"] for c in desert_jump} == self.KNOWN_ORDER
+        assert {c["id"] for c in desert_jump} == self.known_desert_jump_ids()
+        assert len(desert_jump) == 50
+        assert sum(c["same_order"] for c in same_set if "Woodland" in c["id"][0]) == 606
+
+    def test_sim_takes_javas_path_in_every_tie(self):
+        """Java's keys on the sim's ranked list, the sim's pick: Java's choice
+        in every decision with a full tie at the top (357, 171 of them among
+        distinct paths; the rest are ties of one path listed twice)."""
+        n = distinct = 0
+        wrong = []
+        for c in _order_cases():
+            d = c["d"]
+            ranked_packed = c["ranked_packed"]
+            if len(d["top"]) < 2 or not c["same_set"] or not set(d["top"]) <= set(ranked_packed):
+                continue
+            n += 1
+            distinct += len(set(d["top"])) > 1
+            top = set(d["top"])
+            keys = [(1.0, 0, d["top_damage"]) if v in top else (0.0, 0, 0.0)
+                    for v in ranked_packed]
+            g = c["g"]
+            pick = select_move(c["ranked"], c["obs"], {}, g.board, g.board_hexes, g.los_table,
+                               keys=keys)
+            if ranked_packed[pick] != d["best"]:
+                wrong.append(c["id"])
+        assert wrong == self.KNOWN_TIE
+        assert (n, distinct) == (357, 171)
+
+
+# ---------------------------------------------------------------------------
+# Real Princess decisions of the old Java (identity-hash tie rule)
 # ---------------------------------------------------------------------------
 
 def load_fixture(path: Path = FIXTURE) -> tuple[dict, list[dict]]:
@@ -225,6 +350,12 @@ def _game_for(unit: str, board: str) -> Game:
     return _GAMES[(unit, board)]
 
 
+# Under each merged rule alone (the old-record controls): the decisions in
+# which Java's move is among the sim's tied for the best rank (614 under the
+# pre-merge rules, ``test_fixture_size``): the rank term the switch owns
+JAVA_AT_BEST_MERGED = {"closing": 328, "unmoved": 489, "physical": 488, "hold": 592}
+
+
 def _java_cases():
     """Per stored decision in which Java's move is among the sim's moves tied for
     the best rank: (decision, moves, keys, Java's index, competitors), the
@@ -252,9 +383,26 @@ def _java_cases():
 
 @pytest.fixture(scope="module")
 def java_cases():
-    return _java_cases()
+    # module scope: built before the class's function-scoped pre-merge
+    # fixture, so under its own (the same rule, T-214)
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    with pytest.MonkeyPatch.context() as m:
+        pre_merge_rules(m, cover=False, jump_water=False, unmoved=True)
+        return _java_cases()
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestJavaTieBreak:
     """The deterministic tie keys against the real Princess's choices."""
 
@@ -317,6 +465,38 @@ class TestJavaTieBreak:
         ("Jenner JR7-D", 75, 12), ("Jenner JR7-D", 75, 14), ("Jenner JR7-D", 75, 25),
         ("Hunchback HBK-4G", 11, 3), ("Hunchback HBK-4G", 26, 7), ("Hunchback HBK-4G", 39, 4),
     }
+
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["closing"]
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["unmoved"]
+
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["physical"]
+
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["hold"]
 
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
@@ -402,16 +582,16 @@ class TestJavaTieBreak:
 
 
 class TestOneLeg:
-    def test_prone_on_one_leg_stands_in_most_decisions(self):
+    def test_prone_on_one_leg_stands(self):
         """Prone on one leg every option is in the hex: stay down, turn lying
         down, or stand at a facing. Her candidates (princess_paths): the six
         stands twice (the forward and the backward pass each end on them), the
         stay and the turns one hexside either way. Staying, the turn that keeps
         her within the facing tolerance and standing at a facing within it tie
-        on rank, hexes moved (0) and expected damage, so the last key decides:
-        Java's Princess stood in 16 of 18 such decisions read
-        (docs/experiments/2026-11-25-leg-rule-removal.md); the stand-in picks
-        uniformly among the tied paths (six stands, two that stay down)."""
+        on rank, hexes moved (0) and expected damage, so the first in her list
+        wins: a stand, in both lists (Java's old Princess, identity-hash ties,
+        stood in 16 of 18 such decisions read,
+        docs/experiments/2026-11-25-leg-rule-removal.md)."""
         from tests.test_leg_loss import _game, _lose
         from megamek_gym.sim.unit import Location
         g = _game()
@@ -429,14 +609,12 @@ class TestOneLeg:
         keys = princess._order_keys(*args)
         tied = [i for i, k in enumerate(keys) if k == max(keys)]
         assert len(tied) == 8 and sum(bool(moves[i].get("prone")) for i in tied) == 2
-        stood = sum(not moves[select_move(*args, tie_break=TieBreak(s, 3, 0))].get("prone")
-                    for s in range(200))
-        assert stood == 148                     # of 200 decision contexts (3 / 4 expected)
+        assert tied[0] == 2 and not moves[select_move(*args)].get("prone")
         # In this state (the RL unit three hexes away and unmoved) none of them
         # has expected damage, so the game ranks her long-range list
         # (MoveToContact, princess_longrange): the get-up path, its
         # decorations (the stands again, once per search) and the 15 unit
-        # paths, all "similar". More entries stand, so she stands more often.
+        # paths, all "similar".
         moves = g._opponent_moves(opp)
         assert g._princess_choice[0].behavior == "MoveToContact"
         assert len(moves) == 27 and sum(bool(m.get("prone")) for m in moves) == 3
@@ -445,6 +623,232 @@ class TestOneLeg:
         keys = princess._order_keys(*args)
         tied = [i for i, k in enumerate(keys) if k == max(keys)]
         assert len(tied) == 14 and sum(bool(moves[i].get("prone")) for i in tied) == 2
-        stood = sum(not moves[select_move(*args, tie_break=TieBreak(s, 3, 0))].get("prone")
-                    for s in range(200))
-        assert stood == 169                     # 12 of the 14 tied entries stand
+        assert tied[0] == 0 and not moves[select_move(*args)].get("prone")
+
+
+# ---------------------------------------------------------------------------
+# Java's jump search: depth getJumpMP(), the jump itself getJumpMPWithTerrain
+# ---------------------------------------------------------------------------
+
+class TestJumpSearchDepth:
+    """``princess_paths.java_jump_order``'s search runs to ``getJumpMP()``
+    (``ShortestPathFinder.newInstanceOfOneToAll(jumpMP)``,
+    PathEnumerator.java:345-353; STANDARD: every working jet, submerged or
+    not, Mek.java:1796-1802 = ``Unit.jump_mp``), while a step is a jump, held
+    to the altitude cap, only up to ``getJumpMPWithTerrain()`` (MoveStep.java:
+    2310-2320, :4297-4304); past it the step is ``MOVE_ILLEGAL``
+    (``compileIllegal`` starts there, :1808) and ``isMovementPossible`` holds it
+    to the ground rule's elevation change (:4093-4135). Counts computed from
+    that rule, not live (no Java collection has a jumper with a leg jet in
+    water)."""
+
+    def _jenner(self, x, y):
+        from tests.test_water_jump import DOWNTOWN, JENNER, _board, _unit
+        from megamek_gym.sim.unit import Location
+        dt = _board(DOWNTOWN)
+        u = _unit(JENNER, x, y)
+        # one torso jet destroyed, one moved to a leg (no supported unit has
+        # one): getJumpMP() 4, in depth 1 the torso jets only, 3
+        u.jump_jets_remaining = {Location.LT: 1, Location.RT: 2, Location.RL: 1}
+        return dt, u
+
+    @staticmethod
+    def _start_alt(dt, x, y):
+        return dt._elev[x][y] + dt._bldg_roof[x][y] - dt._depth[x][y]
+
+    def test_depth_one_water_searches_past_the_jump(self):
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import jump_mp_with_terrain
+        dt, u = self._jenner(7, 7)
+        assert dt.water_depth(7, 7) == 1
+        assert (u.jump_mp, jump_mp_with_terrain(u, dt)) == (4, 3)
+        cap = self._start_alt(dt, 7, 7) + 3
+        javas = pp._jump_node_order(dt, 7, 7, u.facing, 4, cap, 3)
+        jump_only = pp._jump_node_order(dt, 7, 7, u.facing, 3, cap, 3)
+        # 240 nodes (map capacity 512) where a search to the jump's own 3 MP
+        # holds 168 (capacity 256); 72 of them 4 hexes out (ground-rule steps)
+        assert (len(javas), len(jump_only)) == (240, 168)
+        assert sum(dt.hex_distance(7, 7, x, y) == 4 for x, y, _f in javas) == 72
+        assert set(jump_only) < set(javas)
+        moves = [m for m in pp.candidate_paths(u, dt, []) if m.get("is_jump")]
+        assert len(moves) == 156
+        assert max(dt.hex_distance(7, 7, m["dest_x"], m["dest_y"]) for m in moves) == 3
+        got = [(m["dest_x"], m["dest_y"], m["facing"]) for m in moves]
+        assert got == sorted(got, key=javas.__getitem__)
+        # the capacity changes the order: the 3-MP search's would be another
+        assert got != sorted(got, key=jump_only.__getitem__)
+
+    def test_dry_start_unchanged(self):
+        """Out of water both MP are the same: the search is the jump's."""
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import jump_mp_with_terrain
+        dt, u = self._jenner(6, 8)
+        assert u.jump_mp == jump_mp_with_terrain(u, dt) == 4
+        cap = self._start_alt(dt, 6, 8) + 4
+        assert pp._jump_node_order(dt, 6, 8, u.facing, 4, cap, 4) == \
+            pp._jump_node_order(dt, 6, 8, u.facing, 4, cap)
+
+
+class TestJumpOrderMemo:
+    """``princess_paths._jump_node_order``'s memo: shared by the snapshots of a
+    pristine board, on the board object itself once its terrain changed."""
+
+    DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+    # the building block west of the Jenner's jump start (1, 2)
+    BLOCK = ((1, 3), (2, 3), (2, 4), (3, 3), (3, 4))
+
+    def _game(self):
+        g = _order_game("Jenner JR7-D", self.DOWNTOWN).clone(0)
+        u = g.opp_unit
+        u.x, u.y, u.facing = 1, 2, 2
+        return g
+
+    @staticmethod
+    def _order(game):
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import _enumerate_jump_moves
+        u = game.opp_unit
+        return [(m["dest_x"], m["dest_y"], m["facing"])
+                for m in pp.java_jump_order(_enumerate_jump_moves(u, game.board), u, game.board)]
+
+    def test_memo_of_a_changed_board_dies_with_it(self):
+        import gc
+        import weakref
+        g = self._game()
+        for h in self.BLOCK:
+            g.board.collapse_building(*h)
+        assert g.board._terrain_generation == 5
+        assert self._order(g)
+        ref = weakref.ref(g.board)
+        del g
+        gc.collect()
+        assert ref() is None
+
+    def test_collapse_then_clone_recomputes(self):
+        """After a collapse a clone (its own snapshot, the generation kept)
+        orders the jumps for the changed terrain: what a memo-less search
+        gives, not the pristine board's order."""
+        g = self._game()
+        pristine = self._order(g)
+        for h in self.BLOCK:
+            g.board.collapse_building(*h)
+        c = g.clone(0)
+        assert c.board is not g.board and c.board._terrain_generation == 5
+        got = self._order(c)
+        assert c.board.__dict__.pop("_jump_orders")[0] == 5    # on the board
+        assert got == self._order(c)                    # recomputed from scratch
+        assert (len(pristine), len(got)) == (120, 150)  # the block no longer caps the jump
+        assert self._order(g) == got                    # the live board alike
+
+    def test_pristine_snapshots_share(self):
+        from megamek_gym.sim import princess_paths as pp
+        g = self._game()
+        self._order(g)
+        c = g.clone(0)
+        assert c.board._terrain_generation == 0
+        n = len(pp._JUMP_ORDER_CACHE[id(g.board._hexes)][1])
+        self._order(c)
+        assert len(pp._JUMP_ORDER_CACHE[id(c.board._hexes)][1]) == n
+        assert "_jump_orders" not in c.board.__dict__
+
+
+# ---------------------------------------------------------------------------
+# java.util.HashMap iteration order (movement._java_node_order)
+# ---------------------------------------------------------------------------
+
+def _hashmap_iteration(keys: list) -> tuple[list, bool]:
+    """A ``java.util.HashMap`` (default constructor) of distinct *keys* put
+    in order, as linked-list bins (``putVal``: append to the bin; the 9th key
+    of a bin calls ``treeifyBin``, which resizes a table under 64 and
+    treeifies otherwise; then ``++size > threshold`` resizes; ``resize``
+    splits each bin keeping its order). Returns (iteration order, treeified)."""
+    from megamek_gym.sim.movement import _java_hash_coords_facing
+
+    def spread(k):
+        h = _java_hash_coords_facing(*k) & 0xFFFFFFFF
+        return h ^ (h >> 16)
+
+    cap, thr = 16, 12
+    table = [[] for _ in range(cap)]
+    treeified = False
+
+    def resize():
+        nonlocal cap, thr, table
+        cap, thr = cap * 2, thr * 2
+        new = [[] for _ in range(cap)]
+        for b in table:
+            for k in b:
+                new[spread(k) & (cap - 1)].append(k)
+        table = new
+
+    size = 0
+    for k in keys:
+        b = table[spread(k) & (cap - 1)]
+        b.append(k)
+        if len(b) >= 9:
+            if cap < 64:
+                resize()
+            else:
+                treeified = True
+        size += 1
+        if size > thr:
+            resize()
+    return [k for b in table for k in b], treeified
+
+
+class TestJavaHashMapOrder:
+    def test_early_resize_moves_the_capacity(self):
+        """Nine keys of one bin in a table of 16 resize it to 32 although ten
+        keys would fit 16: the order is the 32 table's."""
+        from megamek_gym.sim import movement as mv
+        keys = [(5, 9, 2)] + [(i, i, 0) for i in range(5)] + [(16 + i, i, 0) for i in range(4)]
+        nodes = dict.fromkeys(keys)
+        assert len({mv._java_hash_coords_facing(*k) & 15 for k in keys[1:]}) == 1
+        assert mv._java_hashmap_capacity(
+            [(h := mv._java_hash_coords_facing(*k) & 0xFFFFFFFF) ^ (h >> 16) for k in keys]) == 32
+        javas, treeified = _hashmap_iteration(keys)
+        assert not treeified
+        assert mv._java_node_order(nodes) == javas
+        # the size rule alone (a table of 16) would give another order
+        assert sorted(range(10), key=lambda i: (
+            mv._java_hash_coords_facing(*keys[i]) & 15, i)) != [keys.index(k) for k in javas]
+
+    def test_matches_the_model_on_board_like_sets(self):
+        """Insertion-ordered (x, y, facing) sets of every size up to a board's:
+        the linked-list model's order, no treeified bin."""
+        import random
+        from megamek_gym.sim import movement as mv
+        rng = random.Random(7)
+        allk = [(x, y, f) for x in range(16) for y in range(17) for f in range(6)]
+        for n in (1, 12, 13, 24, 25, 48, 49, 200, 1000, len(allk)):
+            keys = rng.sample(allk, n)
+            javas, treeified = _hashmap_iteration(keys)
+            assert not treeified
+            assert mv._java_node_order(dict.fromkeys(keys)) == javas
+
+    def test_treeified_bin_runs_the_tree_simulation(self):
+        """A 9th key in one bin of a table of 64 treeifies it: the order is the
+        whole-table simulation's (``_java_hashmap_tree_order``; checked against
+        the real ``HashMap`` in ``tests/test_hashmap_order.py``), no warning."""
+        import warnings
+        from megamek_gym.sim import movement as mv
+
+        def bin64(k):
+            h = mv._java_hash_coords_facing(*k) & 0xFFFFFFFF
+            return (h ^ (h >> 16)) & 63
+        grid = [(x, y, f) for x in range(16) for y in range(17) for f in range(6)]
+        same = [k for k in grid if bin64(k) == 5][:9]      # one bin of the 64 table
+        fill, seen = [], {5}                               # 25 keys: a table of 64
+        for k in grid:
+            if len(fill) < 25 and bin64(k) not in seen:
+                fill.append(k)
+                seen.add(bin64(k))
+        keys = fill + same
+        assert len(keys) == 34 and len({bin64(k) for k in same}) == 1
+        assert _hashmap_iteration(keys)[1]
+        spread = [(h := mv._java_hash_coords_facing(*k) & 0xFFFFFFFF) ^ (h >> 16) for k in keys]
+        assert mv._java_hashmap_capacity(spread) is None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = mv._java_node_order(dict.fromkeys(keys))
+        assert got == [keys[i] for i in mv._java_hashmap_tree_order(spread)]

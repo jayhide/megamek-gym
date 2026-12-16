@@ -124,6 +124,27 @@ def _with_terms(decisions: list[dict], terms: list[dict], log: Path) -> dict:
     return out
 
 
+def _building_states(trace) -> dict[int, dict]:
+    """Per round, the building hexes whose current CF differs from the
+    game's first observation (``[x, y, cf]``) and the rubble hexes
+    (``[x, y]``), from the RL client's first observation of the round (the
+    one ``attach_states`` joins); empty on a board without buildings."""
+    first, out = None, {}
+    for s in trace.steps:
+        o = s.raw_obs
+        b = o.get("board") or {}
+        if not b.get("buildings") and not b.get("rubble") and first is None:
+            continue
+        cf = {(h["x"], h["y"]): h["cf"] for h in b.get("buildings") or []}
+        if first is None:
+            first = cf
+        if o.get("units") and o.get("round") is not None and not o.get("terminated") \
+                and o["round"] not in out:
+            out[o["round"]] = {"cf": sorted([x, y, v] for (x, y), v in cf.items() if first.get((x, y)) != v),
+                               "rubble": sorted([h["x"], h["y"]] for h in b.get("rubble") or [])}
+    return out
+
+
 def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
     out = []
     for s in seeds:
@@ -140,7 +161,10 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
             decisions = ps.parse_log(log)
             by_key = _with_terms(decisions, parse_terms_log(log), log)
             rows, missed = ps.attach_states(tr, decisions)
+            bstate = _building_states(tr)
             for r in rows:
+                if bstate:
+                    r["bstate"] = bstate.get(r["round"])
                 t = by_key[(r["round"], r["k"])]
                 r.update(seed=s, unit=unit, board=args.board, fields=t["fields"],
                          terms=[row[1:] for row in t["rows"]], posture=t["posture"],
@@ -160,6 +184,9 @@ def _lane(args, unit: str, i: int, seeds: list[int]) -> list[dict]:
 
 def collect(args) -> int:
     ps.enable_dump()
+    if args.port is None:
+        from megamek_gym import workstation
+        args.port = workstation.lease_port_blocks() or 56100
     seeds = list(range(args.seed0, args.seed0 + args.games))
     rows = []
     with ThreadPoolExecutor(args.lanes) as ex:
@@ -194,9 +221,10 @@ def _even(idx: list[int], n: int) -> list[int]:
     return [idx[(j * len(idx)) // n] for j in range(n)]
 
 
-def pick(ranked: list, fields: list[str], terms: list[list]) -> list[int]:
+def pick(ranked: list, fields: list[str], terms: list[list], hazard: bool = False) -> list[int]:
     """Indices (Java's ranked order) of the paths a fixture keeps of a
-    decision's ranked set (``TOP``, ``SPREAD``, ``CLASS``)."""
+    decision's ranked set (``TOP``, ``SPREAD``, ``CLASS``; *hazard*: also up
+    to ``CLASS`` paths with a hazard, ``damageExpectedPath`` > 0)."""
     n = len(ranked)
     col = {f: i for i, f in enumerate(fields)}
     keep = set(range(min(TOP, n)))
@@ -206,6 +234,8 @@ def pick(ranked: list, fields: list[str], terms: list[list]) -> list[int]:
             if (t[col["myAttackPhysical"]] or 0) > 0 or (t[col["rlEnemyPhys"]] or 0) > 0]
     keep |= set(_even(phys, CLASS))
     keep |= set(_even([i for i, t in enumerate(terms) if t[col["isSprinting"]]], CLASS))
+    if hazard:
+        keep |= set(_even([i for i, t in enumerate(terms) if (t[col["damageExpectedPath"]] or 0) > 0], CLASS))
     return sorted(keep)
 
 
@@ -220,16 +250,31 @@ def build(args) -> int:
     for f in args.raw:
         raw = json.loads(gzip.decompress(Path(f).read_bytes()))
         metas.append(raw["meta"])
+        start = raw["meta"].get("rl_start")
+        if start and tuple(start) != tuple(op.DEFAULT_RL_START):
+            # a second start pair on the same board: its decisions' cell
+            for r in raw["decisions"]:
+                r["cell"] = "start {},{}".format(*start)
         rows += raw["decisions"]
     fields = rows[0]["fields"] if rows else []
     recs = ps.compact(rows, args.megamek_dir, None, slim=True, heatmap=False)
+    hm_keep = ("hm", "hm_move", "hm_moved", "hm_age", "hm_aged") if args.heatmap else ()
     for rec, r in zip(recs, rows):
-        assert (rec["seed"], rec["round"], rec["k"]) == (r["seed"], r["round"], r["k"])
+        assert (rec["seed"], rec["round"], rec["k"], rec.get("cell")) == (r["seed"], r["round"], r["k"], r.get("cell"))
         assert r["fields"] == fields
         del rec["top"]
         rec["hm_move"] = r.get("hm_move")
         rec["hm_bv"] = r.get("hm_bv")
-        keep = pick(r["ranked"], fields, r["terms"])
+        for k in hm_keep:
+            if r.get(k) is not None:
+                rec[k] = r[k]
+        if r.get("bstate") is not None:
+            rec["bstate"] = r["bstate"]
+        if args.all_ranked:
+            # Java's whole ranked set as packed records (a multiset: sorted,
+            # delta-coded), for the ranked-set comparison
+            rec["ranked_all"] = ps._delta(sorted(ps.pack_path(p) for p in r["ranked"]))
+        keep = pick(r["ranked"], fields, r["terms"], hazard=args.hazard)
         rec["n_ranked"] = len(r["ranked"])
         # [index in Java's ranked order, packed record, rank] of the kept paths
         rec["ranked"] = [[i, ps.pack_path(r["ranked"][i]), r["ranked"][i][10]] for i in keep]
@@ -239,9 +284,11 @@ def build(args) -> int:
         # held them (x | y << 5 | facing << 10, sorted, delta-coded)
         rec["enemy_ends"] = None if r.get("enemy_ends") is None else ps._delta(
             sorted({x | y << 5 | f << 10 for x, y, f in r["enemy_ends"]}))
-    recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
+    recs.sort(key=lambda r: (r["board"], r.get("cell", ""), r["unit"], r["seed"], r["round"], r["k"]))
     meta = {"source": "tools/validation/princess_rank_terms.py build", "fields": fields,
-            "kept": {"top": TOP, "spread": SPREAD, "physical": CLASS, "sprint": CLASS, "stand_still": "all"},
+            "kept": {"top": TOP, "spread": SPREAD, "physical": CLASS, "sprint": CLASS, "stand_still": "all",
+                     **({"hazard": CLASS} if args.hazard else {})},
+            "all_ranked": args.all_ranked, "heatmap": args.heatmap,
             "move_types": list(ps.MOVE_TYPES), "collections": metas,
             "compact_of": [Path(f).name for f in args.raw]}
     if args.megamek_git:
@@ -258,6 +305,8 @@ def load_fixture(path: Path) -> tuple[dict, list[dict]]:
     for d in data["decisions"]:
         if d.get("enemy_ends") is not None:
             d["enemy_ends"] = {(v & 31, v >> 5 & 31, v >> 10) for v in ps._undelta(d["enemy_ends"])}
+        if d.get("ranked_all") is not None:
+            d["ranked_all"] = ps._undelta(d["ranked_all"])
     return data["meta"], data["decisions"]
 
 
@@ -271,7 +320,8 @@ def main(argv=None) -> int:
     c.add_argument("--games", type=int, default=8)
     c.add_argument("--seed0", type=int, default=0)
     c.add_argument("--out", required=True)
-    c.add_argument("--port", type=int, default=56100)
+    c.add_argument("--port", type=int, default=None,
+                   help="first port (default: a block leased from the workstation's registry, else 56100)")
     c.add_argument("--lanes", type=int, default=4)
     c.add_argument("--rl-start", type=int, nargs=2, default=list(op.DEFAULT_RL_START), metavar=("X", "Y"))
     c.add_argument("--opp-start", type=int, nargs=2, default=list(op.DEFAULT_OPP_START), metavar=("X", "Y"))
@@ -283,6 +333,12 @@ def main(argv=None) -> int:
     b.add_argument("raw", nargs="+")
     b.add_argument("--out", required=True)
     b.add_argument("--megamek-dir", default=None)
+    b.add_argument("--hazard", action="store_true",
+                   help="also keep up to 10 paths with a hazard (damageExpectedPath > 0) per decision")
+    b.add_argument("--all-ranked", action="store_true",
+                   help="also store Java's whole ranked set as packed records (ranked_all)")
+    b.add_argument("--heatmap", action="store_true",
+                   help="also keep the logged friendly heat map (hm: activity, ratings, anchor) and its updates")
     b.add_argument("--megamek-git", default=None,
                    help="the megamek commit that holds the dump (when committed after the collection)")
     args = ap.parse_args(argv)

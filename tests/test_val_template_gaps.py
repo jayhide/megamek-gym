@@ -119,7 +119,7 @@ class TestAmmoExplosionRemovesTheUnit:
         trace = ammo_explosion_trace
         victim_id = _java_unit(trace.steps[0].raw_obs, 1)["id"]
 
-        # Round 1: a crit lands on an AC/20 ammo slot, nothing explodes (the dry
+        # First a crit lands on an AC/20 ammo slot, nothing explodes (the dry
         # bin) and the game goes on.
         dry_hits = [st.raw_obs for st in trace.steps[:-1]
                     for c in (st.raw_obs.get("roll_log") or {}).get("crits", [])
@@ -146,7 +146,8 @@ class TestAmmoExplosionRemovesTheUnit:
         last, victim, winner, crits = self._final(ammo_ejection_trace)
         assert len(crits) == 1 and crits[0]["location"] == "LT"
         by_loc = {a["location"]: a for a in victim["armor"]}
-        assert by_loc["CT"]["internal"] == 3 and by_loc["CT"]["armor"] == 16
+        # (armor 18 at seed 132; 16 at seed 2 until 2026-12-16, seed-repins entry)
+        assert by_loc["CT"]["internal"] == 3 and by_loc["CT"]["armor"] == 18
         assert by_loc["HD"]["internal"] == 3
         assert by_loc["RL"]["internal"] == 12 and by_loc["LL"]["internal"] == 12
         assert victim["crit_state"]["engine_hits"] == 2        # three would destroy it
@@ -176,17 +177,23 @@ class TestAmmoExplosionRemovesTheUnit:
 
 @pytest.mark.validation
 class TestFireControlHeatBudget:
-    """Princess's heat budget does not count the heat of this round's movement."""
+    """Princess's heat budget counts this round's movement heat (T-212, ported
+    2026-12-16): ``FireControl.calcHeatTolerance`` is capacity - (heat +
+    heatBuildup + engine-crit heat) + 5 (FireControl.java:2508-2557, 2629-2632).
+    Two cold Jenners (capacity 10, 15 heat of weapons): after a 3-hex jump the
+    tolerance is 12, after a walk 14, and Java fires the four lasers (12) both
+    times. The pre-merge Java fired all 15 heat in both cases (tolerance 15),
+    and so did the sim until the port: measured on this fixture, both plans
+    differed (the sim added the SRM 4)."""
 
-    def test_cold_jenner_fires_everything_after_a_jump_and_after_a_walk(
-            self, jenner_fire_after_move_trace):
+    def test_cold_jenner_after_a_jump_and_after_a_walk(self, jenner_fire_after_move_trace):
         from megamek_gym.sim.board import BOARD
-        from megamek_gym.sim.firing import select_weapons_under_heat
         from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import trace_unit_names, validate_fire_plan_trace
 
-        steps = [st.raw_obs for st in jenner_fire_after_move_trace.steps
+        trace = jenner_fire_after_move_trace.steps
+        steps = [st.raw_obs for st in trace
                  if st.raw_obs.get("round") == 2 and st.raw_obs.get("firing_report")]
-        los = LosTable(BOARD)
         seen = {}
         for obs in steps:
             report = obs["firing_report"]
@@ -196,16 +203,15 @@ class TestFireControlHeatBudget:
             # heat after the round: weapons + movement - 10 sinks
             move_heat = {"MOVE_JUMP": 3, "MOVE_WALK": 1}[me["moved"]]
             assert java_me["heat"] == report["weapons_fired_heat"] + move_heat - 10
-        assert seen == {"MOVE_JUMP": 15, "MOVE_WALK": 15}       # 4 x 3 + SRM 4's 3
+        assert seen == {"MOVE_JUMP": 12, "MOVE_WALK": 12}       # the four lasers
 
-        for movement_type, mp_used in (("jump", 1), ("walk", 1)):
-            attacker = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=0, owner=0)
-            target = Unit(UNIT_TEMPLATES["Jenner JR7-D"], entity_id=1, owner=1)
-            attacker.deploy(9, 10, 0)
-            target.deploy(8, 8, 3)
-            attacker.movement_type, attacker.mp_used = movement_type, mp_used
-            chosen = select_weapons_under_heat(attacker, target, BOARD, los)
-            assert sum(attacker.template.weapons[i].heat for i in chosen) == 15
+        # The sim's plan on Java's firing-time state is Java's plan.
+        res = validate_fire_plan_trace(trace, trace_unit_names(trace), BOARD, LosTable(BOARD))
+        assert not res.errors, res.errors
+        assert sorted((r.unit, r.tolerance) for r in res.records) == [
+            ("Jenner JR7-D", 12), ("Jenner JR7-D", 14)], [r.detail for r in res.records]
+        bad = [f"{r.detail}: java {r.java} sim {r.sim}" for r in res.mismatches]
+        assert not bad, bad
 
 
 def _two_dice(total):

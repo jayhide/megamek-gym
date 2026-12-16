@@ -279,8 +279,9 @@ class TestCrippledPrincessFightsOn:
 
     A crippled Princess (here: an UrbanMech whose AC/10 bin is dry) keeps closing and
     fights with the Small Laser and her kicks. tests/test_val_ammo.py
-    ``TestPrincessDryBin.test_java_princess_fights_on_by_default`` pins the same on a
-    Java game with the same start hexes; ``test_java_princess_withdraws`` pins
+    ``TestPrincessDryBin.test_java_princess_fights_on_by_default`` pins that Java's
+    does not withdraw on a game with the same start hexes (her combat posture makes
+    her step back some rounds there, T-583); ``test_java_princess_withdraws`` pins
     upstream's withdrawal with the switch on. Until 2026-11-25 this was a strict
     xfail asserting the withdrawal the sim does not have.
     """

@@ -10,9 +10,11 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import (
+    _criticals_and_kill,
     best_firing_plan,
     can_flip_arms,
     compute_to_hit,
+    conservation_shots,
     heat_tolerance,
     java_hex_direction,
     max_torso_twist,
@@ -138,11 +140,11 @@ class TestArmFlip:
         plan (the arms point away, the SRM alone) then has the higher utility
         and becomes the base of the heat-limited plan: the unit fires its SRM
         with the arms flipped, where the sim used to fire two lasers."""
-        a = _unit(JR7D, 1, 8, 8, 0, heat=7)
+        a = _unit(JR7D, 1, 8, 8, 0, heat=5)
         a.movement_type = "run"
         t = _unit(JR7D, 2, 8, 3, 3)
         t.moved_hexes, t.movement_type = 5, "run"
-        assert heat_tolerance(a) == 8
+        assert heat_tolerance(a) == 8     # 10 - (5 + 2 run heat) + 5
         plan = best_firing_plan(a, t, BOARD, los)
         assert _names(a, plan) == [("SRM 4", "CT")]
         assert plan.flip_arms and plan.twist == 0 and plan.heat == 3
@@ -223,3 +225,125 @@ class TestPlanUnderHeat:
         _, opp_results = game._resolve_firing()
         fired = [h["weapon"] for h in opp_results[0]["hits"]]
         assert fired == [opp.template.weapons[wi].name for wi in expected.weapons]
+
+
+class TestAmmoRules:
+    """The merged Java's ammunition rules of the plan (T-339; live:
+    ``tests/test_val_fire_plan.py`` shared-bin fixtures)."""
+
+    @pytest.mark.parametrize("ammo, share", [([15, 15], 15), ([3, 0], 2), ([1, 0], 1), ([0, 0], 0)])
+    def test_conservation_share_is_split_among_launchers(self, ammo, share):
+        """Princess.calcAmmoConservation (Princess.java:2263-2274): the pooled
+        rounds over the launchers that share them, rounded up."""
+        a = _unit(TBT, 1, 8, 8, 0)
+        a.ammo_remaining[:] = ammo
+        srms = [i for i, w in enumerate(a.template.weapons) if w.name == "SRM 6"]
+        assert len(srms) == 2
+        assert [conservation_shots(a, i) for i in srms] == [share, share]
+        assert conservation_shots(a, 0) is None  # a medium laser
+
+    @pytest.mark.parametrize("ammo", [[1, 0], [0, 1]])
+    def test_the_last_round_feeds_one_launcher(self, los, ammo):
+        """FireControl.loadAmmo (FireControl.java:3520-3588): with one round
+        left the second SRM 6 of the plan finds no bin and is dropped."""
+        a, t = _unit(TBT, 1, 8, 8, 0), _unit(TBT, 2, 8, 5, 3)
+        a.ammo_remaining[:] = ammo
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert _names(a, plan) == [("Medium Laser", "LA"), ("Medium Laser", "RA"),
+                                   ("Medium Laser", "RA"), ("SRM 6", "LA")]
+
+    def test_one_round_in_each_bin_feeds_both_launchers(self, los):
+        a, t = _unit(TBT, 1, 8, 8, 0), _unit(TBT, 2, 8, 5, 3)
+        a.ammo_remaining[:] = [1, 1]
+        assert sum(n == "SRM 6" for n, _ in _names(a, best_firing_plan(a, t, BOARD, los))) == 2
+
+    @pytest.mark.parametrize("damage, kill", [(5.0, True), (4.9, False)])
+    def test_kill_needs_the_damage_on_a_hit_to_reach_the_structure(self, damage, kill):
+        """WeaponFireInfo.java:1230: ``getDamageOnHit() >= armor + internals``
+        on the center torso is a kill chance, whatever the hit chance."""
+        t = _unit(TBT, 2, 8, 5, 3)
+        front, rear, _ = t.armor[Location.CT]
+        t.armor[Location.CT] = (0, rear, 5)
+        _, k = _criticals_and_kill(t, damage, 0.25, 0)
+        assert (k > 0) == kill
+
+
+class TestSpotInsteadOfTrivialFire:
+    """Princess spots instead of a plan under 1.0 expected damage (T-340,
+    Princess.java:2050-2058); the RL unit's fire never spots. The state is a
+    Java firing phase of ``princess_spot_trace`` (Locust, one medium laser at
+    0.83 expected damage; live: test_val_fire_plan.TestPrincessFireTurn)."""
+
+    @staticmethod
+    def _game(rl, opp):
+        import random
+
+        from megamek_gym.sim.game import Game
+        g = Game(rl_unit_name=rl, opponent_unit_names=opp, rng=random.Random(1))
+        g.reset()
+        far, near = g.rl_unit, g.opp_units[0]
+        if rl == LCT:
+            far, near = near, far
+        far.x, far.y, far.facing = 14, 1, 3
+        near.x, near.y, near.facing = 8, 5, 1
+        for u in (far, near):
+            u.prone, u.heat = False, 0
+            u.movement_type, u.moved_hexes = "none", 0
+        near.movement_type, near.moved_hexes = "walk", 3
+        return g
+
+    @pytest.mark.parametrize("expected, spots", [(0.0, False), (0.83, True), (0.999, True), (1.0, False)])
+    def test_threshold(self, expected, spots):
+        from megamek_gym.sim.firing import FirePlan, spots_instead_of_firing
+        weapons = (0,) if expected else ()
+        assert spots_instead_of_firing(FirePlan(weapons=weapons, expected_damage=expected)) == spots
+
+    def test_princess_spots_and_fires_nothing(self):
+        g = self._game(TBT, LCT)
+        locust = g.opp_units[0]
+        assert best_firing_plan(locust, g.rl_unit, g.board, g.los_table).expected_damage == pytest.approx(0.83)
+        _, opp_res = g._resolve_firing()
+        assert not opp_res[0].get("hits") and locust.spotting
+        assert g._torso_after_firing(locust, g.rl_unit) == (locust.facing, False)
+        locust.clear_turn_state()
+        assert not locust.spotting               # Entity.newRound
+
+    def test_reward_melee_term_carries_the_spot(self):
+        """The ExpectedDamage reward's ``opp_melee_expected`` is her physical
+        attack after this firing phase (it already takes the plan's twist and
+        fired arms): a spotting Princess kicks at +1 (PhysicalAttackAction.java:
+        253; the spot is set in the firing phase, physical attacks come after).
+        Adjacent Locust, one machine gun left, sensors hit: a 0.83 plan."""
+        import random
+
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.game_combat import _arms_that_will_fire
+        from megamek_gym.sim.melee import select_best_physical
+        g = Game(rl_unit_name=TBT, opponent_unit_names=LCT, rng=random.Random(1))
+        g.reset()
+        rl, loc = g.rl_unit, g.opp_units[0]
+        loc.x, loc.y, loc.facing = 8, 8, 0
+        rl.x, rl.y, rl.facing = 8, 7, 3
+        for u in (rl, loc):
+            u.prone, u.heat, u.movement_type, u.moved_hexes = False, 0, "walk", 3
+        loc.weapon_destroyed[0] = loc.weapon_destroyed[1] = True
+        loc.sensor_hits = 1
+        g._fire_plans, g._spotters = {}, set()
+        report = g._build_firing_report()
+        assert loc.entity_id in g._spotters
+
+        def kick(spotting):
+            loc.spotting = spotting
+            best = select_best_physical(
+                loc, rl, None, arms_fired=_arms_that_will_fire(report["opp_weapons"][0]),
+                board=g.board, secondary_facing=loc.facing, arms_flipped=False)
+            return best["plain_expected_damage"]
+
+        spotted, plain = kick(True), kick(False)
+        assert spotted < plain
+        assert report["opp_melee_expected"] == [spotted]
+
+    def test_rl_unit_fires_its_trivial_plan(self):
+        g = self._game(LCT, TBT)
+        rl_res, _ = g._resolve_firing()
+        assert rl_res.get("hits") and not g.rl_unit.spotting

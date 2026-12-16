@@ -609,7 +609,12 @@ def test_princess_mode_is_the_patched_rlphys_game(monkeypatch, pair):
     ``rlphys`` arm: every observation, the round log (physical results, rolls, falls,
     snapshots), the outcome and the dice stream's end state, on seeded closing games;
     the RL unit's declaration is the phase's rule choice."""
-    seeds = range(12)
+    seeds = list(range(12))
+    if pair == ("UrbanMech UM-R60", "Hunchback HBK-4G"):
+        # seeds 46, 107 and 175: the UrbanMech's kicks (range(12) alone had them until
+        # the 2026-12-16 upstream-port integration; since then the Hunchback is rarely
+        # adjacent on a level the UrbanMech can kick, 8 kicks in seeds 0-509)
+        seeds += [46, 107, 175]
     new = Game(rl_unit_name=pair[0], opponent_unit_names=pair[1], max_rounds=12,
                rl_physical="princess")
     got, attacks = [], 0
@@ -674,9 +679,13 @@ def test_clone_carries_mode_not_hook_and_plays_the_phase_alone():
         g.reset(seed=s)
         while not (g.terminated or g.truncated):
             n = len(seen)
+            played = g.round
             g.step(_toward(g))
             if len(seen) > n:
-                post = g.round_log[-1]["phase_snapshots"]["post_physical"]
+                # the round just played: round_log[-1], or [-2] when the
+                # opponents already opened the next round (game.py round log)
+                entry = next(e for e in g.round_log if e["round"] == played)
+                post = entry["phase_snapshots"]["post_physical"]
                 twin = seen[-1]
                 assert [twin.rl_unit.to_obs_dict(), *[o.to_obs_dict() for o in twin.opp_units]] \
                     == post

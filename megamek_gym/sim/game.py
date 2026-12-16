@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
 import random
 
 from megamek_gym.sim.board import BOARD, Board
@@ -14,7 +13,8 @@ from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim import obs_los
 from megamek_gym.sim.los import LazyLosTable, LosTable
-from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
+from megamek_gym.sim.princess_heatmap import EnemyHeatMap, FriendlyHeatMap
+from megamek_gym.sim.princess_posture import PostureResolver
 from megamek_gym.sim.princess_morale import check_morale
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
@@ -33,21 +33,6 @@ _PRISTINE_LOS_CACHE: dict[int, tuple[Board, LosTable]] = {}
 def _cached_pristine_los(board: Board) -> LosTable | None:
     entry = _PRISTINE_LOS_CACHE.get(id(board))
     return entry[1] if entry is not None and entry[0] is board else None
-
-
-def _tie_seed(rng) -> int:
-    """A per-game seed for ``princess.tie_break_key`` read off ``rng``'s state
-    (no draw, so the dice sequence is unchanged). ``ReplayRng`` and other test
-    doubles without ``getstate`` give 0."""
-    getstate = getattr(rng, "getstate", None)
-    if getstate is None:
-        return 0
-    try:
-        state = getstate()
-    except Exception:
-        return 0
-    digest = hashlib.blake2b(repr(state).encode(), digest_size=8).digest()
-    return int.from_bytes(digest, "big")
 
 
 class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
@@ -77,13 +62,17 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         self.board: Board = self._pristine_board.snapshot()
         self.max_rounds = max_rounds
         self.rng = rng or random.Random()
-        self.princess_tie_seed = _tie_seed(self.rng)
         # Princess's friendly heat map: her herding anchor (princess_heatmap),
         # and her morale state, which decides the BV it weighs a move with
         # (princess_morale)
         self.princess_heatmap = FriendlyHeatMap()
+        # her enemy heat map: her long-range destinations under MoveToContact
+        # (princess_heatmap.EnemyHeatMap, princess_longrange.contact_destinations)
+        self.princess_enemy_heatmap = EnemyHeatMap()
         self.princess_broken: set[int] = set()
         self.princess_round_bv: dict[int, int] = {}
+        # Her combat posture across rounds (princess_posture; T-330)
+        self.princess_posture = PostureResolver()
         self.allow_sprint = allow_sprint
         # Robustness probe (MegaMekConfig.opponent_move_epsilon): with this
         # probability the opponent takes a uniform pick among its top-k scored
@@ -227,14 +216,13 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         if seed is not None:
             self.rng = random.Random(seed)
-        # Seed of the last key of Princess's path order (princess.tie_break_key),
-        # derived from the dice stream's state without drawing from it.
-        self.princess_tie_seed = _tie_seed(self.rng)
         # A new Princess every game (RLGameRunner.replacePrincess): an empty
         # map, no broken unit
         self.princess_heatmap = FriendlyHeatMap()
+        self.princess_enemy_heatmap = EnemyHeatMap()
         self.princess_broken = set()
         self.princess_round_bv = {}
+        self.princess_posture = PostureResolver()
 
         # Fresh board snapshot each game so collapses don't leak between games
         self.board = self._pristine_board.snapshot()
@@ -341,6 +329,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._skid_avoiders = list(self._skid_avoiders)
         c._fire_target = None
         c.princess_heatmap = self.princess_heatmap.copy()
+        c.princess_enemy_heatmap = self.princess_enemy_heatmap.copy()
         # the decision record of the pick under way is not state: Princess's
         # behaviour is decided anew at every decision (the tracker is cleared
         # when a movement phase begins, Princess.java:3129)
@@ -348,6 +337,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._princess_choice_live = False
         c.princess_broken = set(self.princess_broken)
         c.princess_round_bv = dict(self.princess_round_bv)
+        # her posture's closing window and last answer (a clone that lost them
+        # would rank her moves under another posture)
+        c.princess_posture = self.princess_posture.copy()
         # the caller's physical-phase hook stays with the caller's game; the
         # clone answers its RL physical turns on its mode (rl_physical)
         c.rl_physical_policy = None

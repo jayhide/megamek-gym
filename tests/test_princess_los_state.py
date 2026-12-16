@@ -36,13 +36,19 @@ _REAL = P.los_as_they_stand
 _REAL_TABLE = P.java_table_los
 
 
-def _expected_damage(variant: str | None = None) -> Counter:
+def _expected_damage(variant: str | None = None, physical: bool = True) -> Counter:
     """Per stored ranked path of every compared decision with the RL unit
     moved: Java's expected damage against the sim's, by state class (both
     units standing on dry ground, or a unit prone / in water). *variant*: a
-    rule changed on purpose (the controls)."""
+    rule changed on purpose (the controls). The records are the pre-merge
+    Java's: her kick estimate as it scored it (``pre_merge``'s ``physical``
+    switch, T-213 / T-350; *physical* False: the merged terms)."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
     n = Counter()
     with pytest.MonkeyPatch.context() as mp:
+        pre_merge_rules(mp, cover=False, jump_water=False, closing=False, physical=physical)
+        from tests.sim_validation.pre_merge import pre_merge_longrange
+        pre_merge_longrange(mp)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
         if variant is not None:
             mp.setattr(P, "los_as_they_stand", _VARIANTS[variant])
         for d in T._fixture()[1]:
@@ -116,30 +122,47 @@ _VARIANTS = {
 # damaged leg); every control reports those 4 paths no longer. 29 more paths
 # compared since the success-probability cache is filled in validatePaths
 # order (2026-12-15: paths a dropped walk's roll had pushed under her fall
-# tolerance are ranked), all exact.
+# tolerance are ranked), all exact. 5 more decisions compared since her
+# long-range ground search never steps into water with a leg's armor gone
+# (2026-12-16-port-small-terrain-terms; 117 more paths), all exact. More paths
+# compared since her search takes Java's building steps (T-454,
+# 2026-12-16-port-success-probability: the decisions whose unit paths became
+# Java's; 187 / 39 more), all exact.
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21267,
-    "a unit prone, in water or above its hex: exact": 12926,
-    "not compared": 7,
+    "both standing on dry ground: exact": 21454,
+    "a unit prone, in water or above its hex: exact": 13082,
+    "not compared": 2,
 }
 
 
+# Stored paths off under the merged Java's physical terms (the old-record
+# control, ``test_the_merged_physical_rule_differs``)
+MERGED_PHYSICAL_OFF = {"both standing on dry ground: off": 462,
+                       "a unit prone, in water or above its hex: off": 437}
 # Stored paths off (both classes) under each control
 CONTROLS = {
-    "the sim's standing table only": 2543,
+    "the sim's standing table only": 2546,
     "the sim's surface table for Java's": 181,
     # 185 before the buildings line: the variant now draws a unit on a roof at
     # its roof (no floor table to gate it), 55 more paths off
     "no table, the current state only": 236,
-    "attacker and target heights swapped": 497,
+    "attacker and target heights swapped": 500,
     "the attacker standing": 2013,
-    "the target standing": 373,
+    "the target standing": 376,
 }
 
 
 class TestAgainstJava:
     def test_expected_damage_of_the_stored_paths(self):
         assert dict(_expected_damage()) == EXPECTED_DAMAGE
+
+    def test_the_merged_physical_rule_differs(self):
+        """Under the merged Java's physical path terms (T-213) the pre-merge
+        records no longer replay as pinned: the ``physical`` switch is
+        load-bearing."""
+        got = _expected_damage(physical=False)
+        off = {k: v for k, v in got.items() if isinstance(k, str) and k.endswith(": off")}
+        assert off == MERGED_PHYSICAL_OFF
 
     @pytest.mark.parametrize("variant", sorted(_VARIANTS))
     def test_control(self, variant):

@@ -23,14 +23,15 @@ from megamek_gym.sim.board import (
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
-    stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
+    stacking_allowed, stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
-    TieBreak, _order_keys, _sum_weapon_damage, rank_moves, select_move,
+    _order_keys, _sum_weapon_damage, rank_moves, select_move,
 )
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_longrange import ranked_list
+from megamek_gym.sim.princess_posture import DEFEND
 from megamek_gym.sim.princess_paths import (
     RoundPaths, candidate_end_states, candidate_paths, validate_paths,
 )
@@ -231,7 +232,7 @@ class MovementPhaseMixin:
         return fall
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
-                               enemy_xy: tuple[int, int] | None,
+                               enemy_xy: tuple[int, int] | frozenset | None,
                                just_stood: bool = False) -> dict | None:
         """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
@@ -515,7 +516,7 @@ class MovementPhaseMixin:
 
         return None  # All PSRs passed
 
-    def _inside_move_steps(self, unit: Unit, move: dict, enemy_xy: tuple[int, int] | None,
+    def _inside_move_steps(self, unit: Unit, move: dict, enemy_xy: tuple[int, int] | frozenset | None,
                            just_stood: bool = False) -> dict | None:
         """The hex steps of a ground move that starts inside a building
         (buildings step B3), each with the elevation Java compiles it to
@@ -1654,7 +1655,7 @@ class MovementPhaseMixin:
         return self.piloting_target(unit) + terrain_psr_modifier(self.board, unit.x, unit.y)
 
     def _stand_up(self, unit: Unit, move: dict,
-                  enemy_xy: tuple[int, int] | None,
+                  enemy_xy: tuple[int, int] | frozenset | None,
                   retry: bool = True) -> dict | None:
         """Roll the "getting up" piloting roll(s) of a prone unit's move.
 
@@ -1759,7 +1760,7 @@ class MovementPhaseMixin:
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
-                      enemy_xy: tuple[int, int] | None = None) -> dict | None:
+                      enemy_xy: tuple[int, int] | frozenset | None = None) -> dict | None:
         """Execute the unit's move, then set the exposure of its locations for
         where the move left it (Java MovePathHandler.java:1076, after every
         processed move: a mek that ends in water, or that a skid carried into
@@ -1782,7 +1783,7 @@ class MovementPhaseMixin:
         return info
 
     def _execute_move_steps(self, unit: Unit, moves: list[dict], action: int,
-                            enemy_xy: tuple[int, int] | None = None) -> dict | None:
+                            enemy_xy: tuple[int, int] | frozenset | None = None) -> dict | None:
         if not moves or action < 0:
             return None
 
@@ -2021,8 +2022,23 @@ class MovementPhaseMixin:
         # at the start of the round), for the paths Princess found around it
         self._rl_moved_from_occupant = (
             stacking_occupant(self.rl_unit, self.board) if self.board.has_any_building else None)
+        # the opponents' hexes a walk after a get-up may not enter (T-386):
+        # Java's further turn moves by isMovementPossible, no ground step of a
+        # mek into an enemy mek's hex (MoveStep.java:4250-4257); the rule of
+        # the RL list's search and its end filter (enumerate_moves: every
+        # living opponent's hex, unless each unit there leaves room,
+        # stacking_allowed)
+        occupants: dict = {}
+        for o in self.opp_units:
+            if not o.destroyed and o.deployed:
+                occupants.setdefault((o.x, o.y), []).append(
+                    stacking_occupant(o, self.board) if self.board.has_any_building else None)
+        walk_blocked = frozenset(
+            xy for xy, occs in occupants.items()
+            if not all(stacking_allowed(self.board, self.rl_unit, xy[0], xy[1], occ)
+                       for occ in occs))
         move_info = self._execute_move(self.rl_unit, rl_moves, action,
-                                       enemy_xy=None)
+                                       enemy_xy=walk_blocked)
         return move_info, action
 
     def _move_all_opponents(self, rl_has_moved: bool) -> list[dict | None]:
@@ -2127,6 +2143,8 @@ class MovementPhaseMixin:
                 # her behaviour when she picked (UnitBehavior.BehaviorType; the
                 # round log's record of the MoveToContact switch)
                 opp_move_info["princess_behavior"] = rec[0].behavior
+                # and her force's posture of the round (T-330)
+                opp_move_info["princess_defend"] = rec[1]["defend"]
             if (opp_move_info is not None and queue and not self.rl_unit.moved_this_phase
                     and self.rl_unit.entity_id in self._skid_avoiders):
                 # the RL unit stepped aside from this skid and Java moves it
@@ -2199,21 +2217,29 @@ class MovementPhaseMixin:
             m["index"] = i
         # PathRanker.rankPaths: her valid unit paths, or her long-range list
         # (princess_longrange.ranked_list)
-        ctx = self._princess_context(opp, rl_has_moved)
+        ctx = self._princess_context(opp, rl_has_moved, resolve_posture=False)
         opp_obs, rl_obs = obs_with_elevation(opp, self.board), obs_with_elevation(rl, self.board)
         damage_at_1 = _sum_weapon_damage(opp_obs, 1)
         crippled = rl.is_crippled()
 
         def keys_fn(moves):
+            # her posture is resolved by the round's first ranked path
+            # (BasicPathRanker.resolvePosture from calculateAggressionMod):
+            # a list with no path resolves nothing
+            if moves:
+                ctx["defend"] = self.princess_defends()
             return _order_keys(moves, opp_obs, rl_obs, self.board, self.board_hexes,
                                self.los_table, ctx["enemy_has_moved"], ctx["friends_coords"],
-                               ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"])
+                               ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"],
+                               ctx["defend"])
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled, occ),
-                             keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy),
+                             keys_fn, damage_at_1, calc_enemy_xy=paths.search_hex(rl_xy),
                              others=self._masses_but(opp), enemy_occupant=occ,
-                             sprint=self.allow_sprint)
+                             sprint=self.allow_sprint,
+                             contact_paths=lambda: paths.contact_paths(
+                                 rl_xy, damage_at_1, self.princess_hot_spots(), occ))
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
 
@@ -2257,10 +2283,40 @@ class MovementPhaseMixin:
         my = round(sum(y for _, y in alive) / len(alive))
         return (mx, my)
 
-    def _princess_context(self, opp: Unit, rl_has_moved: bool) -> dict:
+    def _princess_positions(self) -> tuple[list, list]:
+        """The hexes her posture reads (``BasicPathRanker.deployedPositions``):
+        her units on the board, and the enemy's (none once it is destroyed)."""
+        own = [(o.x, o.y) for o in self.opp_units if not o.destroyed and o.deployed]
+        rl = self.rl_unit
+        enemies = [] if (rl.destroyed or not rl.deployed) else [(rl.x, rl.y)]
+        return own, enemies
+
+    def princess_defends(self) -> bool:
+        """Is her force's posture this round DEFEND (``princess_posture``;
+        T-330)? Resolved on the positions now when the round has no answer
+        yet, then cached for the round (every unit of hers moves under it).
+        A scripted opponent (``princess_controls_opponents`` False) has none."""
+        if not self.princess_controls_opponents:
+            return False
+        own, enemies = self._princess_positions()
+        return self.princess_posture.resolve(self.round, own, enemies, self.board) == DEFEND
+
+    def princess_defends_preview(self, enemy_xy: tuple[int, int]) -> bool:
+        """``princess_defends`` with the enemy at *enemy_xy*, committing
+        nothing: the posture of a ranking that would happen after the enemy
+        moved there (the reply oracle's hypothetical destinations)."""
+        if not self.princess_controls_opponents:
+            return False
+        own, _ = self._princess_positions()
+        return self.princess_posture.preview(self.round, own, [enemy_xy], self.board) == DEFEND
+
+    def _princess_context(self, opp: Unit, rl_has_moved: bool,
+                          resolve_posture: bool = True) -> dict:
         """Keyword arguments of ``select_move`` / ``rank_moves`` for *opp*'s
         decision: the enemy as moved or not, its reachable hexes and end
-        positions, herding, the tie-break context."""
+        positions, herding, her posture (``princess_defends``;
+        *resolve_posture* False: left False for the caller to resolve when it
+        ranks)."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
         # immobile (shut down or its pilot unconscious, Entity.isImmobile), is
         # scored as moved (evaluateMovedEnemy: its actual hex, and Princess's
@@ -2292,8 +2348,8 @@ class MovementPhaseMixin:
             friends_coords = self._compute_opp_friends_coords(exclude=opp)
         return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
                     enemy_reachable_hexes=enemy_reachable,
-                    tie_break=self.princess_tie_break(opp),
-                    enemy_reachable_ends=enemy_ends)
+                    enemy_reachable_ends=enemy_ends,
+                    defend=self.princess_defends() if resolve_posture else False)
 
     def _perturbed_opponent_move(self, opp: Unit, moves: list[dict], rl_has_moved: bool,
                                  blocked: set | frozenset = frozenset(),
@@ -2375,16 +2431,26 @@ class MovementPhaseMixin:
         hm.record_move(idx, False, (move["dest_x"], move["dest_y"]), w)
 
     def _princess_end_phase(self) -> None:
-        """End phase of Princess's friendly heat map
-        (``Princess.updateFriendlyHeatMap``): her units' hexes, a destroyed
+        """End phase of Princess's heat maps (``Princess.endOfTurnProcessing``):
+        the enemy map first (``updateEnemyHeatMaps``, Princess.java:6131: the
+        RL unit's hex, weighed with its initial BV less 100 x max(jump MP, walk
+        MP) as they are now; ``princess_heatmap.EnemyHeatMap``), then the
+        friendly one (``updateFriendlyHeatMap``): her units' hexes, a destroyed
         one out of the game."""
+        if not self.princess_controls_opponents:
+            return
+        ehm = getattr(self, "princess_enemy_heatmap", None)
+        if ehm is not None:
+            rl = self.rl_unit
+            ehm.end_phase({"rl": None if rl.destroyed or not rl.deployed else
+                           ((rl.x, rl.y), move_weight(rl.template.bv, rl.walk_mp, rl.jump_mp))})
         hm = getattr(self, "princess_heatmap", None)
-        if hm is not None and self.princess_controls_opponents:
+        if hm is not None:
             hm.end_phase({i: None if o.destroyed or not o.deployed else (o.x, o.y)
                           for i, o in enumerate(self.opp_units)})
 
-    def princess_tie_break(self, opp: Unit) -> TieBreak:
-        """Context of ``opp``'s move decision this round for the last key of
-        Princess's path order (``princess.tie_break_key``)."""
-        return TieBreak(getattr(self, "princess_tie_seed", 0), self.round,
-                        self.opp_units.index(opp))
+    def princess_hot_spots(self) -> list[tuple[int, int]] | None:
+        """``Princess.getEnemyHotSpots`` (Princess.java:6068-6079): her enemy
+        heat map's hot spots, or None."""
+        ehm = getattr(self, "princess_enemy_heatmap", None)
+        return None if ehm is None else ehm.hot_spots()

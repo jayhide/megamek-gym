@@ -28,7 +28,9 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
   list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
   every roll the path triggers, the skid roll of running and turning on
   pavement among them (``Entity.checkSkid``, SharedUtility.java:312;
-  ``movement.skid_checks`` since 2026-11-28).
+  ``movement.skid_checks`` since 2026-11-28). Upstream forgives most of a
+  water-entry roll's failure chance there (``water_entry_odds``, T-334): the
+  same probability feeds her fall term.
 
 If no path passes, Java ranks her long-range list as it is
 (``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:271-273),
@@ -44,9 +46,10 @@ Pinned per decision on the real Princess's lists (bridge dump
 """
 from __future__ import annotations
 
+from megamek_gym.sim import movement
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
-    _board_move_sets, _enumerate_jump_moves, _java_node_order,
+    _board_move_sets, _enumerate_jump_moves, _java_node_order, _java_pq_pop, _java_pq_push,
     _facing_bfs_deque, _NO_WATER_ROLL, _PSR_PROBS, _SkidFactors, _stand_still_moves,
     _is_inside, _search_blocked_ok, run_damage_probability,
     stacking_allowed, stacking_occupant, jump_water_psr_modifier,
@@ -54,6 +57,45 @@ from megamek_gym.sim.movement import (
 from megamek_gym.sim.unit import Unit
 
 FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, index 5
+
+# Upstream's water-entry forgiveness (T-334, PathRanker.java:80-88)
+WATER_FALL_FORGIVENESS_DEPTH_1 = 0.95
+WATER_FALL_FORGIVENESS_PER_DEPTH = 0.20
+WATER_FALL_FORGIVENESS_FLOOR = 0.30
+
+
+def water_fall_forgiveness(depth: int) -> float:
+    """``PathRanker.waterFallForgiveness`` (PathRanker.java:622-626): the
+    share of a failed water-entry roll counted as no fall, 0.95 at depth 1,
+    0.20 less per level below, never under 0.30."""
+    forgiveness = WATER_FALL_FORGIVENESS_DEPTH_1 - (max(0, depth - 1) * WATER_FALL_FORGIVENESS_PER_DEPTH)
+    return max(WATER_FALL_FORGIVENESS_FLOOR, forgiveness)
+
+
+def water_entry_odds(odds: float, depth: int) -> float:
+    """A water-entry roll's factor in her path success probability (T-334):
+    ``odds += (1.0 - odds) * forgiveness`` for every roll whose description
+    holds "entering depth N" (``Entity.checkWaterMove``'s walking / running
+    roll, Entity.java:9692; PathRanker.java:576-584). A jump landing's roll
+    reads "jumping into depth N water" (:9675) and is not forgiven
+    (``_climb_off_landings``, ``movement._enumerate_jump_moves``).
+    ``tests/sim_validation/pre_merge.py`` replaces it (``water``) for the
+    records of the pre-merge Java, which had no forgiveness."""
+    return odds + (1.0 - odds) * water_fall_forgiveness(depth)
+
+
+def _forgiven_water_psr(path, board: Board, piloting: int) -> float:
+    """The success probability of a ground path's water-entry rolls as her
+    ranker counts them: the search's product (``movement._step_target``: one
+    roll per hex entered in water off a bridge deck, in path order, from
+    1.0), each factor forgiven (``water_entry_odds``)."""
+    depth, probs = board._depth, _PSR_PROBS
+    p = 1.0
+    for x, y in path:
+        d = depth[x][y]
+        if d > 0 and not board.on_bridge_deck(x, y):
+            p = p * water_entry_odds(probs.get(piloting + movement.water_psr_modifier(d), 0.0), d)
+    return p
 
 
 def water_roll_piloting(unit: Unit) -> int:
@@ -71,6 +113,18 @@ def water_roll_piloting(unit: Unit) -> int:
     long-range paths (``princess_longrange._water_psr``) read it; a jump's
     landing keeps its roll (the two-argument ``checkWaterMove``)."""
     return _NO_WATER_ROLL if unit.prone else unit.base_piloting_target()
+
+
+def _ground_start(board: Board, x: int, y: int) -> bool:
+    """Whether a path from (x, y) starts at elevation 0 on plain ground -- no
+    building, bridge or water -- so that Java's search takes its building steps
+    by the floor rule (``movement._building_step_table``, T-454). A start on
+    a roof, a bridge or in water keeps the board's own step rule: from a roof
+    that is Java's search pop for pop (``[rl-search]`` traces,
+    docs/experiments/2026-12-16-building-start-replay-seating.md); a unit
+    inside a building never reaches this search (``_inside_paths``)."""
+    return (board._bldg_cf[x][y] <= 0 and board._bridge_cf[x][y] <= 0
+            and board._depth[x][y] <= 0)
 
 
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
@@ -95,7 +149,8 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
                       water_roll_piloting(unit), backward=backward, blocked_hex=enemy_xy,
                       has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
                       prone_stand_cost=stand_cost,
-                      blocked_ok=_search_blocked_ok(unit, board, enemy_xy, occupant))
+                      blocked_ok=_search_blocked_ok(unit, board, enemy_xy, occupant),
+                      java_bsteps=_ground_start(board, unit.x, unit.y))
     sx, sy, sf = unit.x, unit.y, unit.facing
     first_cost = None
     fx, _fy = board.neighbor_table[sx][sy][sf]
@@ -105,6 +160,8 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
         ends = []
         for node in accepted.values():
             x, y, f, mp, _hm, _psr, path, bmask, run_blocked = node[-1]
+            if run_blocked == 2:
+                continue        # an illegal climb (the loop below)
             if (run_blocked and mp > walk_mp
                     and not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost)):
                 continue        # the legality rule of the loop below
@@ -113,14 +170,23 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     bfs_pass = "backward" if backward else "forward"
     out = []
     skid = paved = None
+    piloting = water_roll_piloting(unit)
     for jkey in _java_node_order(accepted):
         x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
+        if run_blocked == 2:
+            # a climb of more than 2 levels onto a roof: searched, taking its
+            # node, and illegal (MoveStep MOVE_ILLEGAL; PathEnumerator drops it)
+            continue
         if run_blocked and mp > walk_mp:
             # MoveStep: a run-prohibited step beyond walk MP is illegal, but for
             # the path's first step when it is a forward step (the amnesty; not
             # for a unit that starts prone)
             if not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
                 continue
+        if psr != 1.0:
+            # the search multiplies the raw water-entry odds; her ranker
+            # forgives each (T-334; a path with none, or only certain ones, is 1.0)
+            psr = _forgiven_water_psr(path, board, piloting)
         if mp > walk_mp and not backward and board.has_any_pavement:
             # a run: the skid checks of turning on pavement (movement.skid_checks;
             # PathRanker.getMovePathSuccessProbability reads SharedUtility.getPSRList),
@@ -368,36 +434,191 @@ class RoundPaths:
             return xy
         return self.enemy_xy
 
+    def search_hex(self, xy: tuple[int, int]) -> tuple[int, int]:
+        """The enemy hex her long-range search sees once the enemy stands on
+        *xy*: *xy*. Since the upstream merge the recalculation only marks her
+        long-range paths pending (PathEnumerator.java:311-312, :407-408) and
+        they are built at their first use, in her ranking
+        (``getLongRangePathsFor``, :716-729), on the game as it is then. (The
+        pre-merge Java built them with her unit paths, around ``calc_hex``.)"""
+        return xy
+
     def long_paths(self, xy: tuple[int, int], damage_at_1: float,
                    enemy_crippled: bool, occupant=None) -> list:
-        """Her long-range paths once the enemy stands on *xy*
-        (``PathEnumerator.updateLongRangePaths``, PathEnumerator.java:381-446,
-        called from the same ``recalculateMovesForWorker`` as her unit paths,
-        :329, so found around the same enemy hex, ``calc_hex``): none for a
-        unit without walk MP (:385) or against a crippled enemy (no
-        destination, :418-420); else the ground path and the jump path
-        (``princess_longrange.find_path``), those that exist.
-        *occupant*: the enemy on *xy* as ``after_enemy_move`` takes it; the
-        paths are compiled with the enemy where they were found (its
+        """Her long-range paths, first used while she is ``Engaged``, once the
+        enemy stands on *xy* (``PathEnumerator.updateLongRangePaths``,
+        PathEnumerator.java:460-560, found around ``search_hex``): none for a
+        unit without walk MP (:464) or against a crippled enemy (no
+        destination, :526-528); else the ground path and the jump path to the
+        enemy's hex and ring (``princess_longrange.find_path``), those that
+        exist. *occupant*: the enemy on *xy* as ``after_enemy_move`` takes it;
+        the paths are compiled with the enemy where they were found (its
         ``Compute.isEnemyIn`` levels: ``__init__``'s occupant on ``enemy_xy``)."""
         from megamek_gym.sim import princess_longrange as lr
-        at = self.calc_hex(xy)
+        at = self.search_hex(xy)
+        return self._found(("ring", at, damage_at_1, enemy_crippled), at, occupant,
+                           lambda: [] if enemy_crippled else lr.destinations([at]), damage_at_1)
+
+    def contact_paths(self, xy: tuple[int, int], damage_at_1: float, hot_spots,
+                      occupant=None) -> list:
+        """Her long-range paths, first used while she is ``MoveToContact``
+        (``ranked_list``), with the enemy on *xy*: to her enemy heat map's
+        *hot_spots* (``Game.princess_hot_spots``), or with none to the far
+        board edge (``princess_longrange.contact_destinations``); none for a
+        unit without walk MP."""
+        from megamek_gym.sim import princess_longrange as lr
+        at = self.search_hex(xy)
+        hs = tuple(hot_spots) if hot_spots else ()
+        return self._found(("contact", at, damage_at_1, hs), at, occupant,
+                           lambda: lr.contact_destinations(self.unit, self.board, hs, damage_at_1),
+                           damage_at_1)
+
+    def _found(self, key: tuple, at: tuple[int, int], occupant, dests_fn, damage_at_1: float) -> list:
+        """The ground and jump path to ``dests_fn()`` (``find_path``; none for
+        a unit without walk MP, PathEnumerator.java:464), kept per *key* and
+        the enemy's occupant."""
+        from megamek_gym.sim import princess_longrange as lr
         occ = self.occupant if at == self.enemy_xy else occupant
-        key = (at, damage_at_1, enemy_crippled, occ)
+        key = key + (occ,)
         got = self._long.get(key)
         if got is None:
             got = []
             u = self.unit
-            if not (u.destroyed or not u.deployed or u.immobile or u.walk_mp == 0
-                    or enemy_crippled):
-                dests = lr.destinations([at])
-                for jump in (False, True):
+            if not (u.destroyed or not u.deployed or u.immobile or u.walk_mp == 0):
+                dests = dests_fn()
+                for jump in (False, True) if dests else ():
                     lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump,
                                       enemy_occupant=occ, sprint=self.sprint)
                     if lp is not None:
                         got.append(lp)
             self._long[key] = got
         return got
+
+
+def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
+                     max_alt: int, jump_reach: int | None = None) -> dict:
+    """(x, y, facing) -> position in Java's iteration order of the jump
+    search's path-cost map (``ShortestPathFinder.newInstanceOfOneToAll`` from
+    ``START_JUMP``, PathEnumerator.java:347-357; ``getAllComputedPathsUncategorized``
+    = ``HashMap.values()``, ShortestPathFinder.java:166).
+
+    The search (``AbstractPathFinder.run``, AbstractPathFinder.java:157-185):
+    a ``java.util.PriorityQueue`` on MP used, then most hexes moved
+    (``MovePathMinMPMaxDistanceComparator``; a jump's turns cost nothing, so
+    the two keys order alike), a node entered at its first pop (a later path
+    is never strictly better: ``MovePathRelaxer``), its neighbours queued
+    right turn, left turn, forward (``NextStepsAdjacencyMap.getAdjacent``: no
+    turn against the last one, at most ``MAX_TURN_COUNT`` = 3 the same way;
+    forward only onto the board), each kept within the MP *reach*
+    (``MovePathLengthFilter`` on ``getJumpMP()``, STANDARD: every working jet,
+    submerged or not, Mek.java:1796-1802 = ``Unit.jump_mp``) and where the step
+    is possible
+    (``MovePathLegalityFilter``: a forward step onto a hex no higher than the
+    jump's altitude cap, the rule of ``movement._enumerate_jump_moves``; a
+    path that has left the straight line from the start held to the ground
+    rule's elevation change instead, see below). A step past *jump_reach*
+    (``getJumpMPWithTerrain``, ``movement.jump_mp_with_terrain``; default
+    *reach*) is no ``MOVE_JUMP`` either (``getMpUsed() <=
+    getAvailableJumpMP``, MoveStep.java:2310-2320; ``compileIllegal`` starts
+    from ``MOVE_ILLEGAL``, :1808) and is held to the same ground rule
+    (MoveStep.java:4093-4135): in depth-1 water with a jet outside the torsos
+    the search runs past the jump the unit can make.
+    Every node counts for the map's capacity, the start hex's facings and the
+    enemy's hex included (the enumerator filters them out afterwards). Order:
+    ``movement._java_node_order`` (bucket at the final capacity, insertion
+    order within it). Depends on the start state, the jump MP and the board's
+    heights only: memoised per board terrain -- while no hex has changed
+    (terrain generation 0) the heights are those of the board's shared
+    ``_hexes``, so every snapshot of one pristine board shares the memo
+    (``_JUMP_ORDER_CACHE``, keyed by the ``_hexes`` of the boards loaded:
+    a few); after a change (a collapse), on the board object itself
+    (``board.__dict__["_jump_orders"]``, as ``movement._board_move_sets``:
+    freed with the board, rebuilt when its generation moves on)."""
+    gen = getattr(board, "_terrain_generation", 0)
+    if jump_reach is None:
+        jump_reach = reach
+    key = (sx, sy, sf, reach, max_alt, jump_reach)
+    if gen == 0:
+        owner = board._hexes
+        per_board = _JUMP_ORDER_CACHE.get(id(owner))
+        if per_board is None or per_board[0] is not owner:
+            if len(_JUMP_ORDER_CACHE) > 64:
+                _JUMP_ORDER_CACHE.clear()
+            per_board = _JUMP_ORDER_CACHE[id(owner)] = (owner, {})
+    else:
+        per_board = board.__dict__.get("_jump_orders")
+        if per_board is None or per_board[0] != gen:
+            per_board = board._jump_orders = (gen, {})
+    got = per_board[1].get(key)
+    if got is not None:
+        return got
+    if len(per_board[1]) >= _JUMP_ORDER_CAP:
+        per_board[1].clear()        # bounded: ~70 kB a start state
+    nb = board.neighbor_table
+    elev, bldg_elev = board._elev, board._bldg_elev
+    accepted: dict = {}
+    q: list = []
+    # entries: (MP, 0, x, y, facing, last step: 0 none / 1 right / 2 left /
+    # 3 forward, trailing turns the same way, the path has left the straight
+    # line: a step that ends nearer the start than its MP)
+    dist = board.hex_distance
+    _java_pq_push(q, (0, 0, sx, sy, sf, 0, 0, False))
+    while q:
+        mp, _z, x, y, f, last, run, off = _java_pq_pop(q)
+        if (x, y, f) in accepted:
+            continue
+        accepted[(x, y, f)] = None
+        if last != 2 and not (last == 1 and run >= 3):
+            _java_pq_push(q, (mp, 0, x, y, (f + 1) % 6, 1, run + 1 if last == 1 else 1, off))
+        if last != 1 and not (last == 2 and run >= 3):
+            _java_pq_push(q, (mp, 0, x, y, (f + 5) % 6, 2, run + 1 if last == 2 else 1, off))
+        nx, ny = nb[x][y][f]
+        if nx < 0 or mp + 1 > reach:
+            continue
+        alt = elev[nx][ny] + bldg_elev[nx][ny]
+        # MovePath.compile: a jump step that ends nearer the start than its
+        # hexes counted is MOVE_ILLEGAL (MovePath.java:557-565), and so is
+        # every step after it (MoveStep.java:3188-3198). isMovementPossible then
+        # holds such a step to the ground rule's elevation change, 2 up and 2
+        # down (the bridge's ``[rl-jump-imp-blocked] check=elev-change``
+        # lines), and only a MOVE_JUMP step to the altitude cap
+        # (MoveStep.java:4295-4305). Flat boards never reach the first rule.
+        step_off = off or dist(sx, sy, nx, ny) < mp + 1 or mp + 1 > jump_reach
+        if step_off:
+            if abs(alt - (elev[x][y] + bldg_elev[x][y])) > 2:
+                continue
+        elif alt > max_alt:
+            continue
+        _java_pq_push(q, (mp + 1, 0, nx, ny, f, 3, 0, step_off))
+    got = {k: i for i, k in enumerate(_java_node_order(accepted))}
+    per_board[1][key] = got
+    return got
+
+
+_JUMP_ORDER_CACHE: dict = {}
+_JUMP_ORDER_CAP = 256
+
+
+def java_jump_order(moves: list[dict], unit: Unit, board: Board) -> list[dict]:
+    """*moves* (``movement._enumerate_jump_moves`` for *unit*: one per landing
+    hex and facing) in the order of Java's jump search (``_jump_node_order``),
+    which decides her pick among tied paths (``princess.select_move``: the
+    first of a full tie). A move the search does not reach (none on the boards
+    measured) keeps its place after the rest."""
+    if not moves:
+        return moves
+    from megamek_gym.sim.movement import jump_mp_with_terrain
+    sx, sy = unit.x, unit.y
+    start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
+    if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
+        start_elev -= board._depth[sx][sy]
+    # search depth: getJumpMP() (PathEnumerator.java:345-353); the jump itself
+    # and its altitude cap: getJumpMPWithTerrain (MoveStep.java:2312, :4297-4304)
+    avail = jump_mp_with_terrain(unit, board)
+    order = _jump_node_order(board, sx, sy, unit.facing, unit.jump_mp, start_elev + avail,
+                             avail)
+    last = len(order)
+    return sorted(moves, key=lambda m: order.get((m["dest_x"], m["dest_y"], m["facing"]), last))
 
 
 def _climb_off_landings(moves: list[dict], unit: Unit, board: Board) -> None:
@@ -450,7 +671,9 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
         if unit.walk_mp > 0:
             moves += _longest_paths(unit, board, enemy_xy, backward=True, occupant=occupant)
         if unit.jump_mp > 0:
-            moves += _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant)
+            moves += java_jump_order(
+                _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant),
+                unit, board)
     if not moves:
         moves = _stand_still_moves(unit)
 

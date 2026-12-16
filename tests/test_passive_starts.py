@@ -431,9 +431,27 @@ class TestMeasurement:
 
     # one hex per test item (~50 s each alone): the two run on separate xdist workers
     @pytest.mark.parametrize("hx", [(11, 16), (12, 16)])
-    def test_data_file_reproduces_the_tool(self, hx):
+    def test_data_file_reproduces_the_tool(self, hx, monkeypatch):
         """Two hexes of one strip re-measured with the file's settings give the
-        stored counts exactly (Downtown Jenner, south: one cut, one kept)."""
+        stored counts exactly (Downtown Jenner, south: one cut, one kept).
+        The file was measured before Princess's closing incentive (T-214),
+        unmoved-enemy discounts (T-332), physical terms (T-213), combat
+        posture (T-330), long-range destinations and her tie-break port
+        (T-335), and before her search took Java's building steps (T-454):
+        re-measured under that rank and search (``pre_merge``'s ``closing``,
+        ``unmoved``, ``physical``, ``posture`` and ``bsteps`` switches, the
+        pre-merge long-range search, and the former tie stand-in,
+        ``pre_tie_port``; each hex differs without ``posture``, and without
+        ``bsteps``: ``test_the_building_steps_differ``) until the file is
+        re-measured after the rank-term batch (TODO.md T-400, T-385; with it:
+        143 and 119 games, one more each than stored)."""
+        from tests.sim_validation.pre_merge import pre_merge_rules
+        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True,
+                        bsteps=True)
+        from tests.sim_validation.pre_merge import pre_merge_longrange
+        pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
+        from tests.sim_validation.pre_tie_port import old_tie_rule
+        old_tie_rule(monkeypatch)
         from tools.analysis.princess_start_hexes import (
             JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
@@ -445,6 +463,29 @@ class TestMeasurement:
         games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
                             data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
         assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
+
+    def test_the_building_steps_differ(self, monkeypatch):
+        """With her search's building steps (T-454; no ``bsteps`` switch) the
+        stored hex (11, 16) no longer reproduces: 143 games for the stored
+        142, 124 for 123 (measured 2026-12-16): the ``bsteps`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import pre_merge_rules
+        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
+        from tests.sim_validation.pre_merge import pre_merge_longrange
+        pre_merge_longrange(monkeypatch)
+        from tests.sim_validation.pre_tie_port import old_tie_rule
+        old_tie_rule(monkeypatch)
+        from tools.analysis.princess_start_hexes import (
+            JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
+        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
+        jenner, hx = "Jenner JR7-D", (11, 16)
+        board, w, h = load_board(DOWNTOWN)
+        _, _zone, other = next(p for p in zone_pairs(board, w, h, jenner) if p[0] == "south")
+        stored = data["measured"][DOWNTOWN][jenner]["south"]["11,16"]
+        games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
+                            data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
+        got = hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN])
+        assert stored == [142, 180, 123] and got == [143, 180, 124]
 
 
 def _cell(rep0=0, reps=1, commit="a" * 40, hexes=("1,0", "2,0"), board=DOWNTOWN, unit=HBK, quiet=True):

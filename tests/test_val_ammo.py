@@ -176,33 +176,43 @@ class TestPrincessDryBin:
 
     def test_java_princess_fights_on_by_default(self, princess_dry_bin_fights_trace):
         """The harness default (forced withdrawal off in ``RLGameRunner``): the same
-        crippled UrbanMech closes on the RL unit and attacks it, as the sim's Princess
-        does (``test_ammo_rules.py::TestCrippledPrincessFightsOn``). The switch also
-        carries her honor rule; ``tests/test_princess_reset.py`` covers that side.
+        crippled UrbanMech does not withdraw. Against ``test_java_princess_withdraws``
+        (switch on: her distance goes 6 -> 8 and she leaves the board, a WIN in 3
+        rounds) she stays on the board until the round limit ends the game
+        (truncated, not a WIN), never ends a move farther from the RL unit than she
+        started, and ends closer.
+        The switch also carries her honor rule; ``tests/test_princess_reset.py``
+        covers that side.
+
+        Not asserted since the new Java (T-583): a monotone approach and an attack.
+        Upstream's combat posture (``PostureResolver``, AUTO) reads her own approach
+        to the standing RL unit as "the enemy is closing" and turns DEFEND for a
+        round, and she steps back (``[Posture] round 2: DEFEND (the enemy is closing
+        2.0 hexes a round)``, then ATTACK; distances 6, 4, 6, 4, ...); three runs:
+        distances end at 1 / 4 / 4, the RL unit hit for 55 / 0 / 0 points, DRAW each
+        time. Before the new Java she closed monotonically and attacked.
         """
         from megamek_gym.reward import hex_distance
         trace = princess_dry_bin_fights_trace
         rl_owner = trace.rl_owner_id
         dists, rl_hp = [], []
-        for step in trace.steps:
+        for step in trace.steps[:-1]:        # the last one: the round limit's, no units
             units = {u["owner"]: u for u in step.raw_obs.get("units", [])}
             rl = units.get(rl_owner)
             opp = next((u for o, u in units.items() if o != rl_owner), None)
-            if rl is not None:
-                rl_hp.append(sum(a.get("armor", 0) + a.get("internal", 0) + a.get("rear_armor", 0)
-                                 for a in rl["armor"]))
-            if rl is None or opp is None:
-                continue
+            assert rl is not None and opp is not None, f"step {step.step_idx}: a unit left"
+            rl_hp.append(sum(a.get("armor", 0) + a.get("internal", 0) + a.get("rear_armor", 0)
+                             for a in rl["armor"]))
             assert opp["crippled"], f"step {step.step_idx}: dry bin but not crippled"
             dists.append(hex_distance(rl["x"], rl["y"], opp["x"], opp["y"]))
         final = trace.steps[-1].raw_obs
         print(f"\nPrincess distance to the RL unit while crippled: {dists}; RL hit points: {rl_hp}; "
               f"rounds played: {final.get('round')}; outcome: {final.get('game_outcome')}")
         assert len(dists) >= 2
-        assert all(b <= a for a, b in zip(dists, dists[1:])), f"Princess backed off: {dists}"
+        assert max(dists) <= dists[0], f"Princess withdrew: {dists}"
         assert dists[-1] < dists[0], f"Princess did not close: {dists}"
-        assert rl_hp[-1] < rl_hp[0], f"Princess did not attack: {rl_hp}"
         assert final.get("game_outcome") != "WIN", "a crippled Princess left the board"
+        assert final.get("truncated") and not final.get("terminated"), "the game did not reach its round limit"
 
 
 @pytest.mark.validation

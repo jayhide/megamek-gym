@@ -269,6 +269,11 @@ def _cell(cell: str) -> tuple[Counter, dict, dict]:
 
 
 # Per cell, every count of ``analyse`` (zero counts left out).
+# c1_dt_park / c1_dt_eng since her search takes Java's building steps (T-454):
+# park ok 37 -> 62, ranked-set differs 10 -> 0, rank exact 41 -> 59, rank
+# differs 2 -> 0; eng ok 20 -> 29, ranked-set differs 5 -> 1, rank exact
+# 18 -> 26, rank differs 5 -> 4, but 'decision set: long-range list' 0 -> 1
+# (Preta seed 11 round 3, newly compared: TODO.md T-572)
 EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                   'decision ok': 103,
                   'her pick first': 103,
@@ -426,7 +431,7 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                 'long lists': 17,
                 'no destination': 5,
                 'rank exact': 105,
-                'search differs': 1,
+                # 'search differs': 1 before the leg-breach water rule (2026-12-16)
                 'skip: enumerator thread': 2,
                 'skip: partial': 1,
                 'sprint paths ranked exact': 106,
@@ -447,39 +452,63 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                'skip: partial': 1,
                'sprint paths ranked exact': 14},
  'c1_dt_park': {'compared': 111,
-                'decision ok': 37,
-                'decision set: unit paths ranked': 10,
-                'decision unit paths': 64,
-                'her pick first': 41,
+                'decision ok': 62,
+                'decision unit paths': 49,
+                'her pick first': 59,
                 'java picks a sprint': 1,
                 'java sprint decorations': 43,
                 'list differs': 1,
                 'long lists': 4,
                 'no destination': 4,
                 'no walk MP': 1,
-                'rank differs': 2,
-                'rank exact': 41,
-                'rank: path missing': 2,
-                'rank: stale units': 2,
+                'rank exact': 59,
+                'rank: stale units': 3,
                 'skip: enumerator thread': 1,
                 'skip: partial': 6,
                 'sprint paths ranked exact': 2,
                 'sprint paths ranked exact, own damage': 2},
  'c1_dt_eng': {'compared': 92,
                'decision behavior': 3,
-               'decision ok': 20,
-               'decision set: unit paths ranked': 5,
-               'decision unit paths': 64,
-               'her pick first': 18,
+               'decision ok': 29,
+               'decision set: long-range list': 1,
+               'decision set: unit paths ranked': 1,
+               'decision unit paths': 58,
+               'her pick first': 26,
                'java picks a sprint': 1,
                'java sprint decorations': 300,
                'list differs': 1,
                'long lists': 21,
                'no destination': 2,
-               'rank differs': 5,
-               'rank exact': 18,
-               'rank: path missing': 2,
+               'rank differs': 4,
+               'rank exact': 26,
+               'rank: stale units': 1,
                'sprint paths ranked exact': 2}}
+
+
+def _rank_differs() -> dict:
+    """Per exact cell, the decisions whose rank differs from Java's (none
+    under the pre-merge rules: ``EXPECTED``)."""
+    out = {}
+    for c in EXACT_CELLS:
+        k = analyse(_recs(c))[0].get("rank differs", 0)
+        if k:
+            out[c] = k
+    return out
+
+
+# Under each merged rule alone (the old-record controls): the exact cells'
+# decisions whose rank differs (the rank term the switch owns)
+RANK_DIFFERS_MERGED = {
+    "closing": {"c1_wood_park": 92, "c1_wood_eng": 97, "c1_des_park": 112, "c1_des_eng": 99,
+                "gyro_wood": 12, "prone_hb": 10, "prone_tb": 1, "kick_w14": 20, "kick_w15": 24,
+                "kick_d14": 24, "kick_d15": 24},
+    "unmoved": {"c1_wood_park": 36, "c1_wood_eng": 49, "c1_des_park": 60, "c1_des_eng": 29,
+                "gyro_wood": 2, "prone_tb": 2, "kick_w14": 5, "kick_d14": 8},
+    "physical": {"c1_wood_park": 34, "c1_wood_eng": 26, "c1_des_park": 11, "c1_des_eng": 19,
+                 "gyro_wood": 4, "prone_jn": 1, "kick_w14": 11, "kick_w15": 11, "kick_d14": 10,
+                 "kick_d15": 10},
+    "hold": {"c1_wood_park": 8, "c1_wood_eng": 10, "c1_des_park": 2, "c1_des_eng": 9, "prone_jn": 2},
+}
 
 
 @pytest.fixture
@@ -487,7 +516,11 @@ def _pre_merge_java_TestAgainstJava(monkeypatch):
     """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
     (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False)
+    pre_merge_rules(monkeypatch, cover=False, unmoved=True)
+    from tests.sim_validation.pre_merge import pre_merge_longrange
+    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
+    from tests.sim_validation.pre_merge import pre_merge_sprint_penalty
+    pre_merge_sprint_penalty(monkeypatch)  # own damage, no exposure penalty (2026-12-16-port-small-terrain-terms)
 
 
 @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
@@ -510,6 +543,60 @@ class TestAgainstJava:
             # reason than a stale unit state
             assert {k: v for k, v in unranked.items() if v == "rank: path missing"} == {
                 k: v for k, v in RANK_NOT_COMPARED.items() if k[0] == cell}
+
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        assert _rank_differs() == RANK_DIFFERS_MERGED["closing"]
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        assert _rank_differs() == RANK_DIFFERS_MERGED["unmoved"]
+
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        assert _rank_differs() == RANK_DIFFERS_MERGED["physical"]
+
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        assert _rank_differs() == RANK_DIFFERS_MERGED["hold"]
+
+    def test_the_merged_sprint_rule_differs(self, monkeypatch):
+        """Under the merged Java's sprint scoring (no own damage, the -250
+        exposure penalty) the pre-merge records no longer replay as pinned:
+        the ``sprint_penalty`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_sprint_penalty
+        merged_sprint_penalty(monkeypatch)
+        changed = [c for c in EXACT_CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
+    def test_the_merged_water_rule_differs(self, monkeypatch):
+        """Under the merged Java's water estimates (T-334 / T-351: the
+        water-entry forgiveness, upstream's water hazard) the pre-merge
+        records no longer replay as pinned: the ``water`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_water
+        merged_water(monkeypatch)
+        # the water boards' cells (the exact cells are Woodland's)
+        changed = [c for c in CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
 
     def test_she_sprints(self):
         """What the exact cells pin, in total: sprint decorations, sprint
@@ -554,10 +641,13 @@ class TestControls:
         off = analyse(_recs("prone_tb", sprint=False))[0]
         assert off["decision unit paths"] > on.get("decision unit paths", 0)
 
+    @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
     def test_the_old_zero_rule_changes_her_ranks(self, monkeypatch):
         """Until 2026-12-07 the sim scored a sprint path's own damage as 0.
         With that rule back, the ranks of her sprint paths with own damage
-        are not Java's."""
+        are not Java's. Under the old Java's rules, as ``TestAgainstJava``:
+        the merged rule (T-333) scores no own damage on a sprint itself, so
+        the control has nothing to change there."""
         real = princess.score_move_parts
 
         def zeroed(move, *a, **kw):
@@ -566,7 +656,9 @@ class TestControls:
                 return (rank - 1.0, 0.0) + tuple(real(move, *a, **kw)[2:])
             return real(move, *a, **kw)
 
-        n = _cell("prone_tb")[0]
+        # not ``_cell``: its cache may hold the cell under the merged rules
+        # (another control computed it first), where a sprint has no own damage
+        n = analyse(_recs("prone_tb"))[0]
         assert n["sprint paths ranked exact, own damage"] > 0
         monkeypatch.setattr(princess, "score_move_parts", zeroed)
         off, bad, _u = analyse(_recs("prone_tb"))
@@ -645,6 +737,11 @@ CONTROL: dict[str, int] = {"lists": 19}
 
 @lru_cache(maxsize=1)
 def _kicks():
+    """The stored sprint paths next to the enemy, from the pre-merge Java:
+    its kick-only terms (``pre_merge``'s ``physical`` rule, T-213, T-350;
+    the set is re-collected with the sprint set, T-208), so the
+    context is that rule's (``old_physical_context``)."""
+    from tests.sim_validation import pre_merge as pm
     data = json.loads(gzip.decompress(KICKS.read_bytes()))
     fields = data["meta"]["path_fields"]
     out = []
@@ -652,7 +749,7 @@ def _kicks():
         st = d["state"]
         board = TP._board(d["board"])
         me, en = TP.obs_pair(st)
-        ctx = ph.physical_context(me, en, board, True)
+        ctx = pm.old_physical_context(me, en, board, True)
         for p in d["paths"]:
             r = dict(zip(fields, p))
             m = dict(TP._move(r), is_sprint=True)
@@ -673,17 +770,30 @@ class TestSprintKicks:
         assert len(rows) - len(standing) == 4
 
     def test_own_kick_impossible_after_a_sprint(self):
+        from tests.sim_validation import pre_merge as pm
         for d, r, m, me, ctx, board in _kicks():
             assert TP._tn(r["my_tn"]) is None and r["my"] == 0.0
-            assert ph.my_kick_tn(m, me, ctx, board) is None
-            assert ph.my_kick_damage(m, me, ctx, board) == 0.0
+            assert pm.old_my_kick_tn(m, me, ctx, board) is None
+            assert pm.old_my_kick_damage(m, me, ctx, board) == 0.0
+            # the merged rule: every attack automatic failure after a sprint
+            assert ph.my_kick_tn(m, me, ctx._ctx, board) is None
+            assert ph.my_physical_damage(m, me, ctx._ctx, board) == 0.0
 
     def test_enemy_kick_at_a_sprint_path(self):
         """Java's to-hit number and value of the enemy's kick, exact
-        (``TH_TAR_SPRINT``, FireControl.java:384-387)."""
+        (``TH_TAR_SPRINT``, FireControl.java:433-436), under the pre-merge
+        Java's kick-only rule."""
+        from tests.sim_validation import pre_merge as pm
         for d, r, m, me, ctx, board in _kicks():
-            assert ph.their_kick_tn(m, me, ctx, board) == TP._tn(r["their_tn"]), (d["cell"], r)
-            assert ph.their_kick_damage(m, me, ctx, board) == r["their"], (d["cell"], r)
+            assert pm.old_their_kick_tn(m, me, ctx, board) == TP._tn(r["their_tn"]), (d["cell"], r)
+            assert pm.old_their_kick_damage(m, me, ctx, board) == r["their"], (d["cell"], r)
+
+    def test_the_merged_physical_rule_differs(self):
+        """The merged Java's threat (T-213) is not the stored kick value on
+        these paths: the ``physical`` rule is load-bearing."""
+        # 12 of the 13 stored kick paths
+        assert sum(ph.their_physical_threat(m, me, ctx._ctx, board) != r["their"]
+                   for d, r, m, me, ctx, board in _kicks()) == 12
 
     def test_control_the_same_path_as_a_run_is_one_harder(self):
         n = 0
@@ -691,7 +801,7 @@ class TestSprintKicks:
             if r["prone"] or TP._tn(r["their_tn"]) is None:
                 continue
             run = dict(m, is_sprint=False)
-            assert ph.their_kick_tn(run, me, ctx, board) == r["their_tn"] + 1
+            assert ph.their_kick_tn(run, me, ctx._ctx, board) == r["their_tn"] + 1
             n += 1
         assert n == 8
 
@@ -761,9 +871,18 @@ class TestRules:
             env.step(env.action_space.sample())
         assert seen and set(seen) == {allow}
 
-    def test_her_sprint_is_played_as_a_sprint(self):
-        """Seeded games with the option on: she sprints, and in a round she
-        sprinted she fires no weapon."""
+    def test_her_sprint_is_played_as_a_sprint(self, monkeypatch):
+        """Seeded games with the option on: a sprint she picks is played as a
+        sprint, and in a round she sprinted she fires no weapon. The merged
+        Java's Princess almost never picks one (1 of the sprint rank-term
+        set's 649 decisions: her sprints are long-range decorations, and a
+        sprint into weapon range pays -250 with no own damage), so the test
+        pays her sprint paths a bonus instead (the exposure penalty's
+        hook): wherever a sprint is on her list she picks it. A game that
+        ends in the movement phase logs its round without phase snapshots
+        (no firing phase): not counted."""
+        monkeypatch.setattr(princess, "sprint_exposure_penalty",
+                            lambda m, *a: -1000.0 if m.get("is_sprint") else 0.0)
         sprints = 0
         for seed in range(4):
             env = _game(True)
@@ -774,12 +893,15 @@ class TestRules:
                 _o, _r, term, trunc, _i = env.step(env.action_space.sample())
                 done = term or trunc
                 entry = env._game.round_log[-1]
-                her = next(u for u in entry["phase_snapshots"]["post_movement"] if u["owner"] == 1)
+                post = (entry.get("phase_snapshots") or {}).get("post_movement")
+                if post is None:
+                    continue
+                her = next(u for u in post if u["owner"] == 1)
                 if her["movement_type"] == "sprint":
                     sprints += 1
                     assert all(f["heat_generated"] == 0 and f["total_damage"] == 0
                                for f in entry["opp_firings"])
-        assert sprints > 0
+        assert sprints >= 4
 
     def test_she_does_not_sprint_without_the_option(self):
         for seed in range(2):
@@ -791,8 +913,9 @@ class TestRules:
                 _o, _r, term, trunc, _i = env.step(env.action_space.sample())
                 done = term or trunc
                 entry = env._game.round_log[-1]
+                # a game that ended in the movement phase has no snapshot after it
                 assert all(u["movement_type"] != "sprint"
-                           for u in entry["phase_snapshots"]["post_movement"])
+                           for u in entry["phase_snapshots"].get("post_movement", []))
 
 
 # ---------------------------------------------------------------------------

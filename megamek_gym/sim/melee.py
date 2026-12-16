@@ -287,9 +287,9 @@ def _common_modifiers(attacker: Unit, target: Unit, board: Board | None,
     attacker spotting +1, target immobile -4, target movement, target prone -2
     and water partial cover +1. No cockpit term: the base is plain piloting
     ("Set the base BTH"), so the Preta's small cockpit does not enter a
-    physical to-hit. ``spotting`` is never set by the sim's game (Princess's
-    spot action, ``FireControl.getSpotAction``, is not ported); Java's
-    UrbanMech spots in the physical-choice fixture."""
+    physical to-hit. The sim's game sets ``spotting`` when Princess spots
+    instead of a trivial shot (T-340); her spot action without a plan is not
+    ported (T-057)."""
     tn = _attacker_movement_mod(attacker)
     if getattr(attacker, "spotting", False):
         tn += 1

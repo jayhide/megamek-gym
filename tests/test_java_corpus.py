@@ -34,6 +34,7 @@ comparator must report it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -80,8 +81,9 @@ def test_the_merged_rules_differ_on_the_record(monkeypatch):
     """Under the merged Java's rules the pre-merge records differ in the fire
     states with a mek in depth-1 water (the +1 "(water)") and the move states
     with a jump into water (the flat 0), nowhere else; exact counts."""
-    from tests.sim_validation.pre_merge import merged_rules
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
     merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)   # fire control: below
     exp = _expected()["states"]
     got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
                   if summarize_state(st) != exp[state_id(st)])
@@ -240,10 +242,13 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-breach": ("verified cause (hull breach, ported); this slice's records carry no breach state", 160),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
     "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 9),
-    "F-divided": ("known (TODO.md T-079 'LOS pair Woodland (8,7) -> (14,7)')", 25),
+    # 25 until the fire line took the side Java takes (unit_fire_los; docs/experiments/
+    # 2026-12-16-jumped-target-tohit.md): left, a Downtown line Java draws and the sim does not
+    "F-divided": ("known (TODO.md T-023, divided lines)", 2),
     # 73 before B2: the plans of the 2 under-bridge fire states above
     # 71 before B4: 23 plans of the roof / inside states above follow Java's now
-    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 48),
+    # 48 before the divided-line fire rule (one plan followed a divided-line to-hit)
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 47),
     "F-plan": ("unverified", 1),
     "F-other": ("unverified", 18),
     # --- unit -------------------------------------------------------------------
@@ -448,7 +453,7 @@ class TestControls:
         states = _states("fire", lambda st: True, 150)
         base = _fire_counts(states)
         seeded = _fire_counts(states, los_fn=lambda me, en, board, lt: (
-            firing.unit_los(me, en, board, lt)[0], firing.unit_los(me, en, board, lt)[1], True))
+            firing.unit_fire_los(me, en, board, lt)[0], firing.unit_fire_los(me, en, board, lt)[1], True))
         assert seeded["cover"] > base["cover"]
 
     def test_units_mp_and_crippled(self, monkeypatch):
@@ -512,3 +517,20 @@ class TestControls:
         base = n_diff()
         monkeypatch.setattr(C, "sim_plan", lambda me, en, board, lt: ((None, 0, False, ()), ()))
         assert n_diff() == len(states) > base
+
+
+def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
+    """The merged Java's fire control alone (T-212 heat tolerance, T-339 plan
+    valuation and ammunition, T-340 spot; 2026-12-16-port-fire-control), the
+    pre-merge cover and jump rules kept: the fire states whose plan moves;
+    exact count."""
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
+    merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, fire_control=False)
+    exp = _expected()["states"]
+    ids = sorted(state_id(st) for st in _fixture()["states"]
+                 if summarize_state(st) != exp[state_id(st)])
+    # 42 / 0d4e85bd... before the divided-line fire rule re-pinned 11 fire states
+    assert Counter(i.split(":")[0] for i in ids) == {"fire": 43}, ids
+    # which states, not only how many: sha256 of the sorted ids, one per line
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "0f1abf23073f4795c29eff8932857c8b0f7e3d30062568f98917051db329232e", ids

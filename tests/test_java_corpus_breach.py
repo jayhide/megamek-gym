@@ -32,6 +32,7 @@ on Java's dice.  Entry: docs/experiments/2026-11-29-hull-breach.md.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -64,8 +65,9 @@ def _pre_merge_java(monkeypatch):
 def test_the_merged_rules_differ_on_the_record(monkeypatch):
     """Under the merged Java's rules the pre-merge records differ in the fire
     states with a mek in depth-1 water (the +1 "(water)"); exact count."""
-    from tests.sim_validation.pre_merge import merged_rules
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
     merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)   # fire control: below
     exp = _expected()["states"]
     got = Counter(C.state_id(st).split(":")[0] for st in _fixture()["states"]
                   if C.summarize_state(st) != exp[C.state_id(st)])
@@ -322,3 +324,19 @@ class TestControls:
         got = C.summarize_state(bad)
         assert any("mp_jump: sim higher" in k for k in got["residual"])
         assert LOC_NAMES[Location.CT] == "CT"
+
+
+def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
+    """The merged Java's fire control alone (T-212 heat tolerance, T-339 plan
+    valuation and ammunition, T-340 spot; 2026-12-16-port-fire-control), the
+    pre-merge cover and jump rules kept: the fire states whose plan moves;
+    exact count."""
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
+    merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, fire_control=False)
+    exp = _expected()["states"]
+    ids = sorted(C.state_id(st) for st in _fixture()["states"]
+                 if C.summarize_state(st) != exp[C.state_id(st)])
+    assert Counter(i.split(":")[0] for i in ids) == {"fire": 14}, ids
+    # which states, not only how many: sha256 of the sorted ids, one per line
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "1c7b4d2d93493d77f414cb8da84e3705dfc8ea1d3e072cf257f8a866a1788e3c", ids

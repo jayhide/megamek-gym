@@ -270,10 +270,12 @@ def test_seeded_games_match_recomputation(definition):
     charged = 0
     decisions = {True: 0, False: 0}
     charged_by_order = {True: 0, False: 0}
+    # Desert seeds 1-11 since the 2026-12-16 upstream-port integration (until then 1-8):
+    # seed 11 is the first whose game reaches the round cap
     cells = [
         (MegaMekConfig(board=DESERT, rl_unit="Jenner JR7-D", opponent_unit="Jenner JR7-D",
                        randomize_start=True, max_game_rounds=12, reward_mode="expected",
-                       no_contact_cost=0.2, no_contact_def=definition), range(1, 9)),
+                       no_contact_cost=0.2, no_contact_def=definition), range(1, 12)),
         (MegaMekConfig(board=WOODLAND, rl_unit="Hunchback HBK-4G",
                        opponent_unit=["Locust LCT-1V", "Locust LCT-1V"], num_opponents=2,
                        max_game_rounds=25, no_contact_cost=0.3, no_contact_def=definition,

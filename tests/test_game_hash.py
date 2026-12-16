@@ -107,7 +107,11 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: sim-integ-1216, megamek_gym last changed in b71d206 -- the merge of
+#: integ-1216b, megamek_gym last changed in 9fabf33 -- the upstream-port batch
+#: (Princess's rank terms, long-range destinations, building steps, the
+#: divided-line fire rule: docs/experiments/2026-12-16-upstream-port-integration.md);
+#: 320 / 320 and 88 / 88 games changed against b71d206, compiled and pure
+#: Python identical; before, sim-integ-1216, megamek_gym last changed in b71d206 -- the merge of
 #: port-cover-water (depth-1 water cover, building cover, jump-into-water PSR,
 #: basement roll 9) and port-melee-getup (kick / punch rules, crippled,
 #: immobile get-up); 78 / 320 and 18 / 88 games changed against 2ae8c33, the
@@ -119,7 +123,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "b71d206"
+REFERENCE_SIM = "9fabf33"
 
 
 def test_reference_covers_the_cells(reference):
@@ -186,19 +190,24 @@ def test_rl_physical_cells_are_in_the_cell_sets():
             assert gh.LONG_CELLS[cell][1]["rl_physical"] == "princess"
 
 
-@pytest.mark.parametrize("cell", ["hbk_woodland_rlphys", "preta_desert_rlphys_random"])
-def test_rl_physical_cells_play_rl_attacks(reference, cell):
-    """The reference games of the RL-physical cells contain the RL unit's own
-    kicks / punches (declared and hit), and the random cell's hook decides
-    them: its declarations are not always the rule's choice, and its games
-    are other games without the hook."""
+@pytest.mark.parametrize("cell", ["hbk_woodland_rlphys_long", "preta_grass_rlphys_random_long"])
+def test_rl_physical_cells_play_rl_attacks(long_reference, cell):
+    """The long reference's RL-physical games (the engage driver at band 1-1 /
+    1-2, close fights by design) contain the RL unit's own kicks / punches
+    (declared and hit), and the random cell's hook decides them: its
+    declarations are not always the rule's choice, and its games are other
+    games without the hook. On the long cells since T-580: the random-policy
+    default cells (hbk_woodland_rlphys, preta_desert_rlphys_random) met the
+    floors only by chance, and on the upstream-port Princess no longer do."""
     env = gh.make_env(cell, Path(_MEGAMEK[0]))
+    band = gh.LONG_CELLS[cell][2]
     seeds = gh._cell_seeds(8, 1000)          # the references' seeds
+    assert seeds == [g["seed"] for g in long_reference["cells"][cell]]
     declared = hits = off_rule = 0
     digests = []
     for s in seeds:
         d = gh._Digest()
-        gh.play_game(env, s, d, False)
+        gh.play_game(env, s, d, False, band)
         digests.append(d.h.hexdigest())
         rl_id = env._game.rl_unit.entity_id
         for e in env._game.round_log:
@@ -216,10 +225,23 @@ def test_rl_physical_cells_play_rl_attacks(reference, cell):
         plain = []
         for s in seeds:
             d = gh._Digest()
-            gh.play_game(env, s, d, False)
+            gh.play_game(env, s, d, False, band)
             plain.append(d.h.hexdigest())
         assert plain != digests
     env.close()
+
+
+def test_t386_stand_up_walk_game_plays_through(reference):
+    """``preta_desert_rlphys_random`` seed 1007 (in the references' seed set):
+    on the tie-break port's trajectories its RL unit failed a get-up, stood on
+    the retry and walked onto the opponent's hex, and the next decision had no
+    legal action (T-386; ``tests/test_get_up_roll.py``
+    ``TestRetryWalkAvoidsOpponents``). The game plays to its end."""
+    env = gh.make_env("preta_desert_rlphys_random", Path(_MEGAMEK[0]))
+    try:
+        assert gh.play_game(env, 1007, None, False) > 0
+    finally:
+        env.close()
 
 
 def _shift_rewards(monkeypatch, delta=0.25):

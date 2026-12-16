@@ -21,7 +21,8 @@ from megamek_gym.java_process import DEFAULT_JVM_POOL
 FALLBACK_PORT = 9999
 JVM_MARKERS = ("validation", "integration", "stochastic")
 #: Opt-in suites: a session runs their tests only when ``-m`` selects them.
-SUITE_MARKERS = (*JVM_MARKERS, "exhaustive")
+#: ``jdk``: a plain ``java`` program (no MegaMek, no Gradle) as ground truth.
+SUITE_MARKERS = (*JVM_MARKERS, "exhaustive", "jdk")
 _MAX_IDENTS = 10
 
 
@@ -269,6 +270,10 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "exhaustive: long exhaustive equivalence enumerations, no JVM (run with -m exhaustive)",
+    )
+    config.addinivalue_line(
+        "markers",
+        "jdk: live comparisons against a standalone java program, no MegaMek (run with -m jdk)",
     )
     # Disable xdist for integration/validation/stochastic — all self-parallelize
     # via ThreadPoolExecutor and must not be distributed across workers.

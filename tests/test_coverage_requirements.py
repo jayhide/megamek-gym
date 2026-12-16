@@ -20,7 +20,12 @@ def test_requirements_cover_every_seeded_princess_fixture():
         "princess_dry_bin_fights_trace", "aimed_shot_trace", "princess_legged_trace",
         "melee_prone_hill_trace", "melee_prone_flat_trace", "melee_standing_hill_trace",
         "pilot_ko_rl_trace", "pilot_ko_princess_trace", "melee_trace", "roll_log_trace",
-        "aim_cover_water_trace"}
+        "aim_cover_water_trace", "princess_spot_trace"}
+
+
+def test_princess_spot_is_met_on_a_java_build_without_fire_actions():
+    """The tests skip on such a build; the fixture keeps the first seed."""
+    assert coverage.princess_spot(_trace({"weapon_attacks": []})) == []
 
 
 def test_aim_cover_counts_aimable_cover_hits_on_the_immobile_unit():

@@ -25,9 +25,12 @@ unchanged, and off by default. Per decision the hook logs
   positions ``canFlankAndKick`` looks up (``PathEnumerator.getUnitPotentialLocations``).
 
 Games: the scripted RL policy of ``outcome_parity.py`` against the real Princess
-(forced withdrawal off), Woodland mirrors. The RL unit's observation of the
-round is kept for unmoved-enemy decisions (the sim enumerates the RL unit's
-moves for the flank term). Output: ``tests/data/princess_physical_states.json.gz``,
+(forced withdrawal off), Woodland mirrors. Both units' dicts of the RL unit's
+observation of the round are kept (``rl``, ``opp``): the sim enumerates the
+RL unit's moves for the flank term, and since upstream 9ce93f8d46 the
+physical terms read both units' armor and actuators (``my`` = her best of
+right kick / both punches / club, ``their`` = the enemy's priced threat; the
+to-hit numbers stay the right kick's). Output: ``tests/data/princess_physical_states.json.gz``,
 the fixture of ``tests/test_princess_physical.py``.
 
 usage:
@@ -130,40 +133,56 @@ def parse_log(log_path: Path) -> list[dict]:
     return out
 
 
-def _rl_obs_by_round(trace) -> dict[int, dict]:
-    """The RL unit's dict from its movement-turn observation, per round."""
+def _obs_by_round(trace) -> dict[int, tuple[dict, dict]]:
+    """(the RL unit's dict, Princess's unit's dict) from the RL unit's
+    movement-turn observation, per round."""
     rl_owner = trace.rl_owner_id
     out = {}
     for s in trace.steps:
         o = s.raw_obs
         if o.get("terminated") or o.get("truncated"):
             break
-        rl_u = next((u for u in o.get("units", []) if u["owner"] == rl_owner), None)
-        if rl_u is not None and o.get("round") not in out:
-            out[o["round"]] = pts._slim(rl_u)
+        units = o.get("units", [])
+        rl_u = next((u for u in units if u["owner"] == rl_owner), None)
+        opp_u = next((u for u in units if u["owner"] != rl_owner), None)
+        if rl_u is not None and opp_u is not None and o.get("round") not in out:
+            out[o["round"]] = (pts._slim(rl_u), pts._slim(opp_u))
     return out
+
+
+def _lost(u: dict) -> set:
+    return {a["location"] for a in u.get("armor", []) if a["internal"] == -3}
 
 
 def _game_rows(trace, log: Path, unit: str, seed: int) -> list[dict]:
     decs = parse_log(log)
-    rl_obs = _rl_obs_by_round(trace)
+    obs = _obs_by_round(trace)
     per_round: dict[int, int] = {}
     for d in decs:
         per_round[d["state"]["round"]] = per_round.get(d["state"]["round"], 0) + 1
     rows = []
     for d in decs:
         r = d["state"]["round"]
-        if per_round[r] != 1:
+        if per_round[r] != 1 or r not in obs:
             continue        # a second movement turn in the round: ambiguous order
         if not d["state"]["moved"]:
-            if r not in rl_obs or d["ends"] is None:
+            if d["ends"] is None:
                 continue
-            # unmoved enemy: no kick terms (evaluateUnmovedEnemy), and the flank
-            # flag of every end hex / facing is in "ends"
+            # unmoved enemy: no physical terms of a moved enemy
+            # (evaluateUnmovedEnemy), and the flank flag of every end hex /
+            # facing is in "ends"
             d["paths"] = []
         row = {"unit": unit, "seed": seed, "round": r, **d}
-        if not d["state"]["moved"]:
-            row["rl"] = rl_obs[r]
+        # both units' armor, structure and critical slots of the round (her
+        # physical terms read them since upstream 9ce93f8d46: the threat's
+        # crit / kill odds, the punches' arm actuators)
+        row["rl"], row["opp"] = obs[r]
+        # locations lost since the previous round's observation (None: no
+        # observation of it): Java counts a location lost in the last damage
+        # phase as not yet bad until the next ``Entity.applyDamage``
+        # (Entity.java:8349-8370), which the round's dicts do not tell
+        row["lost_since"] = None if r - 1 not in obs else [
+            sorted(_lost(now) - _lost(before)) for now, before in zip(obs[r], obs[r - 1])]
         rows.append(row)
     return rows
 

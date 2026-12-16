@@ -11,7 +11,10 @@
  * node's deque top, the same neighbour generation and the same output pass
  * (Java's HashMap order over the accepted paths). It returns the same Python
  * objects: (best_walk, best_run, accepted) where accepted is the dict
- * movement._facing_bfs_deque puts into accepted_out (or None).
+ * movement._facing_bfs_deque puts into accepted_out (or None). Two optional
+ * trailing arguments, movement._building_step_table's (steps, tall), switch on
+ * its java_bsteps building steps for a java_search (an illegal climb is an
+ * accepted entry with run_blocked 2: no neighbours, never an output).
  *
  * movement._facing_bfs_deque calls it when the module (top-level
  * _megamek_pathfind) is importable and was built from the sources beside it --
@@ -74,6 +77,14 @@ typedef struct {
     int nx, ny, cost;
     double mult;
 } Step;
+
+/* a step by movement._building_step (java_bsteps) */
+typedef struct {
+    signed char state;  /* 0 unknown, 1 regular (step_target decides), 2 no step, 3 step */
+    signed char back, illegal;
+    int nx, ny, cost;
+} BStep;
+#define BSTEP_REGULAR (-3)  /* movement._BSTEP_REGULAR */
 
 typedef struct {
     void *p;
@@ -145,8 +156,10 @@ typedef struct {
     int backward, blocked_x, blocked_y, blocked_ok;
     long tonnage;
     double mults[4];    /* success probability factor entering water of depth 1, 2, 3+ */
+    PyObject *bst, *tall;   /* movement._building_step_table, or NULL */
     /* state */
     Step *steps;
+    BStep *bsteps;
     int declined;       /* a table entry this file does not reproduce */
 } Ctx;
 
@@ -202,6 +215,43 @@ static Step *step_target(Ctx *c, int x, int y, int f) {
     s->nx = nx; s->ny = ny; s->cost = (int)cost; s->back = back;
     s->state = 2;
     return s;
+}
+
+/* movement._building_step: the memo entry, or NULL (c->declined set for a decline) */
+#define BTRY(expr)                                  \
+    do {                                            \
+        int r_ = (expr);                            \
+        if (r_ < 0) {                               \
+            b->state = 0;                           \
+            c->declined = r_ == DECLINE;            \
+            return NULL;                            \
+        }                                           \
+    } while (0)
+
+static BStep *building_step(Ctx *c, int x, int y, int f) {
+    BStep *b = &c->bsteps[(x * c->H + y) * 6 + f];
+    if (b->state) return b;
+    b->state = 1;
+    int back = 0, move_dir = f, nx, ny;
+    if (c->backward) {
+        int rear = (f + 3) % 6, rx, ry;
+        BTRY(neighbor(c->nb, c->W, c->H, x, y, rear, &rx, &ry));
+        back = rx >= 0;
+        move_dir = back ? rear : f;
+    }
+    long v;
+    BTRY(get3(c->bst, x, y, move_dir, &v));
+    if (v == BSTEP_REGULAR) return b;
+    if (v < -1 || v > VAL_LIMIT) { b->state = 0; c->declined = 1; return NULL; }
+    BTRY(neighbor(c->nb, c->W, c->H, x, y, move_dir, &nx, &ny));
+    if (nx < 0) { b->state = 0; c->declined = 1; return NULL; }  /* the table never says so */
+    if (nx == c->blocked_x && ny == c->blocked_y) return b;
+    b->state = 2;
+    if (v < 0 || (back && !(v & 1))) return b;
+    b->nx = nx; b->ny = ny; b->cost = (int)(v >> 2); b->back = back;
+    b->illegal = (v & 2) != 0;
+    b->state = 3;
+    return b;
 }
 
 /* ---- queues ---------------------------------------------------------- */
@@ -282,6 +332,244 @@ static int order_cmp(const void *a, const void *b) {
     return x->idx < y->idx ? -1 : (x->idx > y->idx);
 }
 
+/* ---- java.util.HashMap with tree bins (movement._java_hashmap_tree_order) --
+ * The whole table of OpenJDK 21's HashMap (default constructor) for distinct
+ * keys of spread hashes sp[] put in order: putVal / treeifyBin / resize and
+ * TreeNode treeify / putTreeVal / balanceInsertion / rotateLeft / rotateRight
+ * / moveRootToFront / split / untreeify, node indices for pointers (-1 null).
+ * Tree comparisons on the spread hash as a signed int; two keys of one hash in
+ * a tree bin (Java: identity tie-break, not reproducible) set tie: decline. */
+typedef struct { int nxt, prv, left, right, par; char red, tree; } HNode;
+typedef struct { HNode *N; const uint32_t *sp; int *tab; uint32_t cap; int tie; } HMap;
+
+static int hm_rot_left(HNode *N, int root, int p) {
+    int r = N[p].right;
+    if (r != -1) {
+        int rl = N[p].right = N[r].left;
+        if (rl != -1) N[rl].par = p;
+        int pp = N[r].par = N[p].par;
+        if (pp == -1) { root = r; N[r].red = 0; }
+        else if (N[pp].left == p) N[pp].left = r;
+        else N[pp].right = r;
+        N[r].left = p;
+        N[p].par = r;
+    }
+    return root;
+}
+
+static int hm_rot_right(HNode *N, int root, int p) {
+    int l = N[p].left;
+    if (l != -1) {
+        int lr = N[p].left = N[l].right;
+        if (lr != -1) N[lr].par = p;
+        int pp = N[l].par = N[p].par;
+        if (pp == -1) { root = l; N[l].red = 0; }
+        else if (N[pp].right == p) N[pp].right = l;
+        else N[pp].left = l;
+        N[l].right = p;
+        N[p].par = l;
+    }
+    return root;
+}
+
+static int hm_balance(HNode *N, int root, int x) {
+    N[x].red = 1;
+    for (;;) {
+        int xp = N[x].par, xpp, xppl, xppr;
+        if (xp == -1) { N[x].red = 0; return x; }
+        if (!N[xp].red || (xpp = N[xp].par) == -1) return root;
+        if (xp == (xppl = N[xpp].left)) {
+            if ((xppr = N[xpp].right) != -1 && N[xppr].red) {
+                N[xppr].red = 0; N[xp].red = 0; N[xpp].red = 1; x = xpp;
+            } else {
+                if (x == N[xp].right) {
+                    root = hm_rot_left(N, root, x = xp);
+                    xp = N[x].par;
+                    xpp = xp == -1 ? -1 : N[xp].par;
+                }
+                if (xp != -1) {
+                    N[xp].red = 0;
+                    if (xpp != -1) { N[xpp].red = 1; root = hm_rot_right(N, root, xpp); }
+                }
+            }
+        } else {
+            if (xppl != -1 && N[xppl].red) {
+                N[xppl].red = 0; N[xp].red = 0; N[xpp].red = 1; x = xpp;
+            } else {
+                if (x == N[xp].left) {
+                    root = hm_rot_right(N, root, x = xp);
+                    xp = N[x].par;
+                    xpp = xp == -1 ? -1 : N[xp].par;
+                }
+                if (xp != -1) {
+                    N[xp].red = 0;
+                    if (xpp != -1) { N[xpp].red = 1; root = hm_rot_left(N, root, xpp); }
+                }
+            }
+        }
+    }
+}
+
+static void hm_to_front(HMap *m, int root) {
+    HNode *N = m->N;
+    uint32_t index = m->sp[root] & (m->cap - 1);
+    int first = m->tab[index];
+    if (root != first) {
+        m->tab[index] = root;
+        int rp = N[root].prv, rn = N[root].nxt;
+        if (rn != -1) N[rn].prv = rp;
+        if (rp != -1) N[rp].nxt = rn;
+        if (first != -1) N[first].prv = root;
+        N[root].nxt = first;
+        N[root].prv = -1;
+    }
+}
+
+static void hm_treeify(HMap *m, int head) {
+    HNode *N = m->N;
+    int root = -1;
+    for (int x = head, next; x != -1; x = next) {
+        next = N[x].nxt;
+        N[x].left = N[x].right = -1;
+        if (root == -1) { N[x].par = -1; N[x].red = 0; root = x; continue; }
+        int32_t h = (int32_t)m->sp[x];
+        for (int p = root;;) {
+            int32_t ph = (int32_t)m->sp[p];
+            if (ph == h) m->tie = 1;
+            int xp = p;
+            p = ph > h ? N[p].left : N[p].right;
+            if (p == -1) {
+                N[x].par = xp;
+                if (ph > h) N[xp].left = x; else N[xp].right = x;
+                root = hm_balance(N, root, x);
+                break;
+            }
+        }
+    }
+    hm_to_front(m, root);
+}
+
+static void hm_put_tree(HMap *m, int head, int i) {
+    HNode *N = m->N;
+    int root = head;
+    while (N[root].par != -1) root = N[root].par;
+    int32_t h = (int32_t)m->sp[i];
+    for (int p = root;;) {
+        int32_t ph = (int32_t)m->sp[p];
+        if (ph == h) m->tie = 1;
+        int xp = p;
+        p = ph > h ? N[p].left : N[p].right;
+        if (p == -1) {
+            int xpn = N[xp].nxt;
+            N[i].nxt = xpn;
+            if (ph > h) N[xp].left = i; else N[xp].right = i;
+            N[xp].nxt = i;
+            N[i].par = N[i].prv = xp;
+            N[i].tree = 1;
+            if (xpn != -1) N[xpn].prv = i;
+            hm_to_front(m, hm_balance(N, root, i));
+            return;
+        }
+    }
+}
+
+static int hm_resize(HMap *m) {
+    HNode *N = m->N;
+    uint32_t bit = m->cap, cap = m->cap * 2;
+    int *old = m->tab, *tab = malloc(sizeof(int) * cap);
+    if (!tab) { PyErr_NoMemory(); return -1; }
+    for (uint32_t j = 0; j < cap; j++) tab[j] = -1;
+    m->tab = tab;
+    m->cap = cap;
+    for (uint32_t j = 0; j < bit; j++) {
+        int e = old[j];
+        if (e == -1) continue;
+        if (N[e].nxt == -1) { tab[m->sp[e] & (cap - 1)] = e; continue; }
+        int is_tree = N[e].tree;
+        int lh = -1, lt = -1, hh = -1, ht = -1, lc = 0, hc = 0;
+        for (int x = e, next; x != -1; x = next) {
+            next = N[x].nxt;
+            N[x].nxt = -1;
+            if (!(m->sp[x] & bit)) {
+                if ((N[x].prv = lt) == -1) lh = x; else N[lt].nxt = x;
+                lt = x; lc++;
+            } else {
+                if ((N[x].prv = ht) == -1) hh = x; else N[ht].nxt = x;
+                ht = x; hc++;
+            }
+        }
+        int heads[2] = {lh, hh}, counts[2] = {lc, hc};
+        uint32_t idx[2] = {j, j + bit};
+        for (int s = 0; s < 2; s++) {
+            int hd = heads[s];
+            if (hd == -1) continue;
+            tab[idx[s]] = hd;
+            if (!is_tree) continue;
+            if (counts[s] <= 6) {                       /* untreeify */
+                for (int x = hd; x != -1; x = N[x].nxt) N[x].tree = 0;
+            } else if (heads[1 - s] != -1) {
+                hm_treeify(m, hd);
+            }
+        }
+    }
+    free(old);
+    return 0;
+}
+
+/* values() order of the map into out[0..n). 0, -1 (memory: PyErr set) or
+ * DECLINE (a tie in a tree bin). */
+static int java_hashmap_tree_order(const uint32_t *sp, int n, int *out) {
+    HMap m = {NULL, sp, NULL, 16, 0};
+    int rc = -1;
+    m.N = malloc(sizeof(HNode) * (size_t)(n + 1));
+    m.tab = malloc(sizeof(int) * 16);
+    if (!m.N || !m.tab) { PyErr_NoMemory(); goto out; }
+    for (int j = 0; j < 16; j++) m.tab[j] = -1;
+    int64_t size = 0, thr = 12;
+    for (int i = 0; i < n; i++) {
+        HNode *N = m.N;
+        N[i] = (HNode){-1, -1, -1, -1, -1, 0, 0};
+        uint32_t index = sp[i] & (m.cap - 1);
+        int p = m.tab[index];
+        if (p == -1) {
+            m.tab[index] = i;
+        } else if (N[p].tree) {
+            hm_put_tree(&m, p, i);
+        } else {
+            int count = 1;
+            while (N[p].nxt != -1) { p = N[p].nxt; count++; }
+            N[p].nxt = i;
+            N[i].prv = p;
+            if (count >= 8) {                       /* treeifyBin */
+                if (m.cap < 64) {
+                    if (hm_resize(&m) < 0) goto out;
+                    thr *= 2;
+                } else {
+                    int head = m.tab[index], prev = -1;
+                    for (int x = head; x != -1; x = N[x].nxt) {
+                        N[x].prv = prev;
+                        N[x].tree = 1;
+                        prev = x;
+                    }
+                    hm_treeify(&m, head);
+                }
+            }
+        }
+        if (++size > thr) {
+            if (hm_resize(&m) < 0) goto out;
+            thr *= 2;
+        }
+    }
+    int k = 0;
+    for (uint32_t j = 0; j < m.cap; j++)
+        for (int x = m.tab[j]; x != -1; x = m.N[x].nxt) out[k++] = x;
+    rc = k == n ? (m.tie ? DECLINE : 0) : DECLINE;
+out:
+    free(m.N);
+    free(m.tab);
+    return rc;
+}
+
 static PyObject *build_path(PathNode *pn, PyObject **cache, PyObject **hexes, int H,
                             int idx, int len) {
     if (idx < 0) return PyTuple_New(0);
@@ -311,14 +599,20 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     int has_just_stood, java_search, prone_stand_cost, want_acc, initial_step;
     long tonnage;
     double m1, m2, m3;
-    if (!PyArg_ParseTuple(args, "OOOOOOiiiiOiiiiiiiliiiiiddd",
+    PyObject *bst = Py_None, *tall = Py_None;    /* optional: java_bsteps */
+    if (!PyArg_ParseTuple(args, "OOOOOOiiiiOiiiiiiiliiiiiddd|OO",
                           &nb, &cost_t, &elev_diff, &bridge_cf, &bldg_cf, &depth,
                           &W, &H, &sx, &sy, &facings, &initial_step,
                           &walk_mp, &run_mp, &free_turns, &backward,
                           &bx, &by, &tonnage, &blocked_ok, &has_just_stood,
                           &java_search, &prone_stand_cost, &want_acc,
-                          &m1, &m2, &m3))
+                          &m1, &m2, &m3, &bst, &tall))
         return NULL;
+    int java_bsteps = java_search && bst != Py_None;
+    if (java_bsteps && tall == Py_None) {
+        PyErr_SetString(PyExc_ValueError, "the building step table needs its tall table");
+        return NULL;
+    }
     if (!PyList_Check(facings)) {
         PyErr_SetString(PyExc_TypeError, "facings must be a list");
         return NULL;
@@ -359,9 +653,11 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
 
     PyObject *result = NULL;
     Ctx c = {nb, cost_t, elev_diff, bridge_cf, bldg_cf, depth, W, H, backward, bx, by,
-             blocked_ok, tonnage, {0.0, m1, m2, m3}, NULL, 0};
+             blocked_ok, tonnage, {0.0, m1, m2, m3}, java_bsteps ? bst : NULL,
+             java_bsteps ? tall : NULL, NULL, NULL, 0};
     Py_ssize_t n_nodes = (Py_ssize_t)W * H * 6;
     c.steps = calloc((size_t)n_nodes, sizeof(Step));
+    if (java_bsteps) c.bsteps = calloc((size_t)n_nodes, sizeof(BStep));
     /* per node (jnode * 2 + run_blocked): deque top */
     int *top_mp = malloc(sizeof(int) * 2 * n_nodes);
     int *top_hm = malloc(sizeof(int) * 2 * n_nodes);
@@ -378,7 +674,7 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     int *best_idx[2] = {NULL, NULL}, *best_order[2] = {NULL, NULL};
     int n_best[2] = {0, 0};
     PyObject *dicts[2] = {NULL, NULL}, *acc_dict = NULL;
-    if (!c.steps || !top_mp || !top_hm || !top_state || !top_bwd || !acc_head || !acc_tail
+    if (!c.steps || (java_bsteps && !c.bsteps) || !top_mp || !top_hm || !top_state || !top_bwd || !acc_head || !acc_tail
             || !acc_order) {
         PyErr_NoMemory();
         goto done;
@@ -464,6 +760,17 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
             ((Acc *)accs.p)[acc_tail[jnode]].next = ai;
         }
         acc_tail[jnode] = ai;
+        if (java_bsteps) {
+            /* an illegal climb, or a roof over 2 levels: no step (_building_step_table) */
+            if (e.rb == 2) continue;
+            long t;
+            int r = get2(c.tall, e.x, e.y, &t);
+            if (r < 0) {
+                if (r == DECLINE) { too_long = 1; break; }
+                goto done;
+            }
+            if (t) continue;
+        }
 
         int is_js, eff_last;
         if (e.step == S_JSL) { is_js = 1; eff_last = S_TL; }
@@ -495,6 +802,35 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
             if (push(&q, &n) < 0) goto done;
         }
 
+        if (java_bsteps) {
+            BStep *b = building_step(&c, e.x, e.y, e.f);
+            if (!b) {
+                if (c.declined) { too_long = 1; break; }
+                goto done;
+            }
+            if (b->state == 3) {
+                int new_mp_f = e.mp + b->cost;
+                if (new_mp_f <= eff_run_mp) {
+                    if (e.plen >= MAX_PATH) { too_long = 1; break; }
+                    int new_hm = b->back == e.bwd ? e.hm + 1 : 1;
+                    seq++;
+                    if (paths.n == paths.cap && vec_grow(&paths) < 0) goto done;
+                    PathNode *pn = &((PathNode *)paths.p)[paths.n];
+                    pn->x = b->nx; pn->y = b->ny; pn->parent = e.path;
+                    n.path = (int)paths.n++;
+                    n.plen = e.plen + 1;
+                    n.mp = new_mp_f; n.hm = new_hm;
+                    n.key = (int64_t)new_mp_f * 1024 - new_hm;
+                    n.x = b->nx; n.y = b->ny; n.f = e.f;
+                    n.psr = e.psr;
+                    n.step = S_FWD; n.consec = 0; n.rb = b->illegal ? 2 : e.rb;
+                    n.bwd = b->back;
+                    n.bmask = b->back ? (e.bmask | ((uint64_t)1 << e.plen)) : e.bmask;
+                    if (push(&q, &n) < 0) goto done;
+                }
+            }
+            if (b->state != 1) continue;
+        }
         Step *st = step_target(&c, e.x, e.y, e.f);
         if (!st) {
             if (c.declined) { too_long = 1; break; }
@@ -546,22 +882,74 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         goto done;
     }
     for (Py_ssize_t i = 0; i < n_nodes; i++) best_idx[0][i] = best_idx[1][i] = -1;
-    /* java.util.HashMap order (movement._java_node_order) */
-    uint32_t cap = 16;
-    while ((int64_t)n_acc_nodes * 4 > (int64_t)cap * 3) cap *= 2;
+    /* java.util.HashMap order (movement._java_node_order): the bucket at the
+       final capacity (movement._java_hashmap_capacity: doubled when the size
+       passes 0.75 of it, or early when a bin of a table under 64 reaches 9
+       keys); a map with a treeified bin (9 keys in one bin of a table of
+       64+) is simulated whole (java_hashmap_tree_order) */
     for (int i = 0; i < n_acc_nodes; i++) {
         int jn = acc_order[i];
         int f = jn % 6, x = jn / 6 / H, y = jn / 6 % H;
         int64_t h64 = 31 * (31 * (31 + (int64_t)x) + y) + f;
         uint32_t h = (uint32_t)h64;
-        order[i].bucket = (h ^ (h >> 16)) & (cap - 1);
+        order[i].bucket = h ^ (h >> 16);     /* the spread hash, masked below */
         order[i].idx = i;
         order[i].jnode = jn;
     }
-    qsort(order, (size_t)n_acc_nodes, sizeof(Order), order_cmp);
+    uint32_t cap = 16;
+    int treeified = 0;
+    {
+        int64_t size = 0;
+        int *counts = calloc(cap, sizeof(int));
+        if (!counts) { PyErr_NoMemory(); goto done; }
+        for (int i = 0; i < n_acc_nodes; i++) {
+            int c0 = counts[order[i].bucket & (cap - 1)]++;
+            size++;
+            int resize = 0;
+            if (c0 >= 8) {
+                if (cap >= 64) { treeified = 1; break; }
+                resize = 1;
+            }
+            if (resize || size * 4 > (int64_t)cap * 3) {
+                cap *= 2;
+                free(counts);
+                counts = calloc(cap, sizeof(int));
+                if (!counts) { PyErr_NoMemory(); goto done; }
+                for (int j = 0; j <= i; j++) counts[order[j].bucket & (cap - 1)]++;
+            }
+        }
+        free(counts);
+    }
+    if (treeified) {
+        uint32_t *sp = malloc(sizeof(uint32_t) * (size_t)(n_acc_nodes + 1));
+        int *perm = malloc(sizeof(int) * (size_t)(n_acc_nodes + 1));
+        int r = -1;
+        if (!sp || !perm) PyErr_NoMemory();
+        else {
+            for (int i = 0; i < n_acc_nodes; i++) sp[i] = order[i].bucket;
+            r = java_hashmap_tree_order(sp, n_acc_nodes, perm);
+            if (r == 0) {
+                Order *sorted = malloc(sizeof(Order) * (size_t)(n_acc_nodes + 1));
+                if (!sorted) { PyErr_NoMemory(); r = -1; }
+                else {
+                    for (int i = 0; i < n_acc_nodes; i++) sorted[i] = order[perm[i]];
+                    memcpy(order, sorted, sizeof(Order) * (size_t)n_acc_nodes);
+                    free(sorted);
+                }
+            }
+        }
+        free(sp); free(perm);
+        if (r == DECLINE) too_long = 1;     /* a tie in a tree bin: the Python body raises */
+        else if (r < 0) goto done;
+    } else {
+        for (int i = 0; i < n_acc_nodes; i++) order[i].bucket &= cap - 1;
+        qsort(order, (size_t)n_acc_nodes, sizeof(Order), order_cmp);
+    }
+    if (too_long) { Py_INCREF(Py_None); result = Py_None; goto done; }
     for (int i = 0; i < n_acc_nodes; i++) {
         for (int ai = acc_head[order[i].jnode]; ai >= 0; ai = A[ai].next) {
             Acc *x = &A[ai];
+            if (x->rb == 2) continue;   /* an illegal climb (java_bsteps) */
             int b = x->mp > walk_mp ? 1 : 0;
             int ok = (x->x * H + x->y) * 6 + x->f;
             int cur = best_idx[b][ok];
@@ -602,9 +990,11 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
                 Acc *x = &A[ai];
                 PyObject *path = build_path(PN, path_cache, hexes, H, x->path, x->plen);
                 if (!path) { Py_DECREF(lst); goto done; }
-                PyObject *t = Py_BuildValue("(iiiiidNKO)", x->x, x->y, x->f, x->mp, x->hm,
-                                            x->psr, path, (unsigned long long)x->bmask,
-                                            x->rb ? Py_True : Py_False);
+                PyObject *rbo = x->rb == 2 ? PyLong_FromLong(2)
+                                : (Py_INCREF(x->rb ? Py_True : Py_False), x->rb ? Py_True : Py_False);
+                if (!rbo) { Py_DECREF(path); Py_DECREF(lst); goto done; }
+                PyObject *t = Py_BuildValue("(iiiiidNKN)", x->x, x->y, x->f, x->mp, x->hm,
+                                            x->psr, path, (unsigned long long)x->bmask, rbo);
                 if (!t || PyList_Append(lst, t) < 0) { Py_XDECREF(t); Py_DECREF(lst); goto done; }
                 Py_DECREF(t);
             }
@@ -631,7 +1021,7 @@ done:
     }
     free(order);
     for (int b = 0; b < 2; b++) { free(best_idx[b]); free(best_order[b]); }
-    free(c.steps); free(top_mp); free(top_hm); free(top_state); free(top_bwd);
+    free(c.steps); free(c.bsteps); free(top_mp); free(top_hm); free(top_state); free(top_bwd);
     free(acc_head); free(acc_tail); free(acc_order);
     free(q.p); free(paths.p); free(accs.p);
     return result;
@@ -1030,7 +1420,84 @@ done:
 }
 
 
+/* java_node_order(keys): insertion indices of distinct (x, y, facing) keys in
+ * the values() order of a java.util.HashMap they were put into in order: the
+ * output pass's order (capacity rule, else java_hashmap_tree_order), for
+ * tests/test_hashmap_order.py. None on a tie in a tree bin. */
+static PyObject *java_node_order(PyObject *self, PyObject *args) {
+    PyObject *keys;
+    if (!PyArg_ParseTuple(args, "O!", &PyList_Type, &keys)) return NULL;
+    Py_ssize_t n = PyList_GET_SIZE(keys);
+    if (n >= INT32_MAX - 1) { PyErr_SetString(PyExc_ValueError, "too many keys"); return NULL; }
+    uint32_t *sp = malloc(sizeof(uint32_t) * (size_t)(n + 1));
+    Order *order = malloc(sizeof(Order) * (size_t)(n + 1));
+    PyObject *result = NULL;
+    if (!sp || !order) { PyErr_NoMemory(); goto done; }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        int x, y, f;
+        if (!PyArg_ParseTuple(PyList_GET_ITEM(keys, i), "iii", &x, &y, &f)) goto done;
+        uint32_t h = (uint32_t)(31 * (31 * (31 + (int64_t)x) + y) + f);
+        sp[i] = h ^ (h >> 16);
+        order[i].bucket = sp[i];
+        order[i].idx = (int)i;
+        order[i].jnode = 0;
+    }
+    uint32_t cap = 16;
+    int treeified = 0;
+    {
+        int64_t size = 0;
+        int *counts = calloc(cap, sizeof(int));
+        if (!counts) { PyErr_NoMemory(); goto done; }
+        for (Py_ssize_t i = 0; i < n; i++) {
+            int c0 = counts[sp[i] & (cap - 1)]++;
+            size++;
+            int resize = 0;
+            if (c0 >= 8) {
+                if (cap >= 64) { treeified = 1; break; }
+                resize = 1;
+            }
+            if (resize || size * 4 > (int64_t)cap * 3) {
+                cap *= 2;
+                free(counts);
+                counts = calloc(cap, sizeof(int));
+                if (!counts) { PyErr_NoMemory(); goto done; }
+                for (Py_ssize_t j = 0; j <= i; j++) counts[sp[j] & (cap - 1)]++;
+            }
+        }
+        free(counts);
+    }
+    PyObject *lst = PyList_New(n);
+    if (!lst) goto done;
+    if (treeified) {
+        int *pm = malloc(sizeof(int) * (size_t)(n + 1));
+        int r = pm ? java_hashmap_tree_order(sp, (int)n, pm) : -1;
+        if (!pm) PyErr_NoMemory();
+        if (r == 0)
+            for (Py_ssize_t i = 0; i < n; i++) PyList_SET_ITEM(lst, i, PyLong_FromLong(pm[i]));
+        free(pm);
+        if (r != 0) {
+            Py_DECREF(lst);
+            if (r == DECLINE) { Py_INCREF(Py_None); result = Py_None; }
+            goto done;
+        }
+    } else {
+        for (Py_ssize_t i = 0; i < n; i++) order[i].bucket &= cap - 1;
+        qsort(order, (size_t)n, sizeof(Order), order_cmp);
+        for (Py_ssize_t i = 0; i < n; i++) PyList_SET_ITEM(lst, i, PyLong_FromLong(order[i].idx));
+    }
+    for (Py_ssize_t i = 0; i < n; i++)
+        if (!PyList_GET_ITEM(lst, i)) { Py_DECREF(lst); goto done; }
+    result = lst;
+done:
+    free(sp);
+    free(order);
+    return result;
+}
+
 static PyMethodDef methods[] = {
+    {"java_node_order", java_node_order, METH_VARARGS,
+     "Insertion indices of distinct (x, y, facing) keys in java.util.HashMap values() "
+     "order (tree bins included; None on two keys of one hash in a tree bin)."},
     {"facing_bfs_deque", facing_bfs_deque, METH_VARARGS,
      "Compiled movement._facing_bfs_deque: (best_walk, best_run, accepted or None), "
      "or None when it declines (a path longer than MAX_PATH, a board-table entry it "

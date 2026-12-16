@@ -170,8 +170,11 @@ class TestRoundLog:
             for e in game.round_log:
                 if e["rl_movement"] is None:
                     continue
-                first, second = ((e["rl_movement"], e["opp_movements"][0]) if e["rl_moves_first"]
-                                 else (e["opp_movements"][0], e["rl_movement"]))
+                # no opponent movement when the game ended in the RL unit's
+                # move (it died of its own fall, getting up)
+                opp = e["opp_movements"][0] if e["opp_movements"] else None
+                first, second = ((e["rl_movement"], opp) if e["rl_moves_first"]
+                                 else (opp, e["rl_movement"]))
                 # the second mover never ends on the first mover's hex
                 if first and second:
                     assert tuple(first["to_pos"]) != tuple(second["to_pos"])
@@ -248,13 +251,22 @@ class TestTerminalBeforeTheDecision:
         seed = next(s for s in range(50) if env.reset(seed=s) and env._game.rl_moves_first)
         env.reset(seed=seed)
         done, n = False, 0
+        before: dict = {}
         while not done:
             mask = env.action_masks()["dest_mask"]
             _, reward, term, trunc, info = env.step(np.array([np.flatnonzero(mask)[0], 0]))
             done = term or trunc
             n += 1
+            if not done:
+                before = dict(info["reward_components"])
         assert term and info["game_outcome"] == 1 and info["reward_components"]["WinLossReward"] == 1.0
-        assert reward >= 1.0 and info["aux_valid"] in (0, 1)
+        # the step's reward holds the win: the components (running totals) grow
+        # by this step's reward, the win's 1.0 included (whatever the last
+        # volley cost: the merged fire control's Princess hits on that step)
+        comps = info["reward_components"]
+        assert reward == pytest.approx(sum(comps.values()) - sum(before.values()))
+        assert comps["WinLossReward"] - before.get("WinLossReward", 0.0) == 1.0
+        assert info["aux_valid"] in (0, 1)
         env.close()
 
     def test_reset_can_end_the_game(self):

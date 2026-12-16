@@ -25,7 +25,7 @@ from megamek_gym.observation import (
 from megamek_gym.reward import CompositeReward, build_composite_reward
 from megamek_gym.sim.board import Board
 from megamek_gym.sim import obs_los
-from megamek_gym.sim.game import Game, _tie_seed
+from megamek_gym.sim.game import Game
 
 # Minimum PSR advantage required to prefer jump over ground for the same
 # (hex, facing).  Jump replaces ground when: jump_prob - ground_prob >= threshold.
@@ -500,8 +500,7 @@ class MegaMekSimEnv(gymnasium.Env):
 
     def seed_streams(self, seed: int) -> None:
         """Seed every RNG this env owns, each its own stream derived from
-        *seed*: the game's dice (``Game.rng``, which also keys Princess's
-        tie-break order, ``Game.princess_tie_seed``, and the
+        *seed*: the game's dice (``Game.rng``, which also draws the
         ``opponent_move_epsilon`` picks), the deployment stream (start hexes,
         side swap) and the ``predicted_reply_correct_prob`` dose stream.
 
@@ -514,7 +513,6 @@ class MegaMekSimEnv(gymnasium.Env):
             digest = hashlib.blake2b(repr((int(seed), name)).encode(), digest_size=8).digest()
             return int.from_bytes(digest, "big")
         self._game.rng = _random.Random(derived("game"))
-        self._game.princess_tie_seed = _tie_seed(self._game.rng)
         self._deploy_rng.seed(derived("deploy"))
         self._pred_correct_rng.seed(derived("pred_correct"))
 

@@ -80,6 +80,18 @@ HERDING_FILTER = {"kept": 821, "RL moved or immobile": 1146, "not Engaged": 211,
 # the facing term off (until 2026-11-28): 566 pick first, 54 ties, 42 with a
 # sim path above Java's stored ranks (the facing term, all of them)
 CHOICE = {"pick first": 821, "of them: tie longer than the stored paths": 56}
+# Under each merged rule alone (the old-record controls): the decisions whose
+# stored ranks stop being Java's (the rank term the switch owns), and the
+# rest; no pick that is not first
+_TIE = "of them: tie longer than the stored paths"
+CHOICE_MERGED = {
+    "closing": ({"a stored rank not Java's": 797, "pick first": 24, _TIE: 2}, 0),
+    "unmoved": ({"a stored rank not Java's": 717, "sim path above Java's stored ranks": 15,
+                 "pick first": 89, _TIE: 18}, 0),
+    "hot_spot": ({"a stored rank not Java's": 6, "pick first": 815, _TIE: 56}, 0),
+    "hold": ({"a stored rank not Java's": 48, "sim path above Java's stored ranks": 2,
+              "pick first": 771, _TIE: 55}, 0),
+}
 # Expected damage of every stored path, path fixture, unmoved decisions
 # What test_expected_damage_on_four_boards compares of the path fixture's 727
 # decisions: 379 unmoved decisions (7,313 stored paths; 376 / 7,253 until
@@ -137,14 +149,39 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
                     u.blown_off_locs.add(w.location)
 
 
-def _sim_lists(d: dict):
+def _choice_cases(cases) -> tuple[dict, list]:
+    """``TestAgainstJava.test_choice``'s comparison on *cases*: the counts,
+    and the decisions whose every stored rank is Java's but whose Java pick
+    is not first under the sim's order."""
+    n, bad = Counter(), []
+    for d, _opp, _rl, _ranked, packed, keys in cases:
+        kk = dict(zip(packed, keys))
+        if not all(kk[v][0] == rank for v, rank, _ in d["top"]):
+            n["a stored rank not Java's"] += 1
+            continue
+        floor = d["top"][-1][1]
+        stored = {t[0] for t in d["top"]}
+        if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
+            n["sim path above Java's stored ranks"] += 1
+            continue
+        if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
+            n["of them: tie longer than the stored paths"] += 1
+        if kk[d["java"]["best"]] != max(keys):
+            bad.append(_herding()._ident(d))
+            continue
+        n["pick first"] += 1
+    return dict(n), bad
+
+
+def _sim_lists(d: dict, seat: bool = False):
     """``tests.test_princess_candidates._sim_lists`` with the stored units'
     jump jets matched to Java's jump MP first (``_match_jets``: the
     reconstruction carries no jet damage), so a decision of a unit that has
-    lost jets is scored on Java's MP instead of being dropped."""
+    lost jets is scored on Java's MP instead of being dropped. *seat*: the
+    units at the elevation the live game holds them at (``tc._units``)."""
     th, tc = _herding(), _cands()
     g = tc._game(d["unit"], d["board"])
-    opp, rl = tc._units(d)
+    opp, rl = tc._units(d, g.board if seat else None)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -215,7 +252,29 @@ def _herding_cases():
     return _herding_filtered()[0]
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_hot_spot, pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+    pre_merge_hot_spot(monkeypatch)     # the direction bound (2026-12-16-port-small-terrain-terms)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_hot_spot_rule_differs(self, monkeypatch):
+        """Under the merged Java's hot spot (the distance bound) the
+        pre-merge records' anchors move: the ``hot_spot`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hot_spot
+        merged_hot_spot(monkeypatch)
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["hot_spot"]
+
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
         expected damage (her fire estimate: arc test on the area, range to its
@@ -238,32 +297,52 @@ class TestAgainstJava:
         """What the decision filter of the tests above drops, by reason."""
         assert _herding_filtered()[1] == HERDING_FILTER
 
-    def test_choice(self):
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["closing"]
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["unmoved"]
+
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["hold"]
+
+    def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
-        sim's order (up to the tie-break stand-in)."""
-        n = Counter()
-        for d, opp, rl, ranked, packed, keys in _herding_cases():
-            kk = dict(zip(packed, keys))
-            if not all(kk[v][0] == rank for v, rank, _ in d["top"]):
-                continue
-            floor = d["top"][-1][1]
-            stored = {t[0] for t in d["top"]}
-            if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
-                n["sim path above Java's stored ranks"] += 1
-                continue
-            if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
-                n["of them: tie longer than the stored paths"] += 1
-            assert kk[d["java"]["best"]] == max(keys), _herding()._ident(d)
-            n["pick first"] += 1
+        sim's order (up to a full tie: identity hash in that Java)."""
+        n, bad = _choice_cases(_herding_cases() if cases is None else cases)
+        assert bad == []
         assert n == CHOICE
 
-    def test_scoring_memos_change_nothing(self):
+    def test_scoring_memos_change_nothing(self, monkeypatch):
         """``_order_keys``' per-decision memos (armor bias, weapon damage by
         range, the area's range and line-of-fire by hex, one score per
         distinct end state) against ``score_move_parts`` without them
         (``cache=None``, area and physical context built per call): every
         ranked path of every 12th decision of the path fixture, the RL unit
-        moved and unmoved, four boards -- the same floats."""
+        moved and unmoved, four boards -- the same floats. Under the merged
+        rank (the closing incentive's memos included, T-214; the unmoved
+        discounts' per-board cover labels, T-332)."""
+        from tests.sim_validation.pre_merge import merged_closing, merged_unmoved
+        merged_closing(monkeypatch)
+        merged_unmoved(monkeypatch)
         tc = _cands()
         _meta, decs = tc._fixture()
         n = Counter()

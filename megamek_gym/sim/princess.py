@@ -1,7 +1,8 @@
 """Princess AI opponent — ports Java's BasicPathRanker scoring for 1v1.
 
 Implements Java's BasicPathRanker.rankPath() for 1v1:
-    utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
+    utility = -fallMod + braveryMod - aggressionMod + closeRangeIncentive
+              - herdingMod - facingMod
 
 The paths it ranks are her own (``princess_paths``: Java's path enumerator
 and ``validatePaths``), not the RL legal-move list.
@@ -19,25 +20,31 @@ off-board (ground units), movement mod (enemies visible + favorHigherTMM=0).
 
 Among moves of equal utility the order is Java's ``RankedPath.compareTo``
 (``select_move`` / ``rank_moves``): more hexes moved, then more expected
-damage, then ``tie_break_key`` — a stand-in for Java's ``hashCode()`` key.
+damage, then the earliest in the list she ranks (the ``RankedPath`` creation
+counter; the list is in Java's order, ``princess_paths``).
 """
 
 from __future__ import annotations
 
-import hashlib
+import math
 from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math
 from megamek_gym.reward import weapon_unusable
-from megamek_gym.sim.board import Board
+from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_los, los_in_building
-from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
+from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los, java_distance
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
-    PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, physical_context,
-    their_kick_damage,
+    PhysicalContext, _own_elevation, flank_kick_damage, path_movement_type, physical_context,
+    their_physical_threat,
 )
+from megamek_gym.sim.princess_physical import (
+    my_physical_damage as my_physical_damage_of,
+)
+from megamek_gym.sim.princess_hold import position_hold_credit
+from megamek_gym.sim.princess_posture import THREAT_CONTACT_RANGE
 
 # Java default behavior settings (all index 5)
 _FALL_SHAME = 500.0
@@ -49,6 +56,174 @@ _QUICK_DAMAGE_DISCOUNT = 0.42  # Java's approximate average hit probability
 _UNMOVED_DAMAGE_DISCOUNT = 0.25  # Discount for unmoved enemy uncertainty
 _FACING_TOLERANCE = 1  # Java's DEFAULT_ALLOW_FACING_TOLERANCE
 _HERD_MENTALITY = 1.0  # Default index 5
+# The closing incentive's band and weight (BasicPathRanker.java:127-128)
+_CLOSE_RANGE_BAND = 12.0
+_CLOSE_RANGE_INCENTIVE_WEIGHT = 1.0
+
+
+def estimated_melee_damage(unit_obs: dict) -> float:
+    """Java ``BasicPathRanker.estimatedMeleeDamage`` (BasicPathRanker.java:1156-1161):
+    ``floor(weight / 5)`` for a Mek that is not prone and has walk MP
+    (``Entity.getWalkMP``: heat and leg damage included, the observation's
+    ``mp_walk``), else 0. The unit as it stands before the move: every path
+    of a decision reads the same value. Every sim unit is a Mek."""
+    if unit_obs.get("prone", False) or unit_obs.get("mp_walk", 0) <= 0:
+        return 0.0
+    return float(math.floor(float(unit_obs.get("tonnage", unit_obs.get("weight", 50))) / 5.0))
+
+
+def close_range_incentive(unit_obs: dict, dist: int, melee: float,
+                          mine: dict) -> tuple[float, float | None, float | None]:
+    """``(incentive, premium, proximity)``: Java
+    ``BasicPathRanker.calculateCloseRangeIncentive`` (BasicPathRanker.java:1122-1144,
+    upstream ``851338cff2``) for a path ending *dist* hexes from the closest
+    enemy (rankPath's ``distToEnemy``, :2101: the path's final hex as listed,
+    not the aggression term's 0 -> 2). For 1 <= d < 12: premium = (max damage
+    at 1 + *melee*) - max damage at ceil(d) (``getMaxDamageAtRange``, the
+    damage-at-range cache, :262-280: ``_sum_weapon_damage``, memoised in
+    *mine* by range), proximity = (12 - d) / 11, incentive = premium x
+    proximity x 1 when the premium is > 0, else 0; premium and proximity None
+    outside the band (as the rank-term dump). Java's operation order. Called at
+    :2160-2166 when the unit has no standoff role, does not ignore its damage
+    output and is not withdrawing: always for her in the harness.
+
+    The pre-merge Java had no such term: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py``, T-350)."""
+    if not 1 <= dist < _CLOSE_RANGE_BAND:
+        return 0.0, None, None
+    v1 = mine.get(1)
+    if v1 is None:
+        v1 = mine[1] = _sum_weapon_damage(unit_obs, 1)
+    vd = mine.get(dist)          # ceil of an int distance
+    if vd is None:
+        vd = mine[dist] = _sum_weapon_damage(unit_obs, dist)
+    premium = (v1 + melee) - vd
+    proximity = (_CLOSE_RANGE_BAND - dist) / (_CLOSE_RANGE_BAND - 1)
+    if premium <= 0:
+        return 0.0, premium, proximity
+    return premium * proximity * _CLOSE_RANGE_INCENTIVE_WEIGHT, premium, proximity
+
+
+# The unmoved-enemy discounts (T-332, upstream 99e21e1ff3 / b1d72fe9f5): hit
+# chances at Java's REPRESENTATIVE_TO_HIT 8 (BasicPathRanker.java:168), from
+# Compute.oddsAbove's 2d6 table (Compute.java:416-442)
+_REPRESENTATIVE_TO_HIT = 8
+_ODDS_ABOVE = (100.0, 100.0, 100.0, 97.2, 91.6, 83.3, 72.2, 58.3, 41.6, 27.7, 16.6, 8.3, 2.78, 0)
+# Compute.getAttackerMovementModifier (Compute.java:2901-2955) of a mek without
+# a dual cockpit, UMUs, jumping / hopping jack or a woods saw, by
+# princess_physical.path_movement_type; a sprint is AUTOMATIC_FAIL (None)
+_ATTACKER_MOVEMENT_MOD = {"none": 0, "walk": 1, "run": 2, "skid": 3, "jump": 3, "sprint": None}
+
+
+def odds_above(n: int) -> float:
+    """Java ``Compute.oddsAbove(n)`` (2d6, Compute.java:416-442): percent."""
+    if n <= 2:
+        return 100.0
+    if n > 12:
+        return 0
+    return _ODDS_ABOVE[n]
+
+
+def attacker_movement_damage_discount(move: dict, unit_obs: dict) -> float:
+    """Java ``BasicPathRanker.attackerMovementDamageDiscount``
+    (BasicPathRanker.java:400-416): the share of her own damage estimate
+    against an unmoved enemy that the path's movement leaves her, the hit
+    chance at 8 + attacker movement modifier over the one at 8. The modifier
+    is ``Compute.getAttackerMovementModifier`` of the path's last step's
+    movement type (``MovePath.getLastStepMovementType``: the path as listed;
+    ``princess_physical.path_movement_type``): standing still 1.0, walked
+    27.7 / 41.6, ran 16.6 / 41.6, jumped 8.3 / 41.6, sprinted 0.
+
+    The pre-merge Java had no such factor: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py`` ``unmoved``, T-350)."""
+    if move.get("clipped_from"):
+        # A long-range path cut to its legal steps (princess_longrange.clip_move):
+        # the listed path ends on an illegal step, MOVE_ILLEGAL (MoveStep.java:1348-1362,
+        # 1872), which has no modifier (Compute.java:2928-2952): 1.0
+        return 1.0
+    return _MOVE_DISCOUNT[path_movement_type(move, unit_obs.get("mp_walk", 0), unit_obs)]
+
+
+def _move_discount(mod: int | None) -> float:
+    """``attackerMovementDamageDiscount``'s value for a modifier (None: a sprint)."""
+    if mod is None:
+        return 0.0
+    if mod <= 0:
+        return 1.0
+    return odds_above(_REPRESENTATIVE_TO_HIT + mod) / odds_above(_REPRESENTATIVE_TO_HIT)
+
+
+_MOVE_DISCOUNT = {mt: _move_discount(mod) for mt, mod in _ATTACKER_MOVEMENT_MOD.items()}
+
+
+class HexCover(NamedTuple):
+    """The ``HexProperties`` labels the unmoved estimate reads
+    (HexPropertiesMap.java:87-160) and the discount they give."""
+    concealment: int        # Compute.getTargetTerrainModifier of a standing reference mek
+    concealment_edge: bool  # concealing, with an on-board neighbour that is not
+    partial_cover: bool     # water depth exactly 1 (the hex's, whatever stands on it)
+    discount: float         # incomingFireTerrainDiscount(HexProperties)
+
+
+def _terrain_discount(concealment: int, edge: bool, partial: bool) -> float:
+    """Java ``BasicPathRanker.incomingFireTerrainDiscount(HexProperties)``
+    (BasicPathRanker.java:439-447)."""
+    cover = (concealment if edge else 0) + (1 if partial else 0)
+    if cover <= 0:
+        return 1.0
+    return odds_above(_REPRESENTATIVE_TO_HIT + cover) / odds_above(_REPRESENTATIVE_TO_HIT)
+
+
+def hex_cover(board: Board) -> list[list[HexCover]]:
+    """``[x][y]`` -> ``HexCover``: Java ``HexPropertiesMap.of``
+    (HexPropertiesMap.java:87-153; built per round per board,
+    BasicPathRanker.java:453-461). Concealment is
+    ``Compute.getTargetTerrainModifier`` (Compute.java:3303-3436) for a
+    reference ``BipedMek`` standing in the hex (elevation 0, height 1): the
+    woods level where the foliage reaches above it (``foliage_elev`` >= 2),
+    + smoke, an active geyser, industrial, screens. On the sim's boards every
+    woods hex is ``woods:1`` / ``woods:2`` with ``foliage_elev:2`` and none has
+    the others (audit 2026-12-16), so it is the woods level of the board's
+    terrain. The edge: concealing and at least one on-board neighbour with
+    concealment 0 (``hasOpenNeighbor``: off-board neighbours skipped). Partial
+    cover: the hex's water level is exactly 1. Woods and water never change in
+    the sim (no fire), so the labels are built once per board object."""
+    got = board.__dict__.get("_princess_hex_cover")
+    if got is not None:
+        return got
+    w, h = board.width, board.height
+    conc = [[0] * h for _ in range(w)]
+    for x in range(w):
+        for y in range(h):
+            t = board.terrain(x, y)
+            conc[x][y] = 2 if t == Terrain.HEAVY_WOODS else 1 if t == Terrain.LIGHT_WOODS else 0
+    out = []
+    for x in range(w):
+        col = []
+        for y in range(h):
+            c = conc[x][y]
+            edge = c > 0 and any(conc[nx][ny] == 0 for nx, ny in board.neighbors(x, y))
+            partial = board.water_depth(x, y) == 1
+            col.append(HexCover(c, edge, partial, _terrain_discount(c, edge, partial)))
+        out.append(col)
+    board._princess_hex_cover = out
+    return out
+
+
+def incoming_fire_terrain_discount(board: Board, x: int, y: int) -> float:
+    """Java ``BasicPathRanker.incomingFireTerrainDiscount(MovePath)``
+    (BasicPathRanker.java:432-447): the share of an unmoved enemy's damage
+    estimate that the cover of her path's end hex (as listed,
+    ``path.getFinalCoords``) lets through: woods level on a woods edge, + 1
+    at water depth 1, as the hit chance at 8 + that over the one at 8
+    (``hex_cover``).
+
+    The pre-merge Java had no such factor: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py`` ``unmoved``, T-350)."""
+    if not (0 <= x < board.width and 0 <= y < board.height):
+        return 1.0      # HexPropertiesMap.at: off-board is NOTHING
+    got = board.__dict__.get("_princess_hex_cover")
+    return (got or hex_cover(board))[x][y].discount
 
 
 def _hex_direction(x1: int, y1: int, x2: int, y2: int,
@@ -322,6 +497,65 @@ def los_as_they_stand(los_table: LosTable, board: Board,
     return los_table.los_at(ax, ay, a_abs, tx, ty, t_abs)
 
 
+# The penalty for ending a sprint inside an enemy's weapon range
+# (BasicPathRanker.java:118-120, SPRINT_INTO_THREAT_PENALTY)
+_SPRINT_INTO_THREAT_PENALTY = 250.0
+
+
+def sprint_forfeits_attacks(move: dict) -> bool:
+    """Whether the path scores none of her own damage against a moved enemy
+    because it sprints (``evaluateMovedEnemy``, BasicPathRanker.java:874-883:
+    ``isSprintingPath(pathCopy)``, :929-933, the last step's movement type of
+    the clipped copy; no weapon or physical estimate of hers). Against an
+    unmoved enemy the same rule is the movement discount's 0
+    (``attacker_movement_damage_discount``).
+
+    The pre-merge Java scored a sprint's own damage like any other path's:
+    tests replaying old-Java records switch it off
+    (``tests/sim_validation/pre_merge.py`` ``sprint_penalty``, T-350)."""
+    return bool(move.get("is_sprint"))
+
+
+def _max_weapon_range(obs: dict) -> int:
+    """``Princess.getMaxWeaponRange(enemy, false)`` =
+    ``ArtilleryReach.maxWeaponRange`` (ArtilleryReach.java:137-167) of a
+    unit's record: the longest long range among its ready weapons
+    (``Mounted.isReady``: not destroyed, breached or missing; ammunition not
+    looked at), the AMS among them (long range 1); no physical-attack floor
+    for a ``BipedMek`` (``getEntityType() == ETYPE_MEK`` is false), no
+    artillery among the sim's units, TacOps extreme range off.
+    ``princess_paths.max_weapon_range`` on the unit itself."""
+    best = 1 if obs.get("ams_ready") else 0
+    for w in obs.get("weapons", []):
+        if not weapon_unusable(w, obs):
+            best = max(best, int(w.get("long_range", 0)))
+    return best
+
+
+def sprint_exposure_penalty(move: dict, enemy_obs: dict, enemy_has_moved: bool,
+                            enemy_area: ConvexBoardArea | None) -> float:
+    """``calculateSprintExposurePenalty`` (BasicPathRanker.java:1010-1056, on
+    ``rankPath``'s clipped copy, :2248-2265): 250 for a sprint path whose end
+    hex lies within the enemy's maximum weapon range (``findSprintThreat``,
+    :961-989) of where it can fire from -- its hex once it has moved
+    (``evaluateAsMoved``), else the point of its movable area closest to her
+    end hex (``getClosestCoordsTo``; its hex without an area), the distance
+    taken from her end hex (``Coords.distance``). 0 for any other path; no
+    forced withdrawal (off on both backends, the behaviour never
+    ``ForcedWithdrawal``).
+
+    The pre-merge Java had no such term (``pre_merge.py`` ``sprint_penalty``)."""
+    if not move.get("is_sprint"):
+        return 0.0
+    x, y = move["dest_x"], move["dest_y"]
+    fx, fy = enemy_obs["x"], enemy_obs["y"]
+    if not enemy_has_moved and enemy_area is not None:
+        fx, fy = enemy_area.closest_coords_to(x, y)
+    if java_distance(x, y, fx, fy) <= _max_weapon_range(enemy_obs):
+        return _SPRINT_INTO_THREAT_PENALTY
+    return 0.0
+
+
 def _approx_closest_range(dest_x: int, dest_y: int,
                           enemy_x: int, enemy_y: int,
                           enemy_run_mp: int,
@@ -362,6 +596,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      cache: dict | None = None,
                      hazard: float | None = None,
                      parts: dict | None = None,
+                     defend: bool = False,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -370,14 +605,19 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
     Score a move using Java Princess's BasicPathRanker formula (1v1 simplified).
 
-    utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
+    utility = -fallMod + braveryMod - aggressionMod + closeRangeIncentive - herdingMod
+              - facingMod
+
+    The closing incentive (``close_range_incentive``) and its square-up
+    facing rule are upstream's (T-214, ported 2026-12-16).
 
     Java uses two code paths depending on whether the enemy has moved:
     - evaluateMovedEnemy (enemy_has_moved=True): Uses actual positions, terrain
       LOS at both units' current height and elevation (``los_as_they_stand``),
-      discount=0.42. Includes own physical (kick) damage and the
-      enemy's kick against her when adjacent (``princess_physical``: Java's
-      guessed kick to-hit from the path's end state, 0 at P(hit) <= 0.5).
+      discount=0.42. Includes her best physical attack (kick, punches,
+      club) and the enemy's priced physical threat against her when adjacent
+      (``princess_physical``, T-213: Java's guessed to-hits from the path's
+      end state, BasicPathRanker.java:704-742, 823-853).
     - evaluateUnmovedEnemy (enemy_has_moved=False): Uses the range to the
       closest point of the convex area of the enemy's potential end hexes (0
       inside it: every weapon counts), own damage only when that whole area is
@@ -418,6 +658,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     parts: when given, filled with the score's terms under Java's score-map
         names (``BasicPathRanker.rankPath``; read-only, the score is the
         same): the comparison of ``tests/test_princess_rank_terms.py``.
+    defend: her force's combat posture this round is DEFEND
+        (``princess_posture``, ``Game.princess_posture``; T-330): no
+        aggression term while she stands within 15 hexes of the enemy.
+        False (ATTACK) for callers without a game.
     """
     if cache is None:
         cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
@@ -499,7 +743,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         if phys is None:
             phys = physical_context(unit_obs, enemy_obs, board, True)
-        my_physical_damage = my_kick_damage(move, unit_obs, phys, board)
+        # her best physical attack (calculateMyPhysicalDamagePotential, T-213)
+        my_physical_damage = my_physical_damage_of(move, unit_obs, phys, board)
+        if sprint_forfeits_attacks(move):
+            # a sprint: no own damage of hers (BasicPathRanker.java:874-883)
+            my_firing_damage = my_physical_damage = 0.0
 
         max_damage_done = my_firing_damage + my_physical_damage
 
@@ -512,17 +760,21 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         expected_damage_taken = enemy_firing_damage * discount
         enemy_fire = expected_damage_taken
 
-        # The enemy's kick (calculateKickDamagePotential), when adjacent
-        enemy_phys = their_kick_damage(move, unit_obs, phys, board)
+        # The enemy's physical threat (calculateEnemyPhysicalThreat, T-213),
+        # when adjacent
+        enemy_phys = their_physical_threat(move, unit_obs, phys, board)
         expected_damage_taken += enemy_phys
 
     else:
-        # === evaluateUnmovedEnemy path (BasicPathRanker.java:233-290) ===
+        # === evaluateUnmovedEnemy path (BasicPathRanker.java:324-383) ===
         # Both estimates at the range from her end hex to the closest point
         # of the convex area of the enemy's potential end hexes
         # (getClosestCoordsTo; 0 inside it), discount 0.25, no LOS; her own
         # fire only when the whole area lies in her forward arc as two hex
-        # lines through the hex behind her end hex bound it (isInMyLoS).
+        # lines through the hex behind her end hex bound it (isInMyLoS), and
+        # not after a sprint (:366: the movement discount is 0 for a sprint);
+        # hers x the movement discount (:370), the enemy's x the cover
+        # discount of her end hex as listed (:375; T-332).
         discount = _UNMOVED_DAMAGE_DISCOUNT
 
         if enemy_area is None and enemy_reachable_hexes is not None:
@@ -552,7 +804,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             v = mine.get(approx_range)
             if v is None:
                 v = mine[approx_range] = _sum_weapon_damage(unit_obs, approx_range)
-            my_firing_damage = v * discount
+            my_firing_damage = v * discount * attacker_movement_damage_discount(move, unit_obs)
 
         # No own physical damage in evaluateUnmovedEnemy
         max_damage_done = my_firing_damage
@@ -561,7 +813,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         v = theirs.get(approx_range)
         if v is None:
             v = theirs[approx_range] = _sum_weapon_damage(enemy_obs, approx_range)
-        expected_damage_taken = v * discount
+        expected_damage_taken = v * discount * incoming_fire_terrain_discount(board, ux, uy)
         enemy_fire = expected_damage_taken
 
         # The enemy flanking and kicking her (canFlankAndKick)
@@ -584,19 +836,31 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     if hazard:
         expected_damage_taken = hazard + expected_damage_taken
 
-    # A sprint path's own damage is scored like any other path's: Java's
-    # estimate does not read the movement type (BasicPathRanker.java:480-486:
-    # getMaxDamageAtRange x 0.42 at the path's range with line of sight), as
-    # if she could fire after sprinting. Pinned on her ranked sprint paths
-    # (tests/test_princess_sprint.py); a zero stood here until 2026-12-07.
+    # A sprint path's own damage is 0 (sprint_forfeits_attacks above; the
+    # unmoved estimate's movement discount); the pre-merge Java scored it like
+    # any other path's (tests/test_princess_sprint.py, under its switch)
     bravery_mod = success_prob * max_damage_done * _BRAVERY - expected_damage_taken
+
+    # --- closeRangeIncentive (close_range_incentive; T-214) on rankPath's
+    # distToEnemy (:2101), before the aggression term's 0 -> 2 ---
+    melee = cache.get("melee")
+    if melee is None:
+        melee = cache["melee"] = estimated_melee_damage(unit_obs)
+    close_incentive, close_premium, close_proximity = close_range_incentive(
+        unit_obs, dist_to_enemy, melee, mine)
 
     # --- aggressionMod = distToEnemy * hyperAggression ---
     # Java's distanceToClosestEnemy returns raw hex distance (walkMP modifier
     # is only used for multi-enemy "which is closest" comparison, not the value).
     if dist_to_enemy == 0:
         dist_to_enemy = 2  # Java: minimum 2 for non-infantry at same hex
-    aggression_mod = dist_to_enemy * _HYPER_AGGRESSION
+    # Under DEFEND with her CURRENT distance (not the path's) within contact
+    # range: 0 for every path of the pass (calculateAggressionMod,
+    # BasicPathRanker.java:1096-1100; T-330)
+    if defend and board.hex_distance(unit_obs["x"], unit_obs["y"], ex, ey) <= THREAT_CONTACT_RANGE:
+        aggression_mod = 0.0
+    else:
+        aggression_mod = dist_to_enemy * _HYPER_AGGRESSION
 
     # --- herdingMod = distToFriends * herdMentality (calculateHerdingMod) ---
     # The anchor: her friendly heat map's hot spot; null (no term) until her
@@ -616,11 +880,45 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         herding_mod = 0.0
 
     # --- facingMod = 50 * facingDiff ---
-    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
-                                                       board, cache["bias"])
+    # Square-up (BasicPathRanker.java:2214-2227, FacingDiffCalculator.java:95-111):
+    # while the closing incentive is > 0 and her melee estimate > 0 she faces
+    # the closest enemy exactly (no armor bias, tolerance 0), when it is at
+    # least one hex from the clipped end hex (findClosestEnemy's minDistance 1,
+    # :2205-2208; PathRanker.java:486-490); otherwise the usual rule.
+    square_up = close_incentive > 0 and melee > 0
+    if square_up and (dest_x, dest_y) != (ex, ey):
+        desired = java_hex_direction(dest_x, dest_y, ex, ey)
+        diff = abs(facing - desired)
+        if diff > 3:
+            diff = 6 - diff
+        facing_mod = _FACING_MOD_MULTIPLIER * diff
+    else:
+        facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
+                                                           board, cache["bias"])
 
-    utility = -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
+    # --- positionHoldMod: a path that moves no hex within contact range
+    # holds its exchange (calculatePositionHoldMod, BasicPathRanker.java:
+    # 2244-2245, 2400-2437; T-331, princess_hold): on the clipped copy's end
+    # hex and hexes moved, with the bravery term's inputs and the posture ---
+    hold_dist = board.hex_distance(dest_x, dest_y, ex, ey)
+    hold_mod, hold_quality, hold_boost = position_hold_credit(
+        move, unit_obs, board, hold_dist, success_prob, max_damage_done, expected_damage_taken,
+        defend, _HYPER_AGGRESSION)
+
+    # --- sprintExposurePenalty (calculateSprintExposurePenalty) ---
+    sprint_penalty = sprint_exposure_penalty(move, enemy_obs, enemy_has_moved, enemy_area)
+
+    # Java's sum order (BasicPathRanker.java:2256-2269; the terms the sim
+    # does not have are 0 there in 1v1 and change no value): the sprint
+    # penalty after the facing term, then the hold credit (:2266)
+    utility = (-fall_mod + bravery_mod - aggression_mod + close_incentive - herding_mod - facing_mod
+               - sprint_penalty)
+    utility += hold_mod
     if parts is not None:
+        parts.update(closeRangeIncentive=close_incentive, rlMelee=melee,
+                     rlSquareUp=1.0 if square_up else 0.0)
+        if close_premium is not None:
+            parts.update(rlClosePremium=close_premium, rlCloseProximity=close_proximity)
         parts.update(successProbability=success_prob, fallMod=fall_mod,
                      damageExpectedPath=hazard or 0.0, myAttackFiring=my_firing_damage,
                      myAttackPhysical=my_physical_damage if enemy_has_moved else 0.0,
@@ -628,63 +926,39 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      damageExpectedTotal=expected_damage_taken, braveryMod=bravery_mod,
                      closestEnemyDistance=board.hex_distance(ux, uy, ex, ey),
                      aggressionMod=aggression_mod, mutualSupportMod=herding_mod, facingMod=facing_mod,
-                     utility=utility)
+                     sprintExposurePenalty=sprint_penalty, utility=utility)
+        # T-330: the posture (CombatPosture ordinal) and the gate's distance
+        parts.update(combatPosture=1.0 if defend else 0.0,
+                     rlCurDist=float(board.hex_distance(unit_obs["x"], unit_obs["y"], ex, ey)))
+        # T-332's inputs, on every path (the dump's rlRankTerms): the path as listed
+        cov = hex_cover(board)[ux][uy] if board.in_bounds(ux, uy) else HexCover(0, False, False, 1.0)
+        parts.update(rlMoveDiscount=attacker_movement_damage_discount(move, unit_obs),
+                     rlTerrainDiscount=incoming_fire_terrain_discount(board, ux, uy),
+                     rlConcealment=float(cov.concealment),
+                     rlConcealmentEdge=1.0 if cov.concealment_edge else 0.0,
+                     rlPartialCover=1.0 if cov.partial_cover else 0.0)
+        # T-331: quality and credit (0 where it exits early), the boost where
+        # the dump logs it (a zero-hex path within contact range), the end
+        # hex's water label on the path as listed (HexProperties.heatSink:
+        # depth >= 1, HexPropertiesMap.java:124, 136)
+        parts.update(positionQuality=hold_quality, positionHoldMod=hold_mod,
+                     rlHeatSinkHex=1.0 if board.in_bounds(ux, uy) and board.water_depth(ux, uy) >= 1
+                     else 0.0)
+        if hold_boost is not None:
+            parts["rlHeatSinkBoost"] = hold_boost
     return (utility, max_damage_done)
-
-
-class TieBreak(NamedTuple):
-    """Context of one Princess decision for the last key of Java's path order
-    (``tie_break_key``): a per-game seed (``Game.princess_tie_seed``), the
-    round and the moving unit's index among the opponents."""
-    seed: int
-    round: int
-    unit: int
-
-
-def tie_break_key(move: dict, ctx: TieBreak | None) -> int:
-    """Stand-in for the last key of Java's ``RankedPath.compareTo``.
-
-    Java (``RankedPath.java:107``) ends the comparison with
-    ``hashCode() > 0 ? 1 : -1``: the sign of an identity-based hash (the
-    ``MovePath``'s ``MoveStep`` objects), fresh per path and decision, and
-    the pick among fully tied paths depends on the order they entered the
-    ``TreeSet`` and on its shape. The sim enumerates in a different order, so
-    that is not portable. Modelling choice (not Java's rule): a uniform
-    random pick among the moves still tied after rank, hexes moved and
-    expected damage — the largest of independent 64-bit hashes of the move
-    keyed by ``ctx``. It reads no dice (``Game.rng`` is untouched), and the
-    same game state gives the same pick, so the reply oracle reproduces the
-    live game's choice. The move is identified by its end state and cost, not
-    by its hex path: the reply oracle enumerates her moves without the RL unit
-    blocking and can hold a different path to the same move. ``ctx=None``: 0
-    for every move (the first tied move in enumeration order wins), for
-    callers without a game.
-    """
-    if ctx is None:
-        return 0
-    ident = (ctx.seed, ctx.round, ctx.unit, move["dest_x"], move["dest_y"], move["facing"],
-             move["mp_used"], move.get("hexes_moved", 0), bool(move.get("is_jump")),
-             bool(move.get("is_sprint")), move.get("bfs_pass"))
-    # Her long-range list (princess_longrange) holds the same end state several
-    # times (the clipped path, its decorations at each MP, the similar unit
-    # path): each entry is a path of Java's ranked set, so each gets its own
-    # hash ("copy": its number among the entries of the same identity). Other
-    # lists carry no such key and hash as before.
-    if move.get("copy"):
-        ident += (move["copy"],)
-    digest = hashlib.blake2b(repr(ident).encode(), digest_size=8).digest()
-    return int.from_bytes(digest, "big")
 
 
 def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 board: Board, board_hexes: list[dict], los_table: LosTable,
                 enemy_has_moved: bool, friends_coords, enemy_reachable_hexes,
-                enemy_reachable_ends=None,
+                enemy_reachable_ends=None, defend: bool = False,
                 ) -> list[tuple[float, int, float]]:
     """Java's deterministic path-order keys per move (``RankedPath.compareTo``,
     ``RankedPath.java:88–106``): rank, then hexes moved
     (``MovePath.getHexesMoved``: forward / backward steps, not turns or
-    getting up; a jump's hexes), then expected damage — larger first."""
+    getting up; a jump's hexes), then expected damage — larger first.
+    *defend*: ``score_move_parts``'."""
     keys = []
     phys = None
     if moves and enemy_obs.get("x", -1) >= 0 and enemy_obs.get("y", -1) >= 0:
@@ -708,13 +982,14 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
         hazard = path_hazard(m, hctx) if hctx is not None else 0.0
         ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                  m.get("success_probability", 1.0), m.get("is_sprint", False),
-                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"), hazard)
+                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"), hazard,
+                 m.get("end_elevation"))
         got = scored.get(ident)
         if got is None:
             got = scored[ident] = score_move_parts(
                 m, unit_obs, enemy_obs, board, board_hexes, los_table, enemy_has_moved,
                 friends_coords, enemy_reachable_hexes, enemy_reachable_ends, phys, area, cache,
-                hazard)
+                hazard, defend=defend)
         keys.append((got[0], hexes, got[1]))
     return keys
 
@@ -725,16 +1000,17 @@ def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                enemy_has_moved: bool = True,
                friends_coords: tuple[int, int] | None = ...,
                enemy_reachable_hexes: set[tuple[int, int]] | None = None,
-               tie_break: TieBreak | None = None,
-               enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> list[int]:
+               enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
+               defend: bool = False) -> list[int]:
     """Move indices best-first in Java's path order (``PathRanker.rankPaths``'
     reverse-ordered ``TreeSet``): rank, hexes moved, expected damage, then
-    ``tie_break_key``; ``rank_moves(...)[0] == select_move(...)``."""
+    the earlier in *moves* (``RankedPath.compareTo``'s creation counter,
+    RankedPath.java:98-125); ``rank_moves(...)[0] == select_move(...)``."""
     keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                        enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                       enemy_reachable_ends)
-    full = [(-r, -h, -d, -tie_break_key(m, tie_break)) for (r, h, d), m in zip(keys, moves)]
-    # sorted() is stable: with tie_break=None the first of fully tied moves leads
+                       enemy_reachable_ends, defend)
+    full = [(-r, -h, -d) for r, h, d in keys]
+    # sorted() is stable: the first of fully tied moves leads
     return sorted(range(len(moves)), key=lambda i: full[i])
 
 
@@ -744,14 +1020,18 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 enemy_has_moved: bool = True,
                 friends_coords: tuple[int, int] | None = ...,
                 enemy_reachable_hexes: set[tuple[int, int]] | None = None,
-                tie_break: TieBreak | None = None,
                 enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
-                keys: list | None = None) -> int:
+                keys: list | None = None, defend: bool = False) -> int:
     """Princess's move: the first path of Java's order (``PathRanker.getBestPath``
     = ``TreeSet.first()`` under ``Collections.reverseOrder()``, PathRanker.java:124,
     286): the highest rank, then the most hexes moved, then the most expected
-    damage, then ``tie_break_key`` (first in enumeration order without
-    ``tie_break``).
+    damage, then the first in *moves*. Upstream ``RankedPath.compareTo``
+    (RankedPath.java:98-125) ends with ``Long.compare(other.creationId,
+    creationId)``: of fully tied paths the one ranked first wins, and
+    ``rankPaths`` ranks ``validatePaths``' list (which keeps its input order)
+    in one sequential loop (PathRanker.java:196-205). The callers pass her
+    list in Java's order (``princess_paths.candidate_paths``,
+    ``princess_longrange.ranked_list``).
 
     enemy_reachable_hexes: The hexes of the enemy's potential end positions
         when it hasn't moved (``score_move_parts``).
@@ -767,10 +1047,6 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     if keys is None:
         keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                            enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                           enemy_reachable_ends)
-    best = max(keys)
-    tied = [i for i, k in enumerate(keys) if k == best]
-    if len(tied) == 1 or tie_break is None:
-        return tied[0]
-    # max() keeps the first of equal hashes (moves equal in every identity field)
-    return max(tied, key=lambda i: tie_break_key(moves[i], tie_break))
+                           enemy_reachable_ends, defend)
+    # max() keeps the first of equal keys
+    return max(range(len(keys)), key=keys.__getitem__)

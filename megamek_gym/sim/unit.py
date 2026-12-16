@@ -1291,6 +1291,7 @@ class Unit:
         self.standup_attempts = 0
         self.fell = False
         self.ko_this_round = False      # Java Entity.newRound -> Crew.setKoThisRound(false)
+        self.spotting = False           # Java Entity.newRound -> setSpotting(false)
         self.start_damage_phase()
         self.pending_psrs = []
 

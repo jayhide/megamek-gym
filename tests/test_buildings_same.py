@@ -224,7 +224,7 @@ def _duel_tn_errors() -> tuple[list[str], int]:
 
     def spy(volley, phase, errors, where):
         aid = volley.attacker.entity_id
-        java = Counter((r["weapon_name"], max(2, r["to_hit_tn"]))
+        java = Counter((r["weapon_name"], r["to_hit_tn"])
                        for r in phase.attacks.get(aid, []) + phase.misses.get(aid, []))
         sim = Counter((volley.attacker.template.weapons[sh.weapon_index].name, sh.tn)
                       for sh in volley.shots)
@@ -372,6 +372,7 @@ class TestRules:
         from tests.test_rl_physical import _town
         face = _facing(_town({}), (3, 2), (3, 3))
         monkeypatch.setattr(firing, "unit_los", lambda *a, **k: (True, 0, False))
+        monkeypatch.setattr(firing, "unit_fire_los", lambda *a, **k: (True, 0, False))
         tns = {}
         for t_el in (1, 3):                       # above the ground floor: no short cover
             g = _pair(cells, (3, 2, 0, face), (3, 3, t_el, 0))
