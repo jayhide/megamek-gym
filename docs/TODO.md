@@ -248,7 +248,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-282** Fall-avoid target 12 in Java against the sim's 10 when a kick blows off a leg whose hip counts destroyed in the same phase (`test_val_pilot` `[melee_trace]`): not upstream, the old Java's `BipedMek.addEntityBonuses` gave 12 too (`TWRulesPSR.legDamageModifiers` is it verbatim), so a sim or fixture gap the old seeds never hit. *Next:* After T-208, pin the state and read `legDamageModifiers` against `PsrMixin`. [audit](experiments/2026-12-16-upstream-rules-audit.md)
 - **T-285** The hit-table boundary replay turns the target by script even when its pilot is unconscious and Java left it standing (`boundary_hill_right` / `boundary_edge_right` at the new dice, round 15): a fixture failure that reads as a rules difference. *Next:* Skip or model the knocked-out rounds in `fire_exchange` when re-pinning (T-280). [2026-12-16](experiments/2026-12-16-upstream-sync.md)
 
-- **T-290** `pytest_plugin` matches JVM-suite markers by substring: `-m "not integration"` (or any expression naming a JVM marker) turns xdist off for a unit run. *Next:* parse the expression's positive terms; small.
 
 ### Java bridge
 
