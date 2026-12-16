@@ -20,16 +20,69 @@ from megamek_gym.java_process import DEFAULT_JVM_POOL
 #: ``--port`` when none is given and no block can be leased (the default until 2026-12-15).
 FALLBACK_PORT = 9999
 JVM_MARKERS = ("validation", "integration", "stochastic")
+#: Opt-in suites: a session runs their tests only when ``-m`` selects them.
+SUITE_MARKERS = (*JVM_MARKERS, "exhaustive")
+_MAX_IDENTS = 10
+
+
+def _markexpr(config):
+    try:
+        return config.getoption("markexpr", default="") or ""
+    except (ValueError, AttributeError):
+        return ""
+
+
+def selected_suites(markexpr):
+    """The opt-in suites (`SUITE_MARKERS`) a session with ``-m markexpr`` runs:
+    those the expression names and selects for some test carrying the marker,
+    whatever other markers it names that test has. An opt-in marker it does not
+    name is never run (`pytest_collection_modifyitems` drops it), so ``not
+    integration`` runs none and ``not (integration or validation)`` none either.
+    The one reading of the expression: the JVM-suite test (`_is_jvm_suite`:
+    job kind, port lease), xdist (`pytest_configure`) and the collection
+    filter all use it."""
+    markexpr = (markexpr or "").strip()
+    if not markexpr:
+        return set()
+    try:
+        from _pytest.mark.expression import Expression
+        expr = Expression.compile(markexpr)
+    except Exception:   # noqa: BLE001 -- pytest itself reports a bad -m; read the words instead
+        words = re.findall(r"\w+", markexpr)
+        return {w for i, w in enumerate(words)
+                if w in SUITE_MARKERS and (i == 0 or words[i - 1] != "not")}
+
+    # The names the expression reads, found by evaluating it (short-circuiting
+    # hides a name only until an assignment reaches it).
+    names, seen_all = [], False
+    while not seen_all and len(names) <= _MAX_IDENTS:
+        seen_all = True
+        for bits in range(1 << len(names)):
+            true = {n for k, n in enumerate(names) if bits >> k & 1}
+            new = []
+
+            def match(name, /, **_kw):
+                if name not in names and name not in new:
+                    new.append(name)
+                return name in true
+            expr.evaluate(match)
+            if new:
+                names.extend(new)
+                seen_all = False
+                break
+    names = names[:_MAX_IDENTS]
+    out = set()
+    for bits in range(1 << len(names)):
+        true = {n for k, n in enumerate(names) if bits >> k & 1}
+        suites = true & set(SUITE_MARKERS)
+        if suites - out and expr.evaluate(lambda name, /, **_kw: name in true):
+            out |= suites
+    return out
 
 
 def _is_jvm_suite(config):
-    """True when ``-m`` selects a JVM marker (``-m "not integration"`` does not)."""
-    try:
-        markexpr = config.getoption("markexpr", default="") or ""
-    except (ValueError, AttributeError):
-        markexpr = ""
-    words = re.findall(r"\w+", markexpr)
-    return any(w in JVM_MARKERS and (i == 0 or words[i - 1] != "not") for i, w in enumerate(words))
+    """True when ``-m`` runs a JVM suite (`selected_suites`)."""
+    return bool(selected_suites(_markexpr(config)) & set(JVM_MARKERS))
 
 
 def _xdist_workers(config):
@@ -211,11 +264,7 @@ def pytest_configure(config):
     )
     # Disable xdist for integration/validation/stochastic — all self-parallelize
     # via ThreadPoolExecutor and must not be distributed across workers.
-    try:
-        markexpr = config.getoption("markexpr", default="")
-    except (ValueError, AttributeError):
-        markexpr = ""
-    if "validation" in markexpr or "integration" in markexpr or "stochastic" in markexpr:
+    if _is_jvm_suite(config):
         # xdist >= 3 turns -n into ``dist`` / ``tx`` in its pytest_cmdline_main,
         # before this hook: numprocesses alone left the workers on, each with
         # its own --trace-workers JVM pool (8 x 6 = 48 JVMs seen 2026-12-15).
@@ -235,21 +284,8 @@ def pytest_collection_modifyitems(config, items):
     Integration tests run under xdist (port isolation via worker stride).
     Validation tests disable xdist (they self-parallelize internally).
     """
-    try:
-        markexpr = config.getoption("markexpr", default="")
-    except (ValueError, AttributeError):
-        markexpr = ""
-
-    # Determine which markers to exclude (those not explicitly requested)
-    exclude_markers = set()
-    if "integration" not in markexpr:
-        exclude_markers.add("integration")
-    if "validation" not in markexpr:
-        exclude_markers.add("validation")
-    if "stochastic" not in markexpr:
-        exclude_markers.add("stochastic")
-    if "exhaustive" not in markexpr:
-        exclude_markers.add("exhaustive")
+    # Exclude the opt-in markers the expression does not select (`selected_suites`)
+    exclude_markers = set(SUITE_MARKERS) - selected_suites(_markexpr(config))
 
     if not exclude_markers:
         return

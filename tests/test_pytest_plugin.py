@@ -87,6 +87,51 @@ def test_jvm_suites_turn_xdist_off(tmp_path, monkeypatch):
     assert (unit.numprocesses, unit.dist) == (8, "load")
 
 
+# Review finding 7: one function decides which opt-in suites a ``-m`` expression
+# runs; the JVM-suite test, xdist and the collection filter all use it.
+MARKEXPRS = [
+    # expression, the opt-in markers it runs, a JVM suite
+    ("", set(), False),
+    ("validation", {"validation"}, True),
+    ("not (integration or validation)", set(), False),
+    ("not integration", set(), False),
+    ("not validation and not integration", set(), False),
+    ("validation or integration", {"validation", "integration"}, True),
+    ("integration or validation", {"validation", "integration"}, True),
+    ("integration and not validation", {"integration"}, True),
+    ("stochastic and not slow", {"stochastic"}, True),
+    ("exhaustive", {"exhaustive"}, False),
+    ("not exhaustive", set(), False),
+    ("validation and stochastic", {"validation", "stochastic"}, True),
+]
+
+
+@pytest.mark.parametrize("markexpr, runs, jvm", MARKEXPRS)
+def test_one_reading_of_the_marker_expression(tmp_path, monkeypatch, markexpr, runs, jvm):
+    monkeypatch.setenv("MEGAMEK_WS_DIR", str(tmp_path / "ws"))   # the port lease: not the machine's
+    assert plugin.selected_suites(markexpr) == runs
+    opts = types.SimpleNamespace(markexpr=markexpr, numprocesses=6, dist="load",
+                                 tx=["popen"] * 6, port=0)
+    cfg = types.SimpleNamespace(option=opts, addinivalue_line=lambda *a: None,
+                                getoption=lambda name, default=None: getattr(opts, name, default))
+    assert plugin._is_jvm_suite(cfg) is jvm
+    plugin.pytest_configure(cfg)
+    assert (opts.numprocesses == 0) is jvm                       # xdist off for JVM suites only
+    assert (opts.port != plugin.FALLBACK_PORT) is jvm             # a leased block for JVM suites only
+
+    class Item:
+        def __init__(self, marker):
+            self.marker = marker
+
+        def get_closest_marker(self, name):
+            return name if name == self.marker else None
+    items = [Item(m) for m in (None, *plugin.SUITE_MARKERS)]
+    deselected = []
+    cfg.hook = types.SimpleNamespace(pytest_deselected=lambda items: deselected.extend(items))
+    plugin.pytest_collection_modifyitems(cfg, items)
+    assert {i.marker for i in items} == {None, *runs}            # the plugin keeps exactly these
+
+
 def _pool_config(trace_workers=4, workerid=None):
     cfg = types.SimpleNamespace(getoption=lambda name: trace_workers)
     if workerid is not None:
@@ -152,6 +197,7 @@ def test_a_real_n2_session(tmp_path, markexpr, test):
     root = str(Path(plugin.__file__).resolve().parents[1])
     env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH")) if p)
     env["MEGAMEK_WS_DIR"] = str(tmp_path / "ws")       # its port lease: not in the machine's registry
+    env["MEGAMEK_WS_MIN_AVAIL"] = "0"                    # admission ignores the machine's free memory
     res = subprocess.run(
         [sys.executable, "-m", "pytest", "-n", "2", *(["-m", markexpr] if markexpr else []),
          "-p", "no:cacheprovider",
