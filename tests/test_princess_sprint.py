@@ -620,10 +620,13 @@ class TestControls:
         off = analyse(_recs("prone_tb", sprint=False))[0]
         assert off["decision unit paths"] > on.get("decision unit paths", 0)
 
+    @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
     def test_the_old_zero_rule_changes_her_ranks(self, monkeypatch):
         """Until 2026-12-07 the sim scored a sprint path's own damage as 0.
         With that rule back, the ranks of her sprint paths with own damage
-        are not Java's."""
+        are not Java's. Under the old Java's rules, as ``TestAgainstJava``:
+        the merged rule (T-333) scores no own damage on a sprint itself, so
+        the control has nothing to change there."""
         real = princess.score_move_parts
 
         def zeroed(move, *a, **kw):
@@ -632,7 +635,9 @@ class TestControls:
                 return (rank - 1.0, 0.0) + tuple(real(move, *a, **kw)[2:])
             return real(move, *a, **kw)
 
-        n = _cell("prone_tb")[0]
+        # not ``_cell``: its cache may hold the cell under the merged rules
+        # (another control computed it first), where a sprint has no own damage
+        n = analyse(_recs("prone_tb"))[0]
         assert n["sprint paths ranked exact, own damage"] > 0
         monkeypatch.setattr(princess, "score_move_parts", zeroed)
         off, bad, _u = analyse(_recs("prone_tb"))

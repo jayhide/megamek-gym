@@ -647,8 +647,8 @@ class TestAgainstJava:
         the expected damage of each stored path are the sim's bit for bit (an
         end state listed several times: Java's values among the sim's
         entries of that state, as multisets), and Java's pick is first under
-        the sim's whole order (rank, hexes moved, expected damage) up to the
-        tie-break stand-in. ``RANKS``: the counts; ``RANKS_KNOWN``: the
+        the sim's whole order (rank, hexes moved, expected damage) up to a
+        full tie (identity hash in the Java these decisions come from). ``RANKS``: the counts; ``RANKS_KNOWN``: the
         decisions that are not exact, with cause."""
         n = Counter()
         known = {}
@@ -1217,23 +1217,6 @@ class TestRules:
                            lambda: paths.long_paths(rl_xy, 27.0, True), miss, 27.0)
         assert c.behavior == lr.NO_PATH and c.long_range.result == "nopath"
         assert c.paths == pp.validate_paths(cands, opp, g.board, rl_xy)
-
-    def test_copies_are_numbered_for_the_tie_stand_in(self):
-        g = _game("Trebuchet TBT-5S", WOODLAND)
-        opp, rl = g.opp_unit, g.rl_unit
-        rl_xy = (rl.x, rl.y)
-        paths = pp.RoundPaths(opp, g.board, rl_xy)
-        c = lr.ranked_list(opp, g.board, paths.base, rl_xy,
-                           lambda: paths.long_paths(rl_xy, 27.0, False),
-                           lambda ms: [(0.0, 0, 0.0)] * len(ms), 27.0)
-        ident = Counter((m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m.get("copy", 0))
-                        for m in c.paths)
-        assert max(ident.values()) == 1 and any(m.get("copy") for m in c.paths)
-        tb = princess.TieBreak(7, 3, 0)
-        a = next(m for m in c.paths if m.get("copy"))
-        twin = dict(a)
-        del twin["copy"]
-        assert princess.tie_break_key(a, tb) != princess.tie_break_key(twin, tb)
 
     def test_game_switches_and_leaves_no_state(self):
         """In a game: a Hunchback out of range of an unmoved enemy has no

@@ -14,9 +14,12 @@ the two units never have line of sight to each other at a firing phase in
 and is measured, stored and judged once per strip: against the opposite strip of
 each, which is what the env draws it against.
 
-Nothing is rolled before contact, but since 2026-11-25 Princess's choice among
-equally ranked moves is a seeded draw (``princess.tie_break_key``, keyed by the
-game's seed): a no-contact game depends on its seed (``1000 + i`` for the i-th
+Nothing is rolled before contact. From 2026-11-25 to the T-335 port
+(2026-12-16) Princess's choice among equally ranked moves was a seeded draw
+(the retired ``princess.tie_break_key``, keyed by the game's seed); it is now the
+first of her list (Java's ``RankedPath`` creation order), so a no-contact game
+no longer depends on its seed and ``--reps`` above 1 repeats the same games.
+Under the draw a no-contact game depended on its seed (``1000 + i`` for the i-th
 stationary hex), so the sample is the K stationary hexes with one tie stream each;
 ``--reps R`` plays each of them R times (seeds ``1000 + i + 10000 r``, r = 0 .. R-1;
 r = 0 is the single-rep sample): R tie streams per stationary hex.  A later run

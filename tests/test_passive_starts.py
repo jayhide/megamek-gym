@@ -435,16 +435,20 @@ class TestMeasurement:
         """Two hexes of one strip re-measured with the file's settings give the
         stored counts exactly (Downtown Jenner, south: one cut, one kept).
         The file was measured before Princess's closing incentive (T-214),
-        unmoved-enemy discounts (T-332), physical terms (T-213) and combat
-        posture (T-330): re-measured under that rank (``pre_merge``'s
-        ``closing``, ``unmoved``, ``physical`` and ``posture`` switches; each
-        hex differs without ``posture``) until
-        the file is re-measured after the rank-term batch (TODO.md T-400; with
-        it: 143 and 119 games, one more each than stored)."""
+        unmoved-enemy discounts (T-332), physical terms (T-213), combat
+        posture (T-330), long-range destinations and her tie-break port
+        (T-335): re-measured under that rank (``pre_merge``'s ``closing``,
+        ``unmoved``, ``physical`` and ``posture`` switches, the pre-merge
+        long-range search, and the former tie stand-in, ``pre_tie_port``;
+        each hex differs without ``posture``) until the file is re-measured
+        after the rank-term batch (TODO.md T-400, T-385; with it: 143 and 119
+        games, one more each than stored)."""
         from tests.sim_validation.pre_merge import pre_merge_rules
         pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
         from tests.sim_validation.pre_merge import pre_merge_longrange
         pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
+        from tests.sim_validation.pre_tie_port import old_tie_rule
+        old_tie_rule(monkeypatch)
         from tools.analysis.princess_start_hexes import (
             JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())

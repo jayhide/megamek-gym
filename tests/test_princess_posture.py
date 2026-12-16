@@ -254,6 +254,11 @@ class TestGameWiring:
         g.step(a)
         c.step(a)
         assert c.round_log[-1]["opp_movements"] == g.round_log[-1]["opp_movements"]
+        # the next round is open in both; her posture for it is resolved at
+        # her first ranking, which the clone's own initiative die may have
+        # brought before the original's: resolve it in both (the same hexes)
+        assert c.round == g.round
+        assert c.princess_defends() == g.princess_defends()
         assert c.princess_posture == g.princess_posture
         c.princess_posture.history[99] = 1.0
         assert 99 not in g.princess_posture.history

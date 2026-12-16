@@ -503,8 +503,8 @@ if __name__ == "__main__":
         JavaProcess.warmup_classpath(cfg.megamek_dir)
 
     # Every RNG of the env workers comes from the config seed (game dice,
-    # Princess's tie-break key, deployment / side swap, opponent_move_epsilon
-    # picks), so a run is a deterministic function of its config.
+    # deployment / side swap, opponent_move_epsilon picks; Princess has no
+    # random key of her own), so a run is a deterministic function of its config.
     envs = gym.vector.AsyncVectorEnv(
       [make_env(i, cfg, env_stream_seed(cfg.seed, i, first_update)) for i in range(cfg.num_envs)],
       autoreset_mode="SameStep",

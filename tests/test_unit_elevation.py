@@ -72,9 +72,15 @@ def _game(rl=LOCUST, opp=LOCUST, rl_start=(0, 0), opp_start=(11, 9), board=None,
 
 def assert_seated(game: Game, *units) -> None:
     """Every unit's elevation was set for the hex it is in, to what the hex
-    implies (the B1 invariant)."""
+    implies (the B1 invariant), a unit inside a building excepted (step B2's
+    narrowing, as the ``MEGAMEK_CHECK_ELEVATION=hex`` checker: a skid or a
+    basement collapse seats a unit inside; first reached by these seeded games
+    with Princess's tie-break port, T-335)."""
+    from megamek_gym.sim.elevation import in_building
     for u in units or (game.rl_unit, *game.opp_units):
         assert u.elevation_at == (u.x, u.y), (u.entity_id, u.elevation_at, (u.x, u.y))
+        if in_building(u, game.board):
+            continue
         assert u.elevation == hex_elevation(game.board, u.x, u.y), (u.entity_id, u.x, u.y)
 
 

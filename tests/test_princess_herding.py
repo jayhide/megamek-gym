@@ -499,7 +499,8 @@ class TestAgainstJava:
         sim's validated candidates): where the sim's rank of every stored path
         is Java's (the anchor from the logged map: ``test_ratings_and_anchor``),
         Java's pick is first under the sim's whole order (rank, hexes moved,
-        expected damage) up to the tie-break stand-in; without the anchor the
+        expected damage) up to a full tie (these decisions are from the Java
+        whose ties went by identity hash); without the anchor the
         same decisions' ranks are not Java's. Ranks compare exactly: Java's
         logged doubles are the sim's bit for bit on every rank-exact decision."""
         import tests.test_princess_candidates as tc

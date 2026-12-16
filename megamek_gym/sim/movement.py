@@ -2002,19 +2002,320 @@ def _java_hash_coords_facing(x: int, y: int, facing: int) -> int:
     return ((h + 2**31) % 2**32) - 2**31
 
 
+def _java_hashmap_tree_order(spread: list) -> list:
+    """Insertion indices of distinct keys of spread hashes *spread* (put in
+    order into a ``java.util.HashMap``, default constructor) in ``values()``
+    order, tree bins included: the whole table simulated, as OpenJDK 21's
+    ``HashMap`` (``putVal``, ``treeifyBin``, ``resize``) and ``TreeNode``
+    (``treeify``, ``putTreeVal``, ``balanceInsertion``, ``rotateLeft`` /
+    ``rotateRight``, ``moveRootToFront``, ``split``, ``untreeify``) do it. A
+    tree bin iterates its ``next`` chain: the bin's list order at treeification
+    with the root moved to the front, then each later key linked right after
+    its tree parent; a resize splits the chain in order, re-treeifies a half of
+    7 or more when both halves are non-empty and untreeifies a half of 6 or
+    fewer. Tree comparisons are on the spread hash as a signed int. Two keys of
+    one hash in a tree bin would be ordered by ``tieBreakOrder`` (identity hash
+    codes: ``CoordsWithFacing`` is not ``Comparable``), not reproducible:
+    ``ValueError`` (no supported board has such keys: 961 x + 31 y + facing is
+    distinct for y < 31). Checked against the real ``HashMap``:
+    ``tools/validation/hashmap_order.py``, ``tests/data/hashmap_order_cases.json.gz``
+    (TODO T-388)."""
+    n = len(spread)
+    sh = [h - (1 << 32) if h >= 1 << 31 else h for h in spread]   # Java int
+    nxt = [-1] * n
+    prv = [-1] * n
+    left = [-1] * n
+    right = [-1] * n
+    par = [-1] * n
+    red = [False] * n
+    tree = [False] * n
+    cap, thr = 16, 12
+    tab = [-1] * cap
+
+    def tie():
+        raise ValueError("HashMap tree bin with two keys of one hash: Java orders "
+                         "them by identity hash codes (not reproducible)")
+
+    def rot_left(root, p):
+        r = right[p]
+        if r != -1:
+            rl = right[p] = left[r]
+            if rl != -1:
+                par[rl] = p
+            pp = par[r] = par[p]
+            if pp == -1:
+                root = r
+                red[r] = False
+            elif left[pp] == p:
+                left[pp] = r
+            else:
+                right[pp] = r
+            left[r] = p
+            par[p] = r
+        return root
+
+    def rot_right(root, p):
+        lf = left[p]
+        if lf != -1:
+            lr = left[p] = right[lf]
+            if lr != -1:
+                par[lr] = p
+            pp = par[lf] = par[p]
+            if pp == -1:
+                root = lf
+                red[lf] = False
+            elif right[pp] == p:
+                right[pp] = lf
+            else:
+                left[pp] = lf
+            right[lf] = p
+            par[p] = lf
+        return root
+
+    def balance(root, x):
+        red[x] = True
+        while True:
+            xp = par[x]
+            if xp == -1:
+                red[x] = False
+                return x
+            xpp = par[xp]
+            if not red[xp] or xpp == -1:
+                return root
+            xppl = left[xpp]
+            if xp == xppl:
+                xppr = right[xpp]
+                if xppr != -1 and red[xppr]:
+                    red[xppr] = red[xp] = False
+                    red[xpp] = True
+                    x = xpp
+                else:
+                    if x == right[xp]:
+                        x = xp
+                        root = rot_left(root, x)
+                        xp = par[x]
+                        xpp = -1 if xp == -1 else par[xp]
+                    if xp != -1:
+                        red[xp] = False
+                        if xpp != -1:
+                            red[xpp] = True
+                            root = rot_right(root, xpp)
+            else:
+                if xppl != -1 and red[xppl]:
+                    red[xppl] = red[xp] = False
+                    red[xpp] = True
+                    x = xpp
+                else:
+                    if x == left[xp]:
+                        x = xp
+                        root = rot_right(root, x)
+                        xp = par[x]
+                        xpp = -1 if xp == -1 else par[xp]
+                    if xp != -1:
+                        red[xp] = False
+                        if xpp != -1:
+                            red[xpp] = True
+                            root = rot_left(root, xpp)
+
+    def to_front(root):
+        index = spread[root] & (cap - 1)
+        first = tab[index]
+        if root != first:
+            tab[index] = root
+            rp, rn = prv[root], nxt[root]
+            if rn != -1:
+                prv[rn] = rp
+            if rp != -1:
+                nxt[rp] = rn
+            if first != -1:
+                prv[first] = root
+            nxt[root] = first
+            prv[root] = -1
+
+    def treeify(head):
+        root = -1
+        x = head
+        while x != -1:
+            following = nxt[x]
+            left[x] = right[x] = -1
+            if root == -1:
+                par[x] = -1
+                red[x] = False
+                root = x
+            else:
+                h = sh[x]
+                p = root
+                while True:
+                    ph = sh[p]
+                    if ph == h:
+                        tie()
+                    xp = p
+                    p = left[p] if ph > h else right[p]
+                    if p == -1:
+                        par[x] = xp
+                        if ph > h:
+                            left[xp] = x
+                        else:
+                            right[xp] = x
+                        root = balance(root, x)
+                        break
+            x = following
+        to_front(root)
+
+    def put_tree(head, i):
+        root = head
+        while par[root] != -1:
+            root = par[root]
+        h = sh[i]
+        p = root
+        while True:
+            ph = sh[p]
+            if ph == h:
+                tie()
+            xp = p
+            p = left[p] if ph > h else right[p]
+            if p == -1:
+                xpn = nxt[xp]
+                nxt[i] = xpn
+                if ph > h:
+                    left[xp] = i
+                else:
+                    right[xp] = i
+                nxt[xp] = i
+                par[i] = prv[i] = xp
+                tree[i] = True
+                if xpn != -1:
+                    prv[xpn] = i
+                to_front(balance(root, i))
+                return
+
+    def chain(head):
+        out = []
+        while head != -1:
+            out.append(head)
+            head = nxt[head]
+        return out
+
+    def relink(nodes):
+        for a, b in zip(nodes, nodes[1:]):
+            nxt[a] = b
+            prv[b] = a
+        if nodes:
+            prv[nodes[0]] = -1
+            nxt[nodes[-1]] = -1
+
+    def resize():
+        nonlocal cap, thr, tab
+        old, bit = tab, cap
+        cap, thr = cap * 2, thr * 2
+        tab = [-1] * cap
+        for j, e in enumerate(old):
+            if e == -1:
+                continue
+            nodes = chain(e)
+            if len(nodes) == 1:
+                tab[spread[e] & (cap - 1)] = e
+                continue
+            lo = [x for x in nodes if not spread[x] & bit]
+            hi = [x for x in nodes if spread[x] & bit]
+            relink(lo)
+            relink(hi)
+            if not tree[e]:
+                if lo:
+                    tab[j] = lo[0]
+                if hi:
+                    tab[j + bit] = hi[0]
+                continue
+            for half, idx, other in ((lo, j, hi), (hi, j + bit, lo)):
+                if not half:
+                    continue
+                tab[idx] = half[0]
+                if len(half) <= 6:          # untreeify
+                    for x in half:
+                        tree[x] = False
+                elif other:
+                    treeify(half[0])
+
+    size = 0
+    for i, h in enumerate(spread):
+        idx = h & (cap - 1)
+        p = tab[idx]
+        if p == -1:
+            tab[idx] = i
+        elif tree[p]:
+            put_tree(p, i)
+        else:
+            count = 1
+            while nxt[p] != -1:
+                p = nxt[p]
+                count += 1
+            nxt[p] = i
+            prv[i] = p
+            if count >= 8:                  # the 9th key: treeifyBin
+                if cap < 64:
+                    resize()
+                else:
+                    head = tab[idx]
+                    nodes = chain(head)
+                    relink(nodes)           # replacementTreeNode: prev links
+                    for x in nodes:
+                        tree[x] = True
+                    treeify(head)
+        size += 1
+        if size > thr:
+            resize()
+    return [x for e in tab for x in chain(e)]
+
+
+def _java_hashmap_capacity(spread: list) -> int | None:
+    """The table capacity of a ``java.util.HashMap`` (default constructor)
+    after putting distinct keys of spread hashes *spread* in order, or None
+    when a bin is treeified (``HashMap.putVal``: the key appended as the 9th
+    of its bin calls ``treeifyBin``, which only resizes a table under 64,
+    ``MIN_TREEIFY_CAPACITY``; then ``++size > threshold`` resizes; the
+    threshold is 0.75 of the capacity): the order then needs
+    ``_java_hashmap_tree_order``."""
+    cap, size = 16, 0
+    counts: dict = {}
+    for i, h in enumerate(spread):
+        b = h & (cap - 1)
+        c = counts.get(b, 0)
+        counts[b] = c + 1
+        size += 1
+        resize = False
+        if c >= 8:
+            if cap >= 64:
+                return None
+            resize = True
+        if resize or size > cap * 3 // 4:
+            while True:
+                cap *= 2
+                if not (size > cap * 3 // 4):
+                    break
+            counts = {}
+            for hh in spread[:i + 1]:
+                bb = hh & (cap - 1)
+                counts[bb] = counts.get(bb, 0) + 1
+    return cap
+
+
 def _java_node_order(nodes: dict) -> list:
     """Keys of *nodes* (insertion-ordered) in ``java.util.HashMap`` iteration
     order: by bucket ``(h ^ (h >>> 16)) & (capacity - 1)`` at the final
-    capacity (16, doubled whenever the size passes 0.75 of it), then by
-    insertion within a bucket (a resize split keeps the relative order)."""
-    n = len(nodes)
-    cap = 16
-    while n > cap * 0.75:
-        cap *= 2
-    order = []
-    for i, k in enumerate(nodes):
+    capacity (``_java_hashmap_capacity``: 16, doubled whenever the size passes
+    0.75 of it, or early when a bin of a table under 64 reaches 9 keys), then
+    by insertion within a bucket (a resize split keeps the relative order).
+    A map with a treeified bin (9 keys in one bin of a table of 64+) is
+    simulated whole (``_java_hashmap_tree_order``)."""
+    spread = []
+    for k in nodes:
         h = _java_hash_coords_facing(*k) & 0xFFFFFFFF
-        order.append(((h ^ (h >> 16)) & (cap - 1), i, k))
+        spread.append(h ^ (h >> 16))
+    cap = _java_hashmap_capacity(spread)
+    if cap is None:
+        keys = list(nodes)
+        return [keys[i] for i in _java_hashmap_tree_order(spread)]
+    order = [(h & (cap - 1), i, k) for i, (h, k) in enumerate(zip(spread, nodes))]
     order.sort()
     return [k for _, _, k in order]
 

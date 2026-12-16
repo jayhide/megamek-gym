@@ -23,11 +23,11 @@ from megamek_gym.sim.board import (
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
-    stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
+    stacking_allowed, stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
-    TieBreak, _order_keys, _sum_weapon_damage, rank_moves, select_move,
+    _order_keys, _sum_weapon_damage, rank_moves, select_move,
 )
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_longrange import ranked_list
@@ -232,7 +232,7 @@ class MovementPhaseMixin:
         return fall
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
-                               enemy_xy: tuple[int, int] | None,
+                               enemy_xy: tuple[int, int] | frozenset | None,
                                just_stood: bool = False) -> dict | None:
         """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
@@ -516,7 +516,7 @@ class MovementPhaseMixin:
 
         return None  # All PSRs passed
 
-    def _inside_move_steps(self, unit: Unit, move: dict, enemy_xy: tuple[int, int] | None,
+    def _inside_move_steps(self, unit: Unit, move: dict, enemy_xy: tuple[int, int] | frozenset | None,
                            just_stood: bool = False) -> dict | None:
         """The hex steps of a ground move that starts inside a building
         (buildings step B3), each with the elevation Java compiles it to
@@ -1655,7 +1655,7 @@ class MovementPhaseMixin:
         return self.piloting_target(unit) + terrain_psr_modifier(self.board, unit.x, unit.y)
 
     def _stand_up(self, unit: Unit, move: dict,
-                  enemy_xy: tuple[int, int] | None,
+                  enemy_xy: tuple[int, int] | frozenset | None,
                   retry: bool = True) -> dict | None:
         """Roll the "getting up" piloting roll(s) of a prone unit's move.
 
@@ -1760,7 +1760,7 @@ class MovementPhaseMixin:
                 "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
     def _execute_move(self, unit: Unit, moves: list[dict], action: int,
-                      enemy_xy: tuple[int, int] | None = None) -> dict | None:
+                      enemy_xy: tuple[int, int] | frozenset | None = None) -> dict | None:
         """Execute the unit's move, then set the exposure of its locations for
         where the move left it (Java MovePathHandler.java:1076, after every
         processed move: a mek that ends in water, or that a skid carried into
@@ -1783,7 +1783,7 @@ class MovementPhaseMixin:
         return info
 
     def _execute_move_steps(self, unit: Unit, moves: list[dict], action: int,
-                            enemy_xy: tuple[int, int] | None = None) -> dict | None:
+                            enemy_xy: tuple[int, int] | frozenset | None = None) -> dict | None:
         if not moves or action < 0:
             return None
 
@@ -2022,8 +2022,23 @@ class MovementPhaseMixin:
         # at the start of the round), for the paths Princess found around it
         self._rl_moved_from_occupant = (
             stacking_occupant(self.rl_unit, self.board) if self.board.has_any_building else None)
+        # the opponents' hexes a walk after a get-up may not enter (T-386):
+        # Java's further turn moves by isMovementPossible, no ground step of a
+        # mek into an enemy mek's hex (MoveStep.java:4250-4257); the rule of
+        # the RL list's search and its end filter (enumerate_moves: every
+        # living opponent's hex, unless each unit there leaves room,
+        # stacking_allowed)
+        occupants: dict = {}
+        for o in self.opp_units:
+            if not o.destroyed and o.deployed:
+                occupants.setdefault((o.x, o.y), []).append(
+                    stacking_occupant(o, self.board) if self.board.has_any_building else None)
+        walk_blocked = frozenset(
+            xy for xy, occs in occupants.items()
+            if not all(stacking_allowed(self.board, self.rl_unit, xy[0], xy[1], occ)
+                       for occ in occs))
         move_info = self._execute_move(self.rl_unit, rl_moves, action,
-                                       enemy_xy=None)
+                                       enemy_xy=walk_blocked)
         return move_info, action
 
     def _move_all_opponents(self, rl_has_moved: bool) -> list[dict | None]:
@@ -2299,9 +2314,9 @@ class MovementPhaseMixin:
                           resolve_posture: bool = True) -> dict:
         """Keyword arguments of ``select_move`` / ``rank_moves`` for *opp*'s
         decision: the enemy as moved or not, its reachable hexes and end
-        positions, herding, the tie-break context, her posture
-        (``princess_defends``; *resolve_posture* False: left False for the
-        caller to resolve when it ranks)."""
+        positions, herding, her posture (``princess_defends``;
+        *resolve_posture* False: left False for the caller to resolve when it
+        ranks)."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
         # immobile (shut down or its pilot unconscious, Entity.isImmobile), is
         # scored as moved (evaluateMovedEnemy: its actual hex, and Princess's
@@ -2333,7 +2348,6 @@ class MovementPhaseMixin:
             friends_coords = self._compute_opp_friends_coords(exclude=opp)
         return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
                     enemy_reachable_hexes=enemy_reachable,
-                    tie_break=self.princess_tie_break(opp),
                     enemy_reachable_ends=enemy_ends,
                     defend=self.princess_defends() if resolve_posture else False)
 
@@ -2440,9 +2454,3 @@ class MovementPhaseMixin:
         heat map's hot spots, or None."""
         ehm = getattr(self, "princess_enemy_heatmap", None)
         return None if ehm is None else ehm.hot_spots()
-
-    def princess_tie_break(self, opp: Unit) -> TieBreak:
-        """Context of ``opp``'s move decision this round for the last key of
-        Princess's path order (``princess.tie_break_key``)."""
-        return TieBreak(getattr(self, "princess_tie_seed", 0), self.round,
-                        self.opp_units.index(opp))

@@ -137,7 +137,9 @@ def test_random_searches_match_the_python_body(boards, c_calls):
         kw = _random_kw(rng, bd, sx, sy)
         a, b = _both(bd, sx, sy, sf, walk, run, rng.randint(2, 12), **kw)
         _assert_same(a, b)
-    assert c_calls == [400, 0]       # the compiled form answered every one
+    # the compiled form answered every one, a Woodland search whose path-cost
+    # HashMap treeifies a bin (575 nodes) included (java_hashmap_tree_order)
+    assert c_calls == [400, 0]
 
 
 def test_blocked_ok_and_force_block_match_the_python_body(boards, c_calls):

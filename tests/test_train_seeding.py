@@ -181,7 +181,7 @@ def _first_games(env_index: int, seed: int, start_update: int = 1, games: int = 
             _, info = env.reset()
             game = env.unwrapped._game
             out.append(((game.rl_unit.x, game.rl_unit.y), tuple((u.x, u.y) for u in game.opp_units),
-                        game.princess_tie_seed))
+                        hash(game.rng.getstate())))
             game.rng.random()   # a game consumes dice: the next reset continues the stream
     finally:
         env.close()
@@ -251,7 +251,7 @@ def test_eval_reset_seed_semantics_unchanged():
     obs, _ = env.reset(seed=42)
     obs_fresh, _ = fresh.reset(seed=42)
     assert np.array_equal(obs, obs_fresh)
-    assert env._game.princess_tie_seed == fresh._game.princess_tie_seed
+    assert env._game.rng.getstate() == fresh._game.rng.getstate()
     ref = random.Random(42)   # deployment draws as in MegaMekSimEnv.reset
     zone_rl = env._zone_a
     if ref.random() < 0.5:

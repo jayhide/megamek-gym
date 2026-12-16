@@ -229,7 +229,6 @@ def test_reset_episode_reseeds_every_env_stream():
         assert a._game.rng.getstate() == b._game.rng.getstate()
         assert a._deploy_rng.getstate() == b._deploy_rng.getstate()
         assert a._pred_correct_rng.getstate() == b._pred_correct_rng.getstate()
-        assert a._game.princess_tie_seed == b._game.princess_tie_seed
         assert a._game.deploy_hexes == b._game.deploy_hexes
     finally:
         a.close()
