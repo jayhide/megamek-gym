@@ -17,16 +17,18 @@ Last updated: 2026-12-15.
 
 ## Programme (user, 2026-12-15)
 
-- Finish and merge the code changes in flight (`sim-integ-1215b`, `t235-los-table-cache`), then put all effort on upstream MegaMek: bring `../megamek` (and `mm-data`) up to date with Total Warfare pinned (T-208), review what upstream changed, port it to the sim (T-209 to T-214 and whatever validation against the new Java shows). No new experiment directions until that is done; the box finishes D-015.
+- All effort on upstream MegaMek until the sim matches the new Java: `../megamek` / `../mm-data` are cut over and verified (upstream `1ead294a6b` + bridge, Java 21, Total Warfare pinned; [sync](experiments/2026-12-16-upstream-sync.md)); the rules ports are merged; next the Princess ports in the audit's order (fire control T-212 / T-339 / T-340, tie-break T-335, then the rank terms T-214, T-330, T-331, T-332, T-213, T-334, T-333, T-336, then T-338, T-337), T-280 re-pins and the stored Java sets (T-208, T-350), one integration with one hash re-record, one retrain. No new experiment directions until then; the box finishes D-015.
+- Agents: at most one Fable agent at a time, or up to three when all are Opus; complex work is split into Opus-sized pieces with the validating tests written first (user, 2026-12-15).
+
+## Merged 2026-12-15, state of master
+
+- Master `7cc70ff`: rules ports `sim-integ-1216` ([cover / water](experiments/2026-12-16-port-cover-water.md), [melee / get-up](experiments/2026-12-16-port-melee-getup.md)), both reviewed, game hashes re-recorded (`REFERENCE_SIM = "b71d206"`). Unit suite: one failure, `test_heat_capacity[Preta]` (T-291). Live validation on the new Java: 288 pass / 41 fail of 329, all 41 on the known list (T-280 seeds, T-212, T-352, T-360); integration 25 or 26 of 26 (T-294, a chance early kill). The parity gate shows one MOVED cell (`park3-13`, depth-1 water, Java reference predates the cut-over): accepted table NOT re-recorded, waits for T-208's re-collection.
+- Workstation job system merged (`711500e`, [plan](workstation-resource-plan.md) phase 1): pytest / eval / training lanes / heavy tools run as memory-capped jobs, 12 JVM slots, automatic port blocks, `ws.py status`; `MEGAMEK_WS=off` disables. The `pkill -f` / `killall` deny hook is on in `.claude/settings.json`. Not deployed to the box (inert in its container).
+- Not deployed: the box still runs master `45d7dae`; deploy between queues only.
 
 ## Held branches
 
-- `t234-rubble-collapse` (`957af68`, weak-building paths in the RL search): Java's rule is right but the sim's tie path at weak buildings drops end states live Java offers on Downtown (5 JVM validation failures); held until T-245 (tie order), then re-merge. `sim-integ-1215b` (T-011 ammunition explosions, T-232 / T-233 Princess) merged 2026-12-15 as `fbfddb3`, full JVM validation green on Java 17; not deployed (box busy). T-011 shifts returns on explosion endings.
-- `ws-phase0` (resource plan phase 0, in progress); phase 1 approved, starts when phase 0 lands ([plan](workstation-resource-plan.md)).
-- **Paused 2026-12-15 (usage cap): every agent stopped. At most one Fable agent at a time from now on (user).** Resume order: (1) cut-over verification, (2) the two ports, (3) resource plan phase 1.
-- Java cut-over verified 2026-12-15 from the main checkouts (`../megamek` `39282d3e55` = upstream `1ead294a6b` + bridge + T-288, Java 21, build up to date; `../mm-data` `43d5045934`; fallbacks `main-pre-upstream-1215`): integration 26/26, validation 226/274 with 48 failures, the [sync entry](experiments/2026-12-16-upstream-sync.md)'s set except `TestCrewRollRecords[melee_trace]` and one `TestCritStateStepByStep` case now passing and the two new seed-pinned `TestAmmoExplosion` tests failing (T-280). Owed: STATE / T-208 / T-287 rewrite. Merge reviewed sound; audits: [rules](experiments/2026-12-16-upstream-rules-audit.md) (17 changes), [Princess](experiments/2026-12-16-upstream-princess-audit.md) (18). Not pushed.
-- Stopped mid-work, uncommitted files in their worktrees (`scratchpad/port-cover/wt` 23 files, `port-melee/wt` 7 + 2 commits, `ws1/wt` 28): `port-cover-water` (T-210, T-211), `port-melee-getup` (T-209, T-300, T-301), `ws-phase1` (resource plan phase 1, approved). A resumed or fresh agent re-reads the uncommitted diff first. After them: Princess ports in the audit's order, T-280 re-pins, stored Java sets re-collected, one integration + hash re-record, one retrain.
-- `t235-los-table-cache` (`0fb8b32`): LOS table cache (unit suite 542 s -> 357 s cold), reviewed, review fixes committed, fix agent's gate report pending; merge after master takes the integration (docs conflicts only expected).
+- `t234-rubble-collapse` (`957af68`, weak-building paths in the RL search): held until T-245 (tie order), then re-merge.
 
 ## Waiting on the user
 
@@ -40,4 +42,5 @@ Last updated: 2026-12-15.
 8. Roadmap after melee; Downtown retrain timing.
 12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 9. Depth-1 water leg cover in `obs_los_rule`; Jenner `cool` heat rule; `ExpectedDamageReward` static weapon damage (D-025).
+13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
