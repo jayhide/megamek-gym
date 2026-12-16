@@ -368,30 +368,59 @@ class RoundPaths:
             return xy
         return self.enemy_xy
 
+    def search_hex(self, xy: tuple[int, int]) -> tuple[int, int]:
+        """The enemy hex her long-range search sees once the enemy stands on
+        *xy*: *xy*. Since the upstream merge the recalculation only marks her
+        long-range paths pending (PathEnumerator.java:311-312, :407-408) and
+        they are built at their first use, in her ranking
+        (``getLongRangePathsFor``, :716-729), on the game as it is then. (The
+        pre-merge Java built them with her unit paths, around ``calc_hex``.)"""
+        return xy
+
     def long_paths(self, xy: tuple[int, int], damage_at_1: float,
                    enemy_crippled: bool, occupant=None) -> list:
-        """Her long-range paths once the enemy stands on *xy*
-        (``PathEnumerator.updateLongRangePaths``, PathEnumerator.java:381-446,
-        called from the same ``recalculateMovesForWorker`` as her unit paths,
-        :329, so found around the same enemy hex, ``calc_hex``): none for a
-        unit without walk MP (:385) or against a crippled enemy (no
-        destination, :418-420); else the ground path and the jump path
-        (``princess_longrange.find_path``), those that exist.
-        *occupant*: the enemy on *xy* as ``after_enemy_move`` takes it; the
-        paths are compiled with the enemy where they were found (its
+        """Her long-range paths, first used while she is ``Engaged``, once the
+        enemy stands on *xy* (``PathEnumerator.updateLongRangePaths``,
+        PathEnumerator.java:460-560, found around ``search_hex``): none for a
+        unit without walk MP (:464) or against a crippled enemy (no
+        destination, :526-528); else the ground path and the jump path to the
+        enemy's hex and ring (``princess_longrange.find_path``), those that
+        exist. *occupant*: the enemy on *xy* as ``after_enemy_move`` takes it;
+        the paths are compiled with the enemy where they were found (its
         ``Compute.isEnemyIn`` levels: ``__init__``'s occupant on ``enemy_xy``)."""
         from megamek_gym.sim import princess_longrange as lr
-        at = self.calc_hex(xy)
+        at = self.search_hex(xy)
+        return self._found(("ring", at, damage_at_1, enemy_crippled), at, occupant,
+                           lambda: [] if enemy_crippled else lr.destinations([at]), damage_at_1)
+
+    def contact_paths(self, xy: tuple[int, int], damage_at_1: float, hot_spots,
+                      occupant=None) -> list:
+        """Her long-range paths, first used while she is ``MoveToContact``
+        (``ranked_list``), with the enemy on *xy*: to her enemy heat map's
+        *hot_spots* (``Game.princess_hot_spots``), or with none to the far
+        board edge (``princess_longrange.contact_destinations``); none for a
+        unit without walk MP."""
+        from megamek_gym.sim import princess_longrange as lr
+        at = self.search_hex(xy)
+        hs = tuple(hot_spots) if hot_spots else ()
+        return self._found(("contact", at, damage_at_1, hs), at, occupant,
+                           lambda: lr.contact_destinations(self.unit, self.board, hs, damage_at_1),
+                           damage_at_1)
+
+    def _found(self, key: tuple, at: tuple[int, int], occupant, dests_fn, damage_at_1: float) -> list:
+        """The ground and jump path to ``dests_fn()`` (``find_path``; none for
+        a unit without walk MP, PathEnumerator.java:464), kept per *key* and
+        the enemy's occupant."""
+        from megamek_gym.sim import princess_longrange as lr
         occ = self.occupant if at == self.enemy_xy else occupant
-        key = (at, damage_at_1, enemy_crippled, occ)
+        key = key + (occ,)
         got = self._long.get(key)
         if got is None:
             got = []
             u = self.unit
-            if not (u.destroyed or not u.deployed or u.immobile or u.walk_mp == 0
-                    or enemy_crippled):
-                dests = lr.destinations([at])
-                for jump in (False, True):
+            if not (u.destroyed or not u.deployed or u.immobile or u.walk_mp == 0):
+                dests = dests_fn()
+                for jump in (False, True) if dests else ():
                     lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump,
                                       enemy_occupant=occ, sprint=self.sprint)
                     if lp is not None:

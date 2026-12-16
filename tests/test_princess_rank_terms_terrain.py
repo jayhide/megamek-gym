@@ -78,6 +78,15 @@ def _fixture(name: str):
     return prt.load_fixture(FIXTURES[name])
 
 
+# the long-range searches' fixtures: these and the open-board ones
+DEST_FIXTURES = {**FIXTURES, "open": base.FIXTURES["open"], "bf2": base.TERM_FIXTURES["bf2"][0]}
+
+
+@lru_cache(maxsize=None)
+def _dest_fixture(name: str):
+    return prt.load_fixture(DEST_FIXTURES[name])[1]
+
+
 def _sprint(d: dict) -> bool:
     return bool(d.get("sprint"))
 
@@ -568,81 +577,85 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
     return None
 
 
-# Per fixture: the long-range searches compared (``test_princess_longrange._compare_search``
-# on the MoveToContact decisions), by outcome; ``wades``: Java's ground path
-# steps into water
+# Per fixture: the logged long-range searches by outcome. Each search runs
+# from the sim's own destinations (``_sim_destinations``; Java's where the
+# sim's cannot be rebuilt: "Java's dests") with the enemy where it stands
+# (``RoundPaths.search_hex``); ``wades``: Java's ground path steps into water.
+# T-455: "ground other" — her leg armor gone, Java's search never steps into
+# water (``underwaterLegBreachCheck``, DestructionAwareDestinationPathfinder
+# .java:281-283, :359-367), the sim's does (5 searches: 4 water, 1 bf2).
 LONG_RANGE: dict[str, Counter] = {
-    # T-450: Java's destinations are mostly a board edge or scattered hexes,
-    # not the enemy's hex and ring; where they are, their order differs
-    # ("dests") on 10 of 13. T-337: the one ground path that wades differs.
-    "water": Counter({"destinations not one hex and its ring": 87, "skipped: partial": 4,
-                      "skipped: her elevation": 2, "ground same": 8, "ground other": 1,
-                      "ground other, wades": 1, "jump same": 3, "dests": 10}),
-    "downtown": Counter({"destinations not one hex and its ring": 279, "skipped: partial": 5,
-                         "skipped: her elevation": 5, "skipped: search state not the observation's": 1,
-                         "ground same": 87, "jump same": 6, "dests": 87}),
-    "sprint": Counter({"destinations not one hex and its ring": 67, "skipped: partial": 1, "ground same": 21,
-                       "jump same": 1, "dests": 21}),
+    "water": Counter({"Java's dests": 13, "closest same": 98, "ground none": 1, "ground other": 4,
+                      "ground same": 93, "jump same": 21, "skipped: her elevation": 2, "skipped: partial": 4}),
+    "downtown": Counter({"Java's dests": 29, "closest same": 366, "ground none": 76, "ground same": 290,
+                         "jump same": 65, "skipped: her elevation": 5, "skipped: partial": 5,
+                         "skipped: search state not the observation's": 1}),
+    "sprint": Counter({"Java's dests": 3, "closest same": 88, "ground none": 19, "ground same": 69,
+                       "jump same": 10, "skipped: partial": 1}),
+    "open": Counter({"Java's dests": 80, "closest same": 81, "ground none": 3, "ground same": 78,
+                     "jump same": 16, "skipped: partial": 2}),
+    "bf2": Counter({"Java's dests": 33, "closest same": 34, "ground other": 1, "ground same": 33,
+                    "jump same": 19}),
 }
 
 
-@pytest.mark.parametrize("name", list(FIXTURES))
+@pytest.mark.parametrize("name", list(DEST_FIXTURES))
 def test_long_range_search(name):
-    """``updateLongRangePaths`` on her MoveToContact decisions: both
-    ``DestructionAwareDestinationPathfinder`` paths, step by step, with their
-    costs, against Java's. T-337: upstream charges every non-jump water step
-    max(0, run - walk) + (1 or 3), base (and the sim) only an illegal one; a
-    ground path that differs wades on at least one side."""
+    """``updateLongRangePaths`` on every logged search: both
+    ``DestructionAwareDestinationPathfinder`` paths (``find_path``), step by
+    step, with their costs and the closest destination, against Java's.
+    T-337: upstream charges every non-jump water step max(0, run - walk) +
+    (1 or 3), base (and the sim) only an illegal one; a ground path that
+    differs wades on at least one side."""
     import tests.test_princess_longrange as lrt
+    from megamek_gym.sim import princess_longrange as lr
+    history = _end_phases(name)
     n = Counter()
-    for d in _fixture(name)[1]:
-        if d["java"]["behavior"] == "Engaged" or not d.get("lr") or not d["lr"].get("calc"):
+    for d in _dest_fixture(name):
+        c = (d.get("lr") or {}).get("calc")
+        if not c:
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
-        rec = {"d": d, "id": _ident(d), "b": b, "opp": opp, "rl": rl}
         skip = _long_range_skip(d, b, opp)
         if skip:
             n["skipped: " + skip] += 1
             continue
-        dests = [tuple(h) for h in d["lr"]["calc"]["dests"]]
-        if dests and lrt._enemy_hex(dests) is None:
-            # Java's destinations are not the enemy's hex and its ring (the
-            # sim's rule, princess_longrange.destinations)
-            n["destinations not one hex and its ring"] += 1
-            continue
-        got = lrt._compare_search(rec)
-        if got.pop("empty"):
+        why, dests = _sim_destinations(d, b, opp, rl, history)
+        if why:
+            dests = [tuple(h) for h in c["dests"]]
+            n["Java's dests"] += 1
+        if not dests:
             n["no destination"] += 1
             continue
-        c = d["lr"]["calc"]
-        for kind in ("ground", "jump"):
-            if c[kind] is None and kind == "jump":
+        dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+        closest = lr.closest_coords(dests, opp, b, dmg)
+        n["closest " + ("same" if closest == (tuple(c["closest"]) if c["closest"] else None) else "other")] += 1
+        for kind, jump in (("ground", False), ("jump", True)):
+            j = c[kind]
+            got = lr.find_path(opp, b, dests, (rl.x, rl.y), dmg, jump=jump, sprint=_sprint(d))
+            if j is None and got is None:
+                if not jump:
+                    n["ground none"] += 1
                 continue
-            ok = got[kind]
-            tag = f"{kind} {'same' if ok else 'other'}"
-            if kind == "ground" and c["ground"] is not None:
-                hexes = _walk(c["ground"]["path"][9], opp.x, opp.y, opp.facing, b)
+            same = j is not None and got is not None and (
+                (got.steps, got.mp, got.hexes, got.leveling_cost, got.additional_cost, got.elevation,
+                 [list(h) for h in got.to_level], list(got.destination))
+                == (j["path"][9].replace("<CLIMB_MODE_ON>", "")[1 if jump else 0:], j["path"][3],
+                    j["path"][4], j["leveling"], j["additional"], j["elevation"], j["to_level"], j["dest"]))
+            tag = f"{kind} {'same' if same else 'other'}"
+            if not jump and j is not None and not same:
+                hexes = _walk(j["path"][9], opp.x, opp.y, opp.facing, b)
                 if any(b._depth[x][y] > 0 for x, y in hexes):
                     tag += ", wades"
             n[tag] += 1
-        n["dests"] += not got["dests"]
-        n["closest"] += not got["closest"]
-    assert n == LONG_RANGE[name], dict(n)
+    assert n == LONG_RANGE[name], str(sorted(n.items()))
 
 
 # ---------------------------------------------------------------------------
 # Her long-range destinations (T-450): every logged search, its destination
 # set against the sim's, element by element in Java's HashSet order
 # ---------------------------------------------------------------------------
-
-DEST_FIXTURES = {**FIXTURES, "open": base.FIXTURES["open"], "bf2": base.TERM_FIXTURES["bf2"][0]}
-
-
-@lru_cache(maxsize=None)
-def _dest_fixture(name: str):
-    return prt.load_fixture(DEST_FIXTURES[name])[1]
-
 
 def _end_phases(name: str) -> dict:
     """Per game, the RL unit at each end phase as Java's Princess tracked it
@@ -670,22 +683,50 @@ def _end_phases(name: str) -> dict:
     return out
 
 
+def _hot_spots(d: dict, history: dict):
+    """``(why not, hot spots)``: her enemy heat map
+    (``princess_heatmap.EnemyHeatMap``) after the end phases before the
+    decision's round, from the game's ``_end_phases``; the weight as
+    ``Game._princess_end_phase`` gives it (the RL unit's base BV)."""
+    from megamek_gym.sim.princess_heatmap import EnemyHeatMap, move_weight
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    ends = history[(d["board"], d["unit"], d["seed"], d.get("cell"))]
+    bv = UNIT_TEMPLATES[d["rl"]["chassis"] + " " + d["rl"]["model"]].bv
+    hm = EnemyHeatMap()
+    for r in range(1, d["round"]):
+        if r not in ends:
+            return "no end-phase record", None
+        pos, walk, jump = ends[r]
+        hm.end_phase({"rl": None if pos is None else (pos, move_weight(bv, walk, jump))})
+    return None, hm.hot_spots()
+
+
 def _sim_destinations(d: dict, b, opp, rl, history: dict):
-    """The sim's destinations of the logged search: ``(why not, dests)``."""
+    """The sim's destinations of the logged search: ``(why not, dests)``.
+    Under ``MoveToContact`` ``princess_longrange.contact_destinations``
+    (hot spots, else the far edge), else the enemy's hex and ring where it
+    stands at the search (``RoundPaths.search_hex``)."""
     from megamek_gym.sim import princess_longrange as lr
-    return None, lr.destinations([(rl.x, rl.y)])
+    if d["lr"]["calc"]["behavior"] != "MoveToContact":
+        return None, lr.destinations([(rl.x, rl.y)])
+    why, hs = _hot_spots(d, history)
+    if why:
+        return why, None
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+    return None, lr.contact_destinations(opp, b, hs, dmg)
 
 
 # Per fixture: the logged searches by outcome ("same": the sim's destination
-# list equals Java's, order included). T-450: under MoveToContact Java's
-# destinations are her enemy heat map's hot spots or the far board edge,
-# the sim's the enemy's hex and ring.
+# list equals Java's, order included). A MoveToContact search needs the RL
+# unit at every end phase before it (the open-board sets carry no end-phase
+# log: their round-1 searches only, an empty map, so the far edge).
+_SKIP = "MoveToContact: skipped: no end-phase record"
 DESTINATIONS: dict[str, Counter] = {
-    "water": Counter({"Engaged: same": 1, "MoveToContact: other": 103}),
-    "downtown": Counter({"MoveToContact: other": 377}),
-    "sprint": Counter({"MoveToContact: other": 89}),
-    "open": Counter({"MoveToContact: other": 83}),
-    "bf2": Counter({"MoveToContact: other": 34}),
+    "water": Counter({"Engaged: same": 1, "MoveToContact: same": 88, _SKIP: 15}),
+    "downtown": Counter({"MoveToContact: same": 348, _SKIP: 29}),
+    "sprint": Counter({"MoveToContact: same": 86, _SKIP: 3}),
+    "open": Counter({"MoveToContact: same": 1, _SKIP: 82}),
+    "bf2": Counter({"MoveToContact: same": 1, _SKIP: 33}),
 }
 
 
@@ -935,26 +976,28 @@ def _lr(off: dict, owners: dict) -> dict:
     return {(f, k): (v, owners.get(f) or dflt[f]) for (f, k), v in off.items()}
 
 
-# T-450: the list's other single-decision residuals (distance, closing, fire)
+# T-456: the list's other single-decision residuals (distance, closing, fire;
+# the list is built from Java's own destinations, so not T-450's)
 _LR_W = {"successProbability": ("T-334",), "fallMod": ("T-334",), "damageExpectedPath": ("T-334", "T-351"),
-         "damageExpectedTotal": ("T-334", "T-351"), "braveryMod": ("T-334", "T-351", "T-450"),
-         "closestEnemyDistance": ("T-450",), "facingMod": ("T-450",), "myAttackFiring": ("T-450",),
-         "rlMoveDiscount": ("T-450",)}
+         "damageExpectedTotal": ("T-334", "T-351"), "braveryMod": ("T-334", "T-351", "T-456"),
+         "closestEnemyDistance": ("T-456",), "facingMod": ("T-456",), "myAttackFiring": ("T-456",),
+         "rlMoveDiscount": ("T-456",)}
 _LR_D = {"successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpectedPath": ("T-038",),
-         "damageExpectedTotal": ("T-038", "T-450"), "braveryMod": ("T-038", "T-450", "T-454"),
-         "closestEnemyDistance": ("T-450",), "closeRangeIncentive": ("T-450",), "rlClosePremium": ("T-450",),
-         "rlCloseProximity": ("T-450",), "myAttackFiring": ("T-450",), "rlEnemyPhys": ("T-450",),
-         "rlMoveDiscount": ("T-450",)}
+         "damageExpectedTotal": ("T-038", "T-456"), "braveryMod": ("T-038", "T-456", "T-454"),
+         "closestEnemyDistance": ("T-456",), "closeRangeIncentive": ("T-456",), "rlClosePremium": ("T-456",),
+         "rlCloseProximity": ("T-456",), "myAttackFiring": ("T-456",), "rlEnemyPhys": ("T-456",),
+         "rlMoveDiscount": ("T-456",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
-    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2048, "decisions": 88,
-                       "other paths": 2048, "no kept path in the sim's list": 9, "skipped: partial": 4,
+    # T-337 ported: 59 more kept paths found, 8 fewer fall terms off
+    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2107, "decisions": 92,
+                       "other paths": 2107, "no kept path in the sim's list": 5, "skipped: partial": 4,
                        "skipped: her elevation": 2}),
-              _lr({("aggressionMod", "other"): 40, ("braveryMod", "other"): 9, ("closestEnemyDistance", "other"): 1,
-                   ("combatPosture", "other"): 40, ("damageExpectedPath", "other"): 8,
-                   ("damageExpectedTotal", "other"): 8, ("facingMod", "other"): 1, ("fallMod", "other"): 22,
-                   ("myAttackFiring", "other"): 1, ("positionQuality", "other"): 88, ("rlCurDist", "other"): 88,
-                   ("rlHeatSinkBoost", "other"): 37, ("rlHeatSinkHex", "other"): 88, ("rlMoveDiscount", "other"): 1,
-                   ("successProbability", "other"): 22}, _LR_W)),
+              _lr({("aggressionMod", "other"): 41, ("braveryMod", "other"): 9, ("closestEnemyDistance", "other"): 1,
+                   ("combatPosture", "other"): 41, ("damageExpectedPath", "other"): 8,
+                   ("damageExpectedTotal", "other"): 8, ("facingMod", "other"): 1, ("fallMod", "other"): 14,
+                   ("myAttackFiring", "other"): 1, ("positionQuality", "other"): 92, ("rlCurDist", "other"): 92,
+                   ("rlHeatSinkBoost", "other"): 37, ("rlHeatSinkHex", "other"): 92, ("rlMoveDiscount", "other"): 1,
+                   ("successProbability", "other"): 14}, _LR_W)),
     "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
                           "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
                           "skipped: partial": 5, "skipped: her elevation": 5,

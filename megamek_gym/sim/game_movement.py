@@ -2211,9 +2211,11 @@ class MovementPhaseMixin:
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled, occ),
-                             keys_fn, damage_at_1, calc_enemy_xy=paths.calc_hex(rl_xy),
+                             keys_fn, damage_at_1, calc_enemy_xy=paths.search_hex(rl_xy),
                              others=self._masses_but(opp), enemy_occupant=occ,
-                             sprint=self.allow_sprint)
+                             sprint=self.allow_sprint,
+                             contact_paths=lambda: paths.contact_paths(
+                                 rl_xy, damage_at_1, self.princess_hot_spots(), occ))
         self._princess_choice = (choice, ctx, opp_obs, rl_obs)
         return choice.paths
 
@@ -2375,13 +2377,29 @@ class MovementPhaseMixin:
         hm.record_move(idx, False, (move["dest_x"], move["dest_y"]), w)
 
     def _princess_end_phase(self) -> None:
-        """End phase of Princess's friendly heat map
-        (``Princess.updateFriendlyHeatMap``): her units' hexes, a destroyed
+        """End phase of Princess's heat maps (``Princess.endOfTurnProcessing``):
+        the enemy map first (``updateEnemyHeatMaps``, Princess.java:6131: the
+        RL unit's hex, weighed with its initial BV less 100 x max(jump MP, walk
+        MP) as they are now; ``princess_heatmap.EnemyHeatMap``), then the
+        friendly one (``updateFriendlyHeatMap``): her units' hexes, a destroyed
         one out of the game."""
+        if not self.princess_controls_opponents:
+            return
+        ehm = getattr(self, "princess_enemy_heatmap", None)
+        if ehm is not None:
+            rl = self.rl_unit
+            ehm.end_phase({"rl": None if rl.destroyed or not rl.deployed else
+                           ((rl.x, rl.y), move_weight(rl.template.bv, rl.walk_mp, rl.jump_mp))})
         hm = getattr(self, "princess_heatmap", None)
-        if hm is not None and self.princess_controls_opponents:
+        if hm is not None:
             hm.end_phase({i: None if o.destroyed or not o.deployed else (o.x, o.y)
                           for i, o in enumerate(self.opp_units)})
+
+    def princess_hot_spots(self) -> list[tuple[int, int]] | None:
+        """``Princess.getEnemyHotSpots`` (Princess.java:6068-6079): her enemy
+        heat map's hot spots, or None."""
+        ehm = getattr(self, "princess_enemy_heatmap", None)
+        return None if ehm is None else ehm.hot_spots()
 
     def princess_tie_break(self, opp: Unit) -> TieBreak:
         """Context of ``opp``'s move decision this round for the last key of

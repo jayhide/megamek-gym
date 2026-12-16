@@ -127,3 +127,39 @@ def test_switches_apply_and_undo():
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own
     finally:
         m.undo()
+
+
+@pytest.mark.parametrize("holder, name, key", [
+    ("RoundPaths", "search_hex", "NEW_SEARCH_HEX"),
+    ("lr", "first_use_paths", "NEW_FIRST_USE"),
+    ("_Search", "_wade", "NEW_WADE"),
+    ("_Search", "_note_illegal", "NEW_NOTE_ILLEGAL"),
+])
+def test_first_import_under_a_longrange_patch(monkeypatch, holder, name, key):
+    """The ``longrange`` switch (T-450, T-337): a test's own replacement stays
+    in place, is never taken for the sim's rule, and ``merged_longrange``
+    puts the sim's back."""
+    from megamek_gym.sim import princess_longrange as lr
+    from megamek_gym.sim import princess_paths
+    obj = {"RoundPaths": princess_paths.RoundPaths, "lr": lr, "_Search": lr._Search}[holder]
+    own = obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)
+
+    def patched(*a, **k):
+        return "patched"
+    monkeypatch.setattr(obj, name, patched)
+    pm = _fresh_copy()
+    m = pytest.MonkeyPatch()
+    try:
+        pm.pre_merge_longrange(m)
+        assert getattr(obj, name) is patched
+    finally:
+        m.undo()
+    with pytest.raises(AssertionError, match=name):
+        getattr(pm, key)
+    monkeypatch.undo()
+    m = pytest.MonkeyPatch()
+    try:
+        pm.merged_longrange(m)
+        assert (obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)) is own
+    finally:
+        m.undo()

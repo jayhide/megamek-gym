@@ -212,6 +212,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             crippled = rl.is_crippled()
             # her herding anchor (Game.princess_anchor; 1v1: no allies' centre)
             anchor = game.princess_anchor(opp) if hasattr(game, "princess_anchor") else None
+            # her enemy heat map's hot spots (her MoveToContact destinations)
+            hot_spots = game.princess_hot_spots() if hasattr(game, "princess_hot_spots") else None
     # the ghost variant guesses her movement state from her legal moves, as
     # the predicted-reply block does (pred_reply.enemy_legal_moves)
     by_hex = cheapest_moves_by_hex(
@@ -240,8 +242,9 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),  # noqa: B023
                 lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,  # noqa: B023
                                        True, anchor, set(), None),
-                damage_at_1, max_range, calc_enemy_xy=round_paths.calc_hex((hx, hy)),
-                others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint)
+                damage_at_1, max_range, calc_enemy_xy=round_paths.search_hex((hx, hy)),
+                others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint,
+                contact_paths=lambda: round_paths.contact_paths((hx, hy), damage_at_1, hot_spots))  # noqa: B023
             cands = choice.paths
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=anchor,

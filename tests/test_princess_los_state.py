@@ -47,6 +47,8 @@ def _expected_damage(variant: str | None = None, physical: bool = True) -> Count
     n = Counter()
     with pytest.MonkeyPatch.context() as mp:
         pre_merge_rules(mp, cover=False, jump_water=False, closing=False, physical=physical)
+        from tests.sim_validation.pre_merge import pre_merge_longrange
+        pre_merge_longrange(mp)  # T-450 / T-337: the pre-merge long-range search
         if variant is not None:
             mp.setattr(P, "los_as_they_stand", _VARIANTS[variant])
         for d in T._fixture()[1]:

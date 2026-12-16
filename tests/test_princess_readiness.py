@@ -61,6 +61,8 @@ def _pre_merge_java(monkeypatch):
     ``test_the_merged_jump_rule_differs``."""
     from tests.sim_validation.pre_merge import pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, unmoved=True)
+    from tests.sim_validation.pre_merge import pre_merge_longrange
+    pre_merge_longrange(monkeypatch)  # T-450 / T-337: the pre-merge long-range search
 
 
 def _ident(d: dict) -> tuple:

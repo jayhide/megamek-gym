@@ -14,7 +14,7 @@ from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim import obs_los
 from megamek_gym.sim.los import LazyLosTable, LosTable
-from megamek_gym.sim.princess_heatmap import FriendlyHeatMap
+from megamek_gym.sim.princess_heatmap import EnemyHeatMap, FriendlyHeatMap
 from megamek_gym.sim.princess_morale import check_morale
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
@@ -82,6 +82,9 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # and her morale state, which decides the BV it weighs a move with
         # (princess_morale)
         self.princess_heatmap = FriendlyHeatMap()
+        # her enemy heat map: her long-range destinations under MoveToContact
+        # (princess_heatmap.EnemyHeatMap, princess_longrange.contact_destinations)
+        self.princess_enemy_heatmap = EnemyHeatMap()
         self.princess_broken: set[int] = set()
         self.princess_round_bv: dict[int, int] = {}
         self.allow_sprint = allow_sprint
@@ -233,6 +236,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # A new Princess every game (RLGameRunner.replacePrincess): an empty
         # map, no broken unit
         self.princess_heatmap = FriendlyHeatMap()
+        self.princess_enemy_heatmap = EnemyHeatMap()
         self.princess_broken = set()
         self.princess_round_bv = {}
 
@@ -341,6 +345,7 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         c._skid_avoiders = list(self._skid_avoiders)
         c._fire_target = None
         c.princess_heatmap = self.princess_heatmap.copy()
+        c.princess_enemy_heatmap = self.princess_enemy_heatmap.copy()
         # the decision record of the pick under way is not state: Princess's
         # behaviour is decided anew at every decision (the tracker is cleared
         # when a movement phase begins, Princess.java:3129)
