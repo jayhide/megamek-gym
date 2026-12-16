@@ -46,9 +46,9 @@ def _make_target():
 class TestSelectWeaponsUnderHeat:
 
     def test_cold_walk_all_mls(self, los_table):
-        """Heat=0, walk: tolerance = 10 - 0 + 5 = 15 (pending movement heat is
-        not part of it: Java trace 2026-11-25, a cold Jenner fires 15 heat
-        after walking). 4 MLs + SRM 4 = 15 fit exactly.
+        """Heat=0, walk: tolerance = 10 - (0 + 1 walk) + 5 = 14 (this round's
+        movement heat counts: FireControl.calcHeatTolerance, T-212). 4 MLs +
+        SRM 4 = 15 heat, one over, and still the best plan.
         """
         attacker = _make_jenner()
         attacker.heat = 0
@@ -85,18 +85,22 @@ class TestSelectWeaponsUnderHeat:
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         assert result == []
 
-    def test_jump_heat_is_not_in_the_budget(self, los_table):
-        """Heat=0, jump (5 MP): tolerance stays 10 - 0 + 5 = 15; all five fire."""
+    def test_jump_heat_is_in_the_budget(self, los_table):
+        """Heat=0, a 5-hex jump: tolerance 10 - (0 + 5 jump heat) + 5 = 10.
+        The new Java counts this round's movement heat (``heatBuildup`` in
+        ``FireControl.predictUnavoidableHeat``, T-212); the pre-merge Java did
+        not (trace 2026-11-25: a cold Jenner fired all 15 heat after jumping)."""
+        from megamek_gym.sim.firing import heat_tolerance
         attacker = _make_jenner()
         attacker.heat = 0
         attacker.movement_type = "jump"
         attacker.mp_used = 5
-        target = _make_target()
-
-        result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        # Java does not count the jump's heat against the budget (trace
-        # 2026-11-25: a cold Jenner fires all 15 heat after jumping).
-        assert set(result) == {0, 1, 2, 3, 4}
+        attacker.moved_hexes = 5
+        assert heat_tolerance(attacker) == 10
+        attacker.moved_hexes = 2           # a short jump builds 3
+        assert heat_tolerance(attacker) == 12
+        attacker.movement_type, attacker.standup_attempts = "run", 1
+        assert heat_tolerance(attacker) == 12   # 2 run + 1 stand-up attempt
 
     def test_destroyed_weapon_excluded(self, los_table):
         """Destroyed weapon[0] excluded from selection."""
@@ -174,18 +178,19 @@ class TestSelectWeaponsUnderHeat:
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         assert names.index("AC/10") not in result
 
-    def test_engine_crit_heat_is_not_in_the_budget(self, los_table):
+    def test_engine_crit_heat_is_in_the_budget(self, los_table):
         """One engine hit (+5 heat a turn, added in the heat phase): tolerance
-        stays 15; all five fire."""
+        10 - (0 + 1 walk + 5 engine) + 5 = 9 (``getEngineCritHeat`` in
+        ``FireControl.predictUnavoidableHeat``, T-212): three lasers, 9 heat."""
+        from megamek_gym.sim.firing import heat_tolerance
         attacker = _make_jenner()
         attacker.heat = 0
         attacker.engine_hits = 1
         target = _make_target()
 
+        assert heat_tolerance(attacker) == 9
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
-        # Engine-crit heat is added in the heat phase (heatBuildup); Java's
-        # calcHeatTolerance reads getHeat() only, so the budget is unchanged.
-        assert set(result) == {0, 1, 2, 3, 4}
+        assert set(result) == {0, 1, 2}
 
     def test_sprint_no_fire(self, los_table):
         """Sprint movement prevents all firing (compute_to_hit returns None)."""
@@ -202,10 +207,9 @@ class TestSelectWeaponsUnderHeat:
         """Hunchback AC/20 passes overheat disutility check.
 
         HBK-4G: 13 sinks, AC/20 (20dmg/7heat), 2x ML (5/3), SL (3/1).
-        Efficiency sort: SL (3.0), AC/20 (2.86), ML (1.67).
-        Heat=10, walk: tolerance = 13 - 10 - 1 + 5 = 7.
-        SL: total=1 ≤ 7 ✓. AC/20: total=8 > 7, overheat=1, 20 > 5.0 ✓.
-        ML: total=11 > 7, overheat=4, 5 < 20 → rejected.
+        Heat=10, walk: tolerance = 13 - (10 + 1) + 5 = 7 (T-212). The AC/20
+        alone (7 heat) is the best plan; standing still (tolerance 8) the
+        small laser joins it.
         """
         attacker = _make_unit("Hunchback HBK-4G", entity_id=1, owner=0)
         attacker.movement_type = "walk"
@@ -215,4 +219,6 @@ class TestSelectWeaponsUnderHeat:
 
         result = select_weapons_under_heat(attacker, target, BOARD, los_table)
         # AC/20 = index 0, SL = index 3
-        assert set(result) == {0, 3}
+        assert set(result) == {0}
+        attacker.movement_type = "none"
+        assert set(select_weapons_under_heat(attacker, target, BOARD, los_table)) == {0, 3}

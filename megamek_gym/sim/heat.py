@@ -11,31 +11,41 @@ if TYPE_CHECKING:
     from megamek_gym.sim.unit import Unit
 
 
-def apply_heat(unit: Unit, heat_generated: int) -> None:
-    """Add the round's heat from weapons fire, movement and stand-up attempts
-    (at the firing phase; the engine's heat is the heat phase's,
-    ``engine_crit_heat``)."""
+def movement_heat(unit: Unit) -> int:
+    """This round's movement and stand-up heat: what Java holds in
+    ``Entity.heatBuildup`` from the end of the movement phase
+    (``HeatResolver.addMovementHeat``, HeatResolver.java:76-112, called at
+    TWPhaseEndManager.java:157; stand-up ``heatBuildup += standingHeat()``,
+    MovePathHandler.java:3133, 1 under Total Warfare, TWRulesHeat.java:52)
+    until the heat phase. Princess's fire control reads it
+    (``firing.heat_tolerance``)."""
     # Movement heat: walking = +1, running = +2, sprinting = +3 (TW p.153 / TacOps)
     # Jump heat: max(3, hexes jumped) — Java Engine.getJumpHeat(movedMP) of
     # Entity.delta_distance (TWGameManager.java:8373), not of the MP used: a
     # jump from prone spends the get-up step's MP too and builds the heat of
     # the hexes jumped (plus the stand-up attempt's, below).
+    heat = 0
     if unit.movement_type == "jump":
-        heat_generated += max(3, unit.moved_hexes)
+        heat = max(3, unit.moved_hexes)
     elif unit.movement_type == "sprint":
-        heat_generated += 3
+        heat = 3
     elif unit.movement_type in ("run", "skid"):
         # MOVE_SKID builds the run heat (TWGameManager.java:8368-8371)
-        heat_generated += 2
+        heat = 2
     elif unit.movement_type == "walk":
-        heat_generated += 1
+        heat = 1
 
     # Standing up: +1 per attempt, on top of the movement heat (Java trace
     # 2026-11-25: a prone Trebuchet at heat 19 that stands in place ends the
     # round at 3 = 19 + 1 walk + 1 stand-up - 18).
-    heat_generated += unit.standup_attempts
+    return heat + unit.standup_attempts
 
-    unit.heat += heat_generated
+
+def apply_heat(unit: Unit, heat_generated: int) -> None:
+    """Add the round's heat from weapons fire, movement and stand-up attempts
+    (at the firing phase; the engine's heat is the heat phase's,
+    ``engine_crit_heat``)."""
+    unit.heat += heat_generated + movement_heat(unit)
 
 
 def engine_crit_heat(unit: Unit) -> int:

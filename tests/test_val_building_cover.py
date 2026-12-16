@@ -121,17 +121,11 @@ def reports(cover_traces):
     return out
 
 
-# Exchange-replay differences that are Princess's fire-plan choice, not cover
-# (docs/TODO.md T-339: her ammunition conservation splits a bin's shots among
-# the launchers it feeds -- the Trebuchet's two SRM 6 share one; the shot's
-# to-hit number is equal, ``test_reports``). Exact; the "^ plans" detail lines
-# are left out. Remove with T-339.
-PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {
-    "upper_floor": [
-        "round 3: declared to-hit of unit 1: sim-only [('SRM 6', 2, 6)], Java-only []",
-        "round 3 unit 1 (Trebuchet TBT-5S): ammunition sim=[11, 15] java=[12, 15]",
-    ],
-}
+# Exchange-replay differences that are Princess's fire-plan choice, not cover:
+# none since the heat-tolerance port (2026-12-16-port-fire-control; the
+# ``upper_floor`` Trebuchet's round-3 SRM 6 was the movement heat in her
+# tolerance, not the pooled ammunition split it was pinned to).
+PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {}
 
 
 def _unexpected(name: str, errors: list[str]) -> bool:

@@ -14,6 +14,7 @@ comparison is tests/test_val_pilot.py (needs a bridge field, see the entry).
 from megamek_gym.sim import crew
 from megamek_gym.sim.firing import (
     _apply_critical_choice, apply_damage, best_firing_plan, compute_to_hit, declare_fire,
+    resolve_volley,
 )
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.heat import attempt_startup, check_overheat
@@ -673,12 +674,45 @@ class TestUnconsciousMek:
         game = _game()
         u, opp = game.rl_unit, game.opp_unit
         w = opp.template.weapons[0]
-        opp.heat = 24                           # +4 heat: keep the number above the floor of 2
+        opp.heat = 24                           # +4 heat
         tn = compute_to_hit(opp, u, w, game.board, game.los_table)
         assert tn - 4 >= 2
         u.unconscious = True
         assert u.immobile
         assert compute_to_hit(opp, u, w, game.board, game.los_table) == tn - 4
+
+    def test_number_below_two_is_kept_and_a_two_hits(self):
+        """Java carries and reports the to-hit sum unclamped (0, -2 for
+        a running attacker next to a prone immobile mek; ``TargetRoll.getValue``,
+        TargetRoll.java:103-105, no floor in ComputeToHit) and the dice are still
+        rolled: ``bMissed = roll < toHit`` (WeaponHandler.java:1036), so a 2
+        hits. Princess's odds are ``Compute.oddsAbove(n <= 2) = 100``."""
+        game = _game()
+        u, opp = game.rl_unit, game.opp_unit
+        opp.movement_type = "run"
+        tns = [compute_to_hit(opp, u, w, game.board, game.los_table)
+               for w in opp.template.weapons]
+        u.prone = True
+        u.unconscious = True
+        low = [compute_to_hit(opp, u, w, game.board, game.los_table)
+               for w in opp.template.weapons]
+        assert [t if t is None else t - 6 for t in tns] == low   # -2 prone adjacent, -4 immobile
+        assert any(t is not None and t < 2 for t in low)
+
+        class _Ones:
+            def randint(self, a, b):
+                return a
+
+            def choice(self, seq):
+                return seq[0]
+
+        volley = declare_fire(opp, u, game.board, game.los_table, _Ones())
+        assert volley.shots and all(s.roll == 2 for s in volley.shots)
+        assert any(s.tn < 2 for s in volley.shots)
+        res = resolve_volley(volley, game.board, _Ones())
+        assert len(res["hits"]) == len(volley.shots)
+        for s, h in zip(volley.shots, res["hits"]):
+            assert h["hit"] and h["tn"] == s.tn
 
     def test_princess_scores_it_as_moved_and_does_not_move_her_own(self):
         game = _game()

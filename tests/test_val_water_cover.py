@@ -103,28 +103,11 @@ def _tables(trace) -> dict[tuple[int, str], int]:
     return out
 
 
-# Exchange-replay differences that are Princess's fire-plan choice, not cover
-# (docs/TODO.md T-212: heat tolerance net of this round's movement heat;
-# T-339: plan valuation). Every shot's to-hit number is compared and equal
-# (``test_reports``); these are the weapons her plan picks. Exact, against the
-# upstream-merged Java (2026-12-16-port-cover-water); the "^ plans" detail
-# lines are left out. Remove with T-212 / T-339.
-PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {
-    "water_from_bank": [
-        "round 1: declared to-hit of unit 1: sim-only [('SRM 4', 1, 9)], Java-only []",
-        "round 1 unit 1 (Jenner JR7-D): ammunition sim=[24] java=[25]",
-        "round 3: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
-        "round 4: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
-    ],
-    "deck_from_bank": [
-        "round 1: declared to-hit of unit 2: sim-only [('SRM 4', 1, 10)], Java-only []",
-        "round 1 unit 2 (Jenner JR7-D): ammunition sim=[24] java=[25]",
-        "round 5: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "
-        "Java-only [('Medium Laser', 5, 8), ('Medium Laser', 5, 8)]",
-        "round 8: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "
-        "Java-only [('Medium Laser', 5, 8), ('Medium Laser', 5, 8)]",
-    ],
-}
+# Exchange-replay differences that are Princess's fire-plan choice, not cover:
+# none since the fire-control ports (2026-12-16-port-fire-control: the heat
+# tolerance T-212 and the plan valuation T-339 removed every line). A new line
+# here is a fire-control gap, with its T- item.
+PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {}
 
 
 class TestWaterCover:
@@ -221,6 +204,6 @@ class TestOldRules:
 
     def test_no_water_plus_one(self, monkeypatch, water_traces):
         from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=True, jump_water=False, closing=False)
+        pre_merge_rules(monkeypatch, cover=True, jump_water=False, closing=False, fire_control=False)
         got = {n for n, tr in water_traces.items() if _water_failures(n, tr)}
         assert got == {"water_from_bank", "deck_from_pond"}, got

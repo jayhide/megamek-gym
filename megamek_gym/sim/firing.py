@@ -214,8 +214,13 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if getattr(attacker, 'spotting', False):
         tn += 1
 
-    # Clamp: 2 always misses, 12 always succeeds
-    return max(2, tn)
+    # No floor (docs/experiments/2026-12-16-tohit-floor-and-missing-sinks.md):
+    # Java's ToHitData carries the sum as it is (TargetRoll.getValue,
+    # TargetRoll.java:103-105) and reports it (0, -2); the dice are still
+    # rolled and a roll >= the number hits (WeaponHandler.java:1036), so
+    # anything below 3 always hits, and Princess's odds are
+    # Compute.oddsAbove(n <= 2) = 100 (Compute.java:426-428).
+    return tn
 
 
 def determine_hit_side(attacker: Unit, target: Unit, board: Board) -> str:
@@ -320,8 +325,8 @@ def to_hit_probability(tn: int) -> float:
 def ammo_conservation_threshold(shots_left: int | None) -> float:
     """Minimum to-hit probability at which Princess fires a weapon.
 
-    ``shots_left`` is the pooled round count of every bin that feeds the weapon
-    (None for energy weapons). Port of ``Princess.calcAmmoConservation``: the
+    ``shots_left`` is the weapon's share of the pooled rounds of every bin that
+    feeds it (``conservation_shots``; None for energy weapons). Port of ``Princess.calcAmmoConservation``: the
     floor rises as the bins drain, so with normal aggression she will not spend
     one of her last 3 rounds on a TN-12 shot or her last round on a TN-11 shot.
     A shot is fired only when its probability is strictly above the threshold.
@@ -331,6 +336,23 @@ def ammo_conservation_threshold(shots_left: int | None) -> float:
     a = _AGGRESSION_INDEX
     return max(0.01, 0.6 / ((8 * a) + 4)
                + 4.0 / (4 * (shots_left * shots_left) * (a + 2) + (4 / (a + 1))))
+
+
+def conservation_shots(attacker: Unit, weapon_idx: int) -> int | None:
+    """The round count Princess's ammunition conservation rates a weapon at
+    (None for an energy weapon): the pooled usable rounds of every bin that
+    feeds it, split among the launchers that draw on them, rounded up
+    (``Princess.calcAmmoConservation``, Princess.java:2263-2274, with
+    ``countLaunchersSharingAmmo`` :2304-2321: every reloadable ammo weapon of
+    the unit that fires the type, destroyed or not). The Trebuchet's two SRM 6
+    rate 30 shared rounds as 15 each, the Locust's two machine guns 200 as 100.
+    Until the merged Java (T-339) each launcher rated the whole pool."""
+    pooled = attacker.shots_left_for(weapon_idx)
+    if pooled is None:
+        return None
+    name = attacker.template.weapons[weapon_idx].name
+    launchers = sum(w.name == name for w in attacker.template.weapons)
+    return -(-pooled // max(1, launchers))
 
 
 def _find_best_twist(attacker: Unit, target: Unit, weapon_indices: list[int],
@@ -417,14 +439,20 @@ def can_flip_arms(attacker: Unit) -> bool:
 def heat_tolerance(attacker: Unit) -> int:
     """Heat a plan may build before the overheat penalty applies.
 
-    Java FireControl.calcHeatTolerance: getHeatCapacity() - getHeat() + 5 (a
-    double heat sink counts 2). Nothing else: getHeat() is the heat left by the
-    last heat phase, and this round's movement, stand-up and engine-crit heat sit
-    in heatBuildup until the next one, so Princess does not see them. Java trace
-    2026-11-25: a cold Jenner (capacity 10, 15 heat of weapons) fires everything
-    after a jump and after a walk.
+    Java ``FireControl.calcHeatTolerance`` (FireControl.java:2508-2557) in the
+    firing phase: capacity - ``predictUnavoidableHeat`` + 5, where
+    ``predictUnavoidableHeat`` (FireControl.java:2629-2632) is ``getHeat()`` +
+    ``heatBuildup`` (this round's movement and stand-up heat,
+    ``heat.movement_heat``) + environmental heat (0 at the harness's
+    temperature) + stealth heat (none in the roster) + ``getEngineCritHeat()``
+    (5 per engine hit, ``heat.engine_crit_heat``); ``predictedMovementHeat`` is
+    0 in the firing phase. A double heat sink counts 2 in the capacity. No
+    combat-computer quirk or TSM in the roster. Until 2026-12-16 (the pre-merge
+    Java) the tolerance was capacity - getHeat() + 5 (T-212).
     """
-    return attacker.heat_capacity - attacker.heat + _GROUND_HEAT_BUFFER
+    from megamek_gym.sim.heat import engine_crit_heat, movement_heat
+    unavoidable = attacker.heat + movement_heat(attacker) + engine_crit_heat(attacker)
+    return attacker.heat_capacity - unavoidable + _GROUND_HEAT_BUFFER
 
 
 def _target_potential_damage_multiplier(target: Unit) -> float:
@@ -558,6 +586,45 @@ _INNER_LOCATION = {
 }
 
 
+def _criticals_and_kill(target: Unit, damage: float, prob: float,
+                        direction: int) -> tuple[float, float]:
+    """Expected criticals and kill probability of one shot against a mek
+    (Java ``WeaponFireInfo.initDamage``, WeaponFireInfo.java:1158-1242): the
+    chance of a 2, then per hit location (a destroyed one passes inward, a
+    missing head re-rolls) a full critical chance when the damage on a hit
+    destroys the location, a kill when that location is the head or center
+    torso, and 0.611 criticals when it breaches the armor. The damage on a hit
+    is compared, not the expected damage (``getDamageOnHit() >=`` / ``>``,
+    :1230, :1239; the pre-merge Java compared P(hit) x damage with ``>``,
+    T-339)."""
+    criticals = _ROLL_TWO * _EXPECTED_CRITICAL_HIT_COUNT * prob
+    kill = 0.0
+    table = (_HIT_PROB_RIGHT if direction == 2
+             else _HIT_PROB_LEFT if direction == 4 else _HIT_PROB_FRONT)
+    rear = direction == 3
+    headless_odds = 0.0
+    for i in range(8):
+        loc = Location(i)
+        while target.loc_destroyed[loc] and loc != Location.CT:
+            if loc == Location.HD:
+                headless_odds = table[Location.HD]
+                break
+            loc = _INNER_LOCATION[loc]
+        p_loc = table[loc]
+        p_loc += p_loc * headless_odds
+        front_a, rear_a, internal = target.armor[loc]
+        has_rear = target.template.armor[loc][1] > 0
+        armor = max(0, rear_a if (rear and has_rear) else front_a)
+        internal = max(0, internal)
+        if damage >= armor + internal:
+            criticals += p_loc * prob
+            if loc in (Location.CT, Location.HD):
+                kill += p_loc * prob
+        elif damage > armor:
+            criticals += p_loc * prob * _EXPECTED_CRITICAL_HIT_COUNT
+    return criticals, kill
+
+
 def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
                los_table: LosTable, facing: int, flipped: bool,
                dist: int, direction: int) -> _Shot | None:
@@ -578,7 +645,7 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
     prob = to_hit_probability(tn)
     # Ammo conservation (and "needs a 12 or lower" for energy weapons): only a
     # shot whose hit probability is above the weapon's threshold is added.
-    if prob <= ammo_conservation_threshold(attacker.shots_left_for(wi)):
+    if prob <= ammo_conservation_threshold(conservation_shots(attacker, wi)):
         return None
     # Damage on a hit: a cluster weapon counts the missiles of the 7 row of the
     # cluster table (4 of an SRM 6, 3 of an SRM 4), one point each.
@@ -590,31 +657,7 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
     if expected <= 0.0:
         return None
 
-    criticals = _ROLL_TWO * _EXPECTED_CRITICAL_HIT_COUNT * prob
-    kill = 0.0
-    table = (_HIT_PROB_RIGHT if direction == 2
-             else _HIT_PROB_LEFT if direction == 4 else _HIT_PROB_FRONT)
-    rear = direction == 3
-    headless_odds = 0.0
-    for i in range(8):
-        loc = Location(i)
-        while target.loc_destroyed[loc] and loc != Location.CT:
-            if loc == Location.HD:
-                headless_odds = table[Location.HD]
-                break
-            loc = _INNER_LOCATION[loc]
-        p_loc = table[loc]
-        p_loc += p_loc * headless_odds
-        front_a, rear_a, internal = target.armor[loc]
-        has_rear = target.template.armor[loc][1] > 0
-        armor = max(0, rear_a if (rear and has_rear) else front_a)
-        internal = max(0, internal)
-        if expected > armor + internal:
-            criticals += p_loc * prob
-            if loc in (Location.CT, Location.HD):
-                kill += p_loc * prob
-        elif expected > armor:
-            criticals += p_loc * prob * _EXPECTED_CRITICAL_HIT_COUNT
+    criticals, kill = _criticals_and_kill(target, damage, prob, direction)
     return _Shot(wi, w.heat, prob, damage, criticals, kill, tn)
 
 
@@ -750,6 +793,10 @@ def best_firing_plan(attacker: Unit, target: Unit,
     expected = sum(s.damage * s.prob for s in shots)
     if not shots or expected <= 0:
         return FirePlan()
+    shots = _load_ammo(attacker, target, shots, board, los_table)
+    expected = sum(s.damage * s.prob for s in shots)
+    if not shots or expected <= 0:
+        return FirePlan()
     # FiringPlan.sortPlan: stable, by the weapon type's damage, highest first
     # (per-missile damage for a cluster weapon, the negative "variable" marker
     # for a variable-damage weapon).
@@ -761,6 +808,87 @@ def best_firing_plan(attacker: Unit, target: Unit,
         weapons=tuple(s.weapon for s in ordered), twist=twist, flip_arms=flip,
         utility=utility, heat=sum(s.heat for s in shots), expected_damage=expected,
     )
+
+
+def _load_ammo(attacker: Unit, target: Unit, shots: list[_Shot], board: Board,
+               los_table: LosTable) -> list[_Shot]:
+    """Java ``FireControl.loadAmmo`` / ``chooseAmmo`` (FireControl.java:3520-3588,
+    3603-3642) on the plan in its unsorted order. Each ammo weapon takes one
+    round (``shotsPerAttack``: no Ultra or rotary weapon in the roster):
+
+    - from its planned bin, the first bin of its type with a round left (the
+      exact plan, ``getFullFiringPlan``, rates every ammo weapon on
+      ``Entity.getAmmo(weapon)``, FireControl.java:2417-2419, Entity.java:
+      5567-5581, ``isAmmoUsable``; ``getPreferredAmmo`` returns the same bin
+      for standard ammunition), if that bin still has a round not promised to
+      an earlier weapon of the plan. Not the bin the weapon is linked to: that
+      one persists across rounds (``loadWeapon``) but only the guess paths
+      (:2058, :2207) plan with it (pinned live:
+      ``test_val_fire_plan.TestLinkedBinDoesNotDecide``);
+    - otherwise from the first other bin of the type with an unpromised round,
+      but only if ``toHitWith`` that bin is at most 12 and its hit chance
+      clears the weapon's conservation threshold. ``toHitWith`` is the real
+      to-hit number on the unit as it stands before its attacks are sent: the
+      torso untwisted, the arms not flipped. So a weapon that the plan's twist
+      or flip brings into arc and that has to switch bins is dropped;
+    - otherwise it is dropped from the plan (``plan.removeAll``).
+
+    The second SRM 6 of a Trebuchet with one round left is dropped; with one
+    round in each bin the second SRM 6 is dropped when the plan twists it into
+    arc. The pre-merge Java and the sim before T-339 kept every shot (the server
+    then fired the weapon from any bin, or not at all)."""
+    tmpl = attacker.template
+    taken: dict[int, int] = {}
+    kept = []
+
+    def left(b: int) -> int:
+        if attacker.bin_breached(b):
+            return 0
+        return attacker.ammo_remaining[b] - taken.get(b, 0)
+
+    for s in shots:
+        w = tmpl.weapons[s.weapon]
+        bins = [b for b, ab in enumerate(tmpl.ammo) if ab.weapon_name == w.name]
+        if not bins:
+            kept.append(s)
+            continue
+        usable = [b for b in bins if attacker.ammo_remaining[b] > 0
+                  and not attacker.bin_breached(b)]
+        chosen = None
+        if usable and left(usable[0]) >= 1:
+            chosen = usable[0]
+        else:
+            tn = compute_to_hit(attacker, target, w, board, los_table,
+                                twisted_facing=attacker.facing, arms_flipped=False)
+            threshold = ammo_conservation_threshold(conservation_shots(attacker, s.weapon))
+            if tn is not None and tn <= 12 and to_hit_probability(tn) > threshold:
+                chosen = next((b for b in usable if left(b) >= 1), None)
+        if chosen is None:
+            continue
+        taken[chosen] = taken.get(chosen, 0) + 1
+        kept.append(s)
+    return kept
+
+
+# FireControl.MIN_USEFUL_FIRING_DAMAGE (FireControl.java:98)
+MIN_USEFUL_FIRING_DAMAGE = 1.0
+
+
+def spots_instead_of_firing(plan: FirePlan) -> bool:
+    """Whether Princess sends a spot action instead of *plan* (T-340;
+    Princess.java:2050-2058): ``getSpotAction`` returns one, the plan's
+    expected damage is below ``MIN_USEFUL_FIRING_DAMAGE`` and firing would not
+    switch on triple-strength myomer (none in the roster). Only a plan with a
+    weapon reaches the test (Princess.java:1938: expected damage > 0). Of
+    ``getSpotAction``'s refusals (FireControl.java:3189-3264) none applies to a
+    mek with such a plan: it is not spotting yet (``Entity.newRound`` clears
+    it), it can spot (active, not sprinting or evading: it could not fire
+    otherwise), no haywire pod, its expected damage is under 1.0 and its target
+    is in sight (the plan's to-hit numbers need the line of sight). Her only
+    enemy is the closest one, so the spotted unit is the target.
+
+    Princess only: the RL unit's fire (``PrincessFireProxy``) never spots."""
+    return bool(plan.weapons) and plan.expected_damage < MIN_USEFUL_FIRING_DAMAGE
 
 
 def select_weapons_under_heat(attacker: Unit, target: Unit,

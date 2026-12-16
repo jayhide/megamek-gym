@@ -91,7 +91,7 @@ def compare_reports(steps, board, los_table) -> ReportResult:
                 res.counts["java_cover"] += java_cover
                 res.counts["java_water_cover"] += "target has partial cover (water)" in desc
                 sim_plus = firing.partial_cover_plus(me, en, board, los_table, w)
-                if tn != max(2, jw["to_hit_value"]) or java_cover != sim_plus:
+                if tn != jw["to_hit_value"] or java_cover != sim_plus:
                     res.errors.append(f"{where}: {w.name}: sim {tn} cover {sim_plus}, "
                                       f"Java {jw['to_hit_value']} [{desc}]")
     return res
@@ -160,7 +160,7 @@ def compare_plans(steps, board, los_table) -> PlanResult:
             for jw in fr["fire_plan"]["weapons"]:
                 java[jw["weapon_name"]] += 1
                 t = tel.get(jw["weapon_index"]) or {}
-                want = max(2, t.get("to_hit_value") or 0)
+                want = t.get("to_hit_value")
                 cands = [wi for wi in plan.weapons
                          if me.template.weapons[wi].name == jw["weapon_name"]
                          and int(me.template.weapons[wi].location) == int(jw["location"])]

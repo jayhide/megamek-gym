@@ -787,7 +787,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
         out["n_to_hit"] += 1
         java_cover = "target has partial cover" in desc
         out["java_cover"] += java_cover
-        if tn != max(2, jw["to_hit_value"]):
+        if tn != jw["to_hit_value"]:
             out["to_hit"].append((w.name, tn, jw["to_hit_value"], desc))
         if java_cover != bool(sim_cover):
             out["cover"].append((w.name, bool(sim_cover), java_cover, desc))
@@ -1052,7 +1052,7 @@ def fire_classes(rec: dict) -> Counter:
         for _w, side, _desc in res["los"]:
             out[("sim-only" if side == "sim has a line" else "java-only", "los", where)] += 1
         for _w, s, j, desc in res["to_hit"]:
-            out[("value", "to-hit", f"sim {s - max(2, j):+d}: {where}")] += 1
+            out[("value", "to-hit", f"sim {s - j:+d}: {where}")] += 1
         for _w, s, j, desc in res["cover"]:
             out[("value", "cover", f"sim {s} java {j}: {where}")] += 1
     plan = rec.get("plan") or {}

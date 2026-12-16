@@ -224,7 +224,7 @@ def _duel_tn_errors() -> tuple[list[str], int]:
 
     def spy(volley, phase, errors, where):
         aid = volley.attacker.entity_id
-        java = Counter((r["weapon_name"], max(2, r["to_hit_tn"]))
+        java = Counter((r["weapon_name"], r["to_hit_tn"])
                        for r in phase.attacks.get(aid, []) + phase.misses.get(aid, []))
         sim = Counter((volley.attacker.template.weapons[sh.weapon_index].name, sh.tn)
                       for sh in volley.shots)

@@ -59,10 +59,15 @@ records that use it.
   predates it (a set without water is not touched); the merged rule is
   pinned by ``tests/test_princess_rank_terms_terrain.py`` (water set) and
   ``tests/test_princess_rank_terms.py`` (BattleForce 2).
+* ``fire_control`` (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``):
+  the heat tolerance without this round's movement and engine heat, the kill /
+  crit terms on the expected damage, every launcher rated at the whole shared
+  pool, no shot dropped by ``loadAmmo``, and Princess firing every plan (no
+  spot instead of a trivial shot).
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_movement, movement, princess, princess_hazard, princess_hold, princess_paths
+from megamek_gym.sim import firing, game_combat, game_movement, movement, princess, princess_hazard, princess_hold, princess_paths
 from megamek_gym.sim import princess_physical as pp
 from megamek_gym.sim.elevation import unit_elevation
 
@@ -96,6 +101,20 @@ _OWN_SPEC = {
                     "MovementPhaseMixin.princess_defends"),
     "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
                             game_movement.__name__, "MovementPhaseMixin.princess_defends_preview"),
+    "NEW_HEAT_TOLERANCE": (firing, "heat_tolerance", firing.__name__, "heat_tolerance"),
+    "NEW_CRITS_AND_KILL": (firing, "_criticals_and_kill", firing.__name__, "_criticals_and_kill"),
+    "NEW_CONSERVATION": (firing, "conservation_shots", firing.__name__, "conservation_shots"),
+    "NEW_LOAD_AMMO": (firing, "_load_ammo", firing.__name__, "_load_ammo"),
+    "NEW_SPOT": (firing, "spots_instead_of_firing", firing.__name__, "spots_instead_of_firing"),
+}
+
+# fire-control key -> (its PRE_MERGE_FIRE_CONTROL rule, the modules that hold the name)
+_FIRE_CONTROL = {
+    "NEW_HEAT_TOLERANCE": ("tolerance", (firing,)),
+    "NEW_CRITS_AND_KILL": ("valuation", (firing,)),
+    "NEW_CONSERVATION": ("pooled", (firing,)),
+    "NEW_LOAD_AMMO": ("load_ammo", (firing,)),
+    "NEW_SPOT": ("spot", (firing, game_combat)),
 }
 _OWN: dict = {}
 
@@ -306,9 +325,15 @@ def _old_princess_defends_preview(self, enemy_xy) -> bool:
 
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
                     unmoved: bool = False, physical: bool = True, posture: bool = False,
-                    hold: bool = True, water: bool = True) -> None:
+                    hold: bool = True, water: bool = True, fire_control: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if fire_control:
+        from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL
+        for key, (rule, mods) in _FIRE_CONTROL.items():
+            if _in_force(key) and all(getattr(mod, _OWN_SPEC[key][1]) is _own(key) for mod in mods):
+                for mod in mods:
+                    m.setattr(mod, _OWN_SPEC[key][1], PRE_MERGE_FIRE_CONTROL[rule][1])
     if water:
         for key, holder, attr, old in (
                 ("NEW_WATER_ODDS", princess_paths, "water_entry_odds", old_water_entry_odds),
@@ -366,6 +391,9 @@ def merged_rules(m) -> None:
     merged_posture(m)
     merged_hold(m)
     merged_water(m)
+    for key, (_rule, mods) in _FIRE_CONTROL.items():
+        for mod in mods:
+            m.setattr(mod, _OWN_SPEC[key][1], _own(key))
 
 
 def merged_water(m) -> None:

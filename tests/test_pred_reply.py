@@ -393,14 +393,16 @@ class TestEnvBlock:
         games are new trajectories again) the window was 96-105; none of the
         62 windows 286-905 had such a round. With the fall of a failed
         stand-up after a fall entering water (2026-12-15, T-006: BattleForce 2
-        games with one are new trajectories) the window was 266-275, the first
-        of the windows 96-275 with such a round; with Princess's closing
-        incentive (2026-12-16, T-214: every game a new trajectory) it is
-        276-285, the next window."""
+        games with one are new trajectories) the window is 266-275, the first
+        of the windows 96-275 with such a round. With the merged Java's fire
+        control (2026-12-16-port-fire-control: new trajectories) each game
+        draws its random moves from its own generator (``default_rng(seed)``),
+        so a window is found seed by seed: seed 32 (window 23-32) is the
+        second of seeds 0-399 with such a round (19, 32, 108, ...)."""
         W = env.board_width
-        rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(276, 286):
+        for s in range(23, 33):
+            rng = np.random.default_rng(s)
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -422,7 +424,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (window 276-285)
+        assert n_immobile >= 1          # the exception was exercised (seed 32)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)

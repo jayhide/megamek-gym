@@ -6,7 +6,7 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
-    FirePlan, assign_ams, best_firing_plan, compute_to_hit,
+    FirePlan, assign_ams, best_firing_plan, compute_to_hit, spots_instead_of_firing,
     declare_fire, resolve_volley, unit_los,
 )
 from megamek_gym.sim.heat import (
@@ -228,6 +228,14 @@ class CombatPhaseMixin:
             for o in self.opp_units
         ]
 
+        # TWGameManager.java:10538: the server sets the spotter on its spot
+        # action (T-340); +1 on its physical attacks this round
+        # (PhysicalAttackAction.java:253), which the melee term below reads:
+        # her physical attack comes after this firing phase
+        for opp in self.opp_units:
+            if opp.entity_id in getattr(self, "_spotters", ()) and not self.rl_unit.destroyed:
+                opp.spotting = True
+
         # Compute expected melee damage per opponent (for ExpectedDamageReward)
         report["opp_melee_expected"] = []
         for i, opp in enumerate(self.opp_units):
@@ -281,8 +289,15 @@ class CombatPhaseMixin:
         key = (attacker.entity_id, target.entity_id)
         plan = plans.get(key)
         if plan is None:
-            plan = plans[key] = best_firing_plan(
-                attacker, target, self.board, self.los_table)
+            plan = best_firing_plan(attacker, target, self.board, self.los_table)
+            if attacker is not self.rl_unit and spots_instead_of_firing(plan):
+                # Princess spots instead of a trivial shot (T-340,
+                # Princess.java:2050-2058): no attacks, no twist or flip sent
+                # (the plan's action vector is left out); she is spotting
+                # from the resolution on (``_resolve_firing``)
+                plan = FirePlan()
+                self.__dict__.setdefault("_spotters", set()).add(attacker.entity_id)
+            plans[key] = plan
         return plan
 
     def _build_no_fire_telemetry(self, unit) -> list[dict]:
@@ -308,6 +323,7 @@ class CombatPhaseMixin:
 
         # Build firing report before firing resolves (movement state still available)
         self._fire_plans = {}
+        self._spotters = set()
         self._last_firing_report = self._build_firing_report()
 
         # Reset damage tracking for this phase
@@ -345,6 +361,7 @@ class CombatPhaseMixin:
                    if rl_target is not None and not self.rl_unit.destroyed else None)
         opp_plans = [None if opp.destroyed else self._fire_plan(opp, self.rl_unit)
                      for opp in self.opp_units]
+        # (the spotters' ``spotting`` was set by the firing report above)
 
         def declare(attacker, target, plan, aim=False):
             return declare_fire(

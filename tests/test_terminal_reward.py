@@ -267,7 +267,9 @@ class TestConstructedEndings:
 CELLS = [
     pytest.param(dict(unit=TBT, board=WOODLAND, rounds=40), range(0, 14), id="treb-woodland"),
     pytest.param(dict(unit=PRETA, board=DESERT, rounds=40), range(0, 10), id="preta-desert"),
-    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 16), id="hbk-woodland-cap3"),
+    # seeds 0-19 since the merged fire control (2026-12-16-port-fire-control):
+    # seed 19 is the first whose capped ending pays cover
+    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 20), id="hbk-woodland-cap3"),
 ]
 
 

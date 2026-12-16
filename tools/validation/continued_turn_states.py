@@ -12,10 +12,13 @@ MP used are below its run MP read *before* the fall's damage counts
 the MP after it, its legal moves whether another GET_UP fits, and the next
 attempt's target counts the slots the fall hit.
 
-The stored seeds (``SEEDS``) were picked from seeds 1-120 for one such fall
-each: two leg actuators (53), a gyro hit (49), the right leg destroyed with
-2 MP used (79, 110). ``tests/test_continued_turn.py`` replays each unit's
-round-1 stand-up through ``Game._execute_move`` on those dice.
+The stored seeds (``SEEDS``) were picked from seeds 1-400 on the new Java
+(2026-12-16, seed-repins entry; 49, 53, 79, 110 from 1-120 before) for one such fall
+each: a leg actuator (134; no seed of the 400 hits two, as 53 did), a gyro
+hit (33), the right leg destroyed with 2 MP used (30), a leg actuator, the
+hip and the leg destroyed in one fall (190). ``tests/test_continued_turn.py``
+replays each unit's round-1 stand-up through ``Game._execute_move`` on those
+dice.
 
     poetry run python tools/validation/continued_turn_states.py collect --out DIR --megamek-dir ../megamek --port 11999
     poetry run python tools/validation/continued_turn_states.py build DIR --write   # tests/data/continued_turn_states.json.gz
@@ -40,7 +43,7 @@ FIXTURE = REPO / "tests" / "data" / "continued_turn_states.json.gz"
 UNIT = "Trebuchet TBT-5S"
 #: inject_state of both units (dual-bot: the owning client applies it)
 SPEC = {"prone": True, "armor": {"RL": 0, "LL": 0, "CT": 0}, "internal": {"RL": 1}}
-SEEDS = (49, 53, 79, 110)
+SEEDS = (30, 33, 134, 190)
 MAX_ROUNDS = 3
 
 

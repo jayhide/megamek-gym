@@ -703,7 +703,10 @@ def validate_aim_decisions(steps, board) -> AimDecisionResult:
     for step_idx, obs, log in _iter_roll_log_steps(steps):
         attacks = sorted(log.get("weapon_attacks", []), key=lambda a: a["seq"])
         units = {u["id"]: u for u in (obs.get("units") or obs.get("final_units") or [])}
-        rl_id = obs.get("active_entity_id")
+        # the RL unit: the firing report's (the game's last observation has no
+        # active entity, -1: the old T-284, the RL unit's hits read as hers)
+        rl_id = ((obs.get("firing_report") or {}).get("rl_entity") or {}).get(
+            "entity_id", obs.get("active_entity_id"))
         for hl in log.get("hit_locations", []):
             if hl["table"] not in ("normal", "partial_cover"):
                 continue

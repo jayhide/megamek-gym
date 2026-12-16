@@ -134,8 +134,10 @@ FIRE_EXCHANGE_FIXTURES = {
     # A Locust has no critical slot in either side torso: every critical hit
     # rolled there is the center torso's from the first round on. Two Locusts
     # without side-torso armor: four such rolls in three rounds, two of them
-    # in one phase (engine, engine, medium laser, gyro).
-    "exchange_crit_transfer_bare_locusts": dict(rl=LCT, opp=LCT, seed=11, dist=2, rounds=10,
+    # in one phase (medium laser, medium laser, engine, engine twice). Seed 100
+    # since 2026-12-16 (was 11; seeds 1-160 on the new Java, the only one with
+    # four transfers in three phases; seed-repins entry).
+    "exchange_crit_transfer_bare_locusts": dict(rl=LCT, opp=LCT, seed=100, dist=2, rounds=10,
                                                 state=(BARE_SIDES, BARE_SIDES), port=83),
     # End-of-phase piloting rolls: the triggers the sim's firing path queues on
     # Java's dice and their assembled target (2026-11-26; seeds from the 24 of
@@ -170,24 +172,29 @@ FIRE_EXCHANGE_FIXTURES = {
     # armor, so an SRM missile on the head reaches its structure and earns a
     # critical roll. Seeds from a search of 69 duels (2026-12-15; 4 had a 12
     # on a head, the other two end in a phase the replay skips or repeat these).
-    # Round 1: unit 1's head goes.
-    "exchange_head_blown_off": dict(rl=TBT, opp=TBT, seed=38, dist=3, rounds=12,
+    # Round 1: unit 1's head goes. Seed 28 since 2026-12-16 (was 38; seeds 1-40
+    # on the new Java, the first with a 12 on a head the replay compares; seed-repins entry).
+    "exchange_head_blown_off": dict(rl=TBT, opp=TBT, seed=28, dist=3, rounds=12,
                                     state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=84),
-    # Round 2: unit 2's head goes in the phase unit 1's head takes a life
-    # support hit.
-    "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=57, dist=3, rounds=12,
+    # Round 1: unit 1's head goes in the phase unit 2's head takes a cockpit
+    # hit. Seed 61 since 2026-12-16 (was 57, where unit 2's head went in round 2
+    # with a life support hit on unit 1's; seeds 1-120 on the new Java: 28, 29,
+    # 61, 102 roll a 12 on a head, 29 and 102 end destroyed-only; seed-repins entry).
+    "exchange_head_blown_off_b": dict(rl=TBT, opp=TBT, seed=61, dist=3, rounds=12,
                                       state=(NO_HEAD_ARMOR, NO_HEAD_ARMOR), port=85),
     # Ammunition explosions that stop short of destroying everything inward
     # (T-011: firing.apply_damage(.., ammo_explosion=True); seeds from a search
     # of 12 and 24 duels, 2026-12-15). A Hunchback without weapons, left torso
     # bare and turned to the attacker (a Hunchback without its AC/20), one round
     # in its first AC/20 bin, the second dry: round 1, a medium laser leaves
-    # the left torso 7 of 12 structure, its critical roll (11) sets off the bin
+    # the left torso 7 of 12 structure, its critical roll (10) sets off the bin
     # (20): 7 there, 13 into the center torso's structure (16 -> 3) past its 26
     # points of armor, which stay (TWDamageManager.java:3342); a critical roll
     # in each; the pilot ejects. Five of the twelve duels do not replay: the
-    # critical records name both bins alike (T-243).
-    "exchange_one_round_bin": dict(rl=HBK, opp=HBK, seed=7, dist=3, rounds=12,
+    # critical records name both bins alike (T-243). Seed 24 since 2026-12-16
+    # (was 7; on the new Java the first of seeds 1-40 with this explosion; 18 of
+    # the 40 stop on T-243; seed-repins entry).
+    "exchange_one_round_bin": dict(rl=HBK, opp=HBK, seed=24, dist=3, rounds=12,
                                    state=({"weapons_destroyed": [2]}, ONE_ROUND_BIN),
                                    facings={1: 2}, port=86),
     # A Preta without weapons, left torso bare and turned to the attacker (a
@@ -197,7 +204,9 @@ FIRE_EXCHANGE_FIXTURES = {
     # untouched), the pilot takes two hits and stays (no automatic ejection);
     # with the snub-nose PPC's 10 on the right torso the phase has 5 + 10 + the
     # explosion's 6 = 21: Java's "20+ damage" roll (:933, 1009).
-    "exchange_preta_case": dict(rl=PRETA, opp=PRETA, seed=2, dist=3, rounds=12,
+    # Seed 50 since 2026-12-16 (was 2; seeds 1-160 on the new Java: 50, 56, 66,
+    # 119, 125 meet the test; the round and the numbers above are seed 2's; seed-repins entry).
+    "exchange_preta_case": dict(rl=PRETA, opp=PRETA, seed=50, dist=3, rounds=12,
                                 state=({}, PRETA_BARE_BIN), facings={1: 2}, port=87),
 }
 
@@ -243,6 +252,10 @@ BOUNDARY_FIXTURES = {
     # open ground both sides
     "boundary_open": ((0, 1), (2, 1)),             # 2
 }
+# Seed per duel, 1 unless named (2026-12-16, seed-repins entry: on the new Java seed 1 of
+# boundary_open has a Locust volley short of the 45 declared shots; seed 2 has
+# them all).
+BOUNDARY_SEEDS = {"boundary_open": 2}
 BOUNDARY_ANGLES = (90, 150, 210, 270)
 
 
@@ -828,7 +841,7 @@ def _set_java_rolls(volley, phase: _Phase, errors: list[str], where: str) -> Non
     taken: dict[int, dict] = {}
     nxt = 0                     # records are in firing order: so are their shots
     for rec in recs:
-        tn = max(2, rec["to_hit_tn"])
+        tn = rec["to_hit_tn"]          # unclamped, as Java reports it
         same_name = [i for i in range(nxt, len(shots))
                      if tmpl.weapons[shots[i].weapon_index].name == rec["weapon_name"]]
         exact = [i for i in same_name if shots[i].tn == tn]
@@ -906,14 +919,14 @@ def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
                           f"{w['weapon_index']}) of unit {plan['entity_id']} with no to-hit "
                           f"number in its telemetry ({t})")
             continue
-        out.append((w["weapon_name"], int(w["location"]), max(2, t["to_hit_value"])))
+        out.append((w["weapon_name"], int(w["location"]), t["to_hit_value"]))
     for rec in roll_log.get("weapon_attacks") or []:
         if rec["attacker_id"] != plan["entity_id"]:
             continue
         t = tel.get(rec.get("weapon_index"))
         if records_checked is not None:
             records_checked.append(rec)
-        if t is None or max(2, t.get("to_hit_value") or 0) != max(2, rec["to_hit_tn"]):
+        if t is None or t.get("to_hit_value") != rec["to_hit_tn"]:
             errors.append(f"{where}: Java's {'hit' if rec['hit'] else 'miss'} with "
                           f"{rec['weapon_name']} of unit {rec['attacker_id']} at TN "
                           f"{rec['to_hit_tn']}, its telemetry says "
@@ -986,6 +999,9 @@ class ExchangeResult:
     declared_impossible: int = 0    # Java's plan weapons its server resolves as impossible (prone, other arm)
     telemetry_checked: int = 0      # roll-log records whose to-hit number equals the telemetry's
     quiet_phases: int = 0           # phases with no hit, replayed (counted apart from ``phases``)
+    # movement decisions of a unit whose pilot was out: Java's server stands it
+    # still whatever the script chose (seed-repins entry), replayed in place
+    knocked_out_holds: int = 0
     nested_rolls: int = 0           # Java rolls inside an ammunition explosion's own damage
     explosions: int = 0             # Java's ammunition explosions replayed by the sim's
     cover_leg_hits: int = 0         # hits on a leg that struck partial cover
@@ -1200,7 +1216,10 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
 
         # --- both units as the firing phase found them ---
         pre = moves[-1].raw_obs
-        pre_units = {u["owner"]: u for u in pre["units"]}
+        # the meks (an ejected pilot is a unit of its own, no crit_state: seed-repins entry,
+        # exchange_one_round_bin seed 33 / psr_ct3_trebuchet_c seed 1 play on
+        # after an ejection; with one mek left the round is not a duel)
+        pre_units = {u["owner"]: u for u in pre["units"] if u.get("crit_state") is not None}
         if len(pre_units) != 2:
             continue
         units = {o: reconstruct_unit(u, names[o]) for o, u in pre_units.items()}
@@ -1230,7 +1249,16 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             for s in moves:
                 me = next(u for u in s.raw_obs["units"] if u["id"] == s.active_entity_id)
                 lm = s.raw_obs.get("legal_moves") or []
-                if s.action_taken < len(lm):
+                if me.get("crew_unconscious") and not me.get("shutdown"):
+                    # the pilot is out: the server does not move the unit, the
+                    # scripted move is dropped (seed-repins entry: boundary_hill_right /
+                    # boundary_edge_right seed 1, round 15, the Hunchback out
+                    # since a head hit in round 14 kept facing 4)
+                    _movement_state(units[me["owner"]],
+                                    {"dest_x": me["x"], "dest_y": me["y"], "facing": me["facing"],
+                                     "prone": me.get("prone", False)}, me["mp_walk"])
+                    res.knocked_out_holds += 1
+                elif s.action_taken < len(lm):
                     _movement_state(units[me["owner"]], lm[s.action_taken], me["mp_walk"])
         # Java's declared plans (_compare_declared): the reports above, and the
         # game-ending round's one report on the terminal observation
