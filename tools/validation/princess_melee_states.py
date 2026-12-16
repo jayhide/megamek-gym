@@ -25,10 +25,19 @@ Games: the scripted RL policy of ``outcome_parity.py`` against the real Princess
 ``tests/data/princess_melee_states.json.gz``, the fixture of
 ``tests/test_princess_melee.py``.
 
+``--variant NAME`` plays the games with Princess's unit in an injected state
+(``VARIANTS``: weaponless, with a hip hit and maybe the left arm gone, so
+that she takes the attacks the merged Java's choice does not pick in plain
+games: both punches, a right punch); its decisions carry
+``variant`` and are kept apart from the plain games' (their seeds overlap).
+
 usage:
   poetry run python tools/validation/princess_melee_states.py --megamek-dir D \\
       --unit "Jenner JR7-D" --games 20 --out tests/data/princess_melee_states.json.gz \\
-      [--port 36000 --lanes 3 --append]
+      [--port P --lanes 3 --append] [--variant NAME]
+
+``--port``: the first JVM port, 10 per lane (default: a block leased from the
+workstation's registry, else 36000).
 """
 from __future__ import annotations
 
@@ -102,19 +111,73 @@ def _game_rows(trace, log: Path, unit: str, seed: int) -> list[dict]:
     return rows
 
 
+# name -> Princess's unit's inject_state (owner 1; "weapons_destroyed": "all"
+# = every weapon of Java's list): weaponless, so no arm fires before her
+# physical attack; the leg / arm state goes to the server's copy
+# (``crit_state_on_server``, ``destroy_locations``)
+VARIANTS = {
+    # a hip hit: no kick at all (KickAttackAction: any leg's hip), both punches
+    "hip": {"weapons_destroyed": "all", "crit_state_on_server": True,
+            "crit_state": {"right_leg": {"hip_hits": 1}}},
+    # a hip hit and the left arm gone: the right punch alone
+    "hip_no_left_arm": {"weapons_destroyed": "all", "crit_state_on_server": True,
+                        "crit_state": {"right_leg": {"hip_hits": 1}},
+                        "destroy_locations": ["LA"]},
+}
+
+
+def _variant_state(unit: str, name: str) -> dict:
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    spec = dict(VARIANTS[name])
+    if spec.get("weapons_destroyed") == "all":
+        tmpl = UNIT_TEMPLATES[unit]
+        spec["weapons_destroyed"] = list(range(len(tmpl.weapons) + tmpl.has_ams))
+    return {"entities": [dict(owner=1, **spec)]}
+
+
+def _collect(megamek_dir: str, unit: str, seed: int, port: int, variant: str | None):
+    """One game: ``princess_tie_states._collect``'s, with Princess's unit in
+    the *variant*'s injected state."""
+    if variant is None:
+        return pts._collect(megamek_dir, unit, seed, port)
+    from tests.sim_validation.collector import collect_game_trace
+    st = op.PolicyState(seed * 2 + 1, None, op.EPSILON)
+
+    def action_fn(obs, moves):
+        units = obs.get("units", [])
+        act = obs.get("active_entity_id", -1)
+        me = next((u for u in units if u["id"] == act), None)
+        en = next((u for u in units if u["id"] != act), None)
+        if me is None or not moves:
+            return 0
+        return op.policy_move(me, en, moves, st)
+
+    return collect_game_trace(megamek_dir, port=port, max_rounds=op.DEFAULT_MAX_ROUNDS,
+                              action_fn=action_fn, rl_unit=unit, opponent_unit=unit,
+                              board=op.DEFAULT_BOARD,
+                              rl_fixed_coords=tuple(op.DEFAULT_RL_START),
+                              opponent_fixed_coords=tuple(op.DEFAULT_OPP_START),
+                              firing_strategy="princess", forced_withdrawal=False,
+                              initial_state=_variant_state(unit, variant))
+
+
 def _lane(args, i: int, seeds: list[int]) -> list[dict]:
     out = []
     for s in seeds:
         for attempt in range(3):
             port = args.port + i * 10 + attempt
             try:
-                tr = pts._collect(args.megamek_dir, args.unit, s, port)
+                tr = _collect(args.megamek_dir, args.unit, s, port, args.variant)
             except Exception as e:  # noqa: BLE001 - a JVM hiccup: retry on the next port
                 print(f"seed {s} port {port}: {type(e).__name__}: {e}", flush=True)
                 continue
             log = Path(args.megamek_dir) / f"rl_java_{port}.log"
             if log.exists():
-                out.extend(_game_rows(tr, log, args.unit, s))
+                rows = _game_rows(tr, log, args.unit, s)
+                if args.variant:
+                    for r in rows:
+                        r["variant"] = args.variant
+                out.extend(rows)
             break
     return out
 
@@ -133,24 +196,37 @@ def main(argv=None) -> int:
     ap.add_argument("--games", type=int, default=20)
     ap.add_argument("--seed0", type=int, default=0)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--port", type=int, default=36000)
+    ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--lanes", type=int, default=3)
     ap.add_argument("--append", action="store_true")
+    ap.add_argument("--variant", choices=sorted(VARIANTS), default=None,
+                    help="Princess's unit in an injected state (VARIANTS)")
     args = ap.parse_args(argv)
     _enable_dump()
+    if args.port is None:
+        from megamek_gym import workstation
+        args.port = workstation.lease_port_blocks() or 36000
     seeds = list(range(args.seed0, args.seed0 + args.games))
     with ThreadPoolExecutor(args.lanes) as ex:
         parts = list(ex.map(lambda i: _lane(args, i, seeds[i::args.lanes]), range(args.lanes)))
-    rows = sorted((r for p in parts for r in p), key=lambda r: (r["unit"], r["seed"], r["round"]))
+    rows = sorted((r for p in parts for r in p),
+                  key=lambda r: (r.get("variant") or "", r["unit"], r["seed"], r["round"]))
     out = Path(args.out)
-    old, meta_units = [], {}
+    old, meta_units, meta_variants = [], {}, {}
     if args.append and out.exists():
         data = json.loads(gzip.decompress(out.read_bytes()))
         old, meta_units = data["decisions"], data["meta"].get("units", {})
-    meta_units[args.unit] = meta_units.get(args.unit, 0) + args.games
+        meta_variants = data["meta"].get("variants", {})
+    if args.variant:
+        v = meta_variants.setdefault(args.variant, {"state": VARIANTS[args.variant], "units": {}})
+        v["units"][args.unit] = v["units"].get(args.unit, 0) + args.games
+    else:
+        meta_units[args.unit] = meta_units.get(args.unit, 0) + args.games
     meta = {"source": "tools/validation/princess_melee_states.py", "board": op.DEFAULT_BOARD,
             "rl_start": list(op.DEFAULT_RL_START), "opp_start": list(op.DEFAULT_OPP_START),
             "megamek_git": op._git_head(Path(args.megamek_dir)), "units": meta_units}
+    if meta_variants:
+        meta["variants"] = meta_variants
     out.parent.mkdir(parents=True, exist_ok=True)
     data = {"meta": meta, "decisions": old + rows}
     out.write_bytes(gzip.compress(json.dumps(data, separators=(",", ":")).encode(), mtime=0))

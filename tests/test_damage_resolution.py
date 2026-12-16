@@ -617,7 +617,7 @@ class TestSlotsOfADestroyedUnit:
     CriticalSlot.java:161-163: hittable, not hit, destroyed or missing): the
     third engine hit destroys the unit, and the rest of the roll's hits (and
     the next roll's) can land on the engine again, or on the cockpit. Java
-    trace 2026-12-09 (tests/test_physical_replay_games.py, ``w2_g06_s1``): a
+    trace 2026-12-09 (the physical_trebuchet_jenner set of that day, ``w2_g06_s1``): a
     12 on the center torso of a Jenner with two engine hits applies gyro,
     engine, engine."""
 

@@ -168,9 +168,12 @@ def _missile_records():
 class TestJavaRecords:
     def test_records_are_table_values(self):
         recs = _missile_records()
-        # 45 missile attacks (42 SRM 6, 3 SRM 4) in the fixtures when written;
-        # a regenerated fixture changes the count: re-read the coverage.
-        assert len(recs) == 45, len(recs)
+        # 51 missile attacks, all SRM 6 (35 building fire, 10 building attack,
+        # 6 sprint), in the fixtures re-collected 2026-12-16 on the merged Java
+        # (45 before, 3 of them SRM 4: the SRM 4 row is checked against Java's
+        # own table in part 1 only now); a regenerated fixture changes the
+        # count: re-read the coverage.
+        assert len(recs) == 51, len(recs)
         bad = []
         for name, weapon, rack, has_ams, roll, hits in recs:
             mods = (0, AMS_MOD) if has_ams else (0,)

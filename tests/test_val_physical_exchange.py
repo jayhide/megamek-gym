@@ -324,7 +324,7 @@ def test_seeded_blow_off_is_caught(physical_traces, megamek_dir):
     (``fire_exchange.java_blows_limb_off``); with the rule broken the roll
     whose limb Java blew off differs (when this session's games have one:
     Princess's games differ run to run; tests/test_physical_replay_games.py
-    pins it on 61 stored games)."""
+    pins it on 211 stored games)."""
     from megamek_gym.sim import firing
     out = _replay(physical_traces, megamek_dir)
     if not sum(r.blown_off_checked for r in out.values()):

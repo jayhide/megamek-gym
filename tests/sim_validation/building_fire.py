@@ -25,7 +25,8 @@ What the fixtures are for (rules of ``los.java_los`` / ``firing``):
   (no absorption), short-building cover.
 * ``same_building_*``: both units inside the same building: ``thruBldg`` (no
   absorption), +1 "target in a building hex", building levels or hexes between
-  them, Java's hits from above (a standing attacker at a target at elevation 0).
+  them; ``same_building_above``: one level apart, Java's hits from above and
+  below (the units' levels, ComputeToHit.attackerLevelForHitTables).
 """
 from __future__ import annotations
 
@@ -66,7 +67,30 @@ BUILDING_FIRE_FIXTURES = {
                             [_bldg(14, 8, 150), _bldg(14, 9, 150)], 6, (0,), 1),
     "same_building_apart": (TBT, _seat(14, 7), HBK, _seat(14, 9),
                             [_bldg(14, 7, 150), _bldg(14, 8, 150), _bldg(14, 9, 150)], 6, (), 1),
+    # the target one level up in the same building (added 2026-12-16, stored;
+    # ``same_building_floors`` below is two up, live only): the merged Java's
+    # hits from above / below inside one building compare the units' levels
+    # (ComputeToHit.attackerLevelForHitTables), so the same-floor duels above
+    # no longer take them
+    "same_building_above": (TBT, _seat(14, 8), HBK, _seat(14, 9, elevation=1),
+                            [_bldg(14, 8, 150), _bldg(14, 9, 150)], 6, (), 1),
 }
+
+# Further dice seeds of the duels whose games end early on the merged Java's
+# dice (a head shot in round 2; re-collection of 2026-12-16), so that the
+# stored set still exercises what ``tests/test_buildings_fire.py``
+# ``test_the_duels_cover_the_rules`` asks for; each stored as ``name/seed``.
+BUILDING_FIRE_SEEDS: dict[str, tuple[int, ...]] = {
+    "inside_prone": (2,), "inside_basement": (2,), "inside_short": (2, 3, 4, 5, 6)}
+
+
+def duel_keys() -> list[tuple[str, str, int | None]]:
+    """(fixture key, duel, seed) of every stored B4 duel: the duel at its own
+    seed (key = name, seed None), then ``BUILDING_FIRE_SEEDS``."""
+    out = [(n, n, None) for n in BUILDING_FIRE_FIXTURES]
+    out += [(f"{n}/{s}", n, s) for n, seeds in BUILDING_FIRE_SEEDS.items() for s in seeds]
+    return out
+
 
 # Kept apart from the B4 fixture (``tests/data/building_same_attack_states.json.gz``,
 # ``building_fire_states.py collect-same``): a floor apart inside one building

@@ -2,14 +2,17 @@
 building of a unit inside it (buildings step B4), against Java's records.
 
 Fixture: ``tests/data/building_fire_states.json.gz``
-(``tools/validation/building_fire_states.py``; megamek main ``2514e5fd00``, a
-worktree, no change): 7 dual-bot hold duels on City (Downtown) with one or both
-units seated inside a building (``tests/sim_validation/building_fire.py``),
-replayed phase by phase on Java's dice (``fire_exchange``, buildings mode:
-Java's building state when the phase began, every hex's CF after it), and 8
-real-Princess games with her next to the RL unit inside a building and the
-bridge's ``rl.debug.melee`` dump on (her choice against the ``BuildingTarget``).
-Entry: docs/experiments/2026-12-01-buildings-b4.md.
+(``tools/validation/building_fire_states.py``; re-collected 2026-12-16 on the
+merged upstream Java, megamek ``6463b6e96d``): the dual-bot hold duels on City
+(Downtown) with one or both units seated inside a building
+(``tests/sim_validation/building_fire.py``: 8 duels, three of them at further
+dice seeds, ``name/seed``), replayed phase by phase on Java's dice
+(``fire_exchange``, buildings mode: Java's building state when the phase began,
+every hex's CF after it) under the merged rules, and 8 real-Princess games with
+her next to the RL unit inside a building and the bridge's ``rl.debug.melee``
+dump on (her choice against the ``BuildingTarget``).
+Entries: docs/experiments/2026-12-01-buildings-b4.md,
+docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md.
 """
 from __future__ import annotations
 
@@ -25,7 +28,6 @@ from megamek_gym.sim.elevation import in_building
 from tests.sim_validation import corpus as C
 from tests.sim_validation.building_fire import BUILDING_ATTACK_CASES, FixtureTrace
 from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
-from tests.sim_validation.pre_merge import pre_merge_rules
 from tools.validation.building_fire_states import FIXTURE, load_fixture
 
 DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
@@ -41,40 +43,31 @@ def _board():
     return C.board_for(DOWNTOWN)
 
 
-# The fixture is the pre-merge Java's. Upstream (T-210, docs/experiments/
-# 2026-12-16-port-cover-water.md) changed two rules these duels exercise:
-# short-building cover needs the target's top at roof level
-# (WeaponAttackAction.java:796-817; the ground floor of the height-5 building
-# of ``inside_standing`` no longer gets it) and the hit tables inside one
-# building compare the attacker's elevation, not its firing height
-# (ComputeToHit.java:483, 2102-2107; two meks on one floor now get the normal
-# table). These duels replay exact under the old rules (``pre_merge_rules``) until
-# the fixture is re-collected from the merged Java (T-208's cut-over); the
-# merged Java's rules are pinned live in tests/test_val_building_cover.py
-# (``tests/sim_validation/pre_merge.py``).
-OLD_JAVA_RULE_DUELS = ("inside_standing", "same_building_adjacent", "same_building_apart",
-                       "same_building_prone")
+def _replay(name):
+    """One stored duel (``name`` or ``name/seed``) replayed on its dice."""
+    return validate_fire_exchange_trace(FixtureTrace(_data()["fire"][name]), _board(),
+                                        buildings=True)
 
 
-def _replay(name, old_rules: bool | None = None):
-    if old_rules is None:
-        old_rules = name in OLD_JAVA_RULE_DUELS
-    with pytest.MonkeyPatch.context() as m:
-        if old_rules:
-            pre_merge_rules(m, jump_water=False)
-        return validate_fire_exchange_trace(FixtureTrace(_data()["fire"][name]), _board(),
-                                            buildings=True)
-
-
-# name -> (phases, Java hits, building events, cover hits): what each duel compares
+# name -> (phases, Java hits, building events, cover hits): what each duel
+# compares. The merged Java's dice end three duels early at their own seed (a
+# head shot in round 2): ``BUILDING_FIRE_SEEDS`` plays them again
 DUELS = {
-    "inside_prone": (4, 16, 16, 0),
-    "inside_basement": (4, 16, 16, 0),
-    "inside_standing": (2, 11, 8, 2),
-    "inside_short": (2, 11, 3, 2),
-    "same_building_adjacent": (4, 25, 21, 6),
-    "same_building_apart": (3, 11, 1, 1),
-    "same_building_prone": (1, 4, 0, 0),
+    "inside_prone": (1, 4, 4, 0),
+    "inside_prone/2": (4, 16, 16, 0),
+    "inside_basement": (1, 4, 4, 0),
+    "inside_basement/2": (4, 16, 16, 0),
+    "inside_standing": (5, 27, 20, 0),
+    "inside_short": (1, 6, 0, 0),
+    "inside_short/2": (5, 20, 7, 1),
+    "inside_short/3": (4, 19, 12, 3),
+    "inside_short/4": (4, 16, 13, 0),
+    "inside_short/5": (1, 6, 0, 0),
+    "inside_short/6": (4, 18, 13, 1),
+    "same_building_adjacent": (3, 21, 4, 0),
+    "same_building_apart": (5, 25, 0, 0),
+    "same_building_prone": (3, 12, 0, 0),
+    "same_building_above": (2, 9, 9, 0),
 }
 
 
@@ -90,17 +83,14 @@ class TestFireDuels:
         assert (r.phases, r.attacks, r.building_events, r.cover_leg_hits) == DUELS[name], (
             r.phases, r.attacks, r.building_events, r.cover_leg_hits, r.skipped)
 
-    @pytest.mark.parametrize("name", sorted(DUELS))
-    def test_old_records_show_the_merged_rule(self, name):
-        """Under the merged Java's rules the pre-merge records differ exactly
-        in the duels that exercise the changed rules (T-210)."""
-        assert bool(_replay(name, old_rules=False).errors) == (name in OLD_JAVA_RULE_DUELS)
-
     def test_the_duels_cover_the_rules(self):
         """What the replays exercise, read off Java's records of the
         compared phases: absorption, a miss into the building, a leg hit on a
-        building's cover, the hits from above, building levels between the
-        units, +1 for the same building, the short-building cover."""
+        building's cover, the hits from above (a floor apart:
+        ``same_building_above``), building levels between the units, +1 for
+        the same building, the short-building cover (the one-storey building
+        of ``inside_short``: under the merged rule a unit on the ground floor
+        of a taller one has none)."""
         kinds, tables, descs = Counter(), Counter(), Counter()
         for name in DUELS:
             for s in FixtureTrace(_data()["fire"][name]).steps:
@@ -128,7 +118,7 @@ def test_every_declared_shot_is_compared():
     rs = [_replay(n) for n in DUELS]
     got = tuple(sum(getattr(r, k) for r in rs) for k in (
         "declared_checked", "declared_misses", "declared_unchecked", "telemetry_checked"))
-    assert got == (112, 25, 8, 100), got
+    assert got == (255, 36, 0, 241), got
 
 
 def _seeded_failures(monkeypatch, patch) -> int:
@@ -271,7 +261,7 @@ class TestPrincessBuildingAttack:
             if best is not None and bool(best.get("building")) != in_building(t, b):
                 errors.append(f"{where}: building target {best.get('building')}")
         assert not errors, "\n".join(errors[:20])
-        assert (n, inside) == (21, 16), (n, inside)
+        assert (n, inside) == (21, 20), (n, inside)
 
     def test_the_building_takes_the_kick(self):
         """Java's building events: after the round's weapon attacks, the hex
@@ -280,8 +270,12 @@ class TestPrincessBuildingAttack:
         for name, r, b, a, t, steps in _attack_records():
             if not in_building(t, b) or r["best"] not in (4, 5):
                 continue
+            # the next round's first observation, or the game's last one when
+            # the round ended it (a collapse: same round, terminated)
             log = next((s.raw_obs.get("roll_log") or {} for s in steps
-                        if s.raw_obs.get("round") == r["round"] + 1), {})
+                        if s.raw_obs.get("round") == r["round"] + 1
+                        or (s.raw_obs.get("round") == r["round"]
+                            and (s.raw_obs.get("terminated") or s.raw_obs.get("truncated")))), {})
             # the physical phase comes after every weapon attack's building
             # damage: the hex's last damage event of the round is the kick's
             ev = [e for e in log.get("building_events") or []

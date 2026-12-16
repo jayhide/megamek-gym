@@ -3,11 +3,14 @@
 
 Fixture: ``tests/data/building_same_attack_states.json.gz``
 (``tools/validation/building_fire_states.py collect-same`` / ``build-same``;
-megamek main ``2514e5fd00``, no change): 9 real-Princess games on City
-(Downtown) of ``SAME_BUILDING_ATTACK_CASES`` -- the RL unit holding inside the
-hardened building of (14, 7) / (14, 8) / (14, 9), Princess's weaponless unit
-inside the same building next to it -- with the bridge's ``rl.debug.melee``
-dump of every ``getBestPhysicalAttack0`` call.
+re-collected 2026-12-16 on the merged upstream Java, megamek ``6463b6e96d``):
+9 real-Princess games on City (Downtown) of ``SAME_BUILDING_ATTACK_CASES`` --
+the RL unit holding inside the hardened building of (14, 7) / (14, 8) /
+(14, 9), Princess's weaponless unit inside the same building next to it --
+with the bridge's ``rl.debug.melee`` dump of every ``getBestPhysicalAttack0``
+call. The merged Princess climbs out of the basement onto the street after
+two or three rounds of ``same_level_basement`` (her movement; the old Java's
+stayed): her kicks at the building from there are compared too.
 
 and one dual-bot hold duel with the two units a floor apart inside that
 building (``SAME_BUILDING_FIRE_FIXTURES``).
@@ -27,7 +30,7 @@ What Java pins here:
   the target (PhysicalCalculator.java:287-290): no dump record, no physical
   attack, no building damage in any round: finding F2.
 * weapon fire a floor apart: the same distance in the range bracket (the
-  Hunchback's small laser two floors up next door at long range, TN 12;
+  Hunchback's small laser two floors up next door at long range, TN 11;
   Compute.java:1484), and the duel replayed on Java's dice.
 
 Not pinned by a Java record (from source): the to-hit of an RL unit's own
@@ -36,6 +39,7 @@ attack on a unit inside the same building and its resolution (absorption)
 """
 from __future__ import annotations
 
+from collections import Counter
 from functools import lru_cache
 
 import pytest
@@ -159,17 +163,23 @@ class TestSameBuilding:
         # from a basement
         assert {3, 4} <= best, best
         assert any(r["kick_l"]["v"] == IMPOSSIBLE for _, r, _, _, _ in recs)
-        assert all(r["from"]["in_bldg"] and r["to"]["in_bldg"] for _, r, _, _, _ in recs)
+        assert all(r["to"]["in_bldg"] for _, r, _, _, _ in recs)
+        # Princess inside for every both-punches record; from the street
+        # (she climbed out of the basement) for 5 kicks at the building
+        inside = Counter((r["from"]["in_bldg"], r["best"]) for _, r, _, _, _ in recs)
+        assert inside == {(True, 4): 15, (True, 3): 5, (False, 4): 5}, inside
         quiet = list(_quiet_states())
         elevs = {(her.elevation, rl.elevation) for _, _, her, rl, _ in quiet}
         assert elevs == {(0, 1), (0, -1)}, elevs        # a floor above, a basement below
         assert len(recs) == 25 and len(quiet) == 20, (len(recs), len(quiet))
-        # the units never moved: the quiet games' states are her physical phases
+        # the RL unit never moved; Princess moved only out of the basement
+        # (``same_level_basement``): the quiet games' states are her physical phases
         for name, _, game in _games():
             pos = {tuple((u["owner"], u["x"], u["y"], u["elevation"])
                          for u in s["obs"].get("units") or [])
                    for s in game["trace"]["steps"]} - {()}
-            assert len(pos) == 1, (name, pos)
+            assert len({p[0] for p in pos}) == 1, (name, pos)
+            assert len(pos) == 1 or name == "same_level_basement", (name, pos)
 
     def test_princess_from_inside_the_same_building_exact(self):
         errors = _record_errors()
@@ -196,8 +206,8 @@ class TestSeededErrors:
     def test_without_the_same_building_modifier(self, monkeypatch):
         monkeypatch.setattr(melee, "in_same_building", lambda *a: False)
         errors = _record_errors()
-        # every both-punches score from the basements (10 records)
-        assert len(errors) == 10 and all("Java 3" in e for e in errors), errors
+        # every both-punches score from the basements (5 records)
+        assert len(errors) == 5 and all("Java 3" in e for e in errors), errors
 
     def test_without_the_elevation_term(self, monkeypatch):
         monkeypatch.setattr(melee, "effective_distance",
@@ -242,38 +252,20 @@ def _duel_tn_errors() -> tuple[list[str], int]:
 
 
 class TestFloorDuel:
-    @pytest.fixture(autouse=True)
-    def _pre_merge_rules(self, monkeypatch):
-        """The stored duel is the pre-merge Java's: replayed under its
-        short-building rule (``relHeight() == 1``: the Trebuchet on the ground
-        floor of the 6-storey building had cover) and hit-table rule (T-210;
-        ``tests/sim_validation/pre_merge.py``) until it is re-collected; the
-        merged Java's is pinned live in tests/test_val_building_cover.py
-        (``same_building_floors``)."""
-        from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, jump_water=False)
-
-    def test_the_merged_rules_differ_on_the_old_record(self, monkeypatch):
-        from megamek_gym.sim import firing
-        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
-        from tests.sim_validation.pre_merge import NEW_INSIDE_TABLE, NEW_SHORT_COVER
-        monkeypatch.setattr(firing, "short_building_cover", NEW_SHORT_COVER)
-        monkeypatch.setattr(firing, "inside_hit_table", NEW_INSIDE_TABLE)
-        res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),
-                                           C.board_for(DOWNTOWN), buildings=True)
-        assert any("hit table on unit 1: sim above, Java partial_cover" in e for e in res.errors)
-
     def test_replays_on_java_dice(self):
         from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
         res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),
                                            C.board_for(DOWNTOWN), buildings=True)
         assert not res.errors, res.errors[:10]
-        assert res.phases == 3 and res.attacks == 12, (res.phases, res.attacks)
+        assert res.phases == 4 and res.attacks == 11, (res.phases, res.attacks)
 
     def test_every_to_hit_number_is_javas(self):
-        """Java's small laser two floors up next door is at long range (TN 12:
-        ``effectiveDistance`` 3, Compute.java:2068-2073 -> getRangeMods); the
-        replay above matches its rolls by weapon and cannot see a miss's TN."""
+        """Java's small laser two floors up next door is at long range (TN 11:
+        ``effectiveDistance`` 3, Compute.java:2068-2073 -> getRangeMods; the
+        Trebuchet on the ground floor of the 6-storey building has no
+        short-building cover under the merged rule), and the Trebuchet's
+        medium lasers and SRMs two floors up at medium range; the replay
+        above matches its rolls by weapon and cannot see a miss's TN."""
         errors, n = _duel_tn_errors()
         assert not errors, errors
         assert n >= 25, n
@@ -283,13 +275,17 @@ class TestFloorDuel:
         monkeypatch.setattr(firing, "effective_distance",
                             lambda a, t, b: b.hex_distance(a.x, a.y, t.x, t.y))
         errors, _ = _duel_tn_errors()
-        assert errors and all("('Small Laser', 8)" in e and "('Small Laser', 12)" in e
-                              for e in errors), errors
+        small = [e for e in errors if not e.startswith("round 4")]
+        assert len(small) == 3 and all("('Small Laser', 7)" in e and "('Small Laser', 11)" in e
+                                       for e in small), errors
+        assert errors[3:] == ["round 4 unit 1: sim [(('Medium Laser', 5), 3), (('SRM 6', 5), 2)], "
+                              "Java [(('Medium Laser', 8), 3), (('SRM 6', 8), 2)]"], errors
 
     def test_control_caught_by_the_replay_itself(self, monkeypatch):
         """T-017: the replay's own declared-shot check (``fire_exchange.
-        _compare_declared``) sees the small laser's TN although it always
-        misses: one difference per phase, nothing else."""
+        _compare_declared``) sees the small laser's TN on its misses: one
+        difference per phase, and the Trebuchet's shots up two floors in
+        round 4; nothing else."""
         from megamek_gym.sim import firing
         from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
         monkeypatch.setattr(firing, "effective_distance",
@@ -297,8 +293,14 @@ class TestFloorDuel:
         res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),
                                            C.board_for(DOWNTOWN), buildings=True)
         tn = [e for e in res.errors if "^ plans" not in e]
-        assert tn == [f"round {r}: declared to-hit of unit 2: sim-only [('Small Laser', 0, 8)], "
-                      f"Java-only [('Small Laser', 0, 12)]" for r in (1, 2, 3)], tn
+        small = [f"round {r}: declared to-hit of unit 2: sim-only [('Small Laser', 0, 7)], "
+                 f"Java-only [('Small Laser', 0, 11)]" for r in (1, 2, 3)]
+        # round 2's small laser hit (an 11): its TN through the hit's own check too
+        assert tn == small[:1] + ["round 2: Small Laser of unit 2: to-hit 7 in the sim, Java 11"] + small[1:] + [
+            "round 4: SRM 6 of unit 1: to-hit 5 in the sim, Java 8",
+            "round 4: declared to-hit of unit 1: sim-only [('Medium Laser', 4, 5), ('Medium Laser', 4, 5), "
+            "('Medium Laser', 5, 5), ('SRM 6', 2, 5), ('SRM 6', 5, 5)], Java-only [('Medium Laser', 4, 8), "
+            "('Medium Laser', 4, 8), ('Medium Laser', 5, 8), ('SRM 6', 2, 8), ('SRM 6', 5, 8)]"], tn
 
 
 @pytest.mark.parametrize("name", sorted(SAME_BUILDING_ATTACK_CASES))

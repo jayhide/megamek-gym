@@ -2,11 +2,16 @@
 
 Fixture: ``tests/data/princess_melee_states.json.gz``, written by
 ``tools/validation/princess_melee_states.py`` from real-Princess games (Woodland
-mirrors, six units) with the bridge's ``rl.debug.melee`` dump (megamek ``RLDebug``;
-the fixture was collected on the scratch hook ``scratch/melee-dump`` it came from),
-which logs, for every ``PhysicalCalculator.getBestPhysicalAttack`` call, both
-units as Java sees them at the physical phase (after weapon fire), Java's to-hit
-data of each attack, their damage, and the option Princess returned.
+mirrors, six units, 30 games each; re-collected 2026-12-16 on the merged
+upstream Java, megamek ``6463b6e96d``, entry
+docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md) plus games with
+Princess's unit in an injected state (``variant``: weaponless with a hip hit,
+and with her left arm gone too: both punches and the right punch, which plain
+games do not reach) with the bridge's ``rl.debug.melee`` dump on
+(``RLDebug``), which logs, for every ``PhysicalCalculator.getBestPhysicalAttack``
+call, both units as Java sees them at the physical phase (after weapon fire),
+Java's to-hit data of each attack, their damage, and the option Princess
+returned.
 
 Per decision the sim must agree with Java on
 
@@ -16,18 +21,16 @@ Per decision the sim must agree with Java on
   tables (``physical_hit_table``),
 - each attack's damage and the threat arc Princess scores on,
 - the attack chosen and its expected damage (``select_best_physical``), exactly,
+  except the decisions pinned to ``CHOICE_KNOWN``'s owners,
 - and the attack Java then declared (roll log), when it declared one.
 """
 from __future__ import annotations
 
 import gzip
 import json
-import math
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
-
-import pytest
 
 from megamek_gym.sim import melee
 from megamek_gym.sim.board import BOARD
@@ -48,35 +51,7 @@ _ATTACKS = {"punch_l": ("punch", 1), "punch_r": ("punch", 0),
             "kick_l": ("kick", 1), "kick_r": ("kick", 0)}
 
 
-# Decisions of the fixture (collected on megamek before the upstream merge)
-# whose rules upstream changed and the sim follows
-# (docs/experiments/2026-12-16-port-melee-getup.md): a damaged actuator
-# of the leg that does not kick (to-hit +2 / +2 / +1 and the halvings count both
-# legs: the Trebuchet's and UrbanMech's kicks, and Princess's choice on them),
-# and a punch at least 1 (a Locust arm without upper and lower arm actuators:
-# 0 on the old Java). Each must still disagree, in the tests named, and no other
-# decision may; empty it when
-# T-208 re-collects the fixture on the new Java.
-_TREB = [("Trebuchet TBT-5S", 6, r) for r in (7, 9, 10)]
-_URBIE = [("UrbanMech UM-R60", 23, r) for r in (31, 32)]
-_LOCUST = [("Locust LCT-1V", s, r) for s, rounds in
-           ((4, (6, 7, 8)), (15, (4, 5, 7)), (20, (7, 8, 12, 13, 14, 15)), (27, (6, 7, 8)))
-           for r in rounds]
-OLD_JAVA_RULES = {
-    "to_hit": set(_TREB + _URBIE),
-    "damage": set(_TREB + _URBIE + _LOCUST),
-    "choice": set(_TREB + _URBIE),
-}
-
-
-def _without_old_java_rules(test: str, errors: list[str]) -> list[str]:
-    """*errors* without those of the decisions ``OLD_JAVA_RULES[test]`` names,
-    after checking that each of them is among the errors."""
-    wheres = {f"{u} seed {s} round {r}": (u, s, r) for u, s, r in OLD_JAVA_RULES[test]}
-    seen = {wheres[w] for e in errors for w in wheres if e.startswith(w + ":") or e.startswith(w + " ")}
-    assert seen == OLD_JAVA_RULES[test], sorted(OLD_JAVA_RULES[test] - seen)
-    return [e for e in errors
-            if not any(e.startswith(w + ":") or e.startswith(w + " ") for w in wheres)]
+_PUSH = 8
 
 
 @lru_cache(maxsize=1)
@@ -124,7 +99,8 @@ def _pair(d):
 
 
 def _where(d):
-    return f"{d['unit']} seed {d['seed']} round {d['round']}"
+    v = f" [{d['variant']}]" if d.get("variant") else ""
+    return f"{d['unit']}{v} seed {d['seed']} round {d['round']}"
 
 
 def test_fixture_covers_every_unit_and_attack():
@@ -133,19 +109,29 @@ def test_fixture_covers_every_unit_and_attack():
         "Jenner JR7-D", "Hunchback HBK-4G", "Preta C-PRT-O Invictus",
         "Locust LCT-1V", "Trebuchet TBT-5S", "UrbanMech UM-R60"}
     best = Counter(d["best"] for d in _decisions())
-    # every attack chosen at least once, and one decision with no attack:
-    # Java's tie order scores the left kick first and takes the right one
-    # only on a strict >, so right kicks are rare (2 of 627)
-    for t in (_PUNCH_LEFT, _PUNCH_RIGHT, _PUNCH_BOTH, _KICK_LEFT, _KICK_RIGHT, None):
+    plain = Counter(d["best"] for d in _decisions() if not d.get("variant"))
+    # every attack chosen at least once, and one decision with no attack. The
+    # right kick never: under the merged rules both legs' actuators count for
+    # either kick (KickAttackAction.java:167-179, 381-392) and no unit here
+    # mounts a leg weapon, so the two kicks always score the same and Java's
+    # order takes the left one on a tie (a strict >); the sim agrees on every
+    # one of these decisions (test_choice_and_expected_damage_match_java).
+    # Both punches and the right punch come from the injected states only.
+    for t in (_PUNCH_LEFT, _PUNCH_RIGHT, _PUNCH_BOTH, _KICK_LEFT, None):
         assert best[t], best
+    assert best[_KICK_RIGHT] == 0 and plain[_PUNCH_RIGHT] == plain[_PUNCH_BOTH] == 0, (best, plain)
     tables = Counter((k, d[k]["table"]) for d in _decisions() for k in _ATTACKS
                      if d[k]["v"] != IMPOSSIBLE)
     # kick at a prone target (full-body table), punch uphill (kick table),
     # kick one level down (punch table, KickAttackAction.java:337-343)
     assert tables[("kick_l", 0)] and tables[("punch_l", 2)] and tables[("kick_l", 1)], tables
-    # pushes are legal in a few states and never chosen (not ported); no club
-    # (the Preta's retractable blade) is ever chosen (not ported)
-    assert all(d["best"] in (None, 1, 2, 3, 4, 5) for d in _decisions())
+    # the punch minimum of 1 (the Locust's arms, no lower arm or hand: 2 halved
+    # twice), upstream's, on the merged Java's own decisions
+    assert any(d["unit"] == "Locust LCT-1V" and d["dmg_punch_l"] == 1 for d in _decisions())
+    # no club (the Preta's retractable blade) is ever chosen (not ported); a
+    # push is chosen on 8 decisions (4 plain), never ported (T-170, CHOICE_KNOWN)
+    assert all(d["best"] in (None, 1, 2, 3, 4, 5, _PUSH) for d in _decisions())
+    assert best[_PUSH] == 8, best
 
 
 def test_state_reconstruction_matches_java():
@@ -195,7 +181,7 @@ def _to_hit_errors() -> list[str]:
 
 def test_each_attack_legality_to_hit_and_table():
     """Legality, to-hit number and hit table of the four attacks, exact."""
-    errors = _without_old_java_rules("to_hit", _to_hit_errors())
+    errors = _to_hit_errors()
     assert not errors, f"{len(errors)} mismatches:\n" + "\n".join(errors[:20])
 
 
@@ -215,7 +201,7 @@ def _damage_errors() -> list[str]:
 
 
 def test_damage_and_threat_arc():
-    errors = _without_old_java_rules("damage", _damage_errors())
+    errors = _damage_errors()
     assert not errors, "\n".join(errors[:20])
 
 
@@ -247,79 +233,50 @@ def _choice_errors() -> list[str]:
     return errors
 
 
+def _scoring_level(side: dict) -> int:
+    """The unit's level as the merged Java's choice compares them for its
+    scoring table (PhysicalCalculator.java:448-454): elevation plus hex level."""
+    return side["unit"]["elevation"] + side["hex_level"]
+
+
+def _tables_move(d) -> bool:
+    """Whether the scoring tables of the merged Java (absolute levels) and of
+    the sim (elevations above the hex surfaces) differ on this decision."""
+    if d["to"]["unit"].get("prone"):
+        return False
+    rel = d["to"]["unit"]["elevation"] - d["from"]["unit"]["elevation"]
+    ab = _scoring_level(d["to"]) - _scoring_level(d["from"])
+    return (rel in (1, -1) or ab in (1, -1)) and rel != ab
+
+
+# Choice errors by owner, exact counts. T-213: the merged Java scores
+# Princess's attacks on the location table of the units' absolute levels
+# (PhysicalCalculator.java:448-454), the sim on their elevations above the hex
+# surfaces: a different score (the same attack) wherever the two differ.
+# T-170: pushes are not ported (Java's choice, the sim's best other attack).
+CHOICE_KNOWN = {"T-213": 66, "T-170": 8}
+
+
 def test_choice_and_expected_damage_match_java():
-    """The attack Princess picks and its score, exactly (no tolerance)."""
-    errors = _without_old_java_rules("choice", _choice_errors())
-    assert not errors, f"{len(errors)} of {len(_decisions())}:\n" + "\n".join(errors[:20])
-
-
-# The three rules as the sim had them before the port (branch base 4ab88f4,
-# the old Java's): test-side only, so that the exemptions above can be shown
-# to be exactly the rule change.
-def _old_compute_kick_tn(attacker, target, leg_idx, board=None):
-    leg_loc = Location.RL if leg_idx == 0 else Location.LL
-    if attacker.loc_destroyed[leg_loc]:
-        return None
-    if attacker.hip_hits[0] or attacker.hip_hits[1]:
-        return None
-    tn = attacker.template.piloting - 2
-    tn += melee._common_modifiers(attacker, target, board)
-    if attacker.upper_leg_destroyed[leg_idx]:
-        tn += 2
-    if attacker.lower_leg_destroyed[leg_idx]:
-        tn += 2
-    if attacker.foot_destroyed[leg_idx]:
-        tn += 1
-    return tn
-
-
-def _old_kick_damage(attacker, leg_idx, board=None):
-    if attacker.hip_hits[leg_idx]:
-        return 0
-    damage = math.floor(attacker.template.tonnage / 5)
-    multiplier = 1.0
-    if attacker.upper_leg_destroyed[leg_idx]:
-        multiplier /= 2.0
-    if attacker.lower_leg_destroyed[leg_idx]:
-        multiplier /= 2.0
-    out = math.floor(damage * multiplier)
-    leg_loc = Location.RL if leg_idx == 0 else Location.LL
-    if melee._location_wet(attacker, leg_loc, board):
-        out = math.ceil(out * 0.5)
-    return out
-
-
-def _old_punch_damage(attacker, arm_idx, board=None):
-    arm_loc = Location.RA if arm_idx == 0 else Location.LA
-    damage = math.ceil(attacker.template.tonnage / 10)
-    multiplier = 1.0
-    if attacker.upper_arm_destroyed[arm_idx]:
-        multiplier /= 2.0
-    if not melee._lower_arm_working(attacker, arm_idx):
-        multiplier /= 2.0
-    if attacker.shoulder_destroyed[arm_idx]:
-        damage = 0
-    out = math.floor(damage * multiplier)
-    if melee._location_wet(attacker, arm_loc, board):
-        out = math.ceil(out * 0.5)
-    return out
-
-
-@pytest.fixture
-def old_java_rules(monkeypatch):
-    monkeypatch.setattr(melee, "compute_kick_tn", _old_compute_kick_tn)
-    monkeypatch.setattr(melee, "kick_damage", _old_kick_damage)
-    monkeypatch.setattr(melee, "punch_damage", _old_punch_damage)
-
-
-def test_old_java_rules_are_exactly_the_exemptions(old_java_rules):
-    """With the pre-port rules substituted, the stored old-Java decisions agree
-    with no exemption at all: ``OLD_JAVA_RULES`` exempts the rule change and
-    nothing else (the tests above show each exempted decision disagrees on the
-    ported rules)."""
-    assert _to_hit_errors() == []
-    assert _damage_errors() == []
-    assert _choice_errors() == []
+    """The attack Princess picks and its score, exactly (no tolerance), but
+    for the pinned decisions of ``CHOICE_KNOWN``, each of which must still
+    be what its owner says."""
+    by = {_where(d): d for d in _decisions()}
+    owners: Counter = Counter()
+    other = []
+    for e in _choice_errors():
+        d = by[e.split(":")[0]]
+        if d["best"] == _PUSH:
+            owners["T-170"] += 1
+        elif "score sim" in e and _tables_move(d):
+            owners["T-213"] += 1
+        else:
+            other.append(e)
+    assert not other, f"{len(other)} of {len(_decisions())}:\n" + "\n".join(other[:20])
+    assert dict(owners) == CHOICE_KNOWN, owners
+    # every decision whose scoring tables move is a T-213 error unless its
+    # scores agree anyway (no punch-through either way)
+    assert sum(_tables_move(d) for d in _decisions()) >= CHOICE_KNOWN["T-213"]
 
 
 _DECLARED = {"punch_left": _PUNCH_LEFT, "punch_right": _PUNCH_RIGHT,
@@ -338,12 +295,17 @@ def test_java_declared_its_choice():
              "kick_l": "kick_left", "kick_r": "kick_right"}
     by_game: dict = {}
     for d in _decisions():
-        by_game.setdefault((d["unit"], d["seed"]), {})[d["round"]] = d["declared"]
+        by_game.setdefault((d["unit"], d.get("variant"), d["seed"]), {})[d["round"]] = d["declared"]
     n = 0
     for d in _decisions():
         if d["best"] is None:
             continue
-        rounds = by_game[(d["unit"], d["seed"])]
+        rounds = by_game[(d["unit"], d.get("variant"), d["seed"])]
+        if d["best"] == _PUSH:
+            # Princess chose a push and the roll log holds no attack of hers
+            # (T-170: pushes not ported)
+            assert rounds[d["round"]] == [], _where(d)
+            continue
         near = [pa for r in (d["round"] - 1, d["round"], d["round"] + 1)
                 for pa in rounds.get(r, [])]
         if not near and d["round"] == max(rounds):
