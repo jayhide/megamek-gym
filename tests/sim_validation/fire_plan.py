@@ -54,7 +54,9 @@ HBK, PRETA, TBT = "Hunchback HBK-4G", "Preta C-PRT-O Invictus", "Trebuchet TBT-5
 FIRE_PLAN_FIXTURES = {
     "fire_plan_jenner": dict(rl=JR7D, opp=JR7D, seed=7, facing="any", heat="hot", damage="none"),
     "fire_plan_locust": dict(rl=LCT, opp=LCT, seed=10, facing="any", heat="critical", damage="none"),
-    "fire_plan_urbanmech": dict(rl=URBIE, opp=URBIE, seed=7, facing="any", heat="hot",
+    # seed 3 since 2026-12-16 (T-437: seed 7 compares 6 to-hit numbers on the
+    # new Java; seeds 1-24, validation-coverage-floors entry)
+    "fire_plan_urbanmech": dict(rl=URBIE, opp=URBIE, seed=3, facing="any", heat="hot",
                                 damage="low_ammo"),
     "fire_plan_hunchback": dict(rl=HBK, opp=HBK, seed=4, facing="face", heat="very_hot", damage="none"),
     "fire_plan_trebuchet": dict(rl=TBT, opp=TBT, seed=13, facing="any", heat="hot", damage="low_ammo"),

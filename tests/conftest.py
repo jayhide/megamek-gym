@@ -885,6 +885,21 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
                                     {"owner": 1, "prone": True}]},
     )
 
+    # 196. get_up_head_trace — get_up_trace with a gyro hit from an earlier
+    # phase on both Trebuchets (inject_state crit_state gyro_hits 1 on the
+    # server's copy: +3 to stand), so they fall again and again; a fall lands on
+    # the head (TestCrewRollRecords's ("damage", "head") floor, T-432: no seed of
+    # 1-200 plays get_up_trace's own head fall on the new Java). Seed 7 (of
+    # 1-24: 7, 12, 15, 17 fall on the head; 7 also meets get_up_trace's floors).
+    tasks["get_up_head_trace"] = lambda: collect_dual_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 196,
+        max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=7,
+        initial_state={"entities": [
+            {"owner": o, "prone": True, "crit_state": {"gyro_hits": 1},
+             "crit_state_on_server": True} for o in (0, 1)]},
+    )
+
     # 50. ammo_ejection_trace — ammo_explosion_trace at another pinned seed: the
     # loaded bin explodes while the left torso still has structure, so the
     # center torso survives the 20 points and the unit is lost to the ejection
@@ -1954,6 +1969,11 @@ def ammo_explosion_trace(_all_traces):
 @pytest.fixture(scope="module")
 def get_up_trace(_all_traces):
     return _get_trace(_all_traces, "get_up_trace")
+
+
+@pytest.fixture(scope="module")
+def get_up_head_trace(_all_traces):
+    return _get_trace(_all_traces, "get_up_head_trace")
 
 
 @pytest.fixture(scope="module")

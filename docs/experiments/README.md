@@ -17,6 +17,7 @@ Newest first. **Generated** from each entry's three-line Bottom line block: neve
 <!-- index:begin -->
 | Date | Entry | Kind | Verdict | Bottom line |
 |---|---|---|---|---|
+| 2026-12-16 | [Live coverage floors restored by injection and new seeds](2026-12-16-validation-coverage-floors.md) | validation | measured | Yes but one: 3 injected duels, 1 injected get-up game, 1 seed. The gyro floor was renamed Java text. Still failing: a cap behind the 407 floor (unchecked 49 > 32, T-531). Found: T-530. |
 | 2026-12-16 | [Upstream sync: fork merged on 1ead294a6b, TW pinned, suites run](2026-12-16-upstream-sync.md) | validation | measured | Merged on branch `upstream-sync-1215` (JDK 21). Integration 26/26, stochastic 45/45, validation 221/269: the 48 failures are shifted dice (28), heat tolerance (9), water cover (6), 5 others. Not cut over. |
 | 2026-12-16 | [Upstream rules audit: net diffs, Total Warfare, rules side](2026-12-16-upstream-rules-audit.md) | diagnostic | measured | 17 changes: 13 tracked (T-209..T-211, T-280), 4 new (T-300..T-303). Damage, crits, heat, skids, LOS, unit data, BV: no change. T-211 jump-water, T-282, T-283 corrected. |
 | 2026-12-16 | [Upstream Princess changes the sim must port, audited](2026-12-16-upstream-princess-audit.md) | scope | measured | 18 behaviour changes reach our scope (11 new T-lines, T-330..T-340, besides T-212..T-214); the largest are closing incentive, posture, hold credit, unmoved discounts, heat tolerance. Identity-hash tie gone. |

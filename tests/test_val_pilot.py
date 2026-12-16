@@ -78,7 +78,10 @@ def _require_crew_injection(obs_list, entity_id, hits):
 # Princess games (melee_trace, roll_log_trace) are not (her moves differ run to
 # run), their floors held in each of four runs.
 _RECORD_FLOORS = {
-    "get_up_trace": {("fall_avoid", True): 2, ("consciousness", True): 1, ("damage", "head"): 1},
+    # the fall onto the head: get_up_head_trace since 2026-12-16 (T-432; get_up_trace's
+    # seed 3 had it, no seed of 1-200 on the new Java does)
+    "get_up_trace": {("fall_avoid", True): 2, ("consciousness", True): 1},
+    "get_up_head_trace": {("fall_avoid", True): 2, ("consciousness", True): 1, ("damage", "head"): 1},
     "water_fall_trace": {("fall_avoid", True): 2},
     "melee_trace": {("fall_avoid", True): 1, ("consciousness", True): 1},
     "roll_log_trace": {("consciousness", True): 1},
@@ -86,7 +89,7 @@ _RECORD_FLOORS = {
     "legged_standing_trace": {("fall_avoid", True): 1},
 }
 
-_RECORD_FIXTURES = ("get_up_trace", "water_fall_trace", "melee_trace", "roll_log_trace",
+_RECORD_FIXTURES = ("get_up_trace", "get_up_head_trace", "water_fall_trace", "melee_trace", "roll_log_trace",
                     "legged_prone_trace", "legged_standing_trace")
 
 
