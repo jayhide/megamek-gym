@@ -842,20 +842,18 @@ class _ListContext:
 def _water_psr(unit: Unit, board: Board, path: tuple,
                piloting: int | None = None) -> tuple[float, bool]:
     """(success probability of the water-entry rolls of the hexes entered,
-    whether any is water off a bridge deck) — as ``movement._step_target``.
+    whether any is water off a bridge deck) — as her unit paths count it
+    (``princess_paths._forgiven_water_psr``: ``movement._step_target``'s
+    rolls, each forgiven by ``water_entry_odds``, PathRanker.java:576-626).
     A unit that starts prone makes none (``princess_paths
     .water_roll_piloting``: Java's ``checkWaterMove`` needs ``canFall()``)."""
-    from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
-    from megamek_gym.sim.princess_paths import water_roll_piloting
+    from megamek_gym.sim import princess_paths
     if unit.prone or piloting is None:
-        piloting = water_roll_piloting(unit)
-    p, wet_any = 1.0, False
-    for hx, hy in path:
-        depth = board._depth[hx][hy]
-        if depth > 0 and not board.on_bridge_deck(hx, hy):
-            wet_any = True
-            p = p * _PSR_PROBS.get(piloting + water_psr_modifier(depth), 0.0)
-    return p, wet_any
+        piloting = princess_paths.water_roll_piloting(unit)
+    wet_any = any(board._depth[hx][hy] > 0 and not board.on_bridge_deck(hx, hy) for hx, hy in path)
+    if not wet_any:
+        return 1.0, False
+    return princess_paths._forgiven_water_psr(path, board, piloting), True
 
 
 def _mp_legal(unit: Unit, mp: int, run_blocked: bool, first_forward: bool) -> bool:

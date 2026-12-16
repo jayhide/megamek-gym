@@ -1020,7 +1020,7 @@ def _lr(off: dict, owners: dict) -> dict:
 # the list is built from Java's own destinations; on Downtown her current
 # distance, rlCurDist, and with it the DEFEND gate); T-480: the replayed
 # posture of one Downtown decision
-_LR_W = {"successProbability": ("T-471", "T-482"), "fallMod": ("T-471", "T-482"), "braveryMod": ("T-456",),
+_LR_W = {"successProbability": ("T-471",), "fallMod": ("T-471",), "braveryMod": ("T-456",),
          "closestEnemyDistance": ("T-456",), "facingMod": ("T-456",), "myAttackFiring": ("T-456",),
          "rlMoveDiscount": ("T-456",)}
 _LR_D = {"aggressionMod": ("T-456", "T-480"), "combatPosture": ("T-480",), "rlCurDist": ("T-456",),
@@ -1031,13 +1031,14 @@ _LR_D = {"aggressionMod": ("T-456", "T-480"), "combatPosture": ("T-480",), "rlCu
          "rlMoveDiscount": ("T-456",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
     # wading cost ported: 59 more kept paths found, 8 fewer fall terms off; the
-    # leg-breach water rule (2026-12-16-port-small-terrain-terms): 4 more decisions' kept paths found
+    # leg-breach water rule (2026-12-16-port-small-terrain-terms): 4 more decisions' kept paths found;
+    # the water-entry forgiveness on the list too (as her unit paths): fall terms off 14 -> 9, all T-471's road rolls
     "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2116, "decisions": 96,
                        "other paths": 2116, "no kept path in the sim's list": 1, "skipped: partial": 4,
                        "skipped: her elevation": 2}),
               _lr({("braveryMod", "other"): 1, ("closestEnemyDistance", "other"): 1, ("facingMod", "other"): 1,
-                   ("fallMod", "other"): 14, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
-                   ("successProbability", "other"): 14}, _LR_W)),
+                   ("fallMod", "other"): 9, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
+                   ("successProbability", "other"): 9}, _LR_W)),
     "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
                           "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
                           "skipped: partial": 5, "skipped: her elevation": 5,
