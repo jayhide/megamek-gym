@@ -91,11 +91,16 @@ reply-plane representative found while checking `test_reply`.
 - `ruff check .` clean; `-m exhaustive -n 4`: 76 passed.
 - Parity gate (`outcome_parity.py gate --workers 4`, 25,000 sim games): 12 groups. BRANCH: Princess Downtown
   Locust, Preta, Trebuchet, UrbanMech; Woodland Preta, UrbanMech (Downtown draws / caps up, losses down).
-  MOVED: dual Jenner BattleForce 2 (no Princess in these games: a rules change, the divided-line fire rule the likely one, not isolated), Princess Downtown Hunchback,
+  MOVED: dual Jenner BattleForce 2 (no Princess movement in these games; isolated on integ-followups: the shared fire-control port, T-212 heat tolerance and T-340 spotting, +4.5 of the +5.2 WIN-gap move; the divided-line rule +0.2; T-581), Princess Downtown Hunchback,
   BattleForce 2 Jenner park3-13, Woodland Jenner park6-5 (toward Java), Woodland Trebuchet (toward Java),
   BattleForce 2 UrbanMech. Cause: the Princess ports and the fire rule, measured against the accepted table's
   **old-Java** reference cells; the table is not re-recorded here: its Java cells wait for re-collection on the
   new Java (T-208), the groups are T-581.
+- Dual Jenner BattleForce 2, isolated (`gate --only`, integ-followups): WIN gap +5.7 on master `6cb2c68` and every
+  first-parent merge up to `2dd7724`; inside the `fix-t431-t430` merge +8.0 at `f6ed8f2` (T-212 heat tolerance; the
+  heat panels appear, sim 2.0 vs Java 3.7-4.1), +7.2 at `7c9991c` (T-339), +10.2 at `8100d04` (T-340 spots), to-hit floor
+  `c5d488e` 0, divided line `9fabf33` +0.2 (final +10.2). Away from the reference, which is old Java (`ce1c938d5f`,
+  collected 2026-11-28): the move ports the new Java's fire control, so it gives no verdict until re-collected (T-208).
 - Integration: 26 passed (87 s). Validation: 355 passed, 1 failed (713 s): `test_val_ammo`
   `TestPrincessDryBin::test_java_princess_fights_on_by_default` (T-583, Java's Princess backs off once; restated on integ-followups: no withdrawal against the switch-on arm, the backing off is her combat posture `PostureResolver` turning DEFEND on her own approach).
 - Game hashes: re-recorded (`--games 8 --first-seed 1000`, default and long), compiled = pure Python on all 408
