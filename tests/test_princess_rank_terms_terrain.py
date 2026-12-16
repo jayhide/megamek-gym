@@ -335,27 +335,27 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 # Water (BattleForce 2). T-334: water entry forgiven at 0.95 (depth 1) in the
 # success probability, the hazard's new estimates (entry fall odds x the
 # submerged locations, standing still in water); T-351: its jump branch.
-# Single decisions outside water: T-410 (bridge ends), T-441 (the unmoved
-# enemy's end set off the bridge), T-442 (moved threat), T-443 (one path /
+# Single decisions outside water: T-410 (bridge ends), T-451 (the unmoved
+# enemy's end set off the bridge), T-452 (moved threat), T-453 (one path /
 # one position).
-_W_TOTAL = ("T-334", "T-351", "T-410", "T-441", "T-442")
-_W_ALL = ("T-330", "T-331") + _W_TOTAL + ("T-443",)
-_D_TOTAL = ("T-038", "T-213", "T-334", "T-351", "T-441", "T-443")
-_D_ALL = ("T-330", "T-331") + _D_TOTAL + ("T-444",)
+_W_TOTAL = ("T-334", "T-351", "T-410", "T-451", "T-452")
+_W_ALL = ("T-330", "T-331") + _W_TOTAL + ("T-453",)
+_D_TOTAL = ("T-038", "T-213", "T-334", "T-351", "T-451", "T-453")
+_D_ALL = ("T-330", "T-331") + _D_TOTAL + ("T-454",)
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
-        "successProbability": (PIN(155, "T-334", "T-443"), PIN(132, "T-334")),
-        "fallMod": (PIN(155, "T-334", "T-443"), PIN(132, "T-334")),
+        "successProbability": (PIN(155, "T-334", "T-453"), PIN(132, "T-334")),
+        "fallMod": (PIN(155, "T-334", "T-453"), PIN(132, "T-334")),
         "damageExpectedPath": (PIN(140, "T-334", "T-351"), PIN(113, "T-334", "T-351")),
-        "myAttackFiring": (MATCHES, PIN(2, "T-441")),
-        "rlEnemyFire": (MATCHES, PIN(2, "T-441")),
-        "rlEnemyPhys": (PIN(4, "T-442"), PIN(4, "T-410", "T-441")),
+        "myAttackFiring": (MATCHES, PIN(2, "T-451")),
+        "rlEnemyFire": (MATCHES, PIN(2, "T-451")),
+        "rlEnemyPhys": (PIN(4, "T-452"), PIN(4, "T-410", "T-451")),
         "damageExpectedTotal": (PIN(142, *_W_TOTAL), PIN(115, *_W_TOTAL)),
-        "braveryMod": (PIN(196, *_W_TOTAL, "T-443"), PIN(147, *_W_TOTAL)),
-        "closestEnemyDistance": (PIN(1, "T-443"), MATCHES),
-        "closeRangeIncentive": (PIN(1, "T-443"), MATCHES),
-        "rlCloseProximity": (PIN(1, "T-443"), MATCHES),
-        "rlMoveDiscount": (PIN(1, "T-443"), MATCHES),
+        "braveryMod": (PIN(196, *_W_TOTAL, "T-453"), PIN(147, *_W_TOTAL)),
+        "closestEnemyDistance": (PIN(1, "T-453"), MATCHES),
+        "closeRangeIncentive": (PIN(1, "T-453"), MATCHES),
+        "rlCloseProximity": (PIN(1, "T-453"), MATCHES),
+        "rlMoveDiscount": (PIN(1, "T-453"), MATCHES),
         "aggressionMod": (PIN(233, *T330), PIN(200, *T330)),
         "combatPosture": (PIN(233, *T330), PIN(200, *T330)),
         "rlCurDist": (PIN(491, *T330), PIN(365, *T330)),
@@ -365,20 +365,20 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "rlHeatSinkHex": (PIN(491, *T331), PIN(365, *T331)),
         "utility": (PIN(351, *_W_ALL), PIN(284, *_W_ALL)),
     }),
-    # Downtown. T-444: her success probability off the water (most of it);
+    # Downtown. T-454: her success probability off the water (most of it);
     # T-038: the building hazard (unported); T-213: her physical choice with
-    # the RL unit in a building (absolute levels); T-441: the unmoved enemy's
+    # the RL unit in a building (absolute levels); T-451: the unmoved enemy's
     # end set; T-334 / T-351: jumps into the pool
     "downtown": _pins({
-        "successProbability": (PIN(78, "T-334", "T-444"), PIN(168, "T-334", "T-444")),
-        "fallMod": (PIN(78, "T-334", "T-444"), PIN(168, "T-334", "T-444")),
-        "damageExpectedPath": (PIN(48, "T-038", "T-334", "T-351", "T-443"), PIN(48, "T-038", "T-334", "T-351")),
-        "myAttackFiring": (PIN(1, "T-443"), PIN(19, "T-441")),
+        "successProbability": (PIN(78, "T-334", "T-454"), PIN(168, "T-334", "T-454")),
+        "fallMod": (PIN(78, "T-334", "T-454"), PIN(168, "T-334", "T-454")),
+        "damageExpectedPath": (PIN(48, "T-038", "T-334", "T-351", "T-453"), PIN(48, "T-038", "T-334", "T-351")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
         "myAttackPhysical": (PIN(24, "T-213"), MATCHES),
-        "rlEnemyFire": (PIN(1, "T-443"), PIN(13, "T-441")),
-        "rlEnemyPhys": (MATCHES, PIN(42, "T-441")),
+        "rlEnemyFire": (PIN(1, "T-453"), PIN(13, "T-451")),
+        "rlEnemyPhys": (MATCHES, PIN(42, "T-451")),
         "damageExpectedTotal": (PIN(49, *_D_TOTAL), PIN(84, *_D_TOTAL)),
-        "braveryMod": (PIN(87, *_D_TOTAL, "T-444"), PIN(135, *_D_TOTAL, "T-444")),
+        "braveryMod": (PIN(87, *_D_TOTAL, "T-454"), PIN(135, *_D_TOTAL, "T-454")),
         "aggressionMod": (PIN(116, *T330), PIN(165, *T330)),
         "combatPosture": (PIN(116, *T330), PIN(165, *T330)),
         "rlCurDist": (PIN(228, *T330), PIN(494, *T330)),
@@ -390,13 +390,13 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so T-333 shows on her long-range list (test_long_range_list_terms).
-    # T-079: Locust seed 5 round 2's divided line, as in the open set; T-441:
+    # T-079: Locust seed 5 round 2's divided line, as in the open set; T-451:
     # one unmoved end set
     "sprint": _pins({
-        "myAttackFiring": (PIN(1, "T-079"), PIN(1, "T-441")),
-        "rlEnemyPhys": (MATCHES, PIN(1, "T-441")),
-        "damageExpectedTotal": (MATCHES, PIN(1, "T-441")),
-        "braveryMod": (PIN(1, "T-079"), PIN(1, "T-441")),
+        "myAttackFiring": (PIN(1, "T-079"), PIN(1, "T-451")),
+        "rlEnemyPhys": (MATCHES, PIN(1, "T-451")),
+        "damageExpectedTotal": (MATCHES, PIN(1, "T-451")),
+        "braveryMod": (PIN(1, "T-079"), PIN(1, "T-451")),
         "aggressionMod": (PIN(148, *T330), PIN(114, *T330)),
         "combatPosture": (PIN(148, *T330), PIN(114, *T330)),
         "rlCurDist": (PIN(321, *T330), PIN(230, *T330)),
@@ -404,7 +404,7 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "rlHeatSinkBoost": (PIN(244, *T331), PIN(163, *T331)),
         "positionHoldMod": (PIN(57, *T331), PIN(42, *T331)),
         "rlHeatSinkHex": (PIN(321, *T331), PIN(230, *T331)),
-        "utility": (PIN(177, *T330, *T331, "T-079"), PIN(136, *T330, *T331, "T-441")),
+        "utility": (PIN(177, *T330, *T331, "T-079"), PIN(136, *T330, *T331, "T-451")),
     }),
 }
 
@@ -422,13 +422,13 @@ FILTER: dict[str, dict] = {
 }
 # Java's pick among the sim's best keys (decisions that differ)
 CHOICE: dict[str, object] = {"water": PIN(245, *_W_ALL), "downtown": PIN(151, *_D_ALL),
-                             "sprint": PIN(168, *T330, *T331, "T-079", "T-441")}
+                             "sprint": PIN(168, *T330, *T331, "T-079", "T-451")}
 # The ranked set (validatePaths) against Java's: T-334's forgiveness reaches
 # its PSR tolerance (Java keeps water entries the sim drops), and the
 # candidate-path gaps of water boards
 RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 773, "Java extra": 42, "sim extra": 36, "both": 5}),
-    # T-444's probabilities reach the tolerance; the collapse check (T-338) is not separated here
+    # T-454's probabilities reach the tolerance; the collapse check (T-338) is not separated here
     "downtown": Counter({"same": 453, "both": 156, "Java extra": 95, "sim extra": 18}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
@@ -572,7 +572,7 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
 # on the MoveToContact decisions), by outcome; ``wades``: Java's ground path
 # steps into water
 LONG_RANGE: dict[str, Counter] = {
-    # T-440: Java's destinations are mostly a board edge or scattered hexes,
+    # T-450: Java's destinations are mostly a board edge or scattered hexes,
     # not the enemy's hex and ring; where they are, their order differs
     # ("dests") on 10 of 13. T-337: the one ground path that wades differs.
     "water": Counter({"destinations not one hex and its ring": 87, "skipped: partial": 4,
@@ -683,7 +683,7 @@ def test_flank_kick_reads_facing_5(name):
         if not any(java["rlEnemyPhys"] for java, _s, _p in paths):
             continue
         if not all(sim["rlEnemyPhys"] == java["rlEnemyPhys"] for java, sim, _p in paths):
-            # off Java's for its own pinned cause (the end sets differ: T-410, T-441)
+            # off Java's for its own pinned cause (the end sets differ: T-410, T-451)
             n["flank kick off Java's"] += 1
             continue
         n["flank kick on a kept path"] += 1
@@ -708,16 +708,16 @@ def test_flank_kick_reads_facing_5(name):
 # not named here (and not wholly pinned to T-330 / T-331 or the utility) mismatch nowhere.
 _WET = ("enters water", "wet start")
 _WATER_T410 = {("BattleForce", "Jenner", 3, 7, 0): "T-410", ("BattleForce", "Jenner", 3, 8, 0): "T-410"}
-_WATER_T441 = {("BattleForce", "Hunchback", 4, 2, 0): "T-441",
-               ("BattleForce", "Locust", 3, 6, 0, "start 2,1"): "T-441"}
-_WATER_T442 = {("BattleForce", "Hunchback", 1, 4, 0, "start 2,1"): "T-442", ("BattleForce", "Preta", 2, 5, 0): "T-442",
-               ("BattleForce", "Preta", 7, 13, 0): "T-442", ("BattleForce", "Preta", 7, 16, 0): "T-442"}
-_WATER_T443_PSR = {("BattleForce", "Preta", 5, 5, 0, "start 2,1"): "T-443"}
-_WATER_T443_POS = {("BattleForce", "Jenner", 4, 12, 0, "start 2,1"): "T-443"}
+_WATER_T441 = {("BattleForce", "Hunchback", 4, 2, 0): "T-451",
+               ("BattleForce", "Locust", 3, 6, 0, "start 2,1"): "T-451"}
+_WATER_T442 = {("BattleForce", "Hunchback", 1, 4, 0, "start 2,1"): "T-452", ("BattleForce", "Preta", 2, 5, 0): "T-452",
+               ("BattleForce", "Preta", 7, 13, 0): "T-452", ("BattleForce", "Preta", 7, 16, 0): "T-452"}
+_WATER_T443_PSR = {("BattleForce", "Preta", 5, 5, 0, "start 2,1"): "T-453"}
+_WATER_T443_POS = {("BattleForce", "Jenner", 4, 12, 0, "start 2,1"): "T-453"}
 # a field whose every path is its owners' (no narrower class shown yet: its
 # pin is the whole check)
 ANY = (("*",), {})
-_DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-443"}
+_DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-453"}
 CAUSES: dict[str, dict[str, tuple]] = {
     "water": {
         "successProbability": (_WET, _WATER_T443_PSR),
@@ -737,7 +737,7 @@ CAUSES: dict[str, dict[str, tuple]] = {
         "successProbability": ANY,
         "fallMod": ANY,
         "damageExpectedPath": (("building", "building start", "enters water"),
-                               {("Downtown", "Locust", 4, 6, 0): "T-443"}),
+                               {("Downtown", "Locust", 4, 6, 0): "T-453"}),
         "myAttackFiring": (("d:ends differ",), _DOWN_T443),
         "rlEnemyFire": (("d:ends differ",), _DOWN_T443),
         "myAttackPhysical": (("d:rl in building",), {}),
@@ -849,16 +849,16 @@ def _lr(off: dict, owners: dict) -> dict:
     return {(f, k): (v, owners.get(f) or dflt[f]) for (f, k), v in off.items()}
 
 
-# T-440: the list's other single-decision residuals (distance, closing, fire)
+# T-450: the list's other single-decision residuals (distance, closing, fire)
 _LR_W = {"successProbability": ("T-334",), "fallMod": ("T-334",), "damageExpectedPath": ("T-334", "T-351"),
-         "damageExpectedTotal": ("T-334", "T-351"), "braveryMod": ("T-334", "T-351", "T-440"),
-         "closestEnemyDistance": ("T-440",), "facingMod": ("T-440",), "myAttackFiring": ("T-440",),
-         "rlMoveDiscount": ("T-440",)}
-_LR_D = {"successProbability": ("T-444",), "fallMod": ("T-444",), "damageExpectedPath": ("T-038",),
-         "damageExpectedTotal": ("T-038", "T-440"), "braveryMod": ("T-038", "T-440", "T-444"),
-         "closestEnemyDistance": ("T-440",), "closeRangeIncentive": ("T-440",), "rlClosePremium": ("T-440",),
-         "rlCloseProximity": ("T-440",), "myAttackFiring": ("T-440",), "rlEnemyPhys": ("T-440",),
-         "rlMoveDiscount": ("T-440",)}
+         "damageExpectedTotal": ("T-334", "T-351"), "braveryMod": ("T-334", "T-351", "T-450"),
+         "closestEnemyDistance": ("T-450",), "facingMod": ("T-450",), "myAttackFiring": ("T-450",),
+         "rlMoveDiscount": ("T-450",)}
+_LR_D = {"successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpectedPath": ("T-038",),
+         "damageExpectedTotal": ("T-038", "T-450"), "braveryMod": ("T-038", "T-450", "T-454"),
+         "closestEnemyDistance": ("T-450",), "closeRangeIncentive": ("T-450",), "rlClosePremium": ("T-450",),
+         "rlCloseProximity": ("T-450",), "myAttackFiring": ("T-450",), "rlEnemyPhys": ("T-450",),
+         "rlMoveDiscount": ("T-450",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
     "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2048, "decisions": 88,
                        "other paths": 2048, "no kept path in the sim's list": 9, "skipped: partial": 4,

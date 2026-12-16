@@ -2,7 +2,7 @@
 
 > **Bottom line** — *Princess rank-term sets: water, Downtown, sprint* · kind `validation` · verdict `prepared`
 > **Q:** Can the water, building, sprint, long-range and facing-5 changes of the upstream Princess audit be pinned term by term against new-Java decisions?
-> **A:** Yes: 3 sets, 990 / 1,153 / 649 decisions; every off term pinned to an owner (T-334 water fall terms 155 / 132, T-444 Downtown PSR, T-440 long-range destinations new). T-336 holds: closed.
+> **A:** Yes: 3 sets, 990 / 1,153 / 649 decisions; every off term pinned to an owner (T-334 water fall terms 155 / 132, T-454 Downtown PSR, T-450 long-range destinations new). T-336 holds: closed.
 
 Date: 2026-12-16 · Status: concluded (tests first; nothing ported)
 Git: megamek-gym branch `rank-term-set-terrain` (from `princess-integ` `d0d76d8`: T-214, T-332, T-213 ported), megamek branch
@@ -44,15 +44,15 @@ sim candidates (5 decisions); Downtown 365 not Engaged, 28 a building fell (the 
 
 | Field | water (856) | Downtown (722) | sprint (551) | Owner |
 |---|---|---|---|---|
-| successProbability, fallMod | 155/491 \| 132/365 | 78/228 \| 168/494 | 0 \| 0 | T-334 (water entry; T-443 one path) / T-444 (Downtown off water) |
-| damageExpectedPath (hazard) | 140 \| 113 | 48 \| 48 | 0 \| 0 | T-334, T-351 (jumps into water); T-038 (building hazard, unported); T-443 |
-| myAttackFiring | 0 \| 2 | 1 \| 19 | 1 \| 1 | T-441 (end set); T-443; T-079 (sprint set: Woodland's divided line) |
-| rlEnemyFire | 0 \| 2 | 1 \| 13 | 0 \| 0 | T-441; T-443 |
+| successProbability, fallMod | 155/491 \| 132/365 | 78/228 \| 168/494 | 0 \| 0 | T-334 (water entry; T-453 one path) / T-454 (Downtown off water) |
+| damageExpectedPath (hazard) | 140 \| 113 | 48 \| 48 | 0 \| 0 | T-334, T-351 (jumps into water); T-038 (building hazard, unported); T-453 |
+| myAttackFiring | 0 \| 2 | 1 \| 19 | 1 \| 1 | T-451 (end set); T-453; T-079 (sprint set: Woodland's divided line) |
+| rlEnemyFire | 0 \| 2 | 1 \| 13 | 0 \| 0 | T-451; T-453 |
 | myAttackPhysical | 0 \| 0 | 24 \| 0 | 0 \| 0 | T-213 (RL unit in a building: absolute levels) |
-| rlEnemyPhys | 4 \| 4 | 0 \| 42 | 0 \| 1 | T-442 (moved threat), T-410 / T-441 (end sets) |
+| rlEnemyPhys | 4 \| 4 | 0 \| 42 | 0 \| 1 | T-452 (moved threat), T-410 / T-451 (end sets) |
 | damageExpectedTotal | 142 \| 115 | 49 \| 84 | 0 \| 1 | the above |
 | braveryMod | 196 \| 147 | 87 \| 135 | 1 \| 1 | the above + the success probability |
-| closestEnemyDistance, closeRangeIncentive, rlCloseProximity, rlMoveDiscount | 1 \| 0 | 0 \| 0 | 0 \| 0 | T-443 (one stored position) |
+| closestEnemyDistance, closeRangeIncentive, rlCloseProximity, rlMoveDiscount | 1 \| 0 | 0 \| 0 | 0 \| 0 | T-453 (one stored position) |
 | sprintExposurePenalty | 0 \| 0 | 0 \| 0 | 0 \| 0 (unit paths) | T-333 |
 | aggressionMod, combatPosture | 233 \| 200 | 116 \| 165 | 148 \| 114 | T-330 |
 | rlCurDist | 491 \| 365 | 228 \| 494 | 321 \| 230 | T-330 (the sim has none) |
@@ -61,36 +61,36 @@ sim candidates (5 decisions); Downtown 365 not Engaged, 28 a building fell (the 
 | every other term and input | 0 | 0 | 0 | — |
 | utility | 351 \| 284 | 180 \| 311 | 177 \| 136 | all of the above |
 | her pick among the sim's best keys | 245 of 856 | 151 of 722 | 168 of 551 | all of the above (+ T-335 ties) |
-| ranked set (validatePaths) differs | 83 of 856 | 269 of 722 | 3 of 551 | T-334 (PSR tolerance), T-444, candidate-path gaps |
+| ranked set (validatePaths) differs | 83 of 856 | 269 of 722 | 3 of 551 | T-334 (PSR tolerance), T-454, candidate-path gaps |
 
 - **Water (T-334, T-351)**: every fall-term mismatch but one decision's is a path that enters water or starts in it: Java
   forgives the entry roll (0.9958 for 0.916 at depth 1 = 1 − 0.05 × the fall odds). Every hazard mismatch is a water
   path: walking entries, stand-stills in water ("in water"), and jumps into water (606 + 941 jump paths), where Java's
   fall odds use the jump branch (T-351).
-- **Downtown**: the success probability is off on paths with no water or building step as well (T-444, new): a
+- **Downtown**: the success probability is off on paths with no water or building step as well (T-454, new): a
   same-cache-key sim candidate carries Java's value on only 216 of 1,018 off paths, so the cache order alone does not
   explain it. The hazard's building paths are T-038's unported term. The moved physical choice is off only with the RL
   unit in a building (T-213's open absolute-level part), the unmoved estimates and flank kick only where the sim's
-  potential end set of the RL unit differs from Java's (T-441, new: 193 of 494 unmoved decisions).
+  potential end set of the RL unit differs from Java's (T-451, new: 193 of 494 unmoved decisions).
 - **Sprint (T-333)**: her unit paths hold no sprint on either side (Java's searches and the sim's stay at run MP;
   sprints are her long-range list's decorations), so the unit-path pins match on every sprint term. On her long-range
   list (`test_long_range_list_terms`: Java's kept paths found among the sim's list built from Java's destinations;
   2,908 of 3,756 kept paths, 1,303 sprints) the exposure penalty is off on 57 of the 60 decisions with a kept sprint
   path (Java −250, the sim none; 1,295 of 1,303 paths), the only sprint term off. A sprint's own damage is 0 on both
   sides on every path (the sim's sprint movement discount is 0, `princess.py` `_ATTACKER_MOVEMENT_MOD`). On the
-  water / Downtown lists the off terms are T-334 / T-444 / T-038 and a few single-decision distance, closing and fire
-  terms (T-440).
+  water / Downtown lists the off terms are T-334 / T-454 / T-038 and a few single-decision distance, closing and fire
+  terms (T-450).
 - **Heat-map hot spot (T-338)**: from the logged map the sim's hot spot differs from Java's anchor on 5 water, 5
   Downtown and 1 sprint decisions, all with several entries at the top rating (the only place the bound acts); same on 536 + 810,
   4 + 4 tied ones agree. The port has its failing test (`test_hot_spot`).
-- **Collapse (T-338)**: not separable here: the ranked set differs on 269 Downtown decisions, dominated by T-444's
+- **Collapse (T-338)**: not separable here: the ranked set differs on 269 Downtown decisions, dominated by T-454's
   probabilities reaching the 0.75 tolerance.
-- **Long-range search (T-337, T-440)**: on MoveToContact decisions Java's destination set is the enemy's hex and ring on
+- **Long-range search (T-337, T-450)**: on MoveToContact decisions Java's destination set is the enemy's hex and ring on
   only 13 of 103 water and 87 of 377 Downtown searches; the rest are a board edge or scattered hexes (the open set too: 44
   rings, 31 edges, 8 others of 83). Where it is a ring the order differs (10 of 13, 87 of 87). Of the paths compared,
   the one ground path that wades differs (T-337), as does one that does not (water); the other 104 ground and jump
   paths agree.
-  T-440 (new) owns the destinations; T-337's port is pinned behind it.
+  T-450 (new) owns the destinations; T-337's port is pinned behind it.
 - **Facing 5 (T-336)**: Java's unmoved end sets hold facing 5 on 399 of 404 (open), 94 of 100 (bf2), 341 of 365
   (water), 494 of 494 (Downtown) decisions; the sim's sets hold it too (equal where compared) and its flank kick
   matches Java's on every decision without another cause. Dropping the sim's facing-5 ends moves the flank kick off
@@ -99,7 +99,7 @@ sim candidates (5 decisions); Downtown 365 not Engaged, 28 a building fell (the 
 
 ## Not done
 
-- The collapse rule (T-338) alone: needs Downtown decisions where only `willBuildingCollapse` differs; T-444 first.
+- The collapse rule (T-338) alone: needs Downtown decisions where only `willBuildingCollapse` differs; T-454 first.
 - Prone submerged locations and the breach weights (T-334): in the hazard pins, not separated from the entry odds (few
   prone or armorless water decisions).
 - No term ported, no seeded test re-pinned, no parity gate (out of scope).
@@ -107,7 +107,7 @@ sim candidates (5 decisions); Downtown 365 not Engaged, 28 a building fell (the 
 ## Next steps
 
 1. T-334 + T-351 against the water pins (largest: 155 / 132 decisions' fall terms, 140 / 113 hazards), S-M.
-2. T-444 (Downtown success probability, 246 decisions) before any Downtown port: it moves bravery and the ranked set.
-3. T-440 (long-range destinations) before T-337; T-441 (end sets), T-442, T-443.
+2. T-454 (Downtown success probability, 246 decisions) before any Downtown port: it moves bravery and the ranked set.
+3. T-450 (long-range destinations) before T-337; T-451 (end sets), T-452, T-453.
 4. T-333's penalty (57 decisions on the long-range list, S) and T-338's hot-spot fix (11 decisions, `test_hot_spot`):
    the smallest, alone.
