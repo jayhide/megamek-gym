@@ -218,11 +218,12 @@ def _herding_cases():
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214;
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
     ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
     merged rule's difference: ``test_the_merged_closing_rule_differs``."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
@@ -258,6 +259,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_choice(_herding_filtered.__wrapped__()[0])
 
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_choice(_herding_filtered.__wrapped__()[0])
+
     def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
         sim's order (up to the tie-break stand-in)."""
@@ -284,9 +294,11 @@ class TestAgainstJava:
         (``cache=None``, area and physical context built per call): every
         ranked path of every 12th decision of the path fixture, the RL unit
         moved and unmoved, four boards -- the same floats. Under the merged
-        rank (the closing incentive's memos included, T-214)."""
-        from tests.sim_validation.pre_merge import merged_closing
+        rank (the closing incentive's memos included, T-214; the unmoved
+        discounts' per-board cover labels, T-332)."""
+        from tests.sim_validation.pre_merge import merged_closing, merged_unmoved
         merged_closing(monkeypatch)
+        merged_unmoved(monkeypatch)
         tc = _cands()
         _meta, decs = tc._fixture()
         n = Counter()

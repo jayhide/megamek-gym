@@ -64,10 +64,15 @@ DATA = Path(__file__).parent / "data"
 FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
 # Fixtures that pin one port's fields only (``test_ported_term``): the other
 # terms there are not compared. BattleForce 2 (water, a bridge): T-214's
-# closing incentive, square-up facing and their inputs.
+# closing incentive, square-up facing and their inputs; T-332's fire
+# estimates, discounts and hex labels (partial cover: depth-1 water, not on
+# the open boards). The fire estimates' damage totals and bravery are not
+# pinned there: the water hazard differs (T-334).
 T214_FIELDS = ("closeRangeIncentive", "facingMod", "rlClosePremium", "rlCloseProximity", "rlMelee",
                "rlSquareUp")
-TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz", T214_FIELDS)}
+T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDiscount", "rlConcealment",
+               "rlConcealmentEdge", "rlPartialCover")
+TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz", T214_FIELDS + T332_FIELDS)}
 
 
 class Pending(tuple):
@@ -101,7 +106,7 @@ SIM_ABSENT = {
 NOT_COMPARED = ("isSprinting",)
 SUBSETS = ("moved", "unmoved")
 
-T213, T330, T331, T332 = PENDING("T-213"), PENDING("T-330"), PENDING("T-331"), PENDING("T-332")
+T213, T330, T331 = PENDING("T-213"), PENDING("T-330"), PENDING("T-331")
 # Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through, the sim
 # not (TODO.md T-079); the only moved-enemy fire estimates off
 _DIVIDED_MINE = {("Woodland", "Locust", 5, 2, 0), ("Woodland", "Locust", 6, 2, 0)}
@@ -119,12 +124,12 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "successProbability": _both(MATCHES),
     "fallMod": _both(MATCHES),
     "damageExpectedPath": _both(MATCHES),          # the path's hazard: 0 off water (T-334 on water)
-    "myAttackFiring": {"moved": KNOWN("T-079", _DIVIDED_MINE), "unmoved": T332},
+    "myAttackFiring": {"moved": KNOWN("T-079", _DIVIDED_MINE), "unmoved": MATCHES},   # T-332 ported
     "myAttackPhysical": {"moved": T213, "unmoved": MATCHES},
-    "rlEnemyFire": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": T332},
+    "rlEnemyFire": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": MATCHES},     # T-332 ported
     "rlEnemyPhys": {"moved": T213, "unmoved": MATCHES},   # unmoved: the flank kick (T-336 not seen)
-    "damageExpectedTotal": {"moved": T213, "unmoved": T332},
-    "braveryMod": {"moved": T213, "unmoved": T332},
+    "damageExpectedTotal": {"moved": T213, "unmoved": MATCHES},
+    "braveryMod": {"moved": T213, "unmoved": MATCHES},
     "closestEnemyDistance": _both(MATCHES),
     "aggressionMod": _both(T330),
     "closeRangeIncentive": _both(MATCHES),         # T-214, ported
@@ -137,7 +142,7 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "positionHoldMod": _both(T331),
     "rlAerospace": _both(MATCHES),
     "rlOffBoard": _both(MATCHES),
-    "utility": _both(PENDING("T-213", "T-330", "T-331", "T-332")),
+    "utility": _both(PENDING("T-213", "T-330", "T-331")),
     # inputs of the new terms (T-214's ported; the others the sim has none of yet)
     "rlClosePremium": _both(MATCHES),
     "rlCloseProximity": _both(MATCHES),
@@ -147,21 +152,21 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "rlCurDist": _both(T330),                      # the DEFEND gate reads her current distance
     "positionQuality": _both(T331),
     "rlHeatSinkBoost": _both(T331),
-    "rlMoveDiscount": _both(T332),
-    "rlTerrainDiscount": _both(T332),
-    "rlConcealment": _both(T332),
-    "rlConcealmentEdge": _both(T332),
-    "rlPartialCover": _both(T332),
+    "rlMoveDiscount": _both(MATCHES),              # T-332, ported (an input on every path)
+    "rlTerrainDiscount": _both(MATCHES),
+    "rlConcealment": _both(MATCHES),
+    "rlConcealmentEdge": _both(MATCHES),
+    "rlPartialCover": _both(MATCHES),
     "rlHeatSinkHex": _both(T331),
 }
 STATUS = {(f, s): v for f, by in STATUS_BY_FIELD.items() for s, v in by.items()}
 
 # Terms that read other pending terms' values, and what they wait for
 DEPENDS = {
-    "positionHoldMod": ("T-330", "T-332", "T-213"),  # cap by posture; quality = bravery's inputs
-    "braveryMod": ("T-213", "T-332"),
-    "damageExpectedTotal": ("T-213", "T-332"),
-    "utility": ("T-213", "T-330", "T-331", "T-332"),
+    "positionHoldMod": ("T-330", "T-213"),  # cap by posture; quality = bravery's inputs (T-332 in)
+    "braveryMod": ("T-213",),
+    "damageExpectedTotal": ("T-213",),
+    "utility": ("T-213", "T-330", "T-331"),
 }
 
 # What the replay compares of each fixture, and why the rest is left out
@@ -169,7 +174,7 @@ FILTER = {"open": {"compared": 849, "not Engaged": 88, "fell (stored state is af
                    "her unit already moved": 17, "stale list": 6, "Java path not a sim candidate": 4},
           "bf2": {"compared": 221, "not Engaged": 34, "stale list": 1, "Java path not a sim candidate": 0}}
 # Java's pick among the sim's best keys (rank, hexes moved, expected damage)
-CHOICE = {"open": PENDING("T-213", "T-330", "T-331", "T-332")}
+CHOICE = {"open": PENDING("T-213", "T-330", "T-331")}
 # Java's posture per decision against the sim's (ATTACK: it has none)
 POSTURE = {"open": T330}
 # The stored posture records by Java's posture (test_posture_record)
@@ -499,14 +504,18 @@ class TestOnlyTheAuditedCauses:
 
 # The audited causes and the fields each owns (``docs/experiments/2026-12-16-princess-rank-term-set.md``
 # "Separability"): a pending cause is active on a decision where one of its
-# fields mismatches on a kept path (T-332: unmoved decisions only); a ported
-# cause, which mismatches nowhere, where Java's own value shows it acting.
+# fields mismatches on a kept path; a ported cause, which mismatches nowhere,
+# where Java's own value (on the decision's subset) shows it acting.
 CAUSE_FIELDS = {"T-213": ("myAttackPhysical", "rlEnemyPhys"), "T-330": ("aggressionMod",),
-                "T-331": ("positionHoldMod",), "T-332": ("myAttackFiring", "rlEnemyFire")}
-CAUSE_SUBSET = {"T-332": "unmoved"}
+                "T-331": ("positionHoldMod",)}
+CAUSE_SUBSET: dict[str, str] = {}
 PORTED = {
     # the closing incentive acts (and square-up needs it > 0)
-    "T-214": lambda java: java["closeRangeIncentive"] != 0,
+    "T-214": lambda java, sub: java["closeRangeIncentive"] != 0,
+    # an unmoved-enemy discount below 1 on an estimate that is not 0
+    "T-332": lambda java, sub: sub == "unmoved" and (
+        (java["rlMoveDiscount"] != 1.0 and java["myAttackFiring"] != 0)
+        or (java["rlTerrainDiscount"] != 1.0 and java["rlEnemyFire"] != 0)),
 }
 # Active cause sets per compared decision (the entry's separability table)
 CAUSE_SETS = {"open": Counter({
@@ -516,14 +525,21 @@ CAUSE_SETS = {"open": Counter({
     ("T-213", "T-214", "T-331"): 12, ("T-332",): 9, ("T-213", "T-214", "T-330", "T-331"): 8,
     ("T-330",): 5, ("T-330", "T-332"): 5, ("T-214", "T-330", "T-331"): 4, ("T-213", "T-331"): 4,
     ("T-213", "T-330"): 4, ("T-331",): 2, ("T-213",): 2, ("T-330", "T-331"): 1})}
+# Accepted gaps of single-port fixtures: BattleForce 2 Locust seed 0 round 2,
+# the sim's potential end positions of the unmoved RL unit include end states
+# at the bridge (2,6) and beside it that Java's lack (TODO.md T-410): the
+# convex area, hence the range of both unmoved estimates, differs
+_BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
+TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
+              ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS)}
 # Decisions whose every active cause is ported: utility exact on every kept path
-UTILITY_EXACT = {"open": 159}
+UTILITY_EXACT = {"open": 318}
 
 
 def _causes(sub: str, paths) -> tuple:
     out = set()
     for java, sim, _path in paths:
-        out.update(tid for tid, acts in PORTED.items() if acts(java))
+        out.update(tid for tid, acts in PORTED.items() if acts(java, sub))
         for tid, fields in CAUSE_FIELDS.items():
             if CAUSE_SUBSET.get(tid, sub) == sub and any(sim[f] != java[f] for f in fields):
                 out.add(tid)
@@ -557,8 +573,10 @@ def test_utility_by_cause_set(name):
                                                for f in fields for s in SUBSETS])
 def test_ported_term(name, field, subset):
     """A ported term on a fixture that pins only its port's fields: exact
-    (``==``) on every kept path of every compared decision."""
-    _check(_measure(name)[(field, subset)], MATCHES, f"{name}:{field}[{subset}]")
+    (``==``) on every kept path of every compared decision, but where
+    ``TERM_KNOWN`` names an accepted gap."""
+    _check(_measure(name)[(field, subset)], TERM_KNOWN.get((name, field, subset), MATCHES),
+           f"{name}:{field}[{subset}]")
 
 
 @pytest.mark.parametrize("name", list(TERM_FIXTURES))

@@ -435,11 +435,12 @@ def _compare_decision(rec: dict) -> str:
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214;
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
     ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
     merged rule's difference: ``test_the_merged_closing_rule_differs``."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
@@ -450,6 +451,15 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_ranks_and_pick_of_the_long_range_list()
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
         with pytest.raises(AssertionError):
             self.test_ranks_and_pick_of_the_long_range_list()
 
@@ -977,7 +987,7 @@ class TestRules:
         assert all(c is not None and not c.get("illegal") and c["mp_used"] <= opp.run_mp
                    for c in clipped)
 
-    def test_clipped_path_is_scored_where_java_reads_the_path_as_listed(self):
+    def test_clipped_path_is_scored_where_java_reads_the_path_as_listed(self, monkeypatch):
         """A path cut to its legal steps in a list ranked unvalidated
         (``clip_move``, ``"clipped_from"``): Java cuts the copy it stores
         (``BasicPathRanker.rankPath``: ``pathCopy``, :833, clipped by
@@ -988,9 +998,12 @@ class TestRules:
         (and the facing term, when the incentive decides square-up
         differently) differ from the clipped end's score; against an unmoved
         one the damage estimates are those of the end as listed, the facing
-        term the clipped end's."""
+        term the clipped end's; her own estimate's movement discount (T-332)
+        is the listed path's last step's, ``MOVE_ILLEGAL``: none (1.0)."""
         g = _game("Trebuchet TBT-5S", WOODLAND)
         opp, rl = g.opp_unit, g.rl_unit
+        # her hex fixed (the game's first round moves her by her own rank)
+        opp.x, opp.y, opp.facing = 7, 12, 0
         b = g.board
         rl_xy = (rl.x, rl.y)
         paths = pp.RoundPaths(opp, b, rl_xy)
@@ -1030,10 +1043,15 @@ class TestRules:
             assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION
                                         + close - wt["closeRangeIncentive"]
                                         - gt["facingMod"] + wt["facingMod"], abs=1e-9)
-            # an unmoved enemy: the estimate of the end as listed
+            # an unmoved enemy: the estimate of the end as listed, whose last
+            # step is illegal (no movement discount)
             gt, wt = {}, {}
             got, got_dmg = parts(c, False, gt)
-            want, want_dmg = parts(as_listed, False, wt)
+            assert gt["rlMoveDiscount"] == 1.0
+            assert princess.attacker_movement_damage_discount(at_clip, oo) < 1.0
+            with monkeypatch.context() as m:
+                m.setattr(princess, "attacker_movement_damage_discount", lambda *_a: 1.0)
+                want, want_dmg = parts(as_listed, False, wt)
             assert got_dmg == want_dmg
             assert gt["closeRangeIncentive"] == wt["closeRangeIncentive"] == close
             assert gt["facingMod"] == facing_mod(c["dest_x"], c["dest_y"], c["facing"]) or gt["rlSquareUp"]

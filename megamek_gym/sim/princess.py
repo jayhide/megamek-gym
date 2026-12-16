@@ -31,14 +31,14 @@ from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math
 from megamek_gym.reward import weapon_unusable
-from megamek_gym.sim.board import Board
+from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_los, los_in_building
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
-    PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, physical_context,
-    their_kick_damage,
+    PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, path_movement_type,
+    physical_context, their_kick_damage,
 )
 
 # Java default behavior settings (all index 5)
@@ -97,6 +97,128 @@ def close_range_incentive(unit_obs: dict, dist: int, melee: float,
     if premium <= 0:
         return 0.0, premium, proximity
     return premium * proximity * _CLOSE_RANGE_INCENTIVE_WEIGHT, premium, proximity
+
+
+# The unmoved-enemy discounts (T-332, upstream 99e21e1ff3 / b1d72fe9f5): hit
+# chances at Java's REPRESENTATIVE_TO_HIT 8 (BasicPathRanker.java:168), from
+# Compute.oddsAbove's 2d6 table (Compute.java:416-442)
+_REPRESENTATIVE_TO_HIT = 8
+_ODDS_ABOVE = (100.0, 100.0, 100.0, 97.2, 91.6, 83.3, 72.2, 58.3, 41.6, 27.7, 16.6, 8.3, 2.78, 0)
+# Compute.getAttackerMovementModifier (Compute.java:2901-2955) of a mek without
+# a dual cockpit, UMUs, jumping / hopping jack or a woods saw, by
+# princess_physical.path_movement_type; a sprint is AUTOMATIC_FAIL (None)
+_ATTACKER_MOVEMENT_MOD = {"none": 0, "walk": 1, "run": 2, "skid": 3, "jump": 3, "sprint": None}
+
+
+def odds_above(n: int) -> float:
+    """Java ``Compute.oddsAbove(n)`` (2d6, Compute.java:416-442): percent."""
+    if n <= 2:
+        return 100.0
+    if n > 12:
+        return 0
+    return _ODDS_ABOVE[n]
+
+
+def attacker_movement_damage_discount(move: dict, unit_obs: dict) -> float:
+    """Java ``BasicPathRanker.attackerMovementDamageDiscount``
+    (BasicPathRanker.java:400-416): the share of her own damage estimate
+    against an unmoved enemy that the path's movement leaves her, the hit
+    chance at 8 + attacker movement modifier over the one at 8. The modifier
+    is ``Compute.getAttackerMovementModifier`` of the path's last step's
+    movement type (``MovePath.getLastStepMovementType``: the path as listed;
+    ``princess_physical.path_movement_type``): standing still 1.0, walked
+    27.7 / 41.6, ran 16.6 / 41.6, jumped 8.3 / 41.6, sprinted 0.
+
+    The pre-merge Java had no such factor: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py`` ``unmoved``, T-350)."""
+    if move.get("clipped_from"):
+        # A long-range path cut to its legal steps (princess_longrange.clip_move):
+        # the listed path ends on an illegal step, MOVE_ILLEGAL (MoveStep.java:1348-1362,
+        # 1872), which has no modifier (Compute.java:2928-2952): 1.0
+        return 1.0
+    return _MOVE_DISCOUNT[path_movement_type(move, unit_obs.get("mp_walk", 0), unit_obs)]
+
+
+def _move_discount(mod: int | None) -> float:
+    """``attackerMovementDamageDiscount``'s value for a modifier (None: a sprint)."""
+    if mod is None:
+        return 0.0
+    if mod <= 0:
+        return 1.0
+    return odds_above(_REPRESENTATIVE_TO_HIT + mod) / odds_above(_REPRESENTATIVE_TO_HIT)
+
+
+_MOVE_DISCOUNT = {mt: _move_discount(mod) for mt, mod in _ATTACKER_MOVEMENT_MOD.items()}
+
+
+class HexCover(NamedTuple):
+    """The ``HexProperties`` labels the unmoved estimate reads
+    (HexPropertiesMap.java:87-160) and the discount they give."""
+    concealment: int        # Compute.getTargetTerrainModifier of a standing reference mek
+    concealment_edge: bool  # concealing, with an on-board neighbour that is not
+    partial_cover: bool     # water depth exactly 1 (the hex's, whatever stands on it)
+    discount: float         # incomingFireTerrainDiscount(HexProperties)
+
+
+def _terrain_discount(concealment: int, edge: bool, partial: bool) -> float:
+    """Java ``BasicPathRanker.incomingFireTerrainDiscount(HexProperties)``
+    (BasicPathRanker.java:439-447)."""
+    cover = (concealment if edge else 0) + (1 if partial else 0)
+    if cover <= 0:
+        return 1.0
+    return odds_above(_REPRESENTATIVE_TO_HIT + cover) / odds_above(_REPRESENTATIVE_TO_HIT)
+
+
+def hex_cover(board: Board) -> list[list[HexCover]]:
+    """``[x][y]`` -> ``HexCover``: Java ``HexPropertiesMap.of``
+    (HexPropertiesMap.java:87-153; built per round per board,
+    BasicPathRanker.java:453-461). Concealment is
+    ``Compute.getTargetTerrainModifier`` (Compute.java:3303-3436) for a
+    reference ``BipedMek`` standing in the hex (elevation 0, height 1): the
+    woods level where the foliage reaches above it (``foliage_elev`` >= 2),
+    + smoke, an active geyser, industrial, screens. On the sim's boards every
+    woods hex is ``woods:1`` / ``woods:2`` with ``foliage_elev:2`` and none has
+    the others (audit 2026-12-16), so it is the woods level of the board's
+    terrain. The edge: concealing and at least one on-board neighbour with
+    concealment 0 (``hasOpenNeighbor``: off-board neighbours skipped). Partial
+    cover: the hex's water level is exactly 1. Woods and water never change in
+    the sim (no fire), so the labels are built once per board object."""
+    got = board.__dict__.get("_princess_hex_cover")
+    if got is not None:
+        return got
+    w, h = board.width, board.height
+    conc = [[0] * h for _ in range(w)]
+    for x in range(w):
+        for y in range(h):
+            t = board.terrain(x, y)
+            conc[x][y] = 2 if t == Terrain.HEAVY_WOODS else 1 if t == Terrain.LIGHT_WOODS else 0
+    out = []
+    for x in range(w):
+        col = []
+        for y in range(h):
+            c = conc[x][y]
+            edge = c > 0 and any(conc[nx][ny] == 0 for nx, ny in board.neighbors(x, y))
+            partial = board.water_depth(x, y) == 1
+            col.append(HexCover(c, edge, partial, _terrain_discount(c, edge, partial)))
+        out.append(col)
+    board._princess_hex_cover = out
+    return out
+
+
+def incoming_fire_terrain_discount(board: Board, x: int, y: int) -> float:
+    """Java ``BasicPathRanker.incomingFireTerrainDiscount(MovePath)``
+    (BasicPathRanker.java:432-447): the share of an unmoved enemy's damage
+    estimate that the cover of her path's end hex (as listed,
+    ``path.getFinalCoords``) lets through: woods level on a woods edge, + 1
+    at water depth 1, as the hit chance at 8 + that over the one at 8
+    (``hex_cover``).
+
+    The pre-merge Java had no such factor: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py`` ``unmoved``, T-350)."""
+    if not (0 <= x < board.width and 0 <= y < board.height):
+        return 1.0      # HexPropertiesMap.at: off-board is NOTHING
+    got = board.__dict__.get("_princess_hex_cover")
+    return (got or hex_cover(board))[x][y].discount
 
 
 def _hex_direction(x1: int, y1: int, x2: int, y2: int,
@@ -569,12 +691,15 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         expected_damage_taken += enemy_phys
 
     else:
-        # === evaluateUnmovedEnemy path (BasicPathRanker.java:233-290) ===
+        # === evaluateUnmovedEnemy path (BasicPathRanker.java:324-383) ===
         # Both estimates at the range from her end hex to the closest point
         # of the convex area of the enemy's potential end hexes
         # (getClosestCoordsTo; 0 inside it), discount 0.25, no LOS; her own
         # fire only when the whole area lies in her forward arc as two hex
-        # lines through the hex behind her end hex bound it (isInMyLoS).
+        # lines through the hex behind her end hex bound it (isInMyLoS), and
+        # not after a sprint (:366: the movement discount is 0 for a sprint);
+        # hers x the movement discount (:370), the enemy's x the cover
+        # discount of her end hex as listed (:375; T-332).
         discount = _UNMOVED_DAMAGE_DISCOUNT
 
         if enemy_area is None and enemy_reachable_hexes is not None:
@@ -604,7 +729,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             v = mine.get(approx_range)
             if v is None:
                 v = mine[approx_range] = _sum_weapon_damage(unit_obs, approx_range)
-            my_firing_damage = v * discount
+            my_firing_damage = v * discount * attacker_movement_damage_discount(move, unit_obs)
 
         # No own physical damage in evaluateUnmovedEnemy
         max_damage_done = my_firing_damage
@@ -613,7 +738,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         v = theirs.get(approx_range)
         if v is None:
             v = theirs[approx_range] = _sum_weapon_damage(enemy_obs, approx_range)
-        expected_damage_taken = v * discount
+        expected_damage_taken = v * discount * incoming_fire_terrain_discount(board, ux, uy)
         enemy_fire = expected_damage_taken
 
         # The enemy flanking and kicking her (canFlankAndKick)
@@ -708,6 +833,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      closestEnemyDistance=board.hex_distance(ux, uy, ex, ey),
                      aggressionMod=aggression_mod, mutualSupportMod=herding_mod, facingMod=facing_mod,
                      utility=utility)
+        # T-332's inputs, on every path (the dump's rlRankTerms): the path as listed
+        cov = hex_cover(board)[ux][uy] if board.in_bounds(ux, uy) else HexCover(0, False, False, 1.0)
+        parts.update(rlMoveDiscount=attacker_movement_damage_discount(move, unit_obs),
+                     rlTerrainDiscount=incoming_fire_terrain_discount(board, ux, uy),
+                     rlConcealment=float(cov.concealment),
+                     rlConcealmentEdge=1.0 if cov.concealment_edge else 0.0,
+                     rlPartialCover=1.0 if cov.partial_cover else 0.0)
     return (utility, max_damage_done)
 
 

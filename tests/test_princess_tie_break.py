@@ -256,18 +256,19 @@ def java_cases():
     # fixture, so under its own (the same rule, T-214)
     from tests.sim_validation.pre_merge import pre_merge_rules
     with pytest.MonkeyPatch.context() as m:
-        pre_merge_rules(m, cover=False, jump_water=False)
+        pre_merge_rules(m, cover=False, jump_water=False, unmoved=True)
         return _java_cases()
 
 
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214;
+    closing incentive and its square-up facing (T-214) and the unmoved-enemy
+    discounts (T-332;
     ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
     merged rule's difference: ``test_the_merged_closing_rule_differs``."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
@@ -340,6 +341,15 @@ class TestJavaTieBreak:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_fixture_size(_java_cases())
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
         with pytest.raises(AssertionError):
             self.test_fixture_size(_java_cases())
 

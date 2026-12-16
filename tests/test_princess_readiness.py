@@ -60,7 +60,7 @@ def _pre_merge_java(monkeypatch):
     until re-collected; the merged rule's difference:
     ``test_the_merged_jump_rule_differs``."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False)
+    pre_merge_rules(monkeypatch, cover=False, unmoved=True)
 
 
 def _ident(d: dict) -> tuple:
@@ -236,6 +236,15 @@ class TestRanks:
         merged_closing(monkeypatch)
         with pytest.raises(AssertionError):
             self.test_readiness_class()
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_range_zero_class()
 
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected

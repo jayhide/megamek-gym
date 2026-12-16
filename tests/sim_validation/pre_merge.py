@@ -22,6 +22,12 @@ records that use it.
   on every path). Every stored Princess decision set from the old Java replays
   under it; the merged Java's rule is pinned by
   ``tests/test_princess_rank_terms.py``.
+* ``unmoved`` (T-332, off unless asked): Princess's estimates against an
+  unmoved enemy without upstream's discounts (``princess.attacker_movement_damage_discount``
+  and ``princess.incoming_fire_terrain_discount`` 1.0). Only the stored sets
+  that disagree under them ask for it (each with its
+  ``test_the_merged_unmoved_rule_differs``); the merged Java's rule is pinned
+  by ``tests/test_princess_rank_terms.py``.
 """
 from __future__ import annotations
 
@@ -43,6 +49,10 @@ _OWN_SPEC = {
     "NEW_ROLL_BASEMENT": (game_movement.MovementPhaseMixin, "_roll_basement",
                           game_movement.__name__, "MovementPhaseMixin._roll_basement"),
     "NEW_CLOSING": (princess, "close_range_incentive", princess.__name__, "close_range_incentive"),
+    "NEW_MOVE_DISCOUNT": (princess, "attacker_movement_damage_discount", princess.__name__,
+                          "attacker_movement_damage_discount"),
+    "NEW_TERRAIN_DISCOUNT": (princess, "incoming_fire_terrain_discount", princess.__name__,
+                             "incoming_fire_terrain_discount"),
 }
 _OWN: dict = {}
 
@@ -112,11 +122,28 @@ def old_close_range_incentive(unit_obs, dist, melee, mine):
     return 0.0, None, None
 
 
-def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True) -> None:
+def old_attacker_movement_damage_discount(move, unit_obs) -> float:
+    """The pre-merge unmoved-enemy estimate: her damage undiscounted."""
+    return 1.0
+
+
+def old_incoming_fire_terrain_discount(board, x, y) -> float:
+    """The pre-merge unmoved-enemy estimate: the enemy's damage undiscounted."""
+    return 1.0
+
+
+def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
+                    unmoved: bool = False) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
     if closing and _in_force("NEW_CLOSING"):
         m.setattr(princess, "close_range_incentive", old_close_range_incentive)
+    if unmoved:
+        if _in_force("NEW_MOVE_DISCOUNT"):
+            m.setattr(princess, "attacker_movement_damage_discount",
+                      old_attacker_movement_damage_discount)
+        if _in_force("NEW_TERRAIN_DISCOUNT"):
+            m.setattr(princess, "incoming_fire_terrain_discount", old_incoming_fire_terrain_discount)
     if cover:
         if _in_force("NEW_SHORT_COVER"):
             m.setattr(firing, "short_building_cover", old_short_building_cover)
@@ -140,6 +167,15 @@ def merged_rules(m) -> None:
     for mod in (movement, game_movement, princess_paths):
         m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
+    merged_unmoved(m)
+
+
+def merged_unmoved(m) -> None:
+    """The merged Java's unmoved-enemy discounts alone with the
+    ``monkeypatch`` *m*: the old-record tests' control that the ``unmoved``
+    switch is load-bearing (T-332)."""
+    m.setattr(princess, "attacker_movement_damage_discount", _own("NEW_MOVE_DISCOUNT"))
+    m.setattr(princess, "incoming_fire_terrain_discount", _own("NEW_TERRAIN_DISCOUNT"))
 
 
 def merged_closing(m) -> None:

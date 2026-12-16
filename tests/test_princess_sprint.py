@@ -487,7 +487,7 @@ def _pre_merge_java_TestAgainstJava(monkeypatch):
     """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
     (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
     from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False)
+    pre_merge_rules(monkeypatch, cover=False, unmoved=True)
 
 
 @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
@@ -517,6 +517,16 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
+        changed = [c for c in EXACT_CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
+    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
+        """Under the merged Java's unmoved-enemy discounts (T-332)
+        the pre-merge records no longer replay as pinned: the ``unmoved``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_unmoved
+        merged_unmoved(monkeypatch)
         changed = [c for c in EXACT_CELLS
                    if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
         assert changed
