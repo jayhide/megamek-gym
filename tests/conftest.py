@@ -52,6 +52,57 @@ def pytest_configure(config):
         pass
 
 
+_TESTS_DIR = __import__("os").path.dirname(__import__("os").path.abspath(__file__))
+
+
+def _release_test_caches(keep=None) -> int:
+    """Clear the ``functools.lru_cache`` functions of every imported test
+    module (a module under ``tests/``, under either of its import names) but
+    *keep*, then return the memory to the system. Returns the entries cleared.
+
+    Test modules cache their stored Java decision sets and what they replay
+    from them for the module's life (``_fixture``, ``_paired``, ...); on an
+    xdist worker that life was the session's, so each worker kept every set
+    it had touched: ``test_princess_rank_terms_terrain.py`` alone holds
+    1.3 GB, and the default ``-n 6`` suite peaked at 11.3 GB in a 9 GB cap
+    (T-592, measured 2026-12-16)."""
+    import gc
+    import os
+    import sys
+    cleared = 0
+    for mod in list(sys.modules.values()):
+        f = getattr(mod, "__file__", None) or ""
+        if mod is keep or not f or os.path.dirname(os.path.abspath(f)) != _TESTS_DIR:
+            continue
+        for obj in list(vars(mod).values()):
+            if getattr(obj, "__module__", None) == mod.__name__ and hasattr(obj, "cache_clear") \
+                    and hasattr(obj, "cache_info"):
+                n = obj.cache_info().currsize
+                if n:
+                    obj.cache_clear()
+                    cleared += n
+    if cleared:
+        gc.collect()
+        try:
+            import ctypes
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except (OSError, AttributeError):
+            pass
+    return cleared
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem):
+    """When a worker leaves a test module (the next test is in another one, or
+    there is none), the test modules' caches are released
+    (`_release_test_caches`). xdist hands each worker a module's tests in one
+    contiguous run, so a module's sets are loaded once per worker as before."""
+    mod = getattr(item, "module", None)
+    nxt = getattr(nextitem, "module", None) if nextitem is not None else None
+    if mod is not None and nxt is not mod:
+        _release_test_caches(keep=nxt)
+
+
 def pytest_report_header(config):
     """Which form of the movement search the session runs. A stale compiled
     pathfinder (``movement.py`` / ``board.py`` edited without

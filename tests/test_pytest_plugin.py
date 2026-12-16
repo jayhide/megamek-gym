@@ -228,3 +228,32 @@ def test_selected_suites_falls_back_to_the_word_scan_on_any_error(monkeypatch):
     monkeypatch.setattr(expression.Expression, "evaluate", boom)
     assert plugin.selected_suites("integration or validation") == {"integration", "validation"}
     assert plugin.selected_suites("not integration") == set()
+
+
+def test_the_suites_conftest_releases_test_module_caches(monkeypatch):
+    """T-592: a worker leaving a test module clears the ``lru_cache`` functions
+    of the test modules (stored decision sets) and keeps the next module's;
+    caches defined elsewhere (the package's, a tool's) are not touched."""
+    import functools
+    from tests import conftest
+
+    def module(name, path):
+        mod = types.ModuleType(name)
+        mod.__file__ = str(path)
+
+        @functools.lru_cache(maxsize=None)
+        def load(x):
+            return [x] * 1000
+        load.__module__ = name
+        mod.load = load
+        load(1)
+        monkeypatch.setitem(sys.modules, name, mod)
+        return mod
+
+    tests_dir = Path(conftest.__file__).resolve().parent
+    gone = module("test_fake_gone", tests_dir / "test_fake_gone.py")
+    kept = module("test_fake_next", tests_dir / "test_fake_next.py")
+    other = module("fake_tool", tests_dir.parent / "tools" / "fake_tool.py")
+    assert conftest._release_test_caches(keep=kept) >= 1
+    assert gone.load.cache_info().currsize == 0
+    assert kept.load.cache_info().currsize == 1 and other.load.cache_info().currsize == 1

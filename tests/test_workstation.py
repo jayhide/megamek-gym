@@ -30,10 +30,13 @@ GB = ws.GB
 def reg(tmp_path, monkeypatch):
     """A private registry; the process is 'outside any job'."""
     d = tmp_path / "ws"
+    # Every knob of the session's environment is cleared, not a list of them:
+    # a suite started with e.g. MEGAMEK_WS_ADMIT_WAIT=1800 (a long admission
+    # wait on a loaded machine) changed the lanes' --wait the tests assert.
+    for k in [k for k in os.environ if k.startswith(ws.OFF_ENV)]:
+        monkeypatch.delenv(k)
     monkeypatch.setenv(ws.DIR_ENV, str(d))
     monkeypatch.setenv(ws.SLICE_ENV, f"megamekwstest{os.getpid()}.slice")
-    for k in (ws.JOB_ENV, ws.OFF_ENV, ws.MEM_ENV, ws.BUDGET_ENV, ws.SLOTS_ENV, ws.LABEL_ENV):
-        monkeypatch.delenv(k, raising=False)
     # Admission never waits on the machine's own free memory in a test (other
     # agents' suites may hold it): only the tests of that rule set a floor.
     monkeypatch.setenv("MEGAMEK_WS_MIN_AVAIL", "0")
@@ -897,6 +900,69 @@ def test_second_job_queues_until_the_first_ends(reg):
         assert first.wait(timeout=30) == 0
     finally:
         _reap(first)
+
+
+# A job's child that cleans its environment (as tests do for their eval.py /
+# train_ppo.py subprocesses: every MEGAMEK_* variable but the private registry's
+# removed) and then asks for a job of its own: `ws.py run`, `ensure_job` (eval.py)
+# and `lane_argv` (train_queue.py).
+_NESTED = """
+import os, subprocess, sys
+from megamek_gym import workstation as ws
+keep = (ws.DIR_ENV, ws.SLICE_ENV, ws.BUDGET_ENV, ws.ADMIT_WAIT_ENV, ws.MIN_AVAIL_ENV)
+env = {k: v for k, v in os.environ.items() if not k.startswith("MEGAMEK_") or k in keep}
+os.environ.clear()
+os.environ.update(env)
+print("inside", ws.inside_job(), flush=True)
+print("lane", ws.lane_argv(["echo", "x"]) == ["echo", "x"], flush=True)
+r = subprocess.run([sys.executable, sys.argv[1], "run", "--mem", "600M", "--", "echo", "nested ran"],
+                   env=env, capture_output=True, text=True, timeout=60)
+print(r.stdout.strip(), "rc", r.returncode, flush=True)
+sys.stderr.write(r.stderr)
+"""
+
+
+@needs_scopes
+def test_a_jobs_child_with_a_clean_environment_does_not_queue_behind_its_parent(reg):
+    """A process in a job's scope is inside that job, whatever its
+    environment: a nested request (``ws.py run``, `ensure_job`, `lane_argv`)
+    runs its command at once instead of waiting for admission behind its own
+    parent. The budget (1 G) holds the parent (0.6 G) and not a second 0.6 G,
+    so a nested job would wait and give up with exit 75 after 5 s (the
+    ``eval.py`` of tests/test_pathfind_ext.py did, behind the unit suite, until
+    its timeout)."""
+    env = {ws.BUDGET_ENV: "1", ws.ADMIT_WAIT_ENV: "5", "PYTHONPATH": str(ROOT)}
+    p = _ws(reg, "run", "--mem", "600M", "--label", "parent", "--", sys.executable, "-c", _NESTED,
+            str(ROOT / "ws.py"), env=env)
+    out, err = p.communicate(timeout=120)
+    assert p.returncode == 0, err
+    assert out.split("\n")[:3] == ["inside True", "lane True", "nested ran rc 0"], out + err
+    assert "waiting to start" not in err and "gave up" not in err
+    assert not ws.inside_job()                    # this test process: outside the private slice
+    assert ws.live_jobs() == []
+
+
+def test_inside_job_reads_the_environment_and_the_scope(reg, monkeypatch, tmp_path):
+    """`inside_job`: ``MEGAMEK_WS_JOB`` set, or the process's cgroup in a job of
+    this registry's slice (another slice's scope is not this registry's job)."""
+    assert not ws.inside_job()
+    monkeypatch.setenv(ws.JOB_ENV, "megamek-x.scope")
+    assert ws.inside_job()
+    monkeypatch.delenv(ws.JOB_ENV)
+    slice_ = os.environ[ws.SLICE_ENV]
+    real_open = open
+    for path, inside in [(f"0::/user.slice/user-1000.slice/user@1000.service/{slice_}/megamek-a-b-1.scope",
+                          True),
+                         ("0::/user.slice/user-1000.slice/user@1000.service/megamek.slice/megamek-a-b-1.scope",
+                          False),
+                         ("0::/user.slice/user-1000.slice/session-3.scope", False)]:
+        fake = tmp_path / "cgroup"
+        fake.write_text(path + "\n")
+        monkeypatch.setattr("builtins.open",
+                            lambda p, *a, _f=fake, **k: real_open(_f if p == "/proc/self/cgroup" else p, *a, **k))
+        assert ws.inside_job() is inside, path
+        assert (ws.lane_argv(["echo"]) == ["echo"]) is inside
+        monkeypatch.setattr("builtins.open", real_open)
 
 
 def test_run_without_scopes_runs_unconfined_with_a_warning(reg, tmp_path):
