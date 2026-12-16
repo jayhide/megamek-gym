@@ -12,7 +12,6 @@ Java-side comparison of the same number is in tests/test_val_unit_state.py
 and the dissipation trace in tests/test_val_heat.py.
 """
 
-import re
 import zipfile
 from pathlib import Path
 
@@ -39,6 +38,35 @@ EXPECTED_CAPACITY = {
 _MTF_CAPACITY_PER_SINK = {"single": 1, "double": 2}
 
 
+def _parse_mtf_heat_sinks(line):
+    """(count, kind) from an MTF "heat sinks:" line, read as Java's MtfFile does.
+
+    MtfFile (megamek/common/loaders/MtfFile.java, ``heatSinks``): the count is
+    ``line.substring(11, 13).trim()``; the type is a case-sensitive substring
+    test in the order Laser, Double, Compact, else single. A tech-base word
+    ("IS" / "Clan", e.g. "heat sinks:11 IS Double") only picks the double
+    sink's tech base, so it is ignored here.
+    """
+    count = int(line[11:13].strip())
+    for word, kind in (("Laser", "laser"), ("Double", "double"), ("Compact", "compact")):
+        if word in line:
+            return count, kind
+    return count, "single"
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("heat sinks:18 Single", (18, "single")),
+    ("heat sinks:11 Double", (11, "double")),
+    ("heat sinks:11 IS Double", (11, "double")),
+    ("heat sinks:12 Clan Double", (12, "double")),
+    ("heat sinks:10 Laser", (10, "laser")),
+    ("heat sinks:10 Compact", (10, "compact")),
+    ("heat sinks:9 Single", (9, "single")),
+])
+def test_parse_mtf_heat_sinks(line, expected):
+    assert _parse_mtf_heat_sinks(line) == expected
+
+
 def _unit(name, **attrs):
     u = Unit(template=UNIT_TEMPLATES[name], entity_id=attrs.pop("entity_id", 1),
              owner=attrs.pop("owner", 0))
@@ -58,7 +86,7 @@ def test_pristine_capacity(name):
 
 @pytest.mark.parametrize("name", sorted(UNIT_TEMPLATES))
 def test_sink_count_and_type_match_mtf(name, megamek_dir):
-    """Count and type from the unit's MTF ("Heat Sinks:11 Double")."""
+    """Count and type from the unit's MTF ("heat sinks:11 IS Double")."""
     if not megamek_dir:
         pytest.skip("needs --megamek-dir for the MTF unit files")
     zpath = Path(megamek_dir) / "megamek" / "data" / "mekfiles" / "unit_files.zip"
@@ -68,9 +96,9 @@ def test_sink_count_and_type_match_mtf(name, megamek_dir):
         members = [m for m in z.namelist() if m.endswith(f"/{name}.mtf")]
         assert len(members) == 1, members
         text = z.read(members[0]).decode("utf-8", errors="replace")
-    m = re.search(r"^heat sinks:\s*(\d+)\s+(\w+)", text, re.IGNORECASE | re.MULTILINE)
-    assert m, f"no heat sink line in {members[0]}"
-    count, kind = int(m.group(1)), m.group(2).lower()
+    lines = [ln for ln in text.splitlines() if ln.strip().lower().startswith("heat sinks:")]
+    assert len(lines) == 1, f"heat sink lines in {members[0]}: {lines}"
+    count, kind = _parse_mtf_heat_sinks(lines[0].strip())
     assert kind in _MTF_CAPACITY_PER_SINK, f"unsupported heat sink type {kind!r}"
     t = UNIT_TEMPLATES[name]
     assert t.heat_sinks == count
