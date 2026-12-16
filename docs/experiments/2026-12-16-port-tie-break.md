@@ -128,11 +128,19 @@ All numbers measured on this branch unless marked.
 - Jump search depth `getJumpMP()` (PathEnumerator.java:345-353), the jump and its cap `getJumpMPWithTerrain`:
   differs only in depth-1 water with a jet outside the torsos (none supported). HashMap order: the early resize is
   mirrored; a treeified bin is counted, not mirrored (T-388: 84 of 93,213 orders in the default `game_hash`
-  games). Jump-order memo of a collapsed board on the board. Inside-building jump order: T-387. T-386 fixed (the
+  games; since ported, below). Jump-order memo of a collapsed board on the board. Inside-building jump order: T-387. T-386 fixed (the
   walk after a get-up retry enters no opponent hex, MoveStep.java:4250-4257).
 - Gates after them: list order 962 / 1,014 and ties 356 / 357 unchanged; `game_hash.py check` 314 of 320 default
   games (all 40 cells run) and 83 of 88 long games differ, the same games in both pathfinder forms; parity gate:
   no group moved.
+- Tree bins (T-388): `movement._java_hashmap_tree_order` / `_pathfind.c` `java_hashmap_tree_order` simulate
+  OpenJDK 21's `HashMap` with `TreeNode` bins whenever a bin treeifies; checked against a real JDK 21 `HashMap`
+  (`tools/validation/HashMapOrder.java`) on 50 real treeified node sets of the `game_hash` games and 296 synthetic
+  sets (`tests/test_hashmap_order.py`): before, 1 real and 255 synthetic sets differed; after, none. Of the 84
+  default and 31 long-game treeified calls, 1 changed order (two neighbours swapped); no game digest moved
+  (314 / 320 and 83 / 88 differ from the reference as before, both forms alike); list order and ties unchanged.
+  `CoordsWithFacing` is not `Comparable`: equal hash codes in a tree bin would fall to identity hashes, which no
+  supported board can produce (refused with an error).
 
 ## Conclusion
 

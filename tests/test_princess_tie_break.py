@@ -772,10 +772,11 @@ class TestJavaHashMapOrder:
             assert not treeified
             assert mv._java_node_order(dict.fromkeys(keys)) == javas
 
-    def test_treeified_bin_is_counted(self):
-        """A 9th key in one bin of a table of 64 treeifies it (order not
-        mirrored): counted in ``java_node_order_treeified`` with a warning,
-        never passed as Java's."""
+    def test_treeified_bin_runs_the_tree_simulation(self):
+        """A 9th key in one bin of a table of 64 treeifies it: the order is the
+        whole-table simulation's (``_java_hashmap_tree_order``; checked against
+        the real ``HashMap`` in ``tests/test_hashmap_order.py``), no warning."""
+        import warnings
         from megamek_gym.sim import movement as mv
 
         def bin64(k):
@@ -791,15 +792,9 @@ class TestJavaHashMapOrder:
         keys = fill + same
         assert len(keys) == 34 and len({bin64(k) for k in same}) == 1
         assert _hashmap_iteration(keys)[1]
-        before = mv.java_node_order_treeified()
-        with pytest.warns(RuntimeWarning, match="treeif") if before == 0 else _no_warn():
-            mv._java_node_order(dict.fromkeys(keys))
-        assert mv.java_node_order_treeified() == before + 1
-
-
-class _no_warn:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
+        spread = [(h := mv._java_hash_coords_facing(*k) & 0xFFFFFFFF) ^ (h >> 16) for k in keys]
+        assert mv._java_hashmap_capacity(spread) is None
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            got = mv._java_node_order(dict.fromkeys(keys))
+        assert got == [keys[i] for i in mv._java_hashmap_tree_order(spread)]
