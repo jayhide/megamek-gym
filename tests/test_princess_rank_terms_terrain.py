@@ -1,6 +1,6 @@
 """Princess's path score term by term against the new Java on water, building
-and sprint games, no JVM: the validation set for T-334 / T-351 (water), T-337
-(long-range wading), T-338 (buildings, heat-map hot spot), T-333 (sprint) and
+and sprint games, no JVM: the validation set for T-334 / T-351 (water), the long-range
+search (wading, destinations: ported), T-338 (buildings, heat-map hot spot), T-333 (sprint) and
 T-336 (facing-5 potential locations).
 
 The open-board module (``tests/test_princess_rank_terms.py``) holds the
@@ -501,7 +501,7 @@ def test_report(capsys):
 
 
 # ---------------------------------------------------------------------------
-# T-338: the heat map's hot spot; T-337: the long-range search; T-336: the
+# T-338: the heat map's hot spot; the long-range search; T-336: the
 # facing-5 potential locations
 # ---------------------------------------------------------------------------
 
@@ -604,9 +604,9 @@ def test_long_range_search(name):
     """``updateLongRangePaths`` on every logged search: both
     ``DestructionAwareDestinationPathfinder`` paths (``find_path``), step by
     step, with their costs and the closest destination, against Java's.
-    T-337: upstream charges every non-jump water step max(0, run - walk) +
-    (1 or 3), base (and the sim) only an illegal one; a ground path that
-    differs wades on at least one side."""
+    Upstream charges every non-jump water step max(0, run - walk) + (1 or
+    3) (ported, 2026-12-16-port-longrange-destinations); a ground path that
+    differs is counted apart when it wades on at least one side."""
     import tests.test_princess_longrange as lrt
     from megamek_gym.sim import princess_longrange as lr
     history = _end_phases(name)
@@ -653,7 +653,7 @@ def test_long_range_search(name):
 
 
 # ---------------------------------------------------------------------------
-# Her long-range destinations (T-450): every logged search, its destination
+# Her long-range destinations (ported, 2026-12-16-port-longrange-destinations): every logged search, its destination
 # set against the sim's, element by element in Java's HashSet order
 # ---------------------------------------------------------------------------
 
@@ -977,7 +977,7 @@ def _lr(off: dict, owners: dict) -> dict:
 
 
 # T-456: the list's other single-decision residuals (distance, closing, fire;
-# the list is built from Java's own destinations, so not T-450's)
+# the list is built from Java's own destinations)
 _LR_W = {"successProbability": ("T-334",), "fallMod": ("T-334",), "damageExpectedPath": ("T-334", "T-351"),
          "damageExpectedTotal": ("T-334", "T-351"), "braveryMod": ("T-334", "T-351", "T-456"),
          "closestEnemyDistance": ("T-456",), "facingMod": ("T-456",), "myAttackFiring": ("T-456",),
@@ -988,7 +988,7 @@ _LR_D = {"successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpecte
          "rlCloseProximity": ("T-456",), "myAttackFiring": ("T-456",), "rlEnemyPhys": ("T-456",),
          "rlMoveDiscount": ("T-456",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
-    # T-337 ported: 59 more kept paths found, 8 fewer fall terms off
+    # wading cost ported: 59 more kept paths found, 8 fewer fall terms off
     "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2107, "decisions": 92,
                        "other paths": 2107, "no kept path in the sim's list": 5, "skipped: partial": 4,
                        "skipped: her elevation": 2}),

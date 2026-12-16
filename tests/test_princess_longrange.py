@@ -442,7 +442,7 @@ def _pre_merge_closing(monkeypatch):
     from tests.sim_validation.pre_merge import pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
     from tests.sim_validation.pre_merge import pre_merge_longrange
-    pre_merge_longrange(monkeypatch)  # T-450 / T-337: the pre-merge long-range search
+    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
@@ -475,8 +475,8 @@ class TestAgainstJava:
             self.test_ranks_and_pick_of_the_long_range_list()
 
     def test_the_merged_longrange_rule_differs(self, monkeypatch):
-        """Under the merged Java's long-range search (T-450: built at first
-        use, MoveToContact to her hot spots or the far edge; T-337: wading
+        """Under the merged Java's long-range search (built at first
+        use, MoveToContact to her hot spots or the far edge; wading
         cost on every step) the pre-merge records no longer replay as pinned:
         the ``longrange`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_longrange

@@ -319,7 +319,7 @@ def pre_merge_basement(m) -> None:
 
 
 # ---------------------------------------------------------------------------
-# longrange (T-450, T-337): Princess's long-range paths as the pre-merge Java
+# longrange (2026-12-16-port-longrange-destinations): Princess's long-range paths as the pre-merge Java
 # found them. Kept apart from the switches above (``pre_merge_longrange``):
 #
 # * built with her unit paths, around the enemy hex those were found around

@@ -136,7 +136,7 @@ def test_switches_apply_and_undo():
     ("_Search", "_note_illegal", "NEW_NOTE_ILLEGAL"),
 ])
 def test_first_import_under_a_longrange_patch(monkeypatch, holder, name, key):
-    """The ``longrange`` switch (T-450, T-337): a test's own replacement stays
+    """The ``longrange`` switch (2026-12-16-port-longrange-destinations): a test's own replacement stays
     in place, is never taken for the sim's rule, and ``merged_longrange``
     puts the sim's back."""
     from megamek_gym.sim import princess_longrange as lr

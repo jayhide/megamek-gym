@@ -369,7 +369,7 @@ class _Search:
         (``CLIMB_MODE_ON``, on her own hex) included: water of depth 1 or
         more costs a walker the running speed it forfeits, max(0, run MP -
         walk MP), plus 1 (depth 1) or 3 (deeper); ``additionalCosts.put``, a
-        map. (The pre-merge Java put 1 on an illegal step only; T-337.)"""
+        map. (The pre-merge Java put 1 on an illegal step only.)"""
         depth = self.board._depth[x][y]
         if depth > 0:
             n["add"] = {**n["add"], (x, y): max(0, self.run_mp - self.walk_mp) + (3 if depth >= 2 else 1)}
