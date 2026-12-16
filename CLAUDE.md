@@ -57,7 +57,7 @@ poetry run pytest -m integration --megamek-dir ../megamek -v
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
-**Parallelization:** `-n 6` is the default (set in `pyproject.toml` `addopts`; about 9 GB). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
+**Parallelization:** `-n 6` is the default (set in `pyproject.toml` `addopts`; a 9 GB job cap, measured peak 7.0 GB on 2026-12-16). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
 
 ```bash
 # Useful options
@@ -82,7 +82,7 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
 |-------|------|
-| Unit (default) | ~6–9 min: 4,377 tests, 503 s at the default `-n 6` (2026-12-16, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
+| Unit (default) | ~6–10 min: 4,397 tests, 503–595 s at the default `-n 6` (2026-12-16, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
 | Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-16: 87 s) |
 | Validation (`-m validation`) | ~12 min: 356 tests at 4 JVMs, 713 s (2026-12-16; 274 tests: peak 7.0 GB RSS) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |

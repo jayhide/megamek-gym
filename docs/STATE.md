@@ -22,7 +22,7 @@ Last updated: 2026-12-16.
 
 ## State of master (merged 2026-12-16)
 
-- Master `66c6f3b`: the port batch. Princess against stored new-Java decisions: her pick differs on 0 of 849 open-board, 4 of 856 water, 2 of 551 sprint, 19 of 723 Downtown decisions. Unit suite 4,377 passed (needs `MEGAMEK_WS_MEM=14G`: the default 9 GB cap kills it, T-592); exhaustive 76; integration 26; validation 355 of 356 before the T-583 test fix. Game hashes re-recorded (`REFERENCE_SIM = "9fabf33"`).
+- Master `66c6f3b`: the port batch. Princess against stored new-Java decisions: her pick differs on 0 of 849 open-board, 4 of 856 water, 2 of 551 sprint, 19 of 723 Downtown decisions. Unit suite 4,377 passed (it then needed `MEGAMEK_WS_MEM=14G`; branch `ws-suite-fixes` brings its peak to 7.0 GB, inside the default 9 GB cap); exhaustive 76; integration 26; validation 355 of 356 before the T-583 test fix. Game hashes re-recorded (`REFERENCE_SIM = "9fabf33"`).
 - Every seeded game changed: checkpoints trained before `66c6f3b` face a different Princess (defensive posture, hold credit, new long-range targets, fewer kicks and sprints; games against a random policy about 25 % longer).
 - Open sim gaps found on the way: bridge collapse damage and load sum (T-540), Downtown building entries (T-521, T-522, T-541, T-570 to T-572), parity gate 12 groups against old-Java cells (T-581).
 - Deployed: the box runs master `ede0a2a` (2026-12-16), without the reply-oracle speed-up merged after it; deploy between queues only.

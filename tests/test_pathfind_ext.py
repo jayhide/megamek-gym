@@ -715,7 +715,11 @@ def test_require_compiled_if_expected(monkeypatch):
 
 
 def _entry_env(**extra):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("MEGAMEK_")}
+    # The workstation variables stay (MEGAMEK_WS=off, MEGAMEK_WS_JOB): eval.py
+    # would otherwise become a job of its own and wait for admission behind
+    # this very suite (megamek_gym/workstation.py `inside_job`).
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("MEGAMEK_") or k.startswith("MEGAMEK_WS")}
     env.update(PYTHONPATH=str(ROOT), MEGAMEK_EXPECT_COMPILED_PATHFIND="1",
                MEGAMEK_PURE_PYTHON_PATHFIND="1", **extra)
     return env

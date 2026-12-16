@@ -114,7 +114,7 @@ def pytest_cmdline_main(config):
     an xdist worker, for --collect-only / --help, with MEGAMEK_WS=off, in CI or
     in a container; the processes the tests start are never wrapped again."""
     opt = config.option
-    if hasattr(config, "workerinput") or os.environ.get(workstation.JOB_ENV):
+    if hasattr(config, "workerinput") or workstation.inside_job():
         return None
     if any(getattr(opt, name, False) for name in
            ("collectonly", "help", "version", "showfixtures", "show_fixtures_per_test", "markers")):

@@ -92,9 +92,19 @@ class _CrashingEnv:
         self.closed = True
 
 
+def _fake_env(monkeypatch, env):
+    """The collector plays *env* instead of a JVM. Its port check is skipped:
+    no JVM binds the test's port, and the fixed ports these tests name lie in
+    the ephemeral range, where a socket of another process on the machine
+    could hold one and fail the test (once in a full suite under load,
+    2026-12-16); `test_single_bot_collector_refuses_a_taken_port` covers it."""
+    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    monkeypatch.setattr(col, "check_port_free", lambda *a, **k: None)
+
+
 def test_single_bot_collector_raises_on_java_crash(monkeypatch, tmp_path):
     env = _CrashingEnv()
-    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    _fake_env(monkeypatch, env)
     with pytest.raises(col.JavaCollectionError, match=r"port 34999.*java_crash.*after 2 recorded"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34999)
     assert env.closed
@@ -106,7 +116,7 @@ def test_single_bot_collector_reset_failure_is_a_collection_error(monkeypatch, t
     def boom():
         raise RuntimeError("Port 34998 is already in use")
     env.reset = boom
-    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    _fake_env(monkeypatch, env)
     with pytest.raises(col.JavaCollectionError, match="port 34998: reset failed"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34998)
 
@@ -128,7 +138,7 @@ def test_single_bot_collector_partial_json_is_a_collection_error(monkeypatch, tm
     def partial(action):
         raise json.JSONDecodeError("Unterminated string", '{"type": "observ', 16)
     env.step = partial
-    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    _fake_env(monkeypatch, env)
     with pytest.raises(col.JavaCollectionError, match=r"port 34997: step failed.*after 1 recorded"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34997)
     assert env.closed
@@ -156,7 +166,7 @@ def test_single_bot_collector_raises_on_the_bridges_crash_observation(monkeypatc
         env._last_raw_obs = dict(_CRASH)
         return None, 0.0, True, False, {"java_crash": 0}
     env.step = step
-    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    _fake_env(monkeypatch, env)
     (tmp_path / "rl_java_34996.log").write_text("java.net.BindException: Address already in use\n")
     with pytest.raises(col.JavaCollectionError,
                        match=r"(?s)port 34996: the bridge sent a CRASH.*after 1 recorded.*BindException"):
@@ -167,7 +177,7 @@ def test_single_bot_collector_raises_on_the_bridges_crash_observation(monkeypatc
 def test_single_bot_collector_raises_on_a_crash_observation_at_reset(monkeypatch, tmp_path):
     env = _CrashingEnv()
     env._last_raw_obs = dict(_CRASH)
-    monkeypatch.setattr(col.gymnasium, "make", lambda *a, **k: env)
+    _fake_env(monkeypatch, env)
     with pytest.raises(col.JavaCollectionError, match="port 34995: the bridge sent a CRASH"):
         col.collect_game_trace(megamek_dir=str(tmp_path), port=34995)
 

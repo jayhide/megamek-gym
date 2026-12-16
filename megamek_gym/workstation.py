@@ -33,7 +33,9 @@ Environment:
 - ``MEGAMEK_WS_DIR`` / ``MEGAMEK_WS_SLICE``: the lock / registry directory and the
   slice of a private instance (tests; never the machine's own).
 - ``MEGAMEK_WS_JOB``: set inside a job (the scope's unit name); `ensure_job`
-  does nothing there, so nested processes are not wrapped twice.
+  does nothing there, so nested processes are not wrapped twice. A process in a
+  job's scope counts as inside also without it (`inside_job`: a child started
+  with a cleaned environment).
 """
 from __future__ import annotations
 
@@ -226,6 +228,28 @@ def _read_note(path):
 def _holder():
     return {"pid": os.getpid(), "job": os.environ.get(JOB_ENV, ""),
             "label": os.environ.get(LABEL_ENV, "")}
+
+
+def in_job_scope(env=None):
+    """True when this process runs in a job scope of this registry's slice:
+    its cgroup path names the slice (a job's processes and everything they
+    start stay there, whatever environment they were given)."""
+    try:
+        with open("/proc/self/cgroup") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return f"/{slice_name(env)}/" in text
+
+
+def inside_job(env=None):
+    """True inside a job: ``MEGAMEK_WS_JOB`` set, or the process in a job's
+    scope (`in_job_scope`). A process inside a job never opens a job of its
+    own: it is already counted and capped, and a nested request would wait for
+    admission behind its own parent (a test's ``eval.py`` subprocess, started
+    with the ``MEGAMEK_*`` variables stripped, waited behind the suite)."""
+    env = os.environ if env is None else env
+    return bool(env.get(JOB_ENV)) or in_job_scope(env)
 
 
 # --------------------------------------------------------------------------- JVM slots
@@ -774,7 +798,7 @@ def run_job(cmd, cap=None, label=None, kind="job", wait=None):
     (`admit_wait`): nothing runs, a message says why, status `EX_TEMPFAIL`."""
     cmd = list(cmd)
     env = dict(os.environ)
-    if not enabled() or env.get(JOB_ENV):
+    if not enabled() or inside_job(env):
         os.execvpe(cmd[0], cmd, env)
     label = label if label is not None else env.get(LABEL_ENV, "")
     cap = cap or KIND_MEM.get(kind, KIND_MEM["job"])
@@ -941,7 +965,7 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
     line's arguments that returns it (`eval_cap`: called here, inside the
     guard). ``MEGAMEK_WS_MEM`` overrides the cap."""
     try:
-        if os.environ.get(JOB_ENV) or not enabled():
+        if not enabled() or inside_job():
             return
         argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
         if light_command(sys.argv[1:]) or light_command(argv[1:], subcommand=False):
@@ -971,7 +995,7 @@ def lane_argv(cmd, kind="train", label="", cap=None, wait=LANE_ADMIT_WAIT, env=N
     bound. Unchanged where the system is off or inside a job (the queue
     itself runs in one: its lanes are already counted)."""
     env = os.environ if env is None else env
-    if not enabled(env) or env.get(JOB_ENV):
+    if not enabled(env) or inside_job(env):
         return list(cmd)
     if cap is None:
         cap = parse_size(env[MEM_ENV]) if env.get(MEM_ENV) else kind_cap(kind)
