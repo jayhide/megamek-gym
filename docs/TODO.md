@@ -250,6 +250,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 
 - **T-291** `tests/test_heat_capacity.py::test_sink_count_and_type_match_mtf[Preta C-PRT-O Invictus]` fails on master since the cut-over: the new mm-data MTF reads `heat sinks:12 IS Double` and the test's parser takes the type as `is`. *Next:* accept the tech-base prefix in the test's MTF parser; check the other five units' lines; S. (found by the phase 1 agent, 2026-12-15)
 - **T-292** `JavaProcess` sets `PR_SET_PDEATHSIG`, which fires when the starting *thread* exits, not the process: a JVM started from a short-lived thread gets SIGTERM. *Next:* check which pools start JVMs from worker threads that end before the JVM is done; a test with a thread-started fake `java`; S. (found by the phase 1 agent, 2026-12-15)
+- **T-293** With `MEGAMEK_WS=off` in the environment, 8 tests of `tests/test_pytest_plugin.py` / `tests/test_workstation.py` fail (e.g. `test_a_real_n2_session[validation-test_jvm_suite]`): they assume the job system is on. *Next:* have those tests set `MEGAMEK_WS` themselves; S. (director, 2026-12-15, on merge `711500e`)
 
 ### Java bridge
 
