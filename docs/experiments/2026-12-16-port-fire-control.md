@@ -178,7 +178,8 @@ Hunchback 119 punch / 385 heat, Jenner 151, UrbanMech 243), `test_melee_variants
 decisions, 349 valid / 22 with a fall), `test_reply` sprinting (37 compared rounds, 5 sprints),
 `test_outcome_parity` legged Princess (seed 250, round 14 of 32). `test_unit_elevation::test_whole_games`
 (Downtown, Locust v Jenner) now reaches a skid stopped by a building, which leaves the unit inside at
-elevation 0 against the test's roof invariant: not a fire-control rule, T-372, left failing.
+elevation 0, as Java does (TWGameManager.java:5131, :5404-5405, :5417-5418): the test's seat invariant
+now has the sim checker's exception, a unit inside a building hex at a level inside it.
 
 ## Gates
 
@@ -199,7 +200,7 @@ Game hashes (`game_hash.py check`, not re-recorded): 196 of 320 games and 48 of 
 
 Unit suite `-n 6` (tree with every re-pin, measured): 3,807 passed, 29 failed: 27 `test_game_hash`
 (not re-recorded), `test_heat_capacity[Preta]` (T-291), `test_unit_elevation` Downtown Locust v
-Jenner (T-372). `ruff` clean; tracking-doc tests pass.
+Jenner (the test's invariant, fixed after review). `ruff` clean; tracking-doc tests pass.
 
 Live, on the `rl-firectl-dump` build (measured; `test_val_fire_plan`, `test_val_fire_exchange`,
 `test_val_pilot`, `test_val_water_cover`, `test_val_building_cover`, `test_val_template_gaps`,
@@ -227,5 +228,4 @@ gate above (two Jenner groups move against the pre-merge Java references) and th
 
 - T-370 merge the Java branch; T-208 re-collect the parity cells and corpora, then drop the
   `fire_control` switch (T-350).
-- T-057 (spot without a plan) is now cheap with `roll_log.fire_actions`; T-371 the reply oracle;
-  T-372 the skid-into-building seat.
+- T-057 (spot without a plan) is now cheap with `roll_log.fire_actions`; T-371 the reply oracle.

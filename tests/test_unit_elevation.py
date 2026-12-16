@@ -72,9 +72,15 @@ def _game(rl=LOCUST, opp=LOCUST, rl_start=(0, 0), opp_start=(11, 9), board=None,
 
 def assert_seated(game: Game, *units) -> None:
     """Every unit's elevation was set for the hex it is in, to what the hex
-    implies (the B1 invariant)."""
+    implies (the B1 invariant). The one exception is the sim's own checker's
+    (``elevation._checked_unit_elevation``): a unit inside a building hex at a
+    level inside it (``in_building_at``), where a skid that the building stops
+    leaves it at the skid's elevation (TWGameManager.java:5131, :5404-5405,
+    :5417-5418)."""
     for u in units or (game.rl_unit, *game.opp_units):
         assert u.elevation_at == (u.x, u.y), (u.entity_id, u.elevation_at, (u.x, u.y))
+        if E.in_building_at(game.board, u.elevation, u.x, u.y):
+            continue
         assert u.elevation == hex_elevation(game.board, u.x, u.y), (u.entity_id, u.x, u.y)
 
 
@@ -171,6 +177,22 @@ class TestAccessor:
     def test_stand_in_without_the_state(self):
         from types import SimpleNamespace
         assert unit_elevation(SimpleNamespace(x=WATER1[0], y=WATER1[1]), _board()) == -1
+
+
+class TestSeatInvariant:
+    def test_inside_a_building_is_the_only_exception(self):
+        """``assert_seated`` accepts a unit inside a building hex at a level
+        inside it (a skid the building stopped), nothing else off the hex's
+        elevation: above the roof, or off a non-building hex."""
+        g = _game()
+        u = g.rl_unit
+        for elev in (0, 1):                         # ROOF: height 2, inside
+            u.place(*ROOF, elev)
+            assert_seated(g, u)
+        for h, elev in ((ROOF, 3), (WATER2, 0), (HILL, 1)):
+            u.place(*h, elev)
+            with pytest.raises(AssertionError):
+                assert_seated(g, u)
 
 
 class TestEveryPositionSetter:
