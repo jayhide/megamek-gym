@@ -100,7 +100,20 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
             loc = Location(LOC_NAMES.index(crit["location"]))
             for name in crit["crits_applied"]:
                 if name.endswith("_blown_off"):
-                    continue                      # handled as a lost location below
+                    # the sim's blow-off (firing.py's critical 12 on a limb):
+                    # the location is lost with its mounts missing, so its
+                    # sinks keep dissipating (T-430; before, the replay lost it
+                    # below as destroyed by damage, sinks and all)
+                    gone = Location(LOC_NAMES.index(name[:-len("_blown_off")]))
+                    if not unit.loc_destroyed[gone]:
+                        unit.loc_destroyed[gone] = True
+                        unit.blown_off_this_phase.add(gone)
+                        unit.blown_off_locs.add(gone)
+                        was_destroyed = unit.destroyed
+                        _destroy_location(unit, gone)
+                        unit.destroyed = was_destroyed
+                        result.locations_lost += 1
+                    continue
                 label = _java_slot_label({"type": _slot_type(name), "name": name},
                                          weapon_names)
                 pool = critical_pool(unit, loc)

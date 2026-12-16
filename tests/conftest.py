@@ -933,6 +933,13 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         base_port + 52, TBT, 1,
         {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
          "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0, 0]})
+    # The same duel at seed 10: in round 5 a critical 12 blows off the right leg
+    # (its two sinks missing, still dissipating) and the right torso is destroyed
+    # (two sinks lost): Java 4 destroyed / capacity 14 (T-430, seed-repins entry).
+    tasks["trebuchet_blown_off_trace"] = lambda: _victim_duel(
+        base_port + 58, TBT, 10,
+        {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
+         "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0, 0]})
     # Jenner, same setup: the right torso takes two jump jets with it.
     # Seed 5 since 2026-12-16 (was 2: no repeat hit, jets lost before the torso
     # on the new Java's dice; seed-repins entry).
@@ -1962,6 +1969,11 @@ def preta_case_trace(_all_traces):
 @pytest.fixture(scope="module")
 def trebuchet_torso_trace(_all_traces):
     return _get_trace(_all_traces, "trebuchet_torso_trace")
+
+
+@pytest.fixture(scope="module")
+def trebuchet_blown_off_trace(_all_traces):
+    return _get_trace(_all_traces, "trebuchet_blown_off_trace")
 
 
 @pytest.fixture(scope="module")

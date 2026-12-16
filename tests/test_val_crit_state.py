@@ -54,6 +54,27 @@ class TestCritStateStepByStep:
         assert result.repeat_hits >= min_repeat
 
 
+    def test_blown_off_limb_keeps_its_sinks(self, trebuchet_blown_off_trace):
+        """T-430: a limb blown off by a critical 12 keeps its heat sinks in the
+        heat capacity (``Entity.destroyLocation(loc, true)`` marks its mounts
+        missing, Entity.java:13931-13962; ``Mek.getHeatCapacity`` skips only
+        destroyed / breached / switched-off sinks, Mek.java:2386, and
+        ``damagedHeatSinks`` counts only destroyed ones, Mek.java:2334-2343)."""
+        result = validate_crit_state_trace(trebuchet_blown_off_trace, 1, TBT)
+        assert not result.mismatches, (
+            f"{len(result.mismatches)} mismatches. First: {result.mismatches[0]}")
+        # coverage: Java blew off a leg (two sinks each) and still counts its sinks
+        blown = [(obs, u) for obs, u in _victim_states(trebuchet_blown_off_trace)
+                 if any(c["entity_id"] == u["id"] and n in ("RL_blown_off", "LL_blown_off")
+                        for c in (obs.get("roll_log") or {}).get("crits", [])
+                        for n in c["crits_applied"])]
+        assert blown
+        obs, u = blown[0]
+        cs = u["crit_state"]
+        assert cs["heat_capacity"] == cs["heat_sinks_total"] - cs["heat_sinks_destroyed"]
+        assert cs["heat_sinks_destroyed"] < 2 * len(_lost(u) & {"RT", "LT", "RL", "LL"})
+
+
 @pytest.mark.validation
 class TestCaseUnitDoesNotEject:
     def test_preta_reports_no_auto_eject(self, heat_sink_units):
