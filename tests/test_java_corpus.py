@@ -34,6 +34,7 @@ comparator must report it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -524,6 +525,8 @@ def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
     merged_rules(monkeypatch)
     pre_merge_rules(monkeypatch, fire_control=False)
     exp = _expected()["states"]
-    got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if summarize_state(st) != exp[state_id(st)])
-    assert got == {"fire": 42}, got
+    ids = sorted(state_id(st) for st in _fixture()["states"]
+                 if summarize_state(st) != exp[state_id(st)])
+    assert Counter(i.split(":")[0] for i in ids) == {"fire": 42}, ids
+    # which states, not only how many: sha256 of the sorted ids, one per line
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "0d4e85bd60b0a7f01cae54afe8b5d434a22df982e0348c318f514267ac83db71", ids

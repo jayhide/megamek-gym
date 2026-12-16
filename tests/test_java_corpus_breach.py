@@ -32,6 +32,7 @@ on Java's dice.  Entry: docs/experiments/2026-11-29-hull-breach.md.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -334,6 +335,8 @@ def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
     merged_rules(monkeypatch)
     pre_merge_rules(monkeypatch, fire_control=False)
     exp = _expected()["states"]
-    got = Counter(C.state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if C.summarize_state(st) != exp[C.state_id(st)])
-    assert got == {"fire": 14}, got
+    ids = sorted(C.state_id(st) for st in _fixture()["states"]
+                 if C.summarize_state(st) != exp[C.state_id(st)])
+    assert Counter(i.split(":")[0] for i in ids) == {"fire": 14}, ids
+    # which states, not only how many: sha256 of the sorted ids, one per line
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "1c7b4d2d93493d77f414cb8da84e3705dfc8ea1d3e072cf257f8a866a1788e3c", ids
