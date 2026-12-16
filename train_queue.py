@@ -979,13 +979,22 @@ def print_lane_status(lanes):
 
 
 def _signal_lane(lane, sig):
+    pid = lane["proc"].pid
     if sig == signal.SIGKILL:
         # A lane that is a workstation job: its supervisor forwards SIGINT /
         # SIGTERM to the job, but SIGKILL kills only the supervisor. The job
         # first, while the supervisor still knows its child.
-        workstation.kill_job_of(lane["proc"].pid)
+        workstation.kill_job_of(pid)
+    elif workstation.supervisor_of(pid):
+        # The job shares the supervisor's group (no terminal): a signal to the
+        # group would reach the command twice, directly and forwarded.
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+        return
     try:
-        os.killpg(lane["proc"].pid, sig)  # pgid == pid via start_new_session
+        os.killpg(pid, sig)  # pgid == pid via start_new_session
     except ProcessLookupError:
         pass
 

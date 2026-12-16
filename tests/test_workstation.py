@@ -688,7 +688,7 @@ def test_force_killing_a_lane_kills_its_job(reg, tmp_path):
     try:
         assert p.stdout.readline().strip() == "up"
         job = ws._children(p.pid)
-        assert len(job) == 1 and os.getpgid(job[0]) == job[0] != os.getpgid(p.pid)
+        assert len(job) == 1 and os.getpgid(job[0]) == os.getpgid(p.pid)    # no terminal: one group
         ws.kill_job_of(p.pid)
         assert p.wait(timeout=10) == 137          # the supervisor saw its job SIGKILLed
         assert _wait_for(lambda: ws._proc_start(job[0]) is None)
@@ -880,12 +880,15 @@ def _read_until(fd, token, timeout=30.0):
     return buf.decode(errors="replace")
 
 
-@pytest.mark.parametrize("route", ["terminal", "process group", "supervisor pid"])
+@pytest.mark.parametrize("route", ["terminal", "process group", "supervisor pid", "queue lane"])
 @pytest.mark.parametrize("scope", ["stub", "systemd"])
 def test_an_interrupt_reaches_the_job_once(reg, tmp_path, route, scope):
     """Review finding 5: Ctrl-C at a terminal (the tty signals its foreground
-    group), a SIGINT to the job's process group (train_queue's lanes) and one
-    to the supervisor alone each reach the command exactly once."""
+    group) and a SIGINT to the supervisor alone (what train_queue sends a
+    wrapped lane, `_signal_lane`) each reach the command exactly once. A
+    SIGINT to the group of a supervisor without a terminal, which the job
+    shares (review 2, finding 3), reaches it directly and forwarded: once or
+    twice (two may coalesce)."""
     if scope == "systemd" and not ws.scope_available():
         pytest.skip("systemd-run --user --scope is not available here")
     env = {k: v for k, v in os.environ.items() if k not in (ws.JOB_ENV, ws.MEM_ENV, ws.LABEL_ENV)}
@@ -907,13 +910,53 @@ def test_an_interrupt_reaches_the_job_once(reg, tmp_path, route, scope):
             p.stdin.flush()
         elif route == "process group":
             os.killpg(p.pid, signal.SIGINT)
+        elif route == "queue lane":
+            _queue_module()._signal_lane({"proc": p}, signal.SIGINT)
         else:
             os.kill(p.pid, signal.SIGINT)
         out += _read_until(p.stdout.fileno(), "got")
-        assert "got 1" in out, out
+        assert ("got 1" in out or (route == "process group" and "got 2" in out)), out
         p.stdin.close()
         assert p.wait(timeout=30) == 0, out
     finally:
+        _reap(p)
+
+
+def _descendants(pid):
+    out, todo = [], [pid]
+    while todo:
+        kids = ws._children(todo.pop())
+        out += kids
+        todo += kids
+    return out
+
+
+@pytest.mark.parametrize("scope", ["stub", "systemd"])
+def test_killing_the_supervisors_group_leaves_no_job_behind(reg, tmp_path, scope):
+    """Review 2, finding 3: SIGKILL to the process group of a supervisor with
+    no terminal (what a harness's tool timeout sends) kills the whole job: the
+    job shares the supervisor's group there, so no process of it is left in
+    the scope and its record leaves the accounting (with a group of its own the
+    job's grandchildren survived and kept the scope and its cap charged)."""
+    if scope == "systemd" and not ws.scope_available():
+        pytest.skip("systemd-run --user --scope is not available here")
+    env = _stub_systemd(tmp_path, True) if scope == "stub" else None
+    p = _ws(reg, "run", "--mem", "100M", "--label", "grp", "--", "sh", "-c", "sleep 30; true",
+            env=env, stdin=subprocess.DEVNULL, start_new_session=True)
+    job = []
+    try:
+        assert _wait_for(lambda: any(ws._comm(d) == "sleep" for d in _descendants(p.pid)), 30)
+        job = _descendants(p.pid)
+        assert len(ws.live_jobs()) == 1
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait(timeout=10)
+        assert _wait_for(lambda: all(ws._proc_start(d) is None for d in job), 5), \
+            [(d, ws._comm(d)) for d in job if ws._proc_start(d) is not None]
+        assert _wait_for(lambda: ws.live_jobs() == [], 5)
+    finally:
+        for d in job:
+            if ws._proc_start(d) is not None:
+                os.kill(d, signal.SIGKILL)
         _reap(p)
 
 

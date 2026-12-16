@@ -662,13 +662,16 @@ def _give_tty(fd, pgid):
 
 
 def _job_child_setup(tty):
-    """In the job's process before exec: its own process group, which becomes
-    the terminal's foreground when the supervisor had it. Every signal then
-    reaches the command once: the terminal's (Ctrl-C, Ctrl-Z) go to its group
-    alone, and anything sent to the supervisor or its group is forwarded."""
+    """In the job's process before exec. At a terminal (the supervisor in its
+    foreground, *tty*): a process group of its own, made the terminal's
+    foreground, so the terminal's signals (Ctrl-C, Ctrl-Z) reach the command
+    once and anything sent to the supervisor is forwarded. Without a terminal
+    the job stays in the supervisor's group, so a SIGKILL of that group (a
+    harness's tool timeout) kills the whole job and its scope empties; a
+    signal to the supervisor's pid alone is forwarded once to the command."""
     def setup():
-        os.setpgid(0, 0)
         if tty is not None:
+            os.setpgid(0, 0)
             _give_tty(tty, os.getpgrp())
         _pdeathsig()
     return setup
@@ -704,9 +707,10 @@ def _degraded_wait(cap, log=_warn):
 
 
 def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signal.SIGHUP)):
-    """Run *argv* in a process group of its own and wait for it; ``(status,
-    peak, oom kills)``, the last two read from the job's cgroup *cg*. Signals
-    to the supervisor are forwarded to the job's group once; at a terminal the
+    """Run *argv* and wait for it (in a process group of its own at a
+    terminal, `_job_child_setup`); ``(status, peak, oom kills)``, the last two
+    read from the job's cgroup *cg*. Signals to the supervisor are forwarded
+    to the job once (its group at a terminal, the command otherwise); at a terminal the
     job is the foreground (`_job_child_setup`), and a job stopped there
     (Ctrl-Z) stops the supervisor too, so the shell's job control works.
     Without a terminal a stopped job does not stop the supervisor."""
@@ -717,7 +721,10 @@ def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signa
 
     def forward(signum, _frame):
         try:
-            os.killpg(child.pid, signum)
+            if tty is not None:
+                os.killpg(child.pid, signum)       # the job's own group
+            else:
+                os.kill(child.pid, signum)         # it shares ours: the command alone
         except OSError:
             pass
     old = {s: signal.signal(s, forward) for s in signals}
@@ -964,6 +971,19 @@ def lane_argv(cmd, kind="train", label="", cap=None, wait=LANE_ADMIT_WAIT, env=N
             *(["--label", label] if label else []), "--wait", str(wait), "--", *cmd]
 
 
+def supervisor_of(pid, start=None):
+    """True when *pid* is a live `run_job` supervisor of this registry: one
+    waiting for admission (a ticket) or running its job (a job record), the
+    pid's start time matching the record's (and *start*, when given)."""
+    if not pid or not enabled():
+        return False
+    st = _proc_start(pid)
+    if st is None or (start is not None and st != start):
+        return False
+    return (any(t.get("pid") == pid and t.get("start") == st for _, t in _live_tickets())
+            or any(j.get("pid") == pid and j.get("start") == st for j in live_jobs(clean=False)))
+
+
 def _children(pid):
     try:
         with open(f"/proc/{pid}/task/{pid}/children") as f:
@@ -974,12 +994,15 @@ def _children(pid):
 
 def kill_job_of(supervisor_pid):
     """SIGKILL the job a `run_job` supervisor (a PID the caller started) runs:
-    its process group and, when it has one, its scope. SIGKILL to the
-    supervisor alone cannot be forwarded and would leave the job to its
-    PDEATHSIG (a SIGTERM)."""
+    its command (its process group when it has one of its own, at a terminal)
+    and, when it has one, its scope. SIGKILL to the supervisor alone cannot be
+    forwarded and would leave the job to its PDEATHSIG (a SIGTERM)."""
     for child in _children(supervisor_pid):
         try:
-            os.killpg(child, signal.SIGKILL)
+            if os.getpgid(child) == child:
+                os.killpg(child, signal.SIGKILL)
+            else:
+                os.kill(child, signal.SIGKILL)
         except OSError:
             pass
     for j in live_jobs(clean=False):
