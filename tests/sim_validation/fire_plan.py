@@ -359,7 +359,10 @@ def _standup_attempts(round_steps, ent: dict) -> int:
     standing at the firing phase (a random-walk move from prone starts with a
     get-up step; the report has no count)."""
     for st in round_steps:
-        if st.active_entity_id != ent.get("entity_id"):
+        active = getattr(st, "active_entity_id", None)
+        if active is None:
+            active = st.raw_obs.get("active_entity_id")
+        if active != ent.get("entity_id"):
             continue
         me = next((u for u in st.raw_obs.get("units", []) if u.get("id") == ent.get("entity_id")), None)
         if me is not None and me.get("prone"):
@@ -539,3 +542,111 @@ def pre_merge_fire_control(monkeypatch, *rules: str) -> None:
     for rule in rules:
         attr, fn = PRE_MERGE_FIRE_CONTROL[rule]
         monkeypatch.setattr(firing, attr, fn)
+
+
+# ---------------------------------------------------------------------------
+# The real Princess's firing turn: weapons sent or a spot action (T-340)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class PrincessFireRecord:
+    round_num: int
+    unit: str
+    java: tuple          # (sorted weapon keys sent, spot action sent)
+    sim: tuple           # the same from the sim's plan; spot None: not modelled (no plan, T-057)
+    expected: float      # the sim plan's expected damage
+    detail: str = ""
+
+    @property
+    def spot_instead_of_fire(self) -> bool:
+        """The sim's plan has a weapon and Princess spots instead (T-340)."""
+        return bool(self.sim[1])
+
+    @property
+    def match(self) -> bool:
+        if self.sim[1] is None:
+            return self.java[0] == ()
+        return self.java == self.sim
+
+
+@dataclass
+class PrincessFireResult:
+    records: list[PrincessFireRecord] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def mismatches(self) -> list[PrincessFireRecord]:
+        return [r for r in self.records if not r.match]
+
+
+def _fire_actions(round_steps, entity_id: int) -> dict | None:
+    for st in round_steps:
+        for fa in (st.raw_obs.get("roll_log") or {}).get("fire_actions", []):
+            if fa["entity_id"] == entity_id:
+                return fa
+    return None
+
+
+def validate_princess_fire_trace(steps, unit_names: dict[int, str], board,
+                                 los_table) -> PrincessFireResult:
+    """Single-bot games against the real Princess: per firing phase, the attack
+    vector she sent (``roll_log.fire_actions``, megamek ``rl-firectl-dump``:
+    weapons and a spot action) against the sim's on her firing-time state
+    (``firing_report.opp_entity``): ``best_firing_plan``'s weapons, or none and a
+    spot action when ``firing.spots_instead_of_firing``. A phase where the sim
+    has no plan is compared on the weapons only (her spot without a plan is
+    T-057)."""
+    result = PrincessFireResult()
+    by_round = _steps_by_round(steps)
+    for rnd in sorted(by_round):
+        nxt = by_round.get(rnd + 1, [])
+        # the last round's records reach the terminal observation
+        tail = [s for s in steps if s.raw_obs.get("round") == rnd + 1 or
+                (s.raw_obs.get("terminated") or s.raw_obs.get("truncated"))]
+        fr = next((s.raw_obs["firing_report"] for s in nxt
+                   if (s.raw_obs.get("firing_report") or {}).get("opp_entity")), None)
+        if fr is None:
+            continue
+        rl_owner, owner = fr["rl_entity"]["owner"], fr["opp_entity"]["owner"]
+        fa = _fire_actions(nxt or tail, fr["opp_entity"]["entity_id"])
+        if fa is None:
+            continue
+        pre_obs = by_round[rnd][-1].raw_obs
+        pre_me, pre_en = extract_unit_state(pre_obs, owner), extract_unit_state(pre_obs, rl_owner)
+        if pre_me is None or pre_en is None:
+            continue
+        me = reconstruct_unit(pre_me, unit_names[owner])
+        en = reconstruct_unit(pre_en, unit_names[rl_owner])
+        _apply_fire_state(me, fr["opp_entity"])
+        _apply_fire_state(en, fr["rl_entity"])
+        me.spotting = False                      # Entity.newRound; she may have spotted already
+        for u, ent in ((me, fr["opp_entity"]), (en, fr["rl_entity"])):
+            if ent.get("ammo_shots") is not None and len(ent["ammo_shots"]) == len(u.ammo_remaining):
+                u.ammo_remaining[:] = list(ent["ammo_shots"])
+            u.standup_attempts = _standup_attempts(by_round[rnd], ent)
+        where = f"round {rnd} Princess ({unit_names[owner]})"
+        if "heat_buildup" in fr["opp_entity"]:
+            from megamek_gym.sim.heat import movement_heat
+            if fr["opp_entity"]["heat_buildup"] != movement_heat(me):
+                result.errors.append(f"{where}: heatBuildup java={fr['opp_entity']['heat_buildup']} "
+                                     f"sim movement heat={movement_heat(me)}")
+        plan = firing.best_firing_plan(me, en, board, los_table)
+        keys = tuple(sorted(_weapon_key(me.template.weapons[wi].name, me.template.weapons[wi].location)
+                            for wi in plan.weapons))
+        if not plan.weapons:
+            sim = ((), None)
+        elif firing.spots_instead_of_firing(plan):
+            sim = ((), True)
+        else:
+            sim = (keys, False)
+        java = (tuple(sorted(_weapon_key(n, loc) for n, loc in
+                             zip((w["weapon_name"] for w in fa["weapons"]),
+                                 (w["location"] for w in fa["weapons"])))),
+                fa["spot_target_id"] >= 0)
+        result.records.append(PrincessFireRecord(
+            round_num=rnd, unit=unit_names[owner], java=java, sim=sim,
+            expected=plan.expected_damage,
+            detail=(f"{where}: at ({me.x},{me.y}) f{me.facing} heat {me.heat} {me.movement_type} -> "
+                    f"({en.x},{en.y}) dist {board.hex_distance(me.x, me.y, en.x, en.y)}, "
+                    f"plan {keys} expected {plan.expected_damage:.3f}")))
+    return result

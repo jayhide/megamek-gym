@@ -266,3 +266,49 @@ class TestAmmoRules:
         t.armor[Location.CT] = (0, rear, 5)
         _, k = _criticals_and_kill(t, damage, 0.25, 0)
         assert (k > 0) == kill
+
+
+class TestSpotInsteadOfTrivialFire:
+    """Princess spots instead of a plan under 1.0 expected damage (T-340,
+    Princess.java:2050-2058); the RL unit's fire never spots. The state is a
+    Java firing phase of ``princess_spot_trace`` (Locust, one medium laser at
+    0.83 expected damage; live: test_val_fire_plan.TestPrincessFireTurn)."""
+
+    @staticmethod
+    def _game(rl, opp):
+        import random
+
+        from megamek_gym.sim.game import Game
+        g = Game(rl_unit_name=rl, opponent_unit_names=opp, rng=random.Random(1))
+        g.reset()
+        far, near = g.rl_unit, g.opp_units[0]
+        if rl == LCT:
+            far, near = near, far
+        far.x, far.y, far.facing = 14, 1, 3
+        near.x, near.y, near.facing = 8, 5, 1
+        for u in (far, near):
+            u.prone, u.heat = False, 0
+            u.movement_type, u.moved_hexes = "none", 0
+        near.movement_type, near.moved_hexes = "walk", 3
+        return g
+
+    @pytest.mark.parametrize("expected, spots", [(0.0, False), (0.83, True), (0.999, True), (1.0, False)])
+    def test_threshold(self, expected, spots):
+        from megamek_gym.sim.firing import FirePlan, spots_instead_of_firing
+        weapons = (0,) if expected else ()
+        assert spots_instead_of_firing(FirePlan(weapons=weapons, expected_damage=expected)) == spots
+
+    def test_princess_spots_and_fires_nothing(self):
+        g = self._game(TBT, LCT)
+        locust = g.opp_units[0]
+        assert best_firing_plan(locust, g.rl_unit, g.board, g.los_table).expected_damage == pytest.approx(0.83)
+        _, opp_res = g._resolve_firing()
+        assert not opp_res[0].get("hits") and locust.spotting
+        assert g._torso_after_firing(locust, g.rl_unit) == (locust.facing, False)
+        locust.clear_turn_state()
+        assert not locust.spotting               # Entity.newRound
+
+    def test_rl_unit_fires_its_trivial_plan(self):
+        g = self._game(LCT, TBT)
+        rl_res, _ = g._resolve_firing()
+        assert rl_res.get("hits") and not g.rl_unit.spotting

@@ -801,6 +801,16 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         rng_seed=seed,
     ))
 
+    # 183. princess_spot_trace — single-bot vs the real Princess (a Locust; T-340):
+    # the RL Trebuchet holds and does not fire, so she closes across the woods and
+    # fires or spots every phase. Her attack vector is in roll_log.fire_actions
+    # (megamek rl-firectl-dump; without it the first seed is kept and the tests skip).
+    tasks["princess_spot_trace"] = _covered("princess_spot_trace", lambda seed: collect_game_trace(
+        megamek_dir=megamek_dir, port=base_port + 183,
+        max_rounds=10, rl_unit=TBT, opponent_unit="Locust LCT-1V",
+        firing_strategy="none", rng_seed=seed,
+    ))
+
     # 44. preta_weapons_gone_trace — dual-bot Preta mirror, nobody fires. Owner 0
     # loses both PPCs (Java weapon indices 0 and 2; index 1 is the Anti-Missile
     # System, which stays): crippled in Java, since the AMS alone is 2 damage at
@@ -984,20 +994,22 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         firing_strategy="none", action_fn=make_wade_action(bf2_board), rng_seed=1,
     )
 
-    # 139. hot_kill_trace — a Hunchback (owner 0) at heat 20 kills a glass
+    # 139. hot_kill_trace — a Hunchback (owner 0) at heat 27 kills a glass
     # Hunchback without weapons in round 1's firing phase; Java plays the round
     # out (victory is checked in the END phase, TWPhaseEndManager END): the
     # survivor's heat phase, shutdown roll included, is in the terminal
     # observation (tests/test_val_pilot.py::TestGameEndPhase). Pinned seed: the
-    # shutdown roll fails (3 < 4).
+    # shutdown roll fails (2 < 4). Heat 27 and seed 12 since the merged Java's
+    # kill valuation (T-339): one medium laser does the kill, heat 17 at the
+    # heat phase (heat 20 left it under 14, no heat check).
     _GLASS = {"armor": {k: 0 for k in ("HD", "CT", "LT", "RT", "LA", "RA", "LL", "RL")},
               "internal": {"CT": 3, "LT": 2, "RT": 2}}
     tasks["hot_kill_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 139,
         max_rounds=3, rl_unit="Hunchback HBK-4G", opponent_unit="Hunchback HBK-4G",
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
-        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=5,
-        initial_state={"entities": [{"owner": 0, "heat": 20},
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=12,
+        initial_state={"entities": [{"owner": 0, "heat": 27},
                                     dict(owner=1, weapons_destroyed=[0, 1, 2, 3], **_GLASS)]},
     )
 
@@ -1886,6 +1898,11 @@ def princess_dry_bin_trace(_all_traces):
 @pytest.fixture(scope="module")
 def princess_dry_bin_fights_trace(_all_traces):
     return _get_trace(_all_traces, "princess_dry_bin_fights_trace")
+
+
+@pytest.fixture(scope="module")
+def princess_spot_trace(_all_traces):
+    return _get_trace(_all_traces, "princess_spot_trace")
 
 
 @pytest.fixture(scope="module")

@@ -212,3 +212,48 @@ class TestToHitNumbers:
                 assert java_los == {False}, java_los
                 assert not los.has_los(*a, *b) and not los.has_los(*b, *a)
 
+
+
+class TestPrincessFireTurn:
+    """The real Princess's firing turn (single-bot): the weapons she sends or,
+    when her plan's expected damage is under 1.0, a spot action instead
+    (T-340; ``firing.spots_instead_of_firing``, Princess.java:2050-2058). Her
+    attack vector is ``roll_log.fire_actions`` (megamek ``rl-firectl-dump``)."""
+
+    NO_FIRE_ACTIONS = ("roll_log has no fire_actions: this Java build predates megamek "
+                       "branch rl-firectl-dump (merge it into main and recompile)")
+
+    @pytest.fixture(scope="class")
+    def spot_result(self, princess_spot_trace):
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import trace_unit_names, validate_princess_fire_trace
+        steps = princess_spot_trace.steps
+        if not any("fire_actions" in (s.raw_obs.get("roll_log") or {}) for s in steps):
+            pytest.skip(self.NO_FIRE_ACTIONS)
+        return steps, validate_princess_fire_trace(steps, trace_unit_names(steps), BOARD,
+                                                   LosTable(BOARD))
+
+    def test_attack_vector_matches_java(self, spot_result):
+        _, res = spot_result
+        assert not res.errors, "\n".join(res.errors[:10])
+        assert len(res.records) >= 4, f"only {len(res.records)} firing phases compared"
+        bad = [f"{r.detail}\n    java {r.java}\n    sim  {r.sim}" for r in res.mismatches]
+        assert not bad, f"{len(bad)} of {len(res.records)} differ:\n" + "\n".join(bad[:8])
+
+    def test_coverage(self, spot_result):
+        _, res = spot_result
+        assert any(r.spot_instead_of_fire and r.java[1] for r in res.records), (
+            "no spot instead of a trivial shot")
+        assert any(r.java[0] for r in res.records), "no phase she fires"
+
+    def test_firing_every_plan_differs_from_java(self, spot_result, monkeypatch):
+        """Seeded-error control: the pre-merge Princess (she fires every plan)."""
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import trace_unit_names, validate_princess_fire_trace
+        steps, _ = spot_result
+        monkeypatch.setattr(firing, "spots_instead_of_firing", lambda plan: False)
+        res = validate_princess_fire_trace(steps, trace_unit_names(steps), BOARD, LosTable(BOARD))
+        assert res.mismatches, "firing every plan plays the fixture as Java"

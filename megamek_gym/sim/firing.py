@@ -860,6 +860,27 @@ def _load_ammo(attacker: Unit, target: Unit, shots: list[_Shot], board: Board,
     return kept
 
 
+# FireControl.MIN_USEFUL_FIRING_DAMAGE (FireControl.java:98)
+MIN_USEFUL_FIRING_DAMAGE = 1.0
+
+
+def spots_instead_of_firing(plan: FirePlan) -> bool:
+    """Whether Princess sends a spot action instead of *plan* (T-340;
+    Princess.java:2050-2058): ``getSpotAction`` returns one, the plan's
+    expected damage is below ``MIN_USEFUL_FIRING_DAMAGE`` and firing would not
+    switch on triple-strength myomer (none in the roster). Only a plan with a
+    weapon reaches the test (Princess.java:1938: expected damage > 0). Of
+    ``getSpotAction``'s refusals (FireControl.java:3189-3264) none applies to a
+    mek with such a plan: it is not spotting yet (``Entity.newRound`` clears
+    it), it can spot (active, not sprinting or evading: it could not fire
+    otherwise), no haywire pod, its expected damage is under 1.0 and its target
+    is in sight (the plan's to-hit numbers need the line of sight). Her only
+    enemy is the closest one, so the spotted unit is the target.
+
+    Princess only: the RL unit's fire (``PrincessFireProxy``) never spots."""
+    return bool(plan.weapons) and plan.expected_damage < MIN_USEFUL_FIRING_DAMAGE
+
+
 def select_weapons_under_heat(attacker: Unit, target: Unit,
                               board: Board, los_table: LosTable) -> list[int]:
     """Weapon indices of ``best_firing_plan`` (kept for callers that only need

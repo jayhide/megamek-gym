@@ -118,3 +118,40 @@ Behaviour change of the RL unit's own automatic fire (it uses the same plan, as 
 `PrincessFireProxy` does, which also runs `loadAmmo`): a shot no bin can supply is no longer
 declared (before: declared and the round not spent), and shared-bin launchers are rated at their
 share. Size: only on the last rounds of a shared bin.
+
+## T-340: a spot action instead of a trivial shot
+
+Java (Princess.java:1934-1940, 2050-2065): with a plan whose expected damage is above 0 after
+`loadAmmo`, Princess asks `FireControl.getSpotAction(plan, ...)` (FireControl.java:3189-3264) and, when it
+returns one and the plan's expected damage is under `MIN_USEFUL_FIRING_DAMAGE` = 1.0
+(FireControl.java:98; and firing would not switch on TSM, none in the roster), sends the spot action
+alone: no weapon attack, no torso twist or arm flip. The server marks her as spotting
+(TWGameManager.java:10538), +1 on her physical attacks that round; `Entity.newRound` clears it
+(Entity.java:8145). None of `getSpotAction`'s refusals applies to a mek with such a plan (not spotting
+yet, can spot: active, not sprinting or evading, no haywire pod; expected damage under 1.0; her target
+is in sight). The RL unit's fire (`PrincessFireProxy`) never spots. Pre-merge: she fired every plan.
+
+Sim: `firing.spots_instead_of_firing(plan)`; `Game._fire_plan` gives Princess an empty plan when it
+holds (so the firing report, the resolution and `_torso_after_firing` see no attack and no twist) and
+`_resolve_firing` sets `Unit.spotting`, which `melee._common_modifiers` already reads; `clear_turn_state`
+clears it. Her spot without a plan (`getSpotAction(null, ...)`, T-057) is not ported.
+
+Reachability: Java's dual-bot games run `PrincessFireProxy`, so the rule needs a single-bot game
+against the real Princess, and her attack vector was in no report. The `rl-firectl-dump` branch
+records it (`RLPrincess.sendAttackData` -> `roll_log.fire_actions`). Fixture `princess_spot_trace`
+(conftest port 183; RL Trebuchet holding without fire, Princess Locust; seeds until a spot instead of
+fire and a volley are both seen). Validator `fire_plan.validate_princess_fire_trace`: per phase the
+weapons she sent and whether she spotted, against the sim on her firing-time state.
+
+Measured on a probe of four single-bot games (Princess Locust, Trebuchet, Jenner, Hunchback against a
+holding Trebuchet, seed 1, 22 firing phases): all 22 equal with the port. With the pre-merge rule (fire
+every plan) the Locust's round-4 phase differs (one medium laser at 7 hexes, expected 0.83: Java spots,
+the pre-merge sim fires); that is the fixture's control `test_firing_every_plan_differs_from_java`. 5 of
+the 22 phases are spots without a plan (T-057), compared on the weapons only (none sent, both sides).
+Unit pins: `test_fire_control.py::TestSpotInsteadOfTrivialFire` (the same Locust state through
+`Game._resolve_firing`; the RL unit still fires its 0.83 plan).
+
+`test_val_pilot.py::TestGameEndPhase` (failing on master, Java-only): with the merged kill valuation one
+medium laser kills the glass target and the survivor ended under heat 14; the fixture now injects heat
+27 at seed 12 (heat 17 at the heat phase, shutdown roll 2 < 4, the reactor-shutdown piloting roll
+exercised again), passing on both Java builds.

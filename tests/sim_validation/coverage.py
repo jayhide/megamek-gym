@@ -177,6 +177,23 @@ def roll_log_game(trace) -> list[str]:
                   "a rolled consciousness roll": _crew(trace, "consciousness")})
 
 
+def princess_spot(trace) -> list[str]:
+    """princess_spot_trace (test_val_fire_plan.TestPrincessFireTurn): a phase
+    where the sim's plan has a weapon and Java's Princess spots instead (T-340),
+    and one where she fires. Met at once on a Java build without
+    ``roll_log.fire_actions`` (the tests skip)."""
+    if not any("fire_actions" in log for log in _logs(trace)):
+        return []
+    from megamek_gym.sim.board import BOARD
+    from megamek_gym.sim.los import LosTable
+    from tests.sim_validation.fire_plan import trace_unit_names, validate_princess_fire_trace
+    res = validate_princess_fire_trace(trace.steps, trace_unit_names(trace.steps), BOARD,
+                                       LosTable(BOARD))
+    return _need({"a spot instead of a trivial shot": any(
+                      r.spot_instead_of_fire and r.java[1] for r in res.records),
+                  "a phase she fires": any(r.java[0] for r in res.records)})
+
+
 #: fixture name -> requirement
 REQUIREMENTS = {
     "java_trace": asked_order,
@@ -193,6 +210,7 @@ REQUIREMENTS = {
     "pilot_ko_princess_trace": pilot_ko_princess,
     "melee_trace": melee_game,
     "roll_log_trace": roll_log_game,
+    "princess_spot_trace": princess_spot,
 }
 
 
