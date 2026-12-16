@@ -24,6 +24,7 @@ import random
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -914,6 +915,25 @@ class TestRule:
         assert g.in_place_fall_height(me, moving=False) == 0
         me.place(3, 3, 3)
         assert g.in_place_fall_height(me, moving=True) is None
+
+    def test_in_place_fall_from_the_basement_roll_of_9(self):
+        """A basement roll of 9 (Building.java:357, merged Java: one deep,
+        infantry only, depth 1, BasementType.java:48) counts in ``Hex.depth(true)``
+        (Hex.java:413-429): a mek on the ground floor falls in place from
+        height 1, in the move (doEntityFallsInto, TWGameManager.java:9680-9683)
+        and at the end of the phase (doEntityFall(entity, roll),
+        :25381-25404), and does not go down into it (doEntityFall skips an
+        infantry-only basement, :24955-24958). Not pinned live: no stored or
+        live fixture falls on the rolled hex (T-211)."""
+        from megamek_gym.sim.game_movement import MovementPhaseMixin
+        from megamek_gym.sim.replay_rng import ReplayRng
+        b = _town(bldg={(3, 3): (90, 3, 4)})
+        g, me, you = _two(b, (6, 6), (0, 0))
+        me.place(3, 3, 0)
+        rec = MovementPhaseMixin._roll_basement(SimpleNamespace(board=g.board, rng=ReplayRng([4, 5])), 3, 3)
+        assert rec == {"roll": 9, "basement": "ONE_DEEP_NORMAL_INFANTRY_ONLY"}
+        assert g.in_place_fall_height(me, moving=True) == 1
+        assert g.in_place_fall_height(me, moving=False) == 1
 
     def test_a_stay_keeps_the_unit_inside(self):
         """A unit inside keeps its elevation through a stay, a turn, getting

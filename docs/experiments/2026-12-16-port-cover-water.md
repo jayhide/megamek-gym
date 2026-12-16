@@ -57,7 +57,8 @@ Behaviour changes (all measured on this branch unless marked):
 - **Movement**: jumps into depth-1 water are harder (target +1), depth 3+ easier (-1), in the RL
   legal list's `success_probability`, the < 0.3 path pre-filter, the move's roll and a displaced unit
   that had jumped.
-- **Basement**: a 9 gives a one-deep infantry-only basement (in-place falls from height 1 there).
+- **Basement**: a 9 gives a one-deep infantry-only basement (in-place falls from height 1 there:
+  pinned by `test_buildings_inside.py::TestRule::test_in_place_fall_from_the_basement_roll_of_9`, not live).
 - **Observation (`obs_los_rule` only, off by default)**: the defensive / offensive cover values are
   `firing.partial_cover_plus`, so they now include the water and short-building +1. Default
   observations are unchanged.
