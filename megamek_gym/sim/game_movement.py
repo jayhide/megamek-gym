@@ -22,7 +22,7 @@ from megamek_gym.sim.board import (
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
-    stacking_occupant, water_psr_modifier, terrain_psr_modifier,
+    stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
@@ -1148,7 +1148,11 @@ class MovementPhaseMixin:
             unit.pending_psrs.append(psr)
         depth = board._depth[dx][dy]
         if depth > 0 and not unit.prone:
-            target = self.piloting_target(unit, water_psr_modifier(depth))
+            # checkWaterMove(waterDepth, entity.moved) (TWGameManager.java:
+            # 9963-9967): a unit that jumped this turn takes the jump's flat 0
+            mod = (jump_water_psr_modifier(depth) if unit.movement_type == "jump"
+                   else water_psr_modifier(depth))
+            target = self.piloting_target(unit, mod)
             roll = d6(2, self.rng)
             rec["water_psr"] = {"target": target, "roll": roll}
             if roll < target:
@@ -1259,16 +1263,21 @@ class MovementPhaseMixin:
         return rec
 
     def _roll_basement(self, x: int, y: int) -> dict | None:
-        """``Building.rollBasement`` (Building.java:315-346): the first time it
-        is asked for a hex whose basement is UNKNOWN, 2d6: 2 two deep (feet),
-        3 one deep (feet), 4 or 10 one deep, 11 one deep (head), 12 two deep
-        (head), else none. None when it was rolled before (no dice)."""
+        """``Building.rollBasement`` (Building.java:318-340, the table
+        ``basementTypeForRoll`` :352-362, TW p.179): the first time it is
+        asked for a hex whose basement is UNKNOWN, 2d6: 2 two deep (feet), 3
+        one deep (feet), 4 or 10 one deep, 9 one deep for infantry only
+        (upstream ``814b2e357f``; a mek never enters it, but ``Hex.depth(true)``
+        counts it: ``BASEMENT_DEPTH`` 1, e.g. an in-place fall from height 1),
+        11 one deep (head), 12 two deep (head), else none. None when it was
+        rolled before (no dice)."""
         board = self.board
         if board._bldg_basement[x][y] != BASEMENT_UNKNOWN:
             return None
         roll = d6(2, self.rng)
         kind = {2: BASEMENT_TWO_DEEP_FEET, 3: BASEMENT_ONE_DEEP_FEET,
-                4: BASEMENT_ONE_DEEP_NORMAL, 10: BASEMENT_ONE_DEEP_NORMAL,
+                4: BASEMENT_ONE_DEEP_NORMAL, 9: BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY,
+                10: BASEMENT_ONE_DEEP_NORMAL,
                 11: BASEMENT_ONE_DEEP_HEAD, 12: BASEMENT_TWO_DEEP_HEAD}.get(roll, BASEMENT_NONE)
         board._bldg_basement[x][y] = kind
         return {"roll": roll, "basement": BASEMENT_NAMES[kind]}
@@ -1578,9 +1587,10 @@ class MovementPhaseMixin:
 
         Separate check from the damage-induced landing PSR. Uses full base
         piloting roll (including gyro/hip/leg damage modifiers) plus the
-        depth-dependent water modifier.
+        jump-into-water modifier (``jump_water_psr_modifier``: a flat 0 at
+        every depth, Entity.checkWaterMove with MOVE_JUMP, T-211).
         """
-        target = self.piloting_target(unit, water_psr_modifier(depth))
+        target = self.piloting_target(unit, jump_water_psr_modifier(depth))
 
         roll = d6(2, self.rng)
         if roll >= target:

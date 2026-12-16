@@ -49,7 +49,7 @@ from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order,
     _facing_bfs_deque, _NO_WATER_ROLL, _PSR_PROBS, _SkidFactors, _stand_still_moves,
     _is_inside, _search_blocked_ok, run_damage_probability,
-    stacking_allowed, stacking_occupant, water_psr_modifier,
+    stacking_allowed, stacking_occupant, jump_water_psr_modifier,
 )
 from megamek_gym.sim.unit import Unit
 
@@ -424,7 +424,7 @@ def _climb_off_landings(moves: list[dict], unit: Unit, board: Board) -> None:
         x, y = m["dest_x"], m["dest_y"]
         if depth[x][y] > 0 and cf[x][y] >= weight:
             m["success_probability"] *= _PSR_PROBS.get(
-                unit.base_piloting_target() + water_psr_modifier(depth[x][y]), 0.0)
+                unit.base_piloting_target() + jump_water_psr_modifier(depth[x][y]), 0.0)
             m["climb_off"] = True
 
 

@@ -25,6 +25,7 @@ from megamek_gym.sim.elevation import in_building
 from tests.sim_validation import corpus as C
 from tests.sim_validation.building_fire import BUILDING_ATTACK_CASES, FixtureTrace
 from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+from tests.sim_validation.pre_merge import pre_merge_rules
 from tools.validation.building_fire_states import FIXTURE, load_fixture
 
 DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
@@ -40,9 +41,29 @@ def _board():
     return C.board_for(DOWNTOWN)
 
 
-def _replay(name):
-    return validate_fire_exchange_trace(FixtureTrace(_data()["fire"][name]), _board(),
-                                        buildings=True)
+# The fixture is the pre-merge Java's. Upstream (T-210, docs/experiments/
+# 2026-12-16-port-cover-water.md) changed two rules these duels exercise:
+# short-building cover needs the target's top at roof level
+# (WeaponAttackAction.java:796-817; the ground floor of the height-5 building
+# of ``inside_standing`` no longer gets it) and the hit tables inside one
+# building compare the attacker's elevation, not its firing height
+# (ComputeToHit.java:483, 2102-2107; two meks on one floor now get the normal
+# table). These duels replay exact under the old rules (``pre_merge_rules``) until
+# the fixture is re-collected from the merged Java (T-208's cut-over); the
+# merged Java's rules are pinned live in tests/test_val_building_cover.py
+# (``tests/sim_validation/pre_merge.py``).
+OLD_JAVA_RULE_DUELS = ("inside_standing", "same_building_adjacent", "same_building_apart",
+                       "same_building_prone")
+
+
+def _replay(name, old_rules: bool | None = None):
+    if old_rules is None:
+        old_rules = name in OLD_JAVA_RULE_DUELS
+    with pytest.MonkeyPatch.context() as m:
+        if old_rules:
+            pre_merge_rules(m, jump_water=False)
+        return validate_fire_exchange_trace(FixtureTrace(_data()["fire"][name]), _board(),
+                                            buildings=True)
 
 
 # name -> (phases, Java hits, building events, cover hits): what each duel compares
@@ -68,6 +89,12 @@ class TestFireDuels:
         assert not r.errors, "\n".join(r.errors[:12])
         assert (r.phases, r.attacks, r.building_events, r.cover_leg_hits) == DUELS[name], (
             r.phases, r.attacks, r.building_events, r.cover_leg_hits, r.skipped)
+
+    @pytest.mark.parametrize("name", sorted(DUELS))
+    def test_old_records_show_the_merged_rule(self, name):
+        """Under the merged Java's rules the pre-merge records differ exactly
+        in the duels that exercise the changed rules (T-210)."""
+        assert bool(_replay(name, old_rules=False).errors) == (name in OLD_JAVA_RULE_DUELS)
 
     def test_the_duels_cover_the_rules(self):
         """What the replays exercise, read off Java's records of the

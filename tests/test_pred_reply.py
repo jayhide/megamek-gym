@@ -757,7 +757,10 @@ class TestOracleHex:
         # 286 with the ammunition-explosion damage port (2026-12-15: seed 64 has an
         # explosion, so it and the games after it, one policy generator, are new
         # trajectories; seeds 41-63 are unchanged)
-        assert n_first == 286, n_first
+        # 308 with the merged Java's jump-into-water and cover rules (T-210,
+        # T-211, 2026-12-16: jumps into water and fire at units in depth-1
+        # water change, new trajectories)
+        assert n_first == 308, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -787,7 +790,9 @@ class TestOracleHex:
         # the ammunition-explosion damage port (2026-12-15, new trajectories from
         # seed 64, the first game with an explosion): 285 valid, 27 with a fall,
         # 250 of the 258 without one hit
-        assert (n_valid, n_fell) == (285, 27) and n_clean + n_fell == n_valid
+        # the merged Java's jump-into-water and cover rules (T-210, T-211,
+        # 2026-12-16, new trajectories): 307 valid, 17 with a fall
+        assert (n_valid, n_fell) == (307, 17) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

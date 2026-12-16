@@ -957,7 +957,7 @@ def _jump_psr(unit: Unit, board: Board, x: int, y: int) -> float:
     ``movement._enumerate_jump_moves``: landing with a damaged gyro / leg
     (``checkLandingWithDamage``) and landing in water."""
     from megamek_gym.sim.movement import (
-        _PSR_PROBS, landing_roll_needed, terrain_psr_modifier, water_psr_modifier,
+        _PSR_PROBS, jump_water_psr_modifier, landing_roll_needed, terrain_psr_modifier,
     )
     base = unit.base_piloting_target()
     p = 1.0
@@ -965,7 +965,7 @@ def _jump_psr(unit: Unit, board: Board, x: int, y: int) -> float:
         p = _PSR_PROBS.get(base + terrain_psr_modifier(board, x, y), 0.0)
     depth = board._depth[x][y]
     if depth > 0 and not board.on_bridge_deck(x, y):
-        p = p * _PSR_PROBS.get(base + water_psr_modifier(depth), 0.0)
+        p = p * _PSR_PROBS.get(base + jump_water_psr_modifier(depth), 0.0)
     return p
 
 
