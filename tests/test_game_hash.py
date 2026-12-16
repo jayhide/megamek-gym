@@ -222,6 +222,19 @@ def test_rl_physical_cells_play_rl_attacks(reference, cell):
     env.close()
 
 
+def test_t386_stand_up_walk_game_plays_through(reference):
+    """``preta_desert_rlphys_random`` seed 1007 (in the references' seed set):
+    on the tie-break port's trajectories its RL unit failed a get-up, stood on
+    the retry and walked onto the opponent's hex, and the next decision had no
+    legal action (T-386; ``tests/test_get_up_roll.py``
+    ``TestRetryWalkAvoidsOpponents``). The game plays to its end."""
+    env = gh.make_env("preta_desert_rlphys_random", Path(_MEGAMEK[0]))
+    try:
+        assert gh.play_game(env, 1007, None, False) > 0
+    finally:
+        env.close()
+
+
 def _shift_rewards(monkeypatch, delta=0.25):
     """A reward-only change: every step's reward moved, nothing else."""
     from megamek_gym.sim.env import MegaMekSimEnv

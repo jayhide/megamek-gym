@@ -546,3 +546,53 @@ class TestCookOffOrderAndBin:
         treb.ammo_slot_hit[1] = True                           # a crit already hit that slot
         check_overheat(treb, ReplayRng([6, 6, 2, 2] + [6, 6] * 3 + [1, 1] * 2))  # + 2 crit rolls
         assert treb.loc_destroyed[treb.template.ammo[0].location]
+
+
+class TestRetryWalkAvoidsOpponents:
+    """T-386: after a failed get-up and a passed retry the sim walks the RL
+    unit toward its chosen destination with the MP left
+    (``Game._stand_up``: a stand-in for the further movement turn Java hands
+    back, MovePathHandler.java:1084-1094). In that turn Java's paths obey
+    ``MoveStep.isMovementPossible``: no ground step of a mek into a hex with
+    an enemy mek (MoveStep.java:4250-4257, ``Compute.isEnemyIn``) -- the rule
+    the RL list's search applies (``enumerate_moves``: blocked hexes, the
+    stacking end filter). Until the fix ``_move_rl`` passed no enemy hex and
+    the walk could end on an opponent's hex (``game_hash`` cell
+    ``preta_desert_rlphys_random`` seed 1007: no legal move left)."""
+
+    PRETA, LOCUST = "Preta C-PRT-O Invictus", "Locust LCT-1V"
+
+    def _setup(self, seed):
+        # two opponents: the one in the way is the second
+        game = Game(rl_unit_name=self.PRETA, opponent_unit_names=[self.LOCUST, self.PRETA],
+                    rl_start=(14, 1), opp_starts=[(1, 15), (3, 15)])
+        game.reset(seed=RL_FIRST_SEED)
+        rl, far, near = game.rl_unit, game.opp_units[0], game.opp_units[1]
+        rl.prone = True
+        rl.x, rl.y, rl.facing = 2, 3, 0
+        far.x, far.y = 12, 12
+        near.x, near.y = 2, 2                   # between (2, 3) and (2, 1)
+        moves = enumerate_moves(rl, game.board, game.opp_units)
+        action = next(i for i, m in enumerate(moves)
+                      if (m["dest_x"], m["dest_y"]) == (2, 1) and m["mp_used"] > 0
+                      and not m.get("is_jump"))
+        import random
+        game.rng = random.Random(seed)
+        targets = iter([13, 13, 2])             # two failed get-ups, then up
+        game.stand_up_target = lambda unit: next(targets)
+        return game, moves, action
+
+    def test_never_ends_on_an_opponent(self):
+        ended = []
+        for seed in range(40):
+            game, moves, action = self._setup(seed)
+            info, _ = game._move_rl(moves, action)
+            if not info.get("stood_up"):
+                continue        # a fall's damage ended the turn first
+            assert info["mp_spent"] >= 6
+            rl = game.rl_unit
+            ended.append((rl.x, rl.y))
+            assert (rl.x, rl.y) not in {(o.x, o.y) for o in game.opp_units}
+            # the only hex nearer (2, 1) is the opponent's: the walk stays put
+            assert (rl.x, rl.y) == (2, 3)
+        assert len(ended) >= 30

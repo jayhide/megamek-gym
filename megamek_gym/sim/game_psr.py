@@ -398,11 +398,21 @@ class PsrMixin:
 
     def _greedy_walk_toward(self, unit: Unit, dest_x: int, dest_y: int,
                             remaining_mp: int, facing: int,
-                            enemy_xy: tuple[int, int] | None) -> tuple[int, int, int, int, int]:
+                            enemy_xy: tuple[int, int] | frozenset | None,
+                            ) -> tuple[int, int, int, int, int]:
         """Greedy walk from current position toward destination.
 
         Walk only (no running). Returns (final_x, final_y, final_facing, mp_used, hexes_moved).
+        *enemy_xy*: a hex the walk may not enter (Princess's unit: the RL
+        unit's), a set of them (the RL unit: its opponents' hexes,
+        ``Game._move_rl``), or None.
         """
+        if enemy_xy is None:
+            blocked = ()
+        elif isinstance(enemy_xy, tuple):
+            blocked = (enemy_xy,)
+        else:
+            blocked = enemy_xy
         cx, cy = unit.x, unit.y
         cf = facing
         mp_used = 0
@@ -420,7 +430,7 @@ class PsrMixin:
                 nx, ny = nb_table[cx][cy][d]
                 if nx < 0:
                     continue
-                if enemy_xy is not None and (nx, ny) == enemy_xy:
+                if (nx, ny) in blocked:
                     continue
                 cost = mc_table[cx][cy][d]
                 if cost < 0:

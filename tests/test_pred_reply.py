@@ -764,7 +764,10 @@ class TestOracleHex:
         # water change, new trajectories)
         # 282 with Princess's tie-break port (T-335, 2026-12-16: her full ties
         # go to the first path of her list, new trajectories)
-        assert n_first == 282, n_first
+        # 288 with the RL unit's walk after a get-up retry kept off the
+        # opponents' hexes (T-386, 2026-12-16: games in which it walked through
+        # or onto one are new trajectories)
+        assert n_first == 288, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -798,7 +801,9 @@ class TestOracleHex:
         # 2026-12-16, new trajectories): 307 valid, 17 with a fall
         # Princess's tie-break port (T-335, 2026-12-16, new trajectories): 280
         # valid, 20 with a fall
-        assert (n_valid, n_fell) == (280, 20) and n_clean + n_fell == n_valid
+        # the RL walk after a get-up retry off the opponents' hexes (T-386,
+        # 2026-12-16, new trajectories): 285 valid, 21 with a fall
+        assert (n_valid, n_fell) == (285, 21) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
