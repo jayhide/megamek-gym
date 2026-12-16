@@ -310,29 +310,117 @@ def test_admit_waits_for_the_budget_and_goes_when_a_job_ends(reg, monkeypatch):
         _reap(first)
 
 
-def test_admit_is_first_come_first_served(reg, monkeypatch):
-    """A small request does not overtake an older, larger one that is waiting."""
+def _ticket(reg, proc, cap, label, age=0.0):
+    """A waiting request of *proc* (another process), *age* seconds old."""
+    t = {"pid": proc.pid, "start": ws._proc_start(proc.pid), "cap": cap,
+         "label": label, "kind": "job", "t": time.time() - age}
+    (reg / "queue" / f"{time.time_ns() - int(age * 1e9):020d}-{proc.pid}").write_text(json.dumps(t))
+
+
+def test_a_small_request_is_not_starved_behind_a_head_that_does_not_fit(reg, monkeypatch):
+    """Review finding 1(e): an older request that cannot start now (9 GB with
+    8 of 10 in use) does not hold up a younger one that fits (1 GB)."""
     monkeypatch.setenv(ws.BUDGET_ENV, "10")
     ws.state_dir()
     running, older = _sleeper(), _sleeper()
     try:
         _register(reg, "megamek-other-job-1.scope", 8 * GB, running.pid)
-        ticket = {"pid": older.pid, "start": ws._proc_start(older.pid), "cap": 9 * GB,
-                  "label": "big", "kind": "job", "t": time.time()}
-        (reg / "queue" / f"{0:020d}-{older.pid}").write_text(json.dumps(ticket))
+        _ticket(reg, older, 9 * GB, "big")
         import threading
         done = []
         th = threading.Thread(target=lambda: done.append(
-            ws.admit(1 * GB, label="small", cmd=["x"], poll=0.05, log=lambda s: None)))
+            ws.admit(1 * GB, label="small", cmd=["x"], poll=0.05, log=lambda s: None)), daemon=True)
         th.start()
-        time.sleep(0.5)
-        assert not done                       # 8 + 1 fits the budget, but "big" is ahead
+        th.join(5)
+        assert done and done[0][1] == 1 * GB
+    finally:
+        _reap(running, older)
+
+
+def test_a_head_that_has_waited_long_reserves_the_room(reg, monkeypatch):
+    """Review finding 1(e), the other side: once the older request has waited
+    `RESERVE_AFTER`, nothing younger starts before it (jobs that end free room
+    for it instead of being refilled), until it starts or gives up."""
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    ws.state_dir()
+    running, older = _sleeper(), _sleeper()
+    said = []
+    try:
+        _register(reg, "megamek-other-job-1.scope", 8 * GB, running.pid)
+        _ticket(reg, older, 9 * GB, "big", age=ws.RESERVE_AFTER + 1)
+        import threading
+        done = []
+        th = threading.Thread(target=lambda: done.append(
+            ws.admit(1 * GB, label="small", cmd=["x"], poll=0.05, log=said.append)), daemon=True)
+        th.start()
+        time.sleep(0.6)
+        assert not done
+        assert any("reserved for big" in s for s in said), said
         older.kill()
         older.wait()                          # the waiting process is gone: its ticket is void
         th.join(timeout=10)
         assert done and done[0][1] == 1 * GB
     finally:
         _reap(running, older)
+
+
+def test_an_older_request_that_fits_goes_first(reg, monkeypatch):
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    ws.state_dir()
+    older = _sleeper()
+    said = []
+    try:
+        _ticket(reg, older, 9 * GB, "first")
+        import threading
+        done = []
+        th = threading.Thread(target=lambda: done.append(
+            ws.admit(2 * GB, label="second", cmd=["x"], poll=0.05, log=said.append)), daemon=True)
+        th.start()
+        time.sleep(0.5)
+        assert not done and any("first goes first" in s for s in said), said
+        older.kill()
+        older.wait()
+        th.join(timeout=10)
+        assert done
+    finally:
+        _reap(older)
+
+
+def test_admission_gives_up_after_its_bound_and_names_the_holders(reg, monkeypatch):
+    """Review finding 1(d): a waiting request says who holds the budget at
+    once and every `REPORT_EVERY`, and gives up after its bound."""
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    monkeypatch.setattr(ws, "REPORT_EVERY", 0.2)
+    ws.state_dir()
+    running = _sleeper()
+    said = []
+    try:
+        _register(reg, "megamek-other-job-1.scope", 8 * GB, running.pid)
+        t0 = time.monotonic()
+        with pytest.raises(ws.AdmissionTimeout) as exc:
+            ws.admit(5 * GB, label="late", cmd=["x"], poll=0.05, log=said.append, wait=0.8)
+        assert 0.8 <= time.monotonic() - t0 < 5
+        assert len([s for s in said if "waiting to start" in s]) >= 3
+        assert all("other/job 8.0G" in s for s in said if "waiting to start" in s)
+        assert "other/job 8.0G" in str(exc.value) and "MEGAMEK_WS_ADMIT_WAIT" in str(exc.value)
+        assert not list((reg / "queue").iterdir())          # its ticket is gone
+    finally:
+        _reap(running)
+
+
+def test_ws_run_exits_75_when_admission_times_out(reg):
+    """The same through `ws.py run --wait`: a clear message and exit 75
+    (EX_TEMPFAIL), never a silent hang."""
+    hold = _sleeper()
+    try:
+        _register(reg, "megamek-other-job-1.scope", 8 * GB, hold.pid)
+        p = _ws(reg, "run", "--mem", "5G", "--wait", "1", "--", "echo", "ran",
+                env={ws.BUDGET_ENV: "10"})
+        out, err = p.communicate(timeout=30)
+        assert p.returncode == 75 and "ran" not in out
+        assert "gave up" in err and "other/job 8.0G" in err
+    finally:
+        _reap(hold)
 
 
 def test_admit_clamps_a_request_above_the_whole_budget(reg, monkeypatch):
@@ -384,11 +472,26 @@ def test_ensure_job_is_a_noop_inside_a_job_off_and_for_help(reg, monkeypatch):
     assert not called
 
 
+@pytest.mark.parametrize("argv", [["train_queue.py", "q.yaml", "--dry-run"],
+                                  ["tools/x.py", "report", "--dir", "d"],
+                                  ["tools/x.py", "status"], ["eval.py", "--version"]])
+def test_ensure_job_leaves_commands_that_do_no_heavy_work_alone(reg, monkeypatch, argv):
+    """Review finding 1(a): a dry run, a report / status / list / show
+    subcommand and --version are not jobs (nothing to admit, nothing to wait for)."""
+    called = []
+    monkeypatch.setattr(os, "execv", lambda *a: called.append(a))
+    monkeypatch.setattr(sys, "orig_argv", [sys.executable, *argv])
+    monkeypatch.setattr(sys, "argv", list(argv))
+    ws.ensure_job("tool")
+    assert not called
+
+
 def test_ensure_job_reexecutes_the_original_command_under_run(reg, monkeypatch):
     called = []
     monkeypatch.setattr(os, "execv", lambda exe, argv: called.append((exe, argv)))
     orig = [sys.executable, "tools/x.py", "--workers", "6"]
     monkeypatch.setattr(sys, "orig_argv", orig)
+    monkeypatch.setattr(sys, "argv", orig[1:])
     ws.ensure_job("tool", default_workers=2)
     exe, argv = called.pop()
     assert exe == sys.executable

@@ -31,6 +31,9 @@ def build_parser():
     r.add_argument("--mem", default=None, help="memory cap, e.g. 6G (default: by --kind, 4G)")
     r.add_argument("--label", default=None, help="owner of the job, a task id (default: $MEGAMEK_WS_LABEL)")
     r.add_argument("--kind", default="job", help="what it is, for status (default: job)")
+    r.add_argument("--wait", type=float, default=None,
+                   help="seconds to wait for admission before giving up with exit 75 "
+                        "(default: $MEGAMEK_WS_ADMIT_WAIT or 600)")
     r.add_argument("cmd", nargs=argparse.REMAINDER, help="-- command and its arguments")
     s = sub.add_parser("status", help="jobs, memory against the budget, JVM slots, port blocks, "
                                       "heavy processes outside any job")
@@ -50,7 +53,7 @@ def main(argv=None):
             print("ws.py run: no command given", file=sys.stderr)
             return 2
         return ws.run_job(cmd, cap=ws.parse_size(args.mem) if args.mem else None,
-                          label=args.label, kind=args.kind)
+                          label=args.label, kind=args.kind, wait=args.wait)
     if args.command == "status":
         st = ws.status()
         print(json.dumps(st, indent=1) if args.json else ws.format_status(st))

@@ -25,6 +25,8 @@ Environment:
 - ``MEGAMEK_WS_JVM_SLOTS``: JVMs at once on the machine (default 12).
 - ``MEGAMEK_WS_JVM_WAIT``: seconds a JVM waits for a slot before it starts
   without one, with a warning (default 900).
+- ``MEGAMEK_WS_ADMIT_WAIT``: seconds a job waits for admission before it
+  gives up with exit 75 and a message (default 600; ``ws.py run --wait``).
 - ``MEGAMEK_WS_MIN_AVAIL``: MemAvailable below which a job is not started
   (default ``3G``; the tests set ``0`` so that they never depend on what the
   machine has free).
@@ -55,6 +57,7 @@ DIR_ENV = "MEGAMEK_WS_DIR"
 JOB_ENV = "MEGAMEK_WS_JOB"
 SLICE_ENV = "MEGAMEK_WS_SLICE"
 MIN_AVAIL_ENV = "MEGAMEK_WS_MIN_AVAIL"
+ADMIT_WAIT_ENV = "MEGAMEK_WS_ADMIT_WAIT"
 
 GB = 1024 ** 3
 SLICE = "megamek.slice"
@@ -75,6 +78,11 @@ JVM_WAIT = 900.0
 #: Automatic port blocks: below Linux's ephemeral range (32768+), above the hand-given 9999.
 PORT_LO, PORT_HI, PORT_BLOCK = 20000, 32600, 200
 POLL = 2.0
+#: How long a job waits for admission before it gives up (exit `EX_TEMPFAIL`).
+ADMIT_WAIT = 600.0
+#: An older request that has waited this long reserves the room: nothing younger starts before it.
+RESERVE_AFTER = 180.0
+EX_TEMPFAIL = 75
 
 
 def memavail_floor(env=None):
@@ -470,20 +478,67 @@ def _unit_name(label, kind):
     return f"megamek-{safe[:24]}-{re.sub(r'[^a-z0-9]+', '', kind)}-{os.getpid()}.scope"
 
 
-def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait=MEMAVAIL_WAIT):
-    """Wait until the caps of the live jobs plus *cap* fit the budget and this
-    is the oldest waiting request, then register the job and return
-    ``(unit, cap)``. First come, first served: a large job at the head is not
-    overtaken. A *cap* above the whole budget is clamped to it (with a warning)
-    rather than refused."""
+class AdmissionTimeout(RuntimeError):
+    """A job was not admitted within its wait bound; the message says who holds the budget."""
+
+
+def admit_wait(env=None):
+    env = os.environ if env is None else env
+    try:
+        return float(env.get(ADMIT_WAIT_ENV) or ADMIT_WAIT)
+    except ValueError:
+        return ADMIT_WAIT
+
+
+def _holders(jobs):
+    return ", ".join(f"{j.get('label') or 'nolabel'}/{j.get('kind')} {fmt_size(j.get('cap', 0))}"
+                     for j in jobs) or "nothing"
+
+
+def _blocker(cap, mine, tickets, used, budget, now):
+    """Why the request *mine* (a ticket name) with *cap* may not start now, or None.
+
+    The rule: a request starts when its cap fits beside the live jobs' caps,
+    unless an older waiting request also fits now (it goes first, at its next
+    poll) or an older one has waited `RESERVE_AFTER` (it holds the room: until
+    it starts or gives up, nothing younger does, so the jobs that end make room
+    for it instead of being refilled). A young head that cannot start (a large
+    request, a clamped one that needs an empty machine) holds nothing up."""
+    if used + cap > budget:
+        return f"budget {fmt_size(budget)}, in use {fmt_size(used)}"
+    for name, t in tickets:
+        if name >= mine:
+            break
+        who = t.get("label") or f"pid {t.get('pid')}"
+        ocap = min(t.get("cap", 0), budget)
+        if used + ocap <= budget:
+            return f"the older request {who} goes first"
+        if now - t.get("t", now) >= RESERVE_AFTER:
+            return (f"the room is reserved for {who} ({fmt_size(ocap)}, waiting "
+                    f"{now - t.get('t', now):.0f}s)")
+    return None
+
+
+def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait=MEMAVAIL_WAIT,
+          wait=None):
+    """Wait until the request may start (`_blocker`: it fits the budget beside
+    the live jobs, nothing older goes first or holds a reservation, and
+    MemAvailable is above the floor), then register the job and return
+    ``(unit, cap)``. Says at once and every `REPORT_EVERY` seconds why it
+    waits and who holds the budget; after *wait* seconds (default
+    `admit_wait`) raises `AdmissionTimeout`. A *cap* above the whole budget is
+    clamped to it (with a warning): such a job starts on an empty machine."""
+    wait = admit_wait() if wait is None else wait
     budget = budget_bytes()
     if cap > budget:
-        log(f"requested cap {fmt_size(cap)} exceeds the budget {fmt_size(budget)}; clamped")
+        log(f"requested cap {fmt_size(cap)} exceeds the budget {fmt_size(budget)}; clamped "
+            f"(it starts only on an empty machine)")
         cap = budget
     d = state_dir()
     me = {"pid": os.getpid(), "start": _proc_start(os.getpid()), "cap": cap,
           "label": label, "kind": kind, "t": time.time()}
-    ticket = os.path.join(d, "queue", f"{time.time_ns():020d}-{os.getpid()}")
+    mine = f"{time.time_ns():020d}-{os.getpid()}"
+    ticket = os.path.join(d, "queue", mine)
     with open(ticket, "w") as f:
         json.dump(me, f)
     unit = _unit_name(label, kind)
@@ -497,12 +552,13 @@ def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait
                 jobs = live_jobs()
                 tickets = _live_tickets()
                 used = sum(j.get("cap", 0) for j in jobs)
-                first = not tickets or tickets[0][0] == os.path.basename(ticket)
                 waited = time.monotonic() - t0
+                why = _blocker(cap, mine, tickets, used, budget, time.time())
                 floor = memavail_floor()
                 avail = meminfo().get("MemAvailable", floor) if floor else floor
-                mem_ok = avail >= floor or waited >= memavail_wait
-                if first and used + cap <= budget and mem_ok:
+                if why is None and avail < floor and waited < memavail_wait:
+                    why = f"low MemAvailable {fmt_size(avail)}"
+                if why is None:
                     if avail < floor:
                         log(f"only {fmt_size(avail)} available after {waited:.0f}s; starting anyway")
                     job = dict(me, unit=unit, cwd=os.getcwd(),
@@ -514,17 +570,17 @@ def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait
                     return unit, cap
             finally:
                 os.close(lock)
+            state = (f"{why}; held by: {_holders(jobs)}; waiting: "
+                     f"{', '.join(t.get('label') or 'pid ' + str(t.get('pid')) for _, t in tickets)}")
+            if waited >= wait:
+                raise AdmissionTimeout(
+                    f"gave up after {waited:.0f}s waiting to start a {fmt_size(cap)} {kind} job: {state}. "
+                    f"Nothing ran. Retry later, see `ws.py status`, or wait longer with "
+                    f"{ADMIT_WAIT_ENV}=<seconds> / `ws.py run --wait`.")
             if said is None or waited - said >= REPORT_EVERY:
                 said = waited
-                pos = [n for n, _ in tickets].index(os.path.basename(ticket)) + 1 \
-                    if any(n == os.path.basename(ticket) for n, _ in tickets) else 1
-                held = ", ".join(f"{j.get('label') or 'nolabel'}/{j.get('kind')} {fmt_size(j.get('cap', 0))}"
-                                 for j in jobs) or "nothing"
-                why = "low MemAvailable " + fmt_size(avail) if (first and used + cap <= budget) else \
-                    f"budget {fmt_size(budget)}, in use {fmt_size(used)} ({held})"
-                log(f"waiting to start a {fmt_size(cap)} {kind} job: position {pos} of "
-                    f"{max(len(tickets), 1)}; {why}; waited {waited:.0f}s "
-                    f"(`ws.py status` shows the jobs)")
+                log(f"waiting to start a {fmt_size(cap)} {kind} job: {state}; waited {waited:.0f}s "
+                    f"of at most {wait:.0f}s (`ws.py status` shows the jobs)")
             time.sleep(poll)
     finally:
         try:
@@ -675,9 +731,10 @@ def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signa
             signal.signal(s, h)
 
 
-def run_job(cmd, cap=None, label=None, kind="job"):
+def run_job(cmd, cap=None, label=None, kind="job", wait=None):
     """Run *cmd* as a job and return its exit status. With the system off the
-    command simply replaces this process."""
+    command simply replaces this process. Not admitted within *wait* seconds
+    (`admit_wait`): nothing runs, a message says why, status `EX_TEMPFAIL`."""
     cmd = list(cmd)
     env = dict(os.environ)
     if not enabled() or env.get(JOB_ENV):
@@ -689,7 +746,11 @@ def run_job(cmd, cap=None, label=None, kind="job"):
         _degraded_wait(cap)
         env[JOB_ENV] = "unconfined"
         os.execvpe(cmd[0], cmd, env)
-    unit, cap = admit(cap, label=label, kind=kind, cmd=cmd)
+    try:
+        unit, cap = admit(cap, label=label, kind=kind, cmd=cmd, wait=wait)
+    except AdmissionTimeout as exc:
+        _warn(str(exc))
+        return EX_TEMPFAIL
     env[JOB_ENV] = unit
     if label:
         env[LABEL_ENV] = label
@@ -770,6 +831,19 @@ def kind_cap(kind, workers=None, base_gb=None, per_worker_gb=None):
     return KIND_MEM.get(kind, KIND_MEM["job"])
 
 
+#: Flags and subcommands of commands that do no heavy work: never a job.
+LIGHT_FLAGS = ("-h", "--help", "--version", "--dry-run")
+LIGHT_SUBCOMMANDS = ("report", "status", "list", "show")
+
+
+def light_command(args, subcommand=True):
+    """True for a command line (without the program) that does no heavy work:
+    help, a version, a dry run, or a report / status / list / show subcommand."""
+    if any(a in LIGHT_FLAGS for a in args):
+        return True
+    return subcommand and bool(args) and args[0] in LIGHT_SUBCOMMANDS
+
+
 def ws_script():
     """``ws.py`` of the checkout this module belongs to: the command line of this
     module, and the supervisor `ensure_job` re-executes through."""
@@ -793,7 +867,7 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
         if os.environ.get(JOB_ENV) or not enabled():
             return
         argv = list(getattr(sys, "orig_argv", None) or [sys.executable, *sys.argv])
-        if "-h" in argv[1:] or "--help" in argv[1:]:
+        if light_command(sys.argv[1:]) or light_command(argv[1:], subcommand=False):
             return
         if workers is None and default_workers is not None:
             workers = workers_from_argv(argv, default_workers)
