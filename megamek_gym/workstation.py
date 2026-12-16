@@ -708,7 +708,8 @@ def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signa
     peak, oom kills)``, the last two read from the job's cgroup *cg*. Signals
     to the supervisor are forwarded to the job's group once; at a terminal the
     job is the foreground (`_job_child_setup`), and a job stopped there
-    (Ctrl-Z) stops the supervisor too, so the shell's job control works."""
+    (Ctrl-Z) stops the supervisor too, so the shell's job control works.
+    Without a terminal a stopped job does not stop the supervisor."""
     tty = _foreground_tty()
     child = subprocess.Popen(argv, env=env, preexec_fn=_job_child_setup(tty))
     if tty is not None:
@@ -728,15 +729,18 @@ def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signa
             except ChildProcessError:
                 pid, status = child.pid, 0
             if pid and os.WIFSTOPPED(status):
+                # Only at a terminal whose foreground we are (Ctrl-Z): stop with
+                # the job so the shell's `fg` continues both. Without one nobody
+                # would continue us (a `kill -STOP` / `-CONT` of the job): keep
+                # waiting, the job's own SIGCONT resumes it.
                 if tty is not None:
                     _give_tty(tty, os.getpgrp())
-                os.kill(os.getpid(), signal.SIGSTOP)        # `fg` continues us here
-                if tty is not None:
+                    os.kill(os.getpid(), signal.SIGSTOP)        # `fg` continues us here
                     _give_tty(tty, child.pid)
-                try:
-                    os.killpg(child.pid, signal.SIGCONT)
-                except OSError:
-                    pass
+                    try:
+                        os.killpg(child.pid, signal.SIGCONT)
+                    except OSError:
+                        pass
                 continue
             if cg:
                 peak = max(peak, _cg_int(cg, "memory.peak"))

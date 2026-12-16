@@ -917,6 +917,39 @@ def test_an_interrupt_reaches_the_job_once(reg, tmp_path, route, scope):
         _reap(p)
 
 
+_SUPERVISE = """
+import os, sys
+sys.path.insert(0, sys.argv[1])
+from megamek_gym import workstation as ws
+rc = ws._supervise([sys.executable, "-c", "import time; time.sleep(2); raise SystemExit(5)"], dict(os.environ))
+print("returned", rc[0], flush=True)
+"""
+
+
+def test_a_supervisor_without_a_terminal_survives_a_stopped_job():
+    """Review 2, finding 2: ``kill -STOP`` then ``kill -CONT`` on the job of a
+    supervisor that has no terminal (a detached lane, a harness shell): the
+    supervisor stops itself only at a terminal it is the foreground of, so here
+    it keeps waiting and returns the job's status (it used to stay stopped)."""
+    p = subprocess.Popen([sys.executable, "-c", _SUPERVISE, str(ROOT)], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=True)
+    try:
+        assert _wait_for(lambda: ws._children(p.pid), 10)
+        job = ws._children(p.pid)[0]
+        time.sleep(0.3)
+        os.kill(job, signal.SIGSTOP)
+        time.sleep(0.5)
+        os.kill(job, signal.SIGCONT)
+        out, err = p.communicate(timeout=20)
+        assert p.returncode == 0 and "returned 5" in out, (out, err)
+    finally:
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGCONT)
+            os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+
+
 def test_run_with_the_system_off_just_runs_the_command(reg):
     p = _ws(reg, "run", "--mem", "1G", "--", "sh", "-c", 'echo "[$MEGAMEK_WS_JOB]"',
             env={ws.OFF_ENV: "off"})
