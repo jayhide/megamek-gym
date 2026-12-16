@@ -140,7 +140,12 @@ is in sight). The RL unit's fire (`PrincessFireProxy`) never spots. Pre-merge: s
 Sim: `firing.spots_instead_of_firing(plan)`; `Game._fire_plan` gives Princess an empty plan when it
 holds (so the firing report, the resolution and `_torso_after_firing` see no attack and no twist) and
 `_resolve_firing` sets `Unit.spotting`, which `melee._common_modifiers` already reads; `clear_turn_state`
-clears it. Her spot without a plan (`getSpotAction(null, ...)`, T-057) is not ported.
+clears it. Her spot without a plan (`getSpotAction(null, ...)`, T-057) is not ported. Java draws
+`Compute.randomInt(closest targets)` on every spot (FireControl.java:3256), the sim nothing: harmless
+to the validation, whose replays route Java's logged rolls by record (`fire_exchange`, `crew_rolls`,
+`breach_replay`, per-event `ReplayRng`) or, the one raw-stream replay (`physical_stream`), search each
+phase's position between initiative records; a replay that counts the raw stream would part one draw
+per spot (T-376).
 
 Reachability: Java's dual-bot games run `PrincessFireProxy`, so the rule needs a single-bot game
 against the real Princess, and her attack vector was in no report. The `rl-firectl-dump` branch
