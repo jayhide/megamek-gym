@@ -1,6 +1,6 @@
 """Kick, punch and fall resolution against Java, on Java's dice.
 
-Twelve fixtures (``tests/sim_validation/physical_exchange.py``): the real
+Thirteen fixtures (``tests/sim_validation/physical_exchange.py``): the real
 Princess, every weapon destroyed, kicks and punches an RL unit that stands
 still with thin armor -- on level ground, one level down from a hilltop and
 into a pit (kicks on the punch table, ``KickAttackAction.java:337-343``), and
@@ -47,6 +47,11 @@ Three more since 2026-12-08 (branch ``melee-parity``):
   phase is compared with Java's next observation (``physical_engine_heat``: a
   prone Trebuchet with only its head and center torso left, kicked by a
   Jenner).
+
+And an engine slot stays hittable after a third engine hit (``CriticalSlot.
+isHittable``; ``physical_engine_slots``: the same Trebuchet with two engine
+slots and its gyro destroyed on the server's copy, so a critical roll of 10+
+on the center torso hits the engine twice).
 
 Roles swapped (``TestRoleSwapped``): the same phases with Java's Princess unit
 as the sim's RL unit, her attack declared through the RL physical API
@@ -277,6 +282,19 @@ def _engine_heat_after_dissipation():
         yield
 
 
+@contextmanager
+def _engine_slots_closed_at_three():
+    """The rule undone: no engine slot in the critical pool once the unit has
+    three engine hits (Java keeps an unhit engine slot hittable,
+    ``CriticalSlot.isHittable``). Fails ``physical_engine_slots``, whose
+    coverage floor asks for an engine hit after a third."""
+    from megamek_gym.sim import firing
+    orig = firing.critical_pool
+    with _patched(firing, "critical_pool", lambda t, loc: [
+            e for e in orig(t, loc) if not (e == ("system", "engine") and t.engine_hits >= 3)]):
+        yield
+
+
 @pytest.mark.parametrize("seeded, expect", [
     (_kick_damage_plus_one, "damage sim"),
     (_kick_table_never_punch, "sim table kick"),
@@ -287,9 +305,10 @@ def _engine_heat_after_dissipation():
     (_to_hit_at_resolution, "resolves on to-hit"),
     (_engine_heat_at_firing, "heat after the heat phase"),
     (_engine_heat_after_dissipation, "heat after the heat phase"),
+    (_engine_slots_closed_at_three, "'Engine' (engine): no such slot in the sim's pool"),
 ], ids=["kick_damage", "kick_table", "fall_side", "piloting_base", "double_punch_order",
         "one_roll_per_punch", "to_hit_at_resolution", "engine_heat_at_firing",
-        "engine_heat_after_dissipation"])
+        "engine_heat_after_dissipation", "engine_slots_closed_at_three"])
 def test_seeded_error_is_caught(physical_traces, megamek_dir, seeded, expect):
     with seeded():
         out = _replay(physical_traces, megamek_dir)

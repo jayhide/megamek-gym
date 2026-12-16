@@ -26,8 +26,10 @@ The rules the seeded controls take out, each failing exactly its games:
   failure (``crew.avoid_target_now``).
 * Engine slots: Java keeps an engine slot hittable until it is hit
   (``CriticalSlot.isHittable``), a third engine hit or not. No game of this
-  set reaches it (a 12 on the center torso of a Jenner with two engine hits):
-  its control is pinned to no game (T-663).
+  set reaches it (an engine hit on a unit with three already): its control is
+  pinned to no game here; the live ``physical_engine_slots`` fixture of
+  test_val_physical_exchange.py reaches it in every session (coverage floor,
+  seeded control ``engine_slots_closed_at_three``).
 
 Ammunition explosions: the 35 of the fixture (a Jenner's SRM bin, from kicks,
 punches and falls) go through the sim's own explosion -- armor skipped, a
@@ -268,7 +270,7 @@ def _conscious_avoid():
     (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True",
      LEG_AT_ZERO),
     (_no_blow_off, BLOWN_OFF, "Java's rule blows the limb off: True, the sim: False", BLOWN_OFF),
-    (_old_engine_pool, (), "", ()),     # no game reaches it (module docstring, T-663)
+    (_old_engine_pool, (), "", ()),     # no game reaches it (module docstring)
     (_no_explosion_transfer, EXPLODED, "not made by the sim", EXPLODED),
     (_no_explosion_crit, EXPLODED, "not made by the sim", EXPLODED),
     (_crit_at_zero_structure, EXPLODED_AT_ZERO, "where Java's next record is", EXPLODED_AT_ZERO),

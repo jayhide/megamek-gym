@@ -108,6 +108,16 @@ ENGINE = {"prone": True, "destroy_locations": ["RL", "LL", "LA", "RA", "LT", "RT
           "armor": {"CT": 2}, "heat": 7}
 
 KO = {"armor": {k: 2 for k in ("LA", "RA", "LT", "RT")}, "crew_hits": 4}
+# ENGINE without the heat, and center-torso slots of an earlier phase hit and
+# destroyed on the server's copy too (``crit_state_on_server``): engine slots
+# 0 and 1 (two engine hits) and the four gyro slots 3-6. The Trebuchet's
+# hittable center-torso slots are then its four other engine slots, so a
+# critical roll of 10+ takes a third engine hit and then a fourth: Java keeps
+# an engine slot hittable until it is hit (``CriticalSlot.isHittable``), a
+# third engine hit or not.
+ENGINE_SLOTS = {**{k: v for k, v in ENGINE.items() if k != "heat"},
+                "crit_state": {"slots": {"CT": [0, 1, 3, 4, 5, 6]}},
+                "crit_state_on_server": True}
 
 _WOODLAND = "Map Set 6/16x17 Woodland"
 _DESERT = "Map Set 3/16x17 Desert Mountain 2"
@@ -153,6 +163,10 @@ PHYSICAL_FIXTURES = {
     # than kick; the center torso and the legs keep their armor, so the game
     # lasts until a head hit.
     "physical_hunchback_ko": (HBK, HBK, _WOODLAND, (8, 8), (8, 9), KO, 20),
+    # a Trebuchet down for good with its head and center torso only, two engine
+    # hits and a destroyed gyro (ENGINE_SLOTS), kicked by a Jenner: a critical
+    # roll of 10+ on the center torso hits the engine twice
+    "physical_engine_slots": (TBT, JR7D, _WOODLAND, (8, 8), (8, 9), ENGINE_SLOTS, 20),
 }
 # Princess's unit's injected state beyond her destroyed weapons, and the RL
 # unit's state sent again before every RL move (collector ``step_state``)
@@ -161,12 +175,13 @@ _OPP_STATE = {"physical_punch_right": {"destroy_locations": ["LA"]},
 _STEP_STATE = {"physical_engine_heat": {"heat": 7}}
 # seeded games a fixture may play to meet its coverage floor, where conftest's
 # COVERAGE_TRIES is too few (the left punch's knock-out: about one game in four)
-PHYSICAL_TRIES = {"physical_hunchback_ko": 20}
+PHYSICAL_TRIES = {"physical_hunchback_ko": 20, "physical_engine_slots": 20}
 PHYSICAL_PORT = 150          # conftest port offsets 150 .. 157 (the first eight)
 # the fixtures added after the first eight (150 + 8 = 158, 159, then 145: the
 # offsets from 160 on belong to the water traces)
 _EXTRA_PORTS = {"physical_punch_right": 158, "physical_engine_heat": 159,
-                "physical_hunchback_ko": 145, "physical_punch_left": 146}
+                "physical_hunchback_ko": 145, "physical_punch_left": 146,
+                "physical_engine_slots": 147}
 
 
 # What ``validate_physical_trace`` reads of an observation: the fields a stored
@@ -244,7 +259,11 @@ _NEEDS = {
     "physical_punch_left": ("single left punch hit",),
     "physical_engine_heat": ("engine hit in a physical phase",),
     "physical_hunchback_ko": ("pilot knocked out between two punches",),
+    "physical_engine_slots": ("engine slot hit after a third engine hit",),
 }
+
+
+_ONE_HIT_ENOUGH = ("physical_engine_slots",)
 
 
 def physical_requirement(name: str):
@@ -254,7 +273,9 @@ def physical_requirement(name: str):
         pas = [a for log in logs for a in log.get("physical_attacks", [])]
         hit_tables = {(h["table"]) for log in logs for h in log.get("hit_locations", [])}
         missing = []
-        if sum(a["hit"] for a in pas) < 3:
+        # the engine-slot game ends with the unit's engine (fourth hit) as
+        # soon as the rule is reached, often on the first hit
+        if sum(a["hit"] for a in pas) < 3 and name not in _ONE_HIT_ENOUGH:
             missing.append("three physical hits")
         if not any(log.get("crits") for log in logs):
             missing.append("a critical roll")
@@ -281,10 +302,27 @@ def physical_requirement(name: str):
                 for c in log.get("crits", [])),
             "pilot knocked out between two punches": any(_knocked_out_between(log)
                                                          for log in logs),
+            "engine slot hit after a third engine hit": _fourth_engine_hit(trace, logs),
         }
         missing += [f"a {k}" for k in _NEEDS[name] if not have[k]]
         return missing
     return need
+
+
+def _fourth_engine_hit(trace, logs) -> bool:
+    """An engine critical hit on a unit that has three engine hits already:
+    each roll log's critical records in order, from the units' engine hits
+    in the observation before it (``crit_state.engine_hits``)."""
+    for prev, log in zip(trace.steps, logs[1:]):
+        hits = {u["id"]: (u.get("crit_state") or {}).get("engine_hits", 0)
+                for u in prev.raw_obs.get("units", [])}
+        for c in log.get("crits", []):
+            for name in c.get("crits_applied", []):
+                if "Engine" in name:
+                    if hits.get(c["entity_id"], 0) >= 3:
+                        return True
+                    hits[c["entity_id"]] = hits.get(c["entity_id"], 0) + 1
+    return False
 
 
 def _knocked_out_between(log: dict) -> bool:
