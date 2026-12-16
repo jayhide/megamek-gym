@@ -70,8 +70,10 @@ FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
 # estimates, discounts and hex labels (partial cover: depth-1 water, not on
 # the open boards); T-213's physical terms; T-330's aggression term, posture
 # and current distance (its posture replay: ``test_posture_replay``); T-331's
-# hold credit, its quality and the water labels. The fire estimates' damage
-# totals and bravery are not pinned there: the water hazard differs (T-334).
+# hold credit, its quality and the water labels; T-334 / T-351's water terms
+# (the path success probability with the water-entry forgiveness, the fall
+# term, the water hazard). The damage totals and bravery are not pinned
+# there: T-410's bridge ends and T-471's road rolls reach them.
 T214_FIELDS = ("closeRangeIncentive", "facingMod", "rlClosePremium", "rlCloseProximity", "rlMelee",
                "rlSquareUp")
 T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDiscount", "rlConcealment",
@@ -81,8 +83,9 @@ T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDisc
 T213_FIELDS = ("myAttackPhysical", "rlEnemyPhys")
 T330_FIELDS = ("aggressionMod", "combatPosture", "rlCurDist")
 T331_FIELDS = ("positionHoldMod", "positionQuality", "rlHeatSinkBoost", "rlHeatSinkHex")
+T334_FIELDS = ("successProbability", "fallMod", "damageExpectedPath")
 TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz",
-                         T214_FIELDS + T332_FIELDS + T213_FIELDS + T330_FIELDS + T331_FIELDS)}
+                         T214_FIELDS + T332_FIELDS + T213_FIELDS + T330_FIELDS + T331_FIELDS + T334_FIELDS)}
 
 
 class Pending(tuple):
@@ -131,7 +134,7 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     # terms of the utility
     "successProbability": _both(MATCHES),
     "fallMod": _both(MATCHES),
-    "damageExpectedPath": _both(MATCHES),          # the path's hazard: 0 off water (T-334 on water)
+    "damageExpectedPath": _both(MATCHES),          # the path's hazard: 0 off water (water: bf2, T-334)
     "myAttackFiring": {"moved": KNOWN("T-079", _DIVIDED_MINE), "unmoved": MATCHES},   # T-332 ported
     "myAttackPhysical": _both(MATCHES),                 # T-213 ported (moved: best of kick / punches / club)
     "rlEnemyFire": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": MATCHES},     # T-332 ported
@@ -594,9 +597,16 @@ _BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
 # T-471), zero-hex ones included, so her hold quality differs there (credit 0
 # both ways)
 _BF2_ROAD_PSR = {("BattleForce", "Preta", 2, 5, 0), ("BattleForce", "Preta", 3, 14, 0)}
+# the same decisions' success probability and fall term (T-471), and those of
+# the Preta seed 3 rounds 12-16 at (3,4) / (4,5)
+_BF2_ROAD_MOVED = _BF2_ROAD_PSR | {("BattleForce", "Preta", 3, 13, 0)}
+_BF2_ROAD_UNMOVED = {("BattleForce", "Preta", 3, 12, 0), ("BattleForce", "Preta", 3, 15, 0),
+                     ("BattleForce", "Preta", 3, 16, 0)}
 TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
               ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
-              ("bf2", "positionQuality", "moved"): KNOWN("T-471", _BF2_ROAD_PSR)}
+              ("bf2", "positionQuality", "moved"): KNOWN("T-471", _BF2_ROAD_PSR),
+              **{("bf2", f, sub): KNOWN("T-471", known) for f in ("successProbability", "fallMod")
+                 for sub, known in (("moved", _BF2_ROAD_MOVED), ("unmoved", _BF2_ROAD_UNMOVED))}}
 # Decisions whose every active cause is ported: utility exact on every kept path
 UTILITY_EXACT = {"open": 846}
 

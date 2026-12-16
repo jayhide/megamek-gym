@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from megamek_gym.sim import firing, game_movement, movement, princess
+from megamek_gym.sim import firing, game_movement, movement, princess, princess_hazard, princess_paths
 
 _PATH = Path(__file__).resolve().parent / "sim_validation" / "pre_merge.py"
 
@@ -38,6 +38,9 @@ def _fresh_copy():
     (princess, "my_physical_damage_of"),
     (princess, "their_physical_threat"),
     (princess, "position_hold_credit"),
+    (princess_paths, "water_entry_odds"),
+    (princess_hazard, "hex_hazard"),
+    (princess_hazard, "standing_hazard"),
 ])
 def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     own = getattr(mod, name)
@@ -146,6 +149,23 @@ def test_switches_apply_and_undo():
         pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, posture=True)
         pm.merged_rules(m)
         assert mixin.princess_defends is pm.NEW_DEFENDS
+        # water (T-334 / T-351): on by default, all three hooks, undone by
+        # merged_water / merged_rules, off when asked
+        hooks = ((princess_paths, "water_entry_odds"), (princess_hazard, "hex_hazard"),
+                 (princess_hazard, "standing_hazard"))
+        assert [getattr(h, a) for h, a in hooks] == [pm.NEW_WATER_ODDS, pm.NEW_HEX_HAZARD,
+                                                     pm.NEW_STANDING_HAZARD]
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, physical=False, hold=False)
+        assert [getattr(h, a) for h, a in hooks] == [pm.old_water_entry_odds, pm.old_hex_hazard,
+                                                     pm.old_standing_hazard]
+        pm.merged_water(m)
+        assert [getattr(h, a) for h, a in hooks] == [pm.NEW_WATER_ODDS, pm.NEW_HEX_HAZARD,
+                                                     pm.NEW_STANDING_HAZARD]
+        pm.pre_merge_rules(m, water=False)
+        assert princess_hazard.hex_hazard is pm.NEW_HEX_HAZARD
+        pm.pre_merge_rules(m)
+        pm.merged_rules(m)
+        assert princess_paths.water_entry_odds is pm.NEW_WATER_ODDS
         assert (firing.short_building_cover, firing.inside_hit_table, firing.water_cover_plus,
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own
     finally:

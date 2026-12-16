@@ -264,6 +264,16 @@ class TestRanks:
         with pytest.raises(AssertionError):
             self.test_readiness_class()
 
+    def test_the_merged_water_rule_differs(self, monkeypatch):
+        """Under the merged Java's water estimates (T-334 / T-351: the
+        water-entry forgiveness, upstream's water hazard) the pre-merge
+        records no longer replay as pinned: the ``water`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_water
+        merged_water(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_readiness_class()
+
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected
         and with Java's readiness."""

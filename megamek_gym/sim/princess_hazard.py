@@ -2,65 +2,77 @@
 
 Java's ``BasicPathRanker.rankPath`` starts the damage a path is expected to
 cost her with ``checkPathForHazards(pathCopy, movingUnit, game)``
-(BasicPathRanker.java:852; the enemy's estimates are added to it, and the sum
-is subtracted in the bravery term). ``checkPathForHazards`` (:1394-1445):
+(BasicPathRanker.java:1993, megamek ``39282d3e55``; the enemy's estimates are
+added to it, and the sum is subtracted in the bravery term).
+``checkPathForHazards`` (:2780-2853):
 
-* a jumping path: the landing hex only, with the path's last step (:1410-1421);
+* a jumping path: the landing hex only, with the path's last step (:2805-2816);
 * any other path: every step whose hex is not the hex of the step before it
-  (:1423-1442) -- so each hex the path enters, and **her start hex when the
+  (:2818-2835) -- so each hex the path enters, and **her start hex when the
   path has a step there** (a turn, ``GET_UP``, the ``CLIMB_MODE_ON`` of a
-  long-range path), read with the *first* step in the hex. The empty path
-  (she stands still, or stays prone without turning) has no step: 0.
+  long-range path), read with the *first* step in the hex;
+* the empty path (she stands still, or stays prone without turning) has no
+  step: upstream prices the water of the hex she stays in when she is in it
+  (elevation < 0: not on a bridge deck), in her current pose, with no
+  water-entry roll (:2837-2850; ``standing_hazard``, T-334).
 
-``checkHexForHazards`` (:1447-1516) sums a term per hazard terrain of the hex
-(``Terrains.HAZARDS``, Terrains.java:213-226). Of those, the boards the sim
-plays hold water, buildings and a bridge; this module is the **water** term,
-``calcWaterHazard`` (:1619-1733), for a biped mek:
+``checkHexForHazards`` (:2855-2924) sums a term per hazard terrain of the hex
+(``Terrains.HAZARDS``). Of those, the boards the sim plays hold water,
+buildings and a bridge; this module is the **water** term, ``waterHazard``
+(:3046-3153, upstream's rewrite; T-334), for a biped mek:
 
-* depth 0: nothing (:1621-1625); a bridge hex with the unit on the deck:
-  nothing (:1648-1657; in the sim a unit in a hex with a standing bridge is on
+* depth 0: nothing (:3050-3053); a bridge hex with the unit on the deck:
+  nothing (:3079-3085; in the sim a unit in a hex with a standing bridge is on
   its deck, ``Board.on_bridge_deck``);
-* submerged locations (:1684-1704): every location in depth 2+ or when the
-  step is prone (``MoveStep.isProne``), else the two legs;
-* a submerged location whose **front** armor is not above 0
-  (``Entity.getArmor(loc)``, :1710: a location with no armor left, and a
-  destroyed or blown-off one, whose armor reads ``ARMOR_DESTROYED``): the
-  head, the center torso **or the right torso** make the hex's term 1000
-  (``UNIT_DESTRUCTION_FACTOR``, returned at once, :1717-1725); any other adds
-  50 (:1729). The right torso is Java's: the test names ``Mek.LOC_HEAD`` (0),
-  ``Mek.LOC_CENTER_TORSO`` (1), ``ProtoMek.LOC_HEAD`` (1) and
-  ``ProtoMek.LOC_TORSO`` (**2**, ProtoMek.java:102 = ``Mek.LOC_RIGHT_TORSO``,
-  Mek.java:112) without asking which kind of unit it is. The left torso adds
-  50.
+* submerged locations (``submergedLocations``, :3163-3184): every location in
+  depth 2+ or in a prone pose (``MoveStep.isProne``), else the two legs;
+* certain breaches (:3121-3132): a location submerged in the step's pose whose
+  **front** armor is not above 0 (``Entity.getArmor(loc)``: no armor left, or
+  a destroyed or blown-off location, whose armor reads ``ARMOR_DESTROYED``),
+  in location order: the head or the center torso make the hex's term 1000
+  (``UNIT_DESTRUCTION_FACTOR``, returned at once), any other adds 50
+  (``breachConsequence``, :3194-3208: by the unit's type, so the right torso
+  is 50; base's index collision made it 1000);
+* fall-contingent breaches (:3134-3149), a moving path only: a location
+  submerged only when prone (depth 1, standing: head, torsos, arms) without
+  armor adds its weight (1000 / 50) times the raw water-entry fall
+  probability (``waterEntryFallProbability``, :3219-3233:
+  1 - oddsAbove(base piloting + the depth modifier) / 100, the jump table for
+  a jumping path: T-351).
 
 A breached location is not looked at (it scores like any other location
 without armor), nor is rear armor.
 
 Not ported (``docs/sim-status.md`` "Princess AI Fidelity"): the building term
-(``calcBuildingHazard``, :1531-1556: every non-jump step in a building hex)
+(``calcBuildingHazard``, :2939-2964: every non-jump step in a building hex)
 and the bridge term for a unit below a deck (``calcBridgeHazard``,
-:1558-1570; no such unit in the sim). The other hazard terrains (fire, magma,
+:2966-2978; no such unit in the sim). The other hazard terrains (fire, magma,
 ice, snow, swamp, mud, tundra, hazardous liquid, ultra sublevel; pavement
 only with black ice) are on none of the sim's boards.
 
 Pinned on real-Princess decisions with Java's per-path hazard
-(``tests/test_princess_hazard.py``).
+(``tests/test_princess_rank_terms_terrain.py``, the water set; the pre-merge
+rule of ``tests/test_princess_hazard.py``'s old-Java records is
+``tests/sim_validation/pre_merge.py``'s ``water`` switch).
 """
 from __future__ import annotations
 
 from types import SimpleNamespace
 
+from megamek_gym.sim import movement
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.movement import _PSR_PROBS
 from megamek_gym.sim.princess_paths import _starts_with_a_step_on_the_start_hex
 
 UNIT_DESTRUCTION_FACTOR = 1000.0    # BasicPathRanker.java:106
-BREACH_HAZARD = 50.0                # BasicPathRanker.java:1729
+BREACH_HAZARD = 50.0                # BasicPathRanker.java:3204
 
 _LOC_INDEX = {"HD": 0, "CT": 1, "RT": 2, "LT": 3, "RA": 4, "LA": 5, "RL": 6, "LL": 7}
 _RIGHT_LEG, _LEFT_LEG = 6, 7
-# the locations whose breach Java scores as the unit's destruction: head and
-# center torso, and the right torso (ProtoMek.LOC_TORSO == 2, see above)
-_DEADLY = frozenset((0, 1, 2))
+_LEGS = frozenset((_RIGHT_LEG, _LEFT_LEG))
+# the locations whose breach upstream scores as the unit's destruction on a
+# Mek: head and center torso (breachConsequence, BasicPathRanker.java:3202-3205)
+_DEADLY = frozenset((0, 1))
 
 
 def bare_locations(unit_obs: dict) -> frozenset[int]:
@@ -82,29 +94,70 @@ def bare_locations(unit_obs: dict) -> frozenset[int]:
     return frozenset(out)
 
 
-def hex_hazard(depth: int, prone: bool, bare: frozenset[int]) -> float:
-    """``calcWaterHazard`` of one hex of water *depth* (the unit not on a
-    bridge deck) for a step that is *prone* or not."""
+def _breach_weight(loc: int) -> float:
+    """``breachConsequence`` of a Mek location (BasicPathRanker.java:3194-3208)."""
+    return UNIT_DESTRUCTION_FACTOR if loc in _DEADLY else BREACH_HAZARD
+
+
+def hex_hazard(depth: int, prone: bool, bare: frozenset[int], fall=None) -> float:
+    """``waterHazard`` of one hex of water *depth* (the unit not on a bridge
+    deck) in a pose *prone* or not (BasicPathRanker.java:3046-3153, T-334).
+    *fall*: a callable giving the path's water-entry fall probability for the
+    hex (``HazardContext.fall``), read once and only when a location
+    submerged only when prone lacks armor; None for a unit that does not
+    move (no roll, no fall-contingent breach)."""
     if depth <= 0 or not bare:
         return 0.0
-    if depth >= 2 or prone:
-        if not _DEADLY.isdisjoint(bare):
+    whole = depth >= 2 or prone
+    total = 0.0
+    # certain breaches, in location order (a HashSet of small Integers)
+    for loc in sorted(bare if whole else bare & _LEGS):
+        if loc in _DEADLY:
             return UNIT_DESTRUCTION_FACTOR
-        return BREACH_HAZARD * len(bare)
-    return BREACH_HAZARD * ((_RIGHT_LEG in bare) + (_LEFT_LEG in bare))
+        total += BREACH_HAZARD
+    if fall is None or whole:
+        return total
+    p = None
+    for loc in sorted(bare - _LEGS):
+        if p is None:
+            p = fall()
+        total += p * _breach_weight(loc)
+    return total
+
+
+def standing_hazard(depth: int, prone: bool, bare: frozenset[int]) -> float:
+    """The empty path's water (T-334, BasicPathRanker.java:2842-2850): the
+    hex she stays in, in her current pose, without a water-entry roll."""
+    return hex_hazard(depth, prone, bare)
 
 
 class HazardContext:
     """One Princess decision's inputs of the hazard term: her bare locations,
-    her start state and the water hexes of the board as it stands (depth by
-    hex; a hex with a standing bridge left out)."""
-    __slots__ = ("bare", "water", "start", "board")
+    her start state, the water hexes of the board as it stands (depth by
+    hex; a hex with a standing bridge left out) and her base piloting target
+    (``unit_obs["piloting_target"]``, ``Unit.base_piloting_target``; read
+    only by a fall-contingent breach)."""
+    __slots__ = ("bare", "water", "start", "board", "unit_obs")
 
-    def __init__(self, bare: frozenset[int], water: dict, start, board: Board):
+    def __init__(self, bare: frozenset[int], water: dict, start, board: Board, unit_obs: dict):
         self.bare = bare
         self.water = water
         self.start = start
         self.board = board
+        self.unit_obs = unit_obs
+
+    def fall(self, depth: int, jump: bool):
+        """``waterEntryFallProbability`` (BasicPathRanker.java:3219-3233) of
+        a hex of *depth* as a callable: 1 - oddsAbove(target) / 100 of
+        ``Entity.checkWaterMove(depth, movement type)`` (Entity.java:
+        9668-9700), the walking table for a walk / run / sprint (and an
+        illegal end, read as a walk), the jump table for a jumping path
+        (``movement.jump_water_psr_modifier``: T-351). Total Warfare rolls
+        every water entry (``TWRulesPSR.psrForWaterEntry``); unlike her path
+        success probability no forgiveness, and a prone start rolls too
+        (the two-argument check does not ask ``canFall``)."""
+        mod = movement.jump_water_psr_modifier if jump else movement.water_psr_modifier
+        return lambda: 1.0 - _PSR_PROBS.get(self.unit_obs["piloting_target"] + mod(depth), 0.0)
 
 
 def _water_hexes(board: Board) -> dict:
@@ -133,7 +186,7 @@ def hazard_context(unit_obs: dict, board: Board) -> HazardContext | None:
         return None
     start = SimpleNamespace(x=unit_obs["x"], y=unit_obs["y"], facing=unit_obs["facing"],
                             prone=bool(unit_obs.get("prone", False)))
-    return HazardContext(bare, water, start, board)
+    return HazardContext(bare, water, start, board, unit_obs)
 
 
 def path_hazard(move: dict, ctx: HazardContext | None) -> float:
@@ -143,8 +196,9 @@ def path_hazard(move: dict, ctx: HazardContext | None) -> float:
         return 0.0
     water, bare = ctx.water, ctx.bare
     if move.get("is_jump"):
-        # the landing hex with the last step (not prone)
-        return hex_hazard(water.get((move["dest_x"], move["dest_y"]), 0), False, bare)
+        # the landing hex with the last step (not prone), the jump's roll
+        d = water.get((move["dest_x"], move["dest_y"]), 0)
+        return hex_hazard(d, False, bare, ctx.fall(d, True)) if d else 0.0
     start = ctx.start
     total = 0.0
     prev = None
@@ -152,7 +206,7 @@ def path_hazard(move: dict, ctx: HazardContext | None) -> float:
         prev = (start.x, start.y)
         d = water.get(prev, 0)
         if d:
-            total += hex_hazard(d, _first_step_prone(move, start), bare)
+            total += hex_hazard(d, _first_step_prone(move, start), bare, ctx.fall(d, False))
     for h in move.get("path", ()):
         h = (h[0], h[1])
         if h == prev:
@@ -160,7 +214,13 @@ def path_hazard(move: dict, ctx: HazardContext | None) -> float:
         prev = h
         d = water.get(h, 0)
         if d:
-            total += hex_hazard(d, False, bare)      # a hex is entered standing
+            # a hex is entered standing
+            total += hex_hazard(d, False, bare, ctx.fall(d, False))
+    if prev is None:
+        # no step: she stays in her hex (T-334)
+        d = water.get((start.x, start.y), 0)
+        if d:
+            total += standing_hazard(d, start.prone, bare)
     return total
 
 

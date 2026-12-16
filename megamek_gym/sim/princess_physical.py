@@ -93,6 +93,9 @@ def princess_view(unit) -> dict:
     obs["heat_capacity"] = unit.heat_capacity
     obs["water_bonus_1"] = compute_water_heat_bonus(unit, 1)
     obs["water_bonus_deep"] = compute_water_heat_bonus(unit, 2)
+    # the water hazard's fall-contingent breaches (``princess_hazard``, T-334):
+    # ``getBasePilotingRoll`` of the unit as it stands
+    obs["piloting_target"] = unit.base_piloting_target()
     for wd, w in zip(obs["weapons"], unit.template.weapons):
         wd["heat"] = w.heat
         if w.is_cluster:

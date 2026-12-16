@@ -551,6 +551,18 @@ class TestAgainstJava:
                    if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
         assert changed
 
+    def test_the_merged_water_rule_differs(self, monkeypatch):
+        """Under the merged Java's water estimates (T-334 / T-351: the
+        water-entry forgiveness, upstream's water hazard) the pre-merge
+        records no longer replay as pinned: the ``water`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_water
+        merged_water(monkeypatch)
+        # the water boards' cells (the exact cells are Woodland's)
+        changed = [c for c in CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
     def test_she_sprints(self):
         """What the exact cells pin, in total: sprint decorations, sprint
         paths ranked bit for bit (with own damage: scored as if she could

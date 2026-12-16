@@ -49,10 +49,20 @@ records that use it.
   old-Java Princess set predates it (a set without a zero-hex path in contact
   with a positive exchange is not touched); the merged rule is pinned by
   ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_hold.py``.
+* ``water`` (T-334 / T-351): Princess's water estimates as the pre-merge Java
+  made them: no water-entry forgiveness in her path success probability
+  (``princess_paths.water_entry_odds`` the raw odds), base's water hazard
+  (``princess_hazard.hex_hazard``: the right torso deadly too, no
+  fall-contingent breach) and nothing for standing still in water
+  (``princess_hazard.standing_hazard`` 0). On by default in
+  ``pre_merge_rules``, as ``physical``: every stored old-Java Princess set
+  predates it (a set without water is not touched); the merged rule is
+  pinned by ``tests/test_princess_rank_terms_terrain.py`` (water set) and
+  ``tests/test_princess_rank_terms.py`` (BattleForce 2).
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_movement, movement, princess, princess_hold, princess_paths
+from megamek_gym.sim import firing, game_movement, movement, princess, princess_hazard, princess_hold, princess_paths
 from megamek_gym.sim import princess_physical as pp
 from megamek_gym.sim.elevation import unit_elevation
 
@@ -79,6 +89,9 @@ _OWN_SPEC = {
     "NEW_MY_PHYSICAL": (princess, "my_physical_damage_of", pp.__name__, "my_physical_damage"),
     "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
     "NEW_HOLD": (princess, "position_hold_credit", princess_hold.__name__, "position_hold_credit"),
+    "NEW_WATER_ODDS": (princess_paths, "water_entry_odds", princess_paths.__name__, "water_entry_odds"),
+    "NEW_HEX_HAZARD": (princess_hazard, "hex_hazard", princess_hazard.__name__, "hex_hazard"),
+    "NEW_STANDING_HAZARD": (princess_hazard, "standing_hazard", princess_hazard.__name__, "standing_hazard"),
     "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
                     "MovementPhaseMixin.princess_defends"),
     "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
@@ -250,6 +263,37 @@ def old_position_hold_credit(*_args, **_kw) -> tuple[float, float, None]:
     return 0.0, 0.0, None
 
 
+def old_water_entry_odds(odds: float, depth: int) -> float:
+    """The pre-merge path success probability: a water-entry roll at its odds
+    (T-334)."""
+    return odds
+
+
+# base's breach test: Mek.LOC_HEAD, Mek.LOC_CENTER_TORSO, ProtoMek.LOC_HEAD (1)
+# and ProtoMek.LOC_TORSO (2 = Mek.LOC_RIGHT_TORSO) against one index
+_OLD_DEADLY = frozenset((0, 1, 2))
+_OLD_LEGS = (6, 7)
+
+
+def old_hex_hazard(depth: int, prone: bool, bare: frozenset, fall=None) -> float:
+    """The pre-merge ``calcWaterHazard`` of one hex (T-334): every location
+    submerged in depth 2+ or prone, else the legs; a submerged location
+    without armor adds 50, the head, the center torso or the right torso make
+    it 1000; no fall-contingent breach (*fall* unread)."""
+    if depth <= 0 or not bare:
+        return 0.0
+    if depth >= 2 or prone:
+        if not _OLD_DEADLY.isdisjoint(bare):
+            return princess_hazard.UNIT_DESTRUCTION_FACTOR
+        return princess_hazard.BREACH_HAZARD * len(bare)
+    return princess_hazard.BREACH_HAZARD * sum(loc in bare for loc in _OLD_LEGS)
+
+
+def old_standing_hazard(depth: int, prone: bool, bare: frozenset) -> float:
+    """The pre-merge empty path: no hazard (T-334)."""
+    return 0.0
+
+
 def _old_princess_defends(self) -> bool:
     """The pre-merge Princess: no posture (ATTACK)."""
     return False
@@ -262,9 +306,16 @@ def _old_princess_defends_preview(self, enemy_xy) -> bool:
 
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
                     unmoved: bool = False, physical: bool = True, posture: bool = False,
-                    hold: bool = True) -> None:
+                    hold: bool = True, water: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if water:
+        for key, holder, attr, old in (
+                ("NEW_WATER_ODDS", princess_paths, "water_entry_odds", old_water_entry_odds),
+                ("NEW_HEX_HAZARD", princess_hazard, "hex_hazard", old_hex_hazard),
+                ("NEW_STANDING_HAZARD", princess_hazard, "standing_hazard", old_standing_hazard)):
+            if _in_force(key):
+                m.setattr(holder, attr, old)
     if posture:
         if _in_force("NEW_DEFENDS"):
             m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _old_princess_defends)
@@ -314,6 +365,16 @@ def merged_rules(m) -> None:
     merged_physical(m)
     merged_posture(m)
     merged_hold(m)
+    merged_water(m)
+
+
+def merged_water(m) -> None:
+    """The merged Java's water estimates alone with the ``monkeypatch`` *m*:
+    the old-record tests' control that the ``water`` switch is load-bearing
+    (T-334 / T-351)."""
+    m.setattr(princess_paths, "water_entry_odds", _own("NEW_WATER_ODDS"))
+    m.setattr(princess_hazard, "hex_hazard", _own("NEW_HEX_HAZARD"))
+    m.setattr(princess_hazard, "standing_hazard", _own("NEW_STANDING_HAZARD"))
 
 
 def merged_hold(m) -> None:

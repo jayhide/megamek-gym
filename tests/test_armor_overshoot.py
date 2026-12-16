@@ -149,9 +149,10 @@ class TestNotInTheObservationOrReward:
         # beyond the observation: the arms, clubs and locations lost her
         # physical terms read (``princess_physical.arm_state``, T-213)
         # and the hold credit's heat profile (``princess_hold``, T-331): the
-        # unit's gunnery, heat capacities and each weapon's heat / rack
+        # unit's gunnery, heat capacities and each weapon's heat / rack;
+        # the water hazard's base piloting target (``princess_hazard``, T-334)
         extra = {"armor_overshot", "arms", "clubs", "loc_bad",
-                 "gunnery", "heat_capacity", "water_bonus_1", "water_bonus_deep"}
+                 "gunnery", "heat_capacity", "water_bonus_1", "water_bonus_deep", "piloting_target"}
         assert set(view) - set(u.to_obs_dict()) == extra
         profile = {"heat", "cluster_size", "per_missile"}
         rest = {k: v for k, v in view.items() if k not in extra}

@@ -28,7 +28,9 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
   list: 0.3). Java's success probability (``SharedUtility.getPSRList``) holds
   every roll the path triggers, the skid roll of running and turning on
   pavement among them (``Entity.checkSkid``, SharedUtility.java:312;
-  ``movement.skid_checks`` since 2026-11-28).
+  ``movement.skid_checks`` since 2026-11-28). Upstream forgives most of a
+  water-entry roll's failure chance there (``water_entry_odds``, T-334): the
+  same probability feeds her fall term.
 
 If no path passes, Java ranks her long-range list as it is
 (``getMovePathsAndSetNecessaryTargets(mover, true)``, PathRanker.java:271-273),
@@ -44,6 +46,7 @@ Pinned per decision on the real Princess's lists (bridge dump
 """
 from __future__ import annotations
 
+from megamek_gym.sim import movement
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order,
@@ -54,6 +57,45 @@ from megamek_gym.sim.movement import (
 from megamek_gym.sim.unit import Unit
 
 FALL_TOLERANCE = 0.75   # Princess.java: getFallShameIndex() / 20d + 0.50d, index 5
+
+# Upstream's water-entry forgiveness (T-334, PathRanker.java:80-88)
+WATER_FALL_FORGIVENESS_DEPTH_1 = 0.95
+WATER_FALL_FORGIVENESS_PER_DEPTH = 0.20
+WATER_FALL_FORGIVENESS_FLOOR = 0.30
+
+
+def water_fall_forgiveness(depth: int) -> float:
+    """``PathRanker.waterFallForgiveness`` (PathRanker.java:622-626): the
+    share of a failed water-entry roll counted as no fall, 0.95 at depth 1,
+    0.20 less per level below, never under 0.30."""
+    forgiveness = WATER_FALL_FORGIVENESS_DEPTH_1 - (max(0, depth - 1) * WATER_FALL_FORGIVENESS_PER_DEPTH)
+    return max(WATER_FALL_FORGIVENESS_FLOOR, forgiveness)
+
+
+def water_entry_odds(odds: float, depth: int) -> float:
+    """A water-entry roll's factor in her path success probability (T-334):
+    ``odds += (1.0 - odds) * forgiveness`` for every roll whose description
+    holds "entering depth N" (``Entity.checkWaterMove``'s walking / running
+    roll, Entity.java:9692; PathRanker.java:576-584). A jump landing's roll
+    reads "jumping into depth N water" (:9675) and is not forgiven
+    (``_climb_off_landings``, ``movement._enumerate_jump_moves``).
+    ``tests/sim_validation/pre_merge.py`` replaces it (``water``) for the
+    records of the pre-merge Java, which had no forgiveness."""
+    return odds + (1.0 - odds) * water_fall_forgiveness(depth)
+
+
+def _forgiven_water_psr(path, board: Board, piloting: int) -> float:
+    """The success probability of a ground path's water-entry rolls as her
+    ranker counts them: the search's product (``movement._step_target``: one
+    roll per hex entered in water off a bridge deck, in path order, from
+    1.0), each factor forgiven (``water_entry_odds``)."""
+    depth, probs = board._depth, _PSR_PROBS
+    p = 1.0
+    for x, y in path:
+        d = depth[x][y]
+        if d > 0 and not board.on_bridge_deck(x, y):
+            p = p * water_entry_odds(probs.get(piloting + movement.water_psr_modifier(d), 0.0), d)
+    return p
 
 
 def water_roll_piloting(unit: Unit) -> int:
@@ -113,6 +155,7 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     bfs_pass = "backward" if backward else "forward"
     out = []
     skid = paved = None
+    piloting = water_roll_piloting(unit)
     for jkey in _java_node_order(accepted):
         x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
         if run_blocked and mp > walk_mp:
@@ -121,6 +164,10 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
             # for a unit that starts prone)
             if not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
                 continue
+        if psr != 1.0:
+            # the search multiplies the raw water-entry odds; her ranker
+            # forgives each (T-334; a path with none, or only certain ones, is 1.0)
+            psr = _forgiven_water_psr(path, board, piloting)
         if mp > walk_mp and not backward and board.has_any_pavement:
             # a run: the skid checks of turning on pavement (movement.skid_checks;
             # PathRanker.getMovePathSuccessProbability reads SharedUtility.getPSRList),

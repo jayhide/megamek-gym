@@ -614,6 +614,16 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_hazard_and_rank_of_the_sims_paths()
 
+    def test_the_merged_water_rule_differs(self, monkeypatch):
+        """Under the merged Java's water estimates (T-334 / T-351: the
+        water-entry forgiveness, upstream's water hazard) the pre-merge
+        records no longer replay as pinned: the ``water`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_water
+        merged_water(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_hazard_and_rank_of_the_sims_paths()
+
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path
         whose end state Java ranked is Java's, and its rank is Java's bit for
@@ -700,26 +710,92 @@ def _paths(u: Unit, board) -> list[dict]:
     return pp.candidate_paths(u, board, None)
 
 
+def _fall(u: Unit, depth: int = 1, jump: bool = False) -> float:
+    """``waterEntryFallProbability`` restated (BasicPathRanker.java:3219-3233):
+    1 - oddsAbove(base piloting + the walking table, or the jump's 0) / 100."""
+    from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
+    return 1.0 - _PSR_PROBS[u.base_piloting_target() + (0 if jump else water_psr_modifier(depth))]
+
+
 class TestRules:
+    """The merged Java's water hazard (``waterHazard``, T-334 / T-351); the
+    pre-merge rule of the stored records is ``pre_merge.old_hex_hazard``."""
+
     def test_hex_term(self):
-        """``calcWaterHazard`` per hex (BasicPathRanker.java:1684-1733)."""
+        """``waterHazard`` per hex (BasicPathRanker.java:3046-3153)."""
         legs, arm = frozenset((RL, LL)), frozenset((LA,))
         assert ph.hex_hazard(0, False, legs) == 0                       # no water
         assert ph.hex_hazard(1, False, frozenset()) == 0                # armor everywhere
         assert ph.hex_hazard(1, False, frozenset((RL,))) == 50
         assert ph.hex_hazard(1, False, legs) == 100
-        # standing in depth 1: the legs only
+        # standing in depth 1 without a roll (standing still): the legs only
         assert ph.hex_hazard(1, False, arm) == 0
         assert ph.hex_hazard(1, False, frozenset((CT, HD, RT, LT, RA, LA))) == 0
         # prone, or depth 2: every location
         assert ph.hex_hazard(1, True, arm) == 50
         assert ph.hex_hazard(2, False, arm) == 50
         assert ph.hex_hazard(2, False, frozenset((LA, RA, LT, RL))) == 200
-        # head, center torso -- and the right torso (ProtoMek.LOC_TORSO == 2)
-        for deadly in (HD, CT, RT):
+        # head and center torso only (breachConsequence by the unit's type)
+        for deadly in (HD, CT):
             assert ph.hex_hazard(2, False, frozenset((deadly, LA))) == 1000
             assert ph.hex_hazard(1, True, frozenset((deadly,))) == 1000
+        assert ph.hex_hazard(2, False, frozenset((RT, LA))) == 100
+        assert ph.hex_hazard(1, True, frozenset((RT,))) == 50
         assert ph.hex_hazard(2, False, frozenset((LT,))) == 50
+        # a bare non-critical location before a critical one: the term is 1000
+        assert ph.hex_hazard(2, False, frozenset((HD, RL))) == 1000
+
+    def test_fall_contingent_breaches(self):
+        """A moving path in depth 1, standing (BasicPathRanker.java:3134-3149):
+        a location submerged only when prone and without armor adds its
+        weight times the fall probability, read once and only when needed;
+        prone or in depth 2 there is none (the location is already in)."""
+        calls = []
+
+        def fall():
+            calls.append(1)
+            return 0.25
+        assert ph.hex_hazard(1, False, frozenset((LA,)), fall) == 0.25 * 50 and len(calls) == 1
+        assert ph.hex_hazard(1, False, frozenset((CT,)), fall) == 0.25 * 1000
+        assert ph.hex_hazard(1, False, frozenset((HD, LA, RL)), fall) == 50 + 0.25 * 1000 + 0.25 * 50
+        assert ph.hex_hazard(1, False, frozenset((RT, LT)), fall) == 0.25 * 50 + 0.25 * 50
+        calls.clear()
+        assert ph.hex_hazard(1, False, frozenset((RL, LL)), fall) == 100 and not calls     # legs only
+        assert ph.hex_hazard(1, True, frozenset((LA,)), fall) == 50 and not calls
+        assert ph.hex_hazard(2, False, frozenset((LA,)), fall) == 50 and not calls
+        assert ph.hex_hazard(1, False, frozenset((LA,))) == 0                             # no roll
+
+    def test_fall_probability_and_the_jump_table(self):
+        """``waterEntryFallProbability``: the raw odds of
+        ``checkWaterMove(depth, movement type)``, no forgiveness; a jump
+        takes the jump table (T-351: 0 at every depth, ``jump_water_psr_modifier``)."""
+        bf = _board(BATTLEFORCE)
+        u = _strip(_unit("Jenner JR7-D", x=6, y=13, facing=5), Location.LA)
+        ctx = _ctx(u, bf)
+        assert ctx.fall(1, False)() == _fall(u) == 1.0 - 91.6 / 100        # piloting 5, depth 1: 4
+        assert ctx.fall(1, True)() == _fall(u, jump=True) == 1.0 - 83.3 / 100      # the jump: 5
+        assert ctx.fall(2, False)() == _fall(u, 2)
+        jumps = [m for m in _paths(u, bf) if m.get("is_jump") and (m["dest_x"], m["dest_y"]) in ctx.water]
+        assert jumps and {ph.path_hazard(m, ctx) for m in jumps} == {_fall(u, jump=True) * 50}
+
+    def test_standing_still_in_water(self):
+        """The empty path pays the certain breaches of the hex she stays in,
+        in her pose, with no roll (BasicPathRanker.java:2837-2850); off water
+        or on a bridge deck nothing."""
+        bf = _board(BATTLEFORCE)
+        still = {"dest_x": 5, "dest_y": 12, "facing": 0, "mp_used": 0, "path": (), "hexes_moved": 0}
+        u = _strip(_unit(x=5, y=12, facing=0), Location.LL, Location.LA)
+        assert ph.path_hazard(still, _ctx(u, bf)) == 50
+        u.prone = True
+        assert ph.path_hazard(dict(still, prone=True), _ctx(u, bf)) == 100
+        w = _strip(_unit(x=5, y=12, facing=0), Location.CT)
+        assert ph.path_hazard(still, _ctx(w, bf)) == 0               # dry while she stands
+        w.prone = True
+        assert ph.path_hazard(dict(still, prone=True), _ctx(w, bf)) == 1000
+        d = _strip(_unit(x=5, y=11, facing=0), Location.LL)           # on land
+        assert ph.path_hazard(dict(still, dest_y=11), _ctx(d, bf)) == 0
+        b = _strip(_unit("Locust LCT-1V", x=2, y=6, facing=0), Location.LL)   # the bridge deck
+        assert ph.path_hazard(dict(still, dest_x=2, dest_y=6), _ctx(b, bf)) == 0
 
     def test_bare_locations_read_front_armor_and_destroyed_locations(self):
         """``Entity.getArmor(loc)``: the front armor; ``ARMOR_DESTROYED`` for
@@ -790,11 +866,12 @@ class TestRules:
             hexes = [tuple(h) for h in m["path"]]
             wet = sum(1 for h in hexes if h in ctx.water)
             starts = pp._starts_with_a_step_on_the_start_hex(m, u, bf)
-            assert ph.path_hazard(m, ctx) == 50 * (wet + starts), m
+            # no step at all: the hex she stays in (T-334), the bare leg
+            assert ph.path_hazard(m, ctx) == 50 * (wet + starts or not hexes), m
             by_hz[(wet, starts)] += 1
-        # standing still: no step, no term; a turn in the hex: one
+        # standing still: no step, the hex she stays in (T-334); a turn in the hex: one
         still = next(m for m in moves if m["mp_used"] == 0)
-        assert ph.path_hazard(still, ctx) == 0
+        assert ph.path_hazard(still, ctx) == 50
         assert any(not w and s for w, s in by_hz) and any(w and not s for w, s in by_hz)
         assert any(w >= 2 for w, _s in by_hz)
         # a forward step out of the pond onto land: the start hex is not counted
@@ -857,30 +934,41 @@ class TestRules:
         assert out and all(ph.path_hazard(m, ctx2) == 0 for m in out)
 
     def test_prone_in_water(self):
-        """A prone step submerges every location (BasicPathRanker.java:1690);
-        ``GET_UP`` is not a prone step (MoveStep.java:2695-2697); staying
-        down without a turn is the empty path."""
+        """A prone step submerges every location (``submergedLocations``,
+        BasicPathRanker.java:3169); ``GET_UP`` is not a prone step
+        (MoveStep.java:2695-2697); staying down without a turn is the empty
+        path, which pays her hex in her pose (T-334). Standing, the arm is
+        submerged only if she falls: the water-entry fall probability times
+        50 per water hex of the path, her start hex among them."""
         bf = _board(BATTLEFORCE)
         u = _strip(_unit(x=4, y=13, facing=0), Location.LA)       # an arm: dry while she stands
         u.prone = True
         ctx = _ctx(u, bf)
         moves = _paths(u, bf)
         down = [m for m in moves if m.get("prone")]
-        assert {m["mp_used"]: ph.path_hazard(m, ctx) for m in down} == {0: 0, 1: 50, 2: 50, 3: 50}
+        assert {m["mp_used"]: ph.path_hazard(m, ctx) for m in down} == {0: 50, 1: 50, 2: 50, 3: 50}
         up = [m for m in moves if not m.get("prone")]
-        assert up and all(ph.path_hazard(m, ctx) == 0 for m in up)
+        assert up
+        for m in up:
+            wet = 1 + sum(1 for h in m["path"] if tuple(h) in ctx.water)   # GET_UP on the start hex
+            want = 0.0
+            for _ in range(wet):
+                want += _fall(u) * 50
+            assert ph.path_hazard(m, ctx) == want, m
         # a bare leg: the get-up step is a step on the start hex, standing
         v = _strip(_unit(x=4, y=13, facing=0), Location.LL)
         v.prone = True
         vctx = _ctx(v, bf)
         stand = next(m for m in _paths(v, bf) if not m.get("prone") and not m["path"])
         assert ph.path_hazard(stand, vctx) == 50
-        # the center torso: 1000 for the turn lying down, nothing standing
+        # the center torso: 1000 lying down, the fall odds x 1000 per water
+        # hex standing
         w = _strip(_unit(x=4, y=13, facing=0), Location.CT)
         w.prone = True
         wctx = _ctx(w, bf)
-        assert {ph.path_hazard(m, wctx) for m in _paths(w, bf) if m.get("prone") and m["mp_used"]} == {1000}
-        assert all(ph.path_hazard(m, wctx) == 0 for m in _paths(w, bf) if not m.get("prone"))
+        assert {ph.path_hazard(m, wctx) for m in _paths(w, bf) if m.get("prone")} == {1000}
+        stood = {ph.path_hazard(m, wctx) for m in _paths(w, bf) if not m.get("prone")}
+        assert _fall(w) * 1000 in stood and 0 not in stood
 
     def test_long_range_path_shapes(self):
         """A long-range ground path opens with ``CLIMB_MODE_ON`` on her start
@@ -889,15 +977,16 @@ class TestRules:
         bf = _board(BATTLEFORCE)
         u = _strip(_unit(x=4, y=13, facing=0), Location.LA, Location.LL)
         ctx = _ctx(u, bf)
+        hex_ = 50 + _fall(u) * 50          # the leg, and the arm if she falls
         base = {"dest_x": 4, "dest_y": 13, "facing": 0, "mp_used": 0, "path": ()}
-        assert ph.path_hazard(dict(base, steps=""), ctx) == 0
-        assert ph.path_hazard(dict(base, steps="", climb_start=True), ctx) == 50
-        assert ph.path_hazard(dict(base, steps="F", path=((4, 12),)), ctx) == 50      # (4, 12) is water
-        assert ph.path_hazard(dict(base, steps="RF", path=((5, 13),)), ctx) == 100
+        assert ph.path_hazard(dict(base, steps=""), ctx) == 50                      # standing still: the leg
+        assert ph.path_hazard(dict(base, steps="", climb_start=True), ctx) == hex_
+        assert ph.path_hazard(dict(base, steps="F", path=((4, 12),)), ctx) == hex_    # (4, 12) is water
+        assert ph.path_hazard(dict(base, steps="RF", path=((5, 13),)), ctx) == hex_ + hex_
         u.prone = True
         pctx = _ctx(u, bf)
         assert ph.path_hazard(dict(base, steps="", climb_start=True), pctx) == 100    # prone: arm and leg
-        assert ph.path_hazard(dict(base, steps="U"), pctx) == 50                      # GET_UP: the leg
+        assert ph.path_hazard(dict(base, steps="U"), pctx) == hex_                    # GET_UP: standing
         assert ph.path_hazard(dict(base, steps="R"), pctx) == 100                     # a turn lying down
 
     def test_depth_two(self):
@@ -908,16 +997,21 @@ class TestRules:
         m = next(m for m in _paths(u, dt) if m.get("is_jump") and (m["dest_x"], m["dest_y"]) == (7, 8))
         assert ph.path_hazard(m, ctx) == 100
         _strip(u, Location.RT)
+        assert ph.path_hazard(m, _ctx(u, dt)) == 150          # the right torso: 50 (T-334)
+        _strip(u, Location.CT)
         assert ph.path_hazard(m, _ctx(u, dt)) == 1000
         # walking: every location in the deep hex (the arm and the leg), the
-        # legs in the shallow one
+        # leg in the shallow one, and the arm if she falls there
         t = _strip(_unit(x=7, y=9, facing=0), Location.LA, Location.LL)
         tctx = _ctx(t, dt)
         walks = [m for m in _paths(t, dt) if not m.get("is_jump")]
         seen = set()
         for m in walks:
-            hexes = [tuple(h) for h in m["path"]]
-            want = 100 * hexes.count((7, 8)) + 50 * hexes.count((7, 7))
+            want, prev = 0.0, None
+            for h in (tuple(h) for h in m["path"]):
+                if h != prev:
+                    want += 100.0 if h == (7, 8) else (50 + _fall(t) * 50) if h == (7, 7) else 0.0
+                prev = h
             assert ph.path_hazard(m, tctx) == want
             seen.add(want)
         assert seen >= {0, 100}
@@ -953,11 +1047,12 @@ class TestRules:
         assert k[0][0] == pytest.approx(k[1][0] - ph.path_hazard(m, ctx), abs=1e-9)
 
     def test_lying_in_the_pond_she_does_not_turn(self, monkeypatch):
-        """The whole decision, and what the term changes in the gate's games
-        (docs/experiments/2026-11-30-princess-water-hazard.md): a unit lying
-        in water that cannot stand turned towards the enemy; with a location
-        without armor the turn is a prone step in water, and she lies still
-        (the empty path has no step)."""
+        """The whole decision (docs/experiments/2026-11-30-princess-water-hazard.md):
+        a unit lying in water that cannot stand turns towards the enemy. With
+        a location without armor the turn is a prone step in water; under
+        the pre-merge rule the empty path had no step and she lay still;
+        upstream prices the hex she stays in (T-334), every path pays the
+        same 50 and she turns as without the term."""
         def pick(term: bool):
             g = Game(rl_unit_name="Trebuchet TBT-5S", opponent_unit_names="Trebuchet TBT-5S",
                      board=_board(BATTLEFORCE), rl_start=(8, 1), opp_starts=(5, 2))
@@ -972,9 +1067,11 @@ class TestRules:
                 moves = g._opponent_moves(opp, rl_has_moved=True)
                 m = moves[g._select_opponent_move(opp, moves, rl_has_moved=True)]
             assert len(moves) == 3 and all(x.get("prone") for x in moves)
+            ctx = ph.hazard_context(princess_view(opp), g.board)
+            assert {ph.path_hazard(x, ctx) for x in moves} == {50.0}
             return m["facing"], m["mp_used"]
         assert pick(False) == (4, 1)
-        assert pick(True) == (3, 0)
+        assert pick(True) == (4, 1)
 
 
 # ---------------------------------------------------------------------------
