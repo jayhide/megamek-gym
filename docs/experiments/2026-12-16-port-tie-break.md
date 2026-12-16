@@ -123,6 +123,17 @@ All numbers measured on this branch unless marked.
 - `ruff check .` clean; live `test_val_leg_loss.py` (docstring touched): 6 passed, `test_damage_roll_target` fails
   on master too.
 
+### Review fixes
+
+- Jump search depth `getJumpMP()` (PathEnumerator.java:345-353), the jump and its cap `getJumpMPWithTerrain`:
+  differs only in depth-1 water with a jet outside the torsos (none supported). HashMap order: the early resize is
+  mirrored; a treeified bin is counted, not mirrored (T-388: 84 of 93,213 orders in the default `game_hash`
+  games). Jump-order memo of a collapsed board on the board. Inside-building jump order: T-387. T-386 fixed (the
+  walk after a get-up retry enters no opponent hex, MoveStep.java:4250-4257).
+- Gates after them: list order 962 / 1,014 and ties 356 / 357 unchanged; `game_hash.py check` 314 of 320 default
+  games (all 40 cells run) and 83 of 88 long games differ, the same games in both pathfinder forms; parity gate:
+  no group moved.
+
 ## Conclusion
 
 Upstream's tie rule is the list order, confirmed on 1,159 Java decisions. With the jump lists ported to Java's
