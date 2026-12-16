@@ -104,21 +104,17 @@ def _tables(trace) -> dict[tuple[int, str], int]:
 
 
 # Exchange-replay differences that are Princess's fire-plan choice, not cover
-# (docs/TODO.md T-212: heat tolerance net of this round's movement heat;
-# T-339: plan valuation). Every shot's to-hit number is compared and equal
-# (``test_reports``); these are the weapons her plan picks. Exact, against the
-# upstream-merged Java (2026-12-16-port-cover-water); the "^ plans" detail
-# lines are left out. Remove with T-212 / T-339.
+# (docs/TODO.md T-339: plan valuation). Every shot's to-hit number is compared
+# and equal (``test_reports``); these are the weapons her plan picks. Exact,
+# against the upstream-merged Java (2026-12-16-port-cover-water); the "^ plans"
+# detail lines are left out. The heat-tolerance port (2026-12-16-port-fire-control)
+# removed the round-1 SRM 4 lines of both duels. Remove with T-339.
 PLAN_CHOICE_RESIDUE: dict[str, list[str]] = {
     "water_from_bank": [
-        "round 1: declared to-hit of unit 1: sim-only [('SRM 4', 1, 9)], Java-only []",
-        "round 1 unit 1 (Jenner JR7-D): ammunition sim=[24] java=[25]",
         "round 3: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
         "round 4: declared to-hit of unit 1: sim-only [], Java-only [('Medium Laser', 4, 7)]",
     ],
     "deck_from_bank": [
-        "round 1: declared to-hit of unit 2: sim-only [('SRM 4', 1, 10)], Java-only []",
-        "round 1 unit 2 (Jenner JR7-D): ammunition sim=[24] java=[25]",
         "round 5: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "
         "Java-only [('Medium Laser', 5, 8), ('Medium Laser', 5, 8)]",
         "round 8: declared to-hit of unit 2: sim-only [('Medium Laser', 4, 8)], "

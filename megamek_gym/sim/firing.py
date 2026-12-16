@@ -417,14 +417,20 @@ def can_flip_arms(attacker: Unit) -> bool:
 def heat_tolerance(attacker: Unit) -> int:
     """Heat a plan may build before the overheat penalty applies.
 
-    Java FireControl.calcHeatTolerance: getHeatCapacity() - getHeat() + 5 (a
-    double heat sink counts 2). Nothing else: getHeat() is the heat left by the
-    last heat phase, and this round's movement, stand-up and engine-crit heat sit
-    in heatBuildup until the next one, so Princess does not see them. Java trace
-    2026-11-25: a cold Jenner (capacity 10, 15 heat of weapons) fires everything
-    after a jump and after a walk.
+    Java ``FireControl.calcHeatTolerance`` (FireControl.java:2508-2557) in the
+    firing phase: capacity - ``predictUnavoidableHeat`` + 5, where
+    ``predictUnavoidableHeat`` (FireControl.java:2629-2632) is ``getHeat()`` +
+    ``heatBuildup`` (this round's movement and stand-up heat,
+    ``heat.movement_heat``) + environmental heat (0 at the harness's
+    temperature) + stealth heat (none in the roster) + ``getEngineCritHeat()``
+    (5 per engine hit, ``heat.engine_crit_heat``); ``predictedMovementHeat`` is
+    0 in the firing phase. A double heat sink counts 2 in the capacity. No
+    combat-computer quirk or TSM in the roster. Until 2026-12-16 (the pre-merge
+    Java) the tolerance was capacity - getHeat() + 5 (T-212).
     """
-    return attacker.heat_capacity - attacker.heat + _GROUND_HEAT_BUFFER
+    from megamek_gym.sim.heat import engine_crit_heat, movement_heat
+    unavoidable = attacker.heat + movement_heat(attacker) + engine_crit_heat(attacker)
+    return attacker.heat_capacity - unavoidable + _GROUND_HEAT_BUFFER
 
 
 def _target_potential_damage_multiplier(target: Unit) -> float:

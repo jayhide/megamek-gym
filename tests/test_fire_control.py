@@ -138,11 +138,11 @@ class TestArmFlip:
         plan (the arms point away, the SRM alone) then has the higher utility
         and becomes the base of the heat-limited plan: the unit fires its SRM
         with the arms flipped, where the sim used to fire two lasers."""
-        a = _unit(JR7D, 1, 8, 8, 0, heat=7)
+        a = _unit(JR7D, 1, 8, 8, 0, heat=5)
         a.movement_type = "run"
         t = _unit(JR7D, 2, 8, 3, 3)
         t.moved_hexes, t.movement_type = 5, "run"
-        assert heat_tolerance(a) == 8
+        assert heat_tolerance(a) == 8     # 10 - (5 + 2 run heat) + 5
         plan = best_firing_plan(a, t, BOARD, los)
         assert _names(a, plan) == [("SRM 4", "CT")]
         assert plan.flip_arms and plan.twist == 0 and plan.heat == 3

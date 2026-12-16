@@ -27,7 +27,8 @@ from tests.sim_validation.reconstruct import (
 # Java traces
 # ---------------------------------------------------------------------------
 
-# Heat tolerance (capacity - heat + 5) the units are held at, by heat mode.
+# Heat tolerance before movement (capacity - heat + 5) the units are held at,
+# by heat mode; the plan's tolerance also subtracts this round's movement heat.
 # None: no injection, heat is whatever the game produced.
 HEAT_MODES = {"natural": None, "warm": 12, "hot": 8, "very_hot": 4, "critical": 1}
 
@@ -382,7 +383,7 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
                     result.errors.append(f"{where}: {key} java={java_val} sim={sim_val}")
             _compare_to_hit(result, where, fr, me, en, board, los_table)
             sp, sorder = plan_fn(me, en, board, los_table)
-            tol = me.heat_capacity - me.heat + 5
+            tol = firing.heat_tolerance(me)
             full_heat, frontal = 0, False
             for wi, w in enumerate(me.template.weapons):
                 if (me.weapon_destroyed[wi] or me.loc_destroyed[w.location]
