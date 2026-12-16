@@ -10,7 +10,6 @@ for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
 import argparse
 from megamek_gym.argutil import strtobool
 import random
-import sys
 
 import numpy as np
 import torch
