@@ -1,0 +1,507 @@
+"""Princess's path score term by term against the new Java (upstream 1ead294a6b), no JVM.
+
+The validation set for the rank-term ports of the upstream Princess audit
+(``docs/experiments/2026-12-16-upstream-princess-audit.md``; ``docs/TODO.md``
+T-214, T-330, T-331, T-332, T-213, T-334, T-333, T-336). The fixtures
+(``tests/data/princess_rank_terms_*.json.gz``, ``tools/validation/princess_rank_terms.py``,
+megamek branch ``rl-rank-term-dump``) hold real-Princess move decisions with,
+per kept ranked path, every term of Java's ``BasicPathRanker.rankPath`` utility
+and the inputs of the new terms (field names: Java's score-map keys, ``rl*``
+for the ones the dump adds), and per decision the combat posture with the
+resolver's history. Java checked in the dump that the terms sum to the utility
+bit for bit.
+
+Each stored decision is replayed in the sim: her unit and the RL unit rebuilt,
+her candidate paths found (``princess_paths.candidate_paths``), every kept Java
+path looked up among them by its packed record, and scored by
+``princess.score_move_parts(..., parts=...)``, which fills ``parts`` with the
+sim's terms under Java's names. A field the sim does not compute yet takes the
+value the sim implicitly uses today (``SIM_ABSENT``: 0 for a term it does not
+have, None for an input it has no notion of).
+
+``STATUS`` gives each (field, subset) an exact expectation; subsets: ``moved``
+(the RL unit moved or is immobile: Java's ``evaluateMovedEnemy``) and
+``unmoved`` (``evaluateUnmovedEnemy``):
+
+* ``MATCHES``: the sim's value equals Java's on every kept path of every
+  compared decision (``==``, no tolerance);
+* ``PENDING("T-nnn", ...)``: mismatches on at least one decision; the test
+  reports how many. It fails the moment the field matches everywhere, telling
+  the porter to move it to ``MATCHES``.
+
+Porter's workflow: port the term in the sim, add its value (and its inputs)
+to ``parts`` in ``score_move_parts`` under the Java name, set the field's
+``STATUS`` to ``MATCHES``, run this file, fix until green. Several terms only
+go green together (they read each other's values); ``DEPENDS`` names them,
+and ``docs/experiments/2026-12-16-princess-rank-term-set.md`` has the table.
+``combatPosture`` and the posture per decision need the sim's posture, which
+is game state across rounds (T-330): replace ``_sim_posture`` with the sim's
+resolver fed from the stored record (``posture``: own / enemy positions this
+round, the history of mean distances by round) and pass it to the scoring.
+"""
+from __future__ import annotations
+
+import sys
+from collections import Counter
+from functools import lru_cache
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "validation"))
+
+import princess_path_states as ps  # noqa: E402
+import princess_rank_terms as prt  # noqa: E402
+
+from megamek_gym.sim import princess  # noqa: E402
+from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
+from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
+from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
+from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
+
+DATA = Path(__file__).parent / "data"
+FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
+
+
+class Pending(tuple):
+    """``PENDING("T-214", ...)``: the field mismatches today; the ids own it."""
+
+
+def PENDING(*ids: str) -> Pending:  # noqa: N802 - reads as a status
+    return Pending(ids)
+
+
+class Known(tuple):
+    """``KNOWN("T-079", {decision, ...})``: matches but on exactly these
+    decisions, an accepted gap with its own to-do."""
+
+
+def KNOWN(tid: str, decisions: set) -> Known:  # noqa: N802
+    return Known((tid, frozenset(decisions)))
+
+
+MATCHES = "MATCHES"
+
+# The value a field takes on the sim side while the sim does not compute it:
+# a term the sim's score does not have is 0 in it; an input the sim has no
+# notion of is None.
+SIM_ABSENT = {
+    "closeRangeIncentive": 0.0, "movementMod": 0.0, "rlCrowding": 0.0, "rlSelfPres": 0.0,
+    "sprintExposurePenalty": 0.0, "positionHoldMod": 0.0, "rlAerospace": 0.0, "rlOffBoard": 0.0,
+    "combatPosture": 0.0,
+}
+# Not compared: a property of the path (its packed record holds the movement type)
+NOT_COMPARED = ("isSprinting",)
+SUBSETS = ("moved", "unmoved")
+
+T213, T214, T330, T331, T332 = (PENDING("T-213"), PENDING("T-214"), PENDING("T-330"),
+                                PENDING("T-331"), PENDING("T-332"))
+# Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through, the sim
+# not (TODO.md T-079); the only moved-enemy fire estimates off
+_DIVIDED_MINE = {("Woodland", "Locust", 5, 2, 0), ("Woodland", "Locust", 6, 2, 0)}
+_DIVIDED_THEIRS = {("Woodland", "Trebuchet", 3, 5, 0)}
+
+
+def _both(status) -> dict:
+    return {"moved": status, "unmoved": status}
+
+
+# field -> subset -> expectation. Fields: Java's score-map keys (the fixture's
+# meta["fields"], BasicPathRanker.RL_TERM_FIELDS) plus "utility" (her rank).
+STATUS_BY_FIELD: dict[str, dict[str, object]] = {
+    # terms of the utility
+    "successProbability": _both(MATCHES),
+    "fallMod": _both(MATCHES),
+    "damageExpectedPath": _both(MATCHES),          # the path's hazard: 0 off water (T-334 on water)
+    "myAttackFiring": {"moved": KNOWN("T-079", _DIVIDED_MINE), "unmoved": T332},
+    "myAttackPhysical": {"moved": T213, "unmoved": MATCHES},
+    "rlEnemyFire": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": T332},
+    "rlEnemyPhys": {"moved": T213, "unmoved": MATCHES},   # unmoved: the flank kick (T-336 not seen)
+    "damageExpectedTotal": {"moved": T213, "unmoved": T332},
+    "braveryMod": {"moved": T213, "unmoved": T332},
+    "closestEnemyDistance": _both(MATCHES),
+    "aggressionMod": _both(T330),
+    "closeRangeIncentive": _both(T214),
+    "mutualSupportMod": _both(MATCHES),            # on Java's logged anchor (herding: its own fixture)
+    "movementMod": _both(MATCHES),
+    "rlCrowding": _both(MATCHES),
+    "facingMod": _both(T214),                      # the square-up case
+    "rlSelfPres": _both(MATCHES),
+    "sprintExposurePenalty": _both(MATCHES),       # no sprint in this set (T-333: the sprint set)
+    "positionHoldMod": _both(T331),
+    "rlAerospace": _both(MATCHES),
+    "rlOffBoard": _both(MATCHES),
+    "utility": _both(PENDING("T-213", "T-214", "T-330", "T-331", "T-332")),
+    # inputs of the new terms (the sim has none yet)
+    "rlClosePremium": _both(T214),
+    "rlCloseProximity": _both(T214),
+    "rlMelee": _both(T214),
+    "rlSquareUp": _both(T214),
+    "combatPosture": _both(T330),
+    "rlCurDist": _both(T330),                      # the DEFEND gate reads her current distance
+    "positionQuality": _both(T331),
+    "rlHeatSinkBoost": _both(T331),
+    "rlMoveDiscount": _both(T332),
+    "rlTerrainDiscount": _both(T332),
+    "rlConcealment": _both(T332),
+    "rlConcealmentEdge": _both(T332),
+    "rlPartialCover": _both(T332),
+    "rlHeatSinkHex": _both(T331),
+}
+STATUS = {(f, s): v for f, by in STATUS_BY_FIELD.items() for s, v in by.items()}
+
+# Terms that read other pending terms' values, and what they wait for
+DEPENDS = {
+    "facingMod": ("T-214",),                       # square-up while the closing incentive is > 0
+    "positionHoldMod": ("T-330", "T-332", "T-213"),  # cap by posture; quality = bravery's inputs
+    "braveryMod": ("T-213", "T-332"),
+    "damageExpectedTotal": ("T-213", "T-332"),
+    "utility": ("T-213", "T-214", "T-330", "T-331", "T-332"),
+}
+
+# What the replay compares of each fixture, and why the rest is left out
+FILTER = {"open": {"compared": 849, "not Engaged": 88, "fell (stored state is after her move)": 13,
+                   "her unit already moved": 17, "stale list": 6, "Java path not a sim candidate": 4}}
+# Java's pick among the sim's best keys (rank, hexes moved, expected damage)
+CHOICE = {"open": PENDING("T-213", "T-214", "T-330", "T-331", "T-332")}
+# Java's posture per decision against the sim's (ATTACK: it has none)
+POSTURE = {"open": T330}
+# The stored posture records by Java's posture (test_posture_record)
+POSTURE_RECORDS = {"open": Counter({"ATTACK": 521, "DEFEND": 452})}
+# The unmoved RL unit's potential end positions: the sim's set against Java's
+# (sim-only jump landings of the RL Jenner on Desert Mountain 2: TODO.md T-390, ENEMY_ENDS_OFF)
+ENEMY_ENDS = {"open": Counter({"same": 402, "other": 2})}
+ENEMY_ENDS_OFF = {"open": {("Desert", "Jenner", 1, 4, 0), ("Desert", "Jenner", 1, 7, 0)}}
+
+
+@lru_cache(maxsize=None)
+def _fixture(name: str):
+    return prt.load_fixture(FIXTURES[name])
+
+
+def _helpers():
+    import tests.test_princess_candidates as tc
+    import tests.test_princess_herding as th
+    import tests.test_princess_unmoved as tu
+    return tc, th, tu
+
+
+def _sim_posture(d: dict) -> str:
+    """The sim's combat posture for the decision: none yet (T-330), so ATTACK,
+    the posture its score implies."""
+    return "ATTACK"
+
+
+def _subset(d: dict) -> str:
+    return "moved" if (d["rl_moved"] or d["rl_immobile"]) else "unmoved"
+
+
+_SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert",
+          "Map Set 6/16x17 BattleForce 2": "BattleForce", "Map Set 6/16x17 City (Downtown)": "Downtown"}
+
+
+def _ident(d: dict) -> tuple:
+    return (_SHORT.get(d["board"], d["board"]), d["unit"].split()[0], d["seed"], d["round"], d["k"])
+
+
+def _replay(d: dict):
+    """``(reason, None)`` for a decision the sim cannot replay, else
+    ``(None, (opp, rl, game, cands, ranked))``: the units as the live sim
+    holds them (``test_princess_unmoved._sim_lists`` / ``_as_in_the_sim``:
+    jump jets matched to Java's MP, Java's weapon readiness, the weapons of a
+    destroyed location destroyed), her candidate paths and the ones she
+    ranks. Her long-range list (not Engaged) is ``test_princess_longrange``'s."""
+    tc, th, tu = _helpers()
+    if d["opp"]["mp_used"] > 0:
+        return "her unit already moved", None
+    if d["stale"]:
+        return "stale list", None
+    if th._skip(d):
+        return "fell (stored state is after her move)", None
+    if d["java"]["behavior"] != "Engaged":
+        return "not Engaged", None
+    opp, rl, cands, ranked = tu._sim_lists(d)
+    if tc._mp(opp) != tc._java_mp(d):
+        return "MP not Java's", None
+    tu._as_in_the_sim(d, opp, rl)
+    return None, (opp, rl, tc._game(d["unit"], d["board"]), cands, ranked)
+
+
+def _context(d, opp, rl, g):
+    """``(enemy moved, her view, the enemy's view, its potential end
+    positions, their hexes)``, as ``Game._princess_context`` gives them."""
+    moved = _subset(d) == "moved"
+    ends = None if moved else {(m["dest_x"], m["dest_y"], m["facing"])
+                               for m in candidate_paths(rl, g.board, [opp])}
+    hexes = set() if moved else {(x, y) for x, y, _ in ends}
+    return moved, princess_view(opp), princess_view(rl), ends, hexes
+
+
+def _anchor(d: dict):
+    return tuple(d["anchor"]) if d.get("anchor") else None
+
+
+def _sim_parts(d, opp, rl, g, moves: list[dict]) -> list[dict]:
+    """The sim's terms of *moves*, scored as ``princess._order_keys`` scores
+    them (one physical context, area, memo and hazard context per decision)
+    on the herding anchor Java logged."""
+    moved, uo, eo, ends, hexes = _context(d, opp, rl, g)
+    phys = physical_context(uo, eo, g.board, moved, ends)
+    area = None if moved else ConvexBoardArea.of_potential_locations(hexes, g.board)
+    cache = {"bias": princess._armor_bias(uo), "mine": {}, "theirs": {}}
+    hctx = hazard_context(uo, g.board)
+    out = []
+    for m in moves:
+        parts: dict = {}
+        princess.score_move_parts(m, uo, eo, g.board, g.board_hexes, g.los_table, moved, _anchor(d),
+                                  hexes, ends, phys, area, cache, path_hazard(m, hctx), parts=parts)
+        out.append(parts)
+    return out
+
+
+@lru_cache(maxsize=None)
+def _paired(name: str):
+    """Per compared decision ``(d, subset, [(Java's values, the sim's, the
+    path)])`` over its kept paths that are sim candidates; and the filter
+    counts, her pick and the posture comparison."""
+    meta, decs = _fixture(name)
+    fields = [f for f in meta["fields"] if f not in NOT_COMPARED]
+    out, drop, choice, posture = [], Counter(), Counter(), Counter()
+    for d in decs:
+        why, rep = _replay(d)
+        if why:
+            drop[why] += 1
+            continue
+        opp, rl, g, cands, ranked = rep
+        obs = princess_view(opp)
+        by_key: dict[int, dict] = {}
+        for m in cands:
+            by_key.setdefault(ps.sim_path_key(m, opp, obs), m)
+        rows = [(j, r) for j, r in enumerate(d["ranked"]) if r[1] in by_key]
+        drop["Java path not a sim candidate"] += len(d["ranked"]) - len(rows)
+        if not rows:
+            drop["no kept path a sim candidate"] += 1
+            continue
+        drop["compared"] += 1
+        parts = _sim_parts(d, opp, rl, g, [by_key[r[1]] for _, r in rows])
+        paths = []
+        for (j, r), p in zip(rows, parts):
+            java = {f: d["terms"][f][j] for f in fields}
+            java["utility"] = r[2]
+            sim = {f: p.get(f, SIM_ABSENT.get(f)) for f in java}
+            paths.append((java, sim, ps.unpack_path(r[1])))
+        out.append((d, _subset(d), paths))
+        # her pick: Java's chosen path among the sim's best under its keys
+        # (rank, hexes moved, expected damage; the tie-break is T-335's)
+        moved, uo, eo, ends, hexes = _context(d, opp, rl, g)
+        keys = princess._order_keys(ranked, uo, eo, g.board, g.board_hexes, g.los_table, moved,
+                                    _anchor(d), hexes, ends)
+        best = max(keys)
+        tops = {ps.sim_path_key(m, opp, obs) for m, k in zip(ranked, keys) if k == best}
+        choice["same" if d["java"]["best"] in tops else "other"] += 1
+        posture["same" if d["posture"]["posture"] == _sim_posture(d) else "other"] += 1
+    return out, drop, choice, posture
+
+
+@lru_cache(maxsize=None)
+def _measure(name: str):
+    """Per (field, subset): decisions / paths compared and mismatching, the
+    mismatching decisions, the first mismatch."""
+    res: dict = {}
+    for d, sub, paths in _paired(name)[0]:
+        for f in paths[0][0]:
+            rec = res.setdefault((f, sub), {"decisions": 0, "paths": 0, "bad_decisions": 0,
+                                            "bad_paths": 0, "bad": set(), "first": None})
+            rec["decisions"] += 1
+            bad = 0
+            for java, sim, path in paths:
+                rec["paths"] += 1
+                if sim[f] != java[f]:
+                    bad += 1
+                    if rec["first"] is None:
+                        rec["first"] = (_ident(d), path, java[f], sim[f])
+            rec["bad_paths"] += bad
+            if bad:
+                rec["bad_decisions"] += 1
+                rec["bad"].add(_ident(d))
+    return res
+
+
+def _check(rec: dict, status, what: str) -> None:
+    assert rec["decisions"] > 0, f"{what}: nothing compared"
+    if status == MATCHES:
+        assert rec["bad_decisions"] == 0, (
+            f"{what}: {rec['bad_decisions']} of {rec['decisions']} decisions mismatch "
+            f"({rec['bad_paths']} paths); first (decision, path, Java, sim): {rec['first']}")
+    elif isinstance(status, Known):
+        tid, known = status
+        assert rec["bad"] == known, (
+            f"{what}: mismatches on {sorted(rec['bad'])}, accepted ({tid}) on {sorted(known)}; "
+            f"first (decision, path, Java, sim): {rec['first']}")
+    else:
+        assert isinstance(status, Pending), (what, status)
+        assert rec["bad_decisions"] > 0, (
+            f"{what} now matches Java on all {rec['decisions']} decisions: move it to MATCHES")
+        print(f"{what}: PENDING{tuple(status)}: {rec['bad_decisions']} of {rec['decisions']} decisions, "
+              f"{rec['bad_paths']} of {rec['paths']} paths mismatch")
+
+
+def _pending_or_matches(counts: Counter, status, what: str) -> None:
+    n = sum(counts.values())
+    if status == MATCHES:
+        assert counts["other"] == 0, f"{what}: {counts['other']} of {n} decisions differ"
+    else:
+        assert counts["other"] > 0, f"{what} now agrees on all {n} decisions: move it to MATCHES"
+        print(f"{what}: PENDING{tuple(status)}: {counts['other']} of {n} decisions differ")
+
+
+@pytest.mark.parametrize("name,field,subset", [(n, f, s) for n in FIXTURES for (f, s) in STATUS])
+def test_term(name, field, subset):
+    """One term (or input) of her score on one subset, against Java: exact
+    where ``MATCHES``, exact but on named decisions where ``KNOWN``, still
+    off where ``PENDING``."""
+    _check(_measure(name)[(field, subset)], STATUS[(field, subset)], f"{name}:{field}[{subset}]")
+
+
+@pytest.mark.parametrize("name", list(FIXTURES))
+class TestDecisions:
+    def test_every_field_has_a_status(self, name):
+        meta, _ = _fixture(name)
+        fields = [f for f in meta["fields"] if f not in NOT_COMPARED] + ["utility"]
+        assert {(f, s) for f in fields for s in SUBSETS} == set(STATUS)
+        assert set(_measure(name)) == set(STATUS)
+
+    def test_filter(self, name):
+        """What the replay compares, and what it leaves out by reason."""
+        assert dict(_paired(name)[1]) == FILTER[name]
+
+    def test_choice(self, name):
+        """Java's pick is among the sim's best paths (up to the tie-break,
+        T-335): only once every term of her score is in."""
+        _pending_or_matches(_paired(name)[2], CHOICE[name], f"{name}: her pick")
+
+    def test_posture(self, name):
+        """The combat posture per decision (T-330: the sim has none, its
+        score is ATTACK's)."""
+        _pending_or_matches(_paired(name)[3], POSTURE[name], f"{name}: posture")
+
+    def test_posture_record(self, name):
+        """The stored posture inputs are what ``PostureResolver`` reads: the
+        round's entry of its history is the mean distance from the stored
+        centroid of her force to the stored enemy positions (her decisions
+        resolve the round, 1 vs 1), the window keeps the last three rounds
+        before it, and the posture is the resolver's last answer."""
+        g = _helpers()[0]._game
+        n = Counter()
+        for d in _fixture(name)[1]:
+            p = d["posture"]
+            hist = dict(p["hist"])
+            assert p["last"] == f"{d['round']}:{p['posture']}", _ident(d)
+            assert all(d["round"] - 3 <= r <= d["round"] for r in hist), _ident(d)
+            if p["centroid"] is None or not p["enemies"]:
+                n["no reading"] += 1
+                continue
+            board = g(d["unit"], d["board"]).board
+            cx, cy = p["centroid"]
+            mean = sum(board.hex_distance(cx, cy, x, y) for x, y in p["enemies"]) / len(p["enemies"])
+            assert hist[d["round"]] == mean, _ident(d)
+            n[p["posture"]] += 1
+        assert n == POSTURE_RECORDS[name]
+
+    def test_enemy_potential_end_positions(self, name):
+        """The unmoved enemy's potential end positions (Java's
+        ``PathEnumerator.getUnitPotentialLocations``, read by the unmoved
+        estimate's area and the flank kick) against the sim's
+        (``princess_paths.candidate_paths`` of the RL unit, as
+        ``Game._princess_context``): T-336's facing-5 change included."""
+        n = Counter()
+        for d, sub, _paths in _paired(name)[0]:
+            if sub != "unmoved":
+                continue
+            assert d["enemy_ends"] is not None, _ident(d)
+            _why, (opp, rl, g, _c, _r) = _replay(d)
+            ends = _context(d, opp, rl, g)[3]
+            if ends == d["enemy_ends"]:
+                n["same"] += 1
+            else:
+                n["other"] += 1
+                assert _ident(d) in ENEMY_ENDS_OFF[name], _ident(d)
+                assert d["enemy_ends"] < ends, _ident(d)      # the sim's extra, nothing missing
+        assert n == ENEMY_ENDS[name]
+
+
+@pytest.mark.parametrize("name", list(FIXTURES))
+class TestOnlyTheAuditedCauses:
+    """Where a pending term mismatches today, the audit's cause is active on
+    that path; everywhere else it is Java's. These hold before and after each
+    port (a ported term mismatches nowhere), so they pin the rest of each
+    term while its port is pending."""
+
+    def _paths(self, name, subset=None):
+        for d, sub, paths in _paired(name)[0]:
+            if subset is None or sub == subset:
+                for java, sim, path in paths:
+                    yield d, java, sim, path
+
+    def test_aggression_only_under_defend_in_contact(self, name):
+        """T-330: aggression is 0 under DEFEND while her current distance to
+        the enemy is at most 15 (``calculateAggressionMod``)."""
+        for d, java, sim, path in self._paths(name):
+            if sim["aggressionMod"] != java["aggressionMod"]:
+                assert java["combatPosture"] == 1.0 and java["rlCurDist"] <= 15, (_ident(d), path)
+                assert java["aggressionMod"] == 0.0, (_ident(d), path)
+
+    def test_facing_only_when_squaring_up(self, name):
+        """T-214: the facing term differs only where she squares up on the
+        closest enemy (closing incentive > 0, melee > 0)."""
+        for d, java, sim, path in self._paths(name):
+            if sim["facingMod"] != java["facingMod"]:
+                assert java["rlSquareUp"] == 1.0, (_ident(d), path)
+            assert (java["rlSquareUp"] == 1.0) == (java["closeRangeIncentive"] > 0 and java["rlMelee"] > 0)
+
+    def test_closing_incentive_is_premium_times_proximity(self, name):
+        """T-214's inputs: Java's closing incentive is its premium times its
+        proximity wherever both are positive, 0 elsewhere."""
+        for d, java, sim, path in self._paths(name):
+            p, q = java["rlClosePremium"], java["rlCloseProximity"]
+            want = p * q if p is not None and p > 0 else 0.0
+            assert java["closeRangeIncentive"] == want, (_ident(d), path)
+
+    def test_unmoved_estimates_up_to_the_discounts(self, name):
+        """T-332: on an unmoved enemy the sim's own fire estimate times Java's
+        movement discount, and the enemy's times Java's terrain discount, are
+        Java's bit for bit (the rest of ``evaluateUnmovedEnemy`` is in)."""
+        for d, java, sim, path in self._paths(name, "unmoved"):
+            for f, disc in (("myAttackFiring", "rlMoveDiscount"), ("rlEnemyFire", "rlTerrainDiscount")):
+                if sim[f] != java[f]:
+                    assert sim[f] * java[disc] == java[f], (_ident(d), path, f)
+
+    def test_physical_terms_only_in_contact(self, name):
+        """T-213: the physical terms of a moved enemy differ only on paths
+        that end adjacent to it."""
+        for d, java, sim, path in self._paths(name, "moved"):
+            for f in ("myAttackPhysical", "rlEnemyPhys"):
+                if sim[f] != java[f]:
+                    assert java["closestEnemyDistance"] <= 1, (_ident(d), path, f)
+
+    def test_hold_credit_only_standing_still(self, name):
+        """T-331: Java credits holding only on paths that move no hex."""
+        for d, java, sim, path in self._paths(name):
+            if java["positionHoldMod"] != 0:
+                assert path["hexes"] == 0, (_ident(d), path)
+
+
+def test_report(capsys):
+    """The table of the entry: per field and subset, decisions and paths
+    compared and mismatching (``pytest -s`` prints it)."""
+    with capsys.disabled():
+        for name in FIXTURES:
+            res = _measure(name)
+            print(f"\n{name}: {dict(_paired(name)[1])}")
+            for (f, s), r in sorted(res.items()):
+                st = STATUS[(f, s)]
+                tag = st if isinstance(st, str) else ("KNOWN " + st[0]) if isinstance(st, Known) \
+                    else "PENDING " + ",".join(st)
+                print(f"  {f:22s} {s:8s} {r['bad_decisions']:4d}/{r['decisions']:<4d} decisions "
+                      f"{r['bad_paths']:6d}/{r['paths']:<6d} paths  {tag}")

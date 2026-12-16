@@ -361,6 +361,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      enemy_area: ConvexBoardArea | None = None,
                      cache: dict | None = None,
                      hazard: float | None = None,
+                     parts: dict | None = None,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -414,6 +415,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         ``princess_hazard.path_hazard``: the water term), when the caller has
         it (``_order_keys``: one context per decision); computed here when
         not given.
+    parts: when given, filled with the score's terms under Java's score-map
+        names (``BasicPathRanker.rankPath``; read-only, the score is the
+        same): the comparison of ``tests/test_princess_rank_terms.py``.
     """
     if cache is None:
         cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
@@ -506,9 +510,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                 v = theirs[clipped_dist] = _sum_weapon_damage(enemy_obs, clipped_dist)
             enemy_firing_damage = v
         expected_damage_taken = enemy_firing_damage * discount
+        enemy_fire = expected_damage_taken
 
         # The enemy's kick (calculateKickDamagePotential), when adjacent
-        expected_damage_taken += their_kick_damage(move, unit_obs, phys, board)
+        enemy_phys = their_kick_damage(move, unit_obs, phys, board)
+        expected_damage_taken += enemy_phys
 
     else:
         # === evaluateUnmovedEnemy path (BasicPathRanker.java:233-290) ===
@@ -556,8 +562,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         if v is None:
             v = theirs[approx_range] = _sum_weapon_damage(enemy_obs, approx_range)
         expected_damage_taken = v * discount
+        enemy_fire = expected_damage_taken
 
         # The enemy flanking and kicking her (canFlankAndKick)
+        enemy_phys = 0.0
         if enemy_reachable_ends:
             if phys is None:
                 phys = physical_context(unit_obs, enemy_obs, board, False,
@@ -565,7 +573,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             flank_from = move
             if (ux, uy, ufacing) != (dest_x, dest_y, facing):
                 flank_from = {"dest_x": ux, "dest_y": uy, "facing": ufacing}
-            expected_damage_taken += flank_kick_damage(flank_from, phys)
+            enemy_phys = flank_kick_damage(flank_from, phys)
+            expected_damage_taken += enemy_phys
 
     # The path's own hazard: Java's expectedDamageTaken starts with it
     # (calculateMovePathPSRDamage, 0 without the leaping option, +
@@ -610,8 +619,17 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
                                                        board, cache["bias"])
 
-    return (-fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod,
-            max_damage_done)
+    utility = -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
+    if parts is not None:
+        parts.update(successProbability=success_prob, fallMod=fall_mod,
+                     damageExpectedPath=hazard or 0.0, myAttackFiring=my_firing_damage,
+                     myAttackPhysical=my_physical_damage if enemy_has_moved else 0.0,
+                     rlEnemyFire=enemy_fire, rlEnemyPhys=enemy_phys,
+                     damageExpectedTotal=expected_damage_taken, braveryMod=bravery_mod,
+                     closestEnemyDistance=board.hex_distance(ux, uy, ex, ey),
+                     aggressionMod=aggression_mod, mutualSupportMod=herding_mod, facingMod=facing_mod,
+                     utility=utility)
+    return (utility, max_damage_done)
 
 
 class TieBreak(NamedTuple):
