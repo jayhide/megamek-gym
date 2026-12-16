@@ -107,6 +107,11 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
+#: sim-integ-1216, megamek_gym last changed in b71d206 -- the merge of
+#: port-cover-water (depth-1 water cover, building cover, jump-into-water PSR,
+#: basement roll 9) and port-melee-getup (kick / punch rules, crippled,
+#: immobile get-up); 78 / 320 and 18 / 88 games changed against 2ae8c33, the
+#: union of the two branches' sets, compiled and pure Python identical; before,
 #: sim-integ-1215b, megamek_gym last changed in 2ae8c33 -- t011's
 #: ammunition-explosion damage, t232's Princess cache order and climb-off deck
 #: landings, psr_raw kept on the cached-probability copies of validate_paths /
@@ -114,7 +119,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "2ae8c33"
+REFERENCE_SIM = "b71d206"
 
 
 def test_reference_covers_the_cells(reference):
