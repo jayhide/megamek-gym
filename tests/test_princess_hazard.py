@@ -495,7 +495,8 @@ COVERAGE = {
 # lying in depth-1 water: BattleForce 2 3 (pondleg Hunchback seed 1 round 3
 # and bridgeleg Locust seed 0 round 5, a destroyed leg: Java MoveToContact,
 # the sim NoPathToDestination, her long-range search, not in this dump; pond
-# Hunchback seed 6 round 3: Engaged in Java, MoveToContact in the sim),
+# Hunchback seed 6 round 3: Engaged in Java, MoveToContact in the sim; the two
+# one-legged ones are TODO.md T-500),
 # Downtown 1 (deepleg Trebuchet seed 2 round 4, a destroyed leg: Engaged in
 # Java, NoPathToDestination in the sim).
 SIM_DECISIONS = {
