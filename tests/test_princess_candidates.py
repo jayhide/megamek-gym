@@ -222,7 +222,8 @@ def _pick_cases() -> tuple[dict, list]:
 
 
 # _pick_cases: decisions compared per board
-PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 119, "BattleForce": 87}
+# (Downtown 119 -> 124 with her building hazard ported, integ-1217a)
+PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 124, "BattleForce": 87}
 
 
 class TestAgainstJava:

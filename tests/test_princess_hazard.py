@@ -825,6 +825,51 @@ def _fall(u: Unit, depth: int = 1, jump: bool = False) -> float:
     return 1.0 - _PSR_PROBS[u.base_piloting_target() + (0 if jump else water_psr_modifier(depth))]
 
 
+class TestBuildingTerm:
+    """``calcBuildingHazard`` (BasicPathRanker.java:2948-2973): per hex of a
+    non-jump path's steps holding a building, its current CF / 10 times
+    ``1 - oddsAbove(piloting) / 100``; whatever her armor."""
+
+    def test_odds_are_javas_rounded_table(self):
+        # Java: 1.0 - (oddsAbove(p) / 100), the percent divided as a double
+        assert ph.building_fail(5) == 1.0 - 83.3 / 100
+        assert ph.building_fail(4) == 1.0 - 91.6 / 100
+        assert ph.building_fail(2) == 0.0
+
+    def test_per_hex_of_the_steps(self):
+        dt = _board(DOWNTOWN)
+        bldg = next((x, y) for x in range(dt.width) for y in range(dt.height) if dt.building_cf(x, y) > 0)
+        u = _unit("Locust LCT-1V", x=bldg[0], y=bldg[1], facing=0)    # every location armored
+        ctx = _ctx(u, dt)
+        assert ctx is not None and not ctx.water
+        fail = ph.building_fail(u.template.piloting)
+        cf = lambda h: dt.building_cf(*h) / 10.0 * fail    # noqa: E731
+        seen_start = seen_plain = False
+        for m in _paths(u, dt):
+            if m.get("is_jump"):
+                assert ph.path_hazard(m, ctx) == 0.0                  # a jump landing: none
+                continue
+            prev, want = None, 0.0
+            if pp._starts_with_a_step_on_the_start_hex(m, u, dt):
+                prev, want = bldg, cf(bldg)
+                seen_start = True
+            for h in (tuple(h) for h in m["path"]):
+                if h != prev:
+                    want += cf(h)
+                prev = h
+            seen_plain |= prev != bldg and want > 0
+            assert ph.path_hazard(m, ctx) == pytest.approx(want, abs=1e-12)
+        assert seen_start and seen_plain
+        # the empty path stays: no step, no building term
+        assert ph.path_hazard({"dest_x": bldg[0], "dest_y": bldg[1], "facing": 0, "path": ()}, ctx) == 0.0
+        # the current CF: a damaged building costs less
+        dt2 = dt.snapshot()
+        dt2._bldg_cf[bldg[0]][bldg[1]] = 4
+        assert ph.building_hazard(dt2, *bldg, fail) == pytest.approx(0.4 * fail)
+        # no building on the board, every location armored: no context
+        assert _ctx(_unit("Locust LCT-1V", x=8, y=8), _board(BATTLEFORCE)) is None
+
+
 class TestRules:
     """The merged Java's water hazard (``waterHazard``, T-334 / T-351)."""
 
@@ -1111,6 +1156,7 @@ class TestRules:
         # leg in the shallow one, and the arm if she falls there
         t = _strip(_unit(x=7, y=9, facing=0), Location.LA, Location.LL)
         tctx = _ctx(t, dt)
+        tctx.bldg_fail = None       # the water term alone (the building term: TestBuildingTerm)
         walks = [m for m in _paths(t, dt) if not m.get("is_jump")]
         seen = set()
         for m in walks:

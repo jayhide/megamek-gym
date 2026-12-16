@@ -901,11 +901,12 @@ def _starts_with_a_step_on_the_start_hex(m: dict, unit: Unit, board: Board) -> b
 def will_building_collapse(m: dict, unit: Unit, board: Board,
                            others: dict | None,
                            enemy_xy: tuple[int, int] | None = None) -> bool:
-    """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) for a
-    Princess path, a bridge being a building (``Board.getBuildingAt``).
+    """``PathRanker.willBuildingCollapse`` (PathRanker.java:885-950, megamek
+    ``6463b6e96d``) for a Princess path, a bridge being a building
+    (``Board.getBuildingAt``).
 
-    A jumping path: its final hex only (:538-553). Any other path: the hex of
-    every step (:557-571) -- the hex a forward or backward step enters, and
+    A jumping path: its final hex only (:892-907). Any other path: the hex of
+    every step (:911-948) -- the hex a forward or backward step enters, and
     her start hex when the path has a step there (a turn, ``GET_UP``, the
     ``CLIMB_MODE_ON`` of a long-range path:
     ``_starts_with_a_step_on_the_start_hex``); the empty path has no step. A
@@ -913,7 +914,8 @@ def will_building_collapse(m: dict, unit: Unit, board: Board,
     other unit in or on the building at that hex (``BotClient
     .getMassOfAllInBuilding(..., entity)``, BotClient.java:1165-1182: every
     entity of the hex at or below the roof / the bridge deck but the mover,
-    PathRanker.java:940-942) is above its current CF.
+    PathRanker.java:904 for a jump, :940-942 for a step) is above its
+    current CF.
 
     *others*: hex -> total weight of the units standing there, herself left
     out. None: unknown, an error when a step is on *enemy_xy* in a building.

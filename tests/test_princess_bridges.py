@@ -133,6 +133,19 @@ def test_hazard_control(monkeypatch, rule):
     assert set(off) ^ set(th.RANK_OFF) == HAZARD_FLIPS[rule][1]
 
 
+def test_readiness_control(monkeypatch):
+    """The readiness fixture's range-0 / stale decisions: with the collapse
+    rule counting her twice, deep Locust s2 r16 (Downtown, her unit on a
+    roof) loses the 40 end states on the roof that the rule refused (59 ->
+    19 compared) and the 4 rank-exact among them; nothing else moves."""
+    import tests.test_princess_readiness as tr
+    assert tr._range_zero_ranks()[0] == tr.RESIDUES
+    _switch_off(monkeypatch, "collapse counts her twice")
+    got = tr._range_zero_ranks()[0]
+    assert {k: v for k, v in got.items() if tr.RESIDUES.get(k) != v} == {("deep", "Locust", 2, 16, 0): (19, 0)}
+    assert set(got) == set(tr.RESIDUES)
+
+
 def test_long_range_bridge_run_control(monkeypatch):
     """Her long-range decorations on BattleForce 2: exact with the rule
     (``test_princess_longrange.LIVE_DECO_TERRAIN`` holds none there); without

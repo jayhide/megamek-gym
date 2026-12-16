@@ -255,6 +255,8 @@ def _cell(cell: str) -> tuple[Counter, dict, dict]:
 # Princess's roof-step / collapse-margin port (T-640 / T-641), BattleForce 2's
 # 21 (former T-624) since her runs onto the bridge deck off its exits are
 # illegal (T-601, docs/experiments/2026-12-16-port-t601-bridges.md).
+# Downtown engaged: one rank more exact (and her pick first) since her
+# building hazard is ported (integ-1217a).
 EXPECTED: dict[str, dict] = {'c1_bf_eng': {'compared': 112,
                'decision ok': 110,
                'decision set: long-range list': 2,
@@ -291,12 +293,12 @@ EXPECTED: dict[str, dict] = {'c1_bf_eng': {'compared': 112,
                'decision ok': 90,
                'decision set: long-range list': 5,
                'decision set: unit paths ranked': 2,
-               'her pick first': 91,
+               'her pick first': 92,
                'her pick not first': 2,
                'java sprint decorations': 825,
                'long lists': 18,
-               'rank differs': 2,
-               'rank exact': 93,
+               'rank differs': 1,
+               'rank exact': 94,
                'rank: path missing': 1,
                'rank: stale units': 1,
                'skip: partial': 1},

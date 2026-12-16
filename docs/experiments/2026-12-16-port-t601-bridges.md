@@ -20,7 +20,7 @@ step on her start hex: her water hazard and collapse check read that hex. It mov
 The enumeration residues have another cause: `MoveStep.isMovementPossible`'s "can't run into water" (MoveStep.java:
 4233-4247). The deck hex (2,6) is `water:1` with a bridge; a run or sprint step into it that is not her first step,
 not on her start hex and not a pavement step (entering along the bridge's exits) is illegal, and so is every step
-after it (:1872). `PathEnumerator`'s legality filter (:414-421) then drops the pathfinder node whose longest path
+after it (:3189-3195). `PathEnumerator`'s legality filter (:414-421) then drops the pathfinder node whose longest path
 that is. The RL list had this rule (`movement._runs_onto_bridge_off_pavement`); her unit paths
 (`princess_paths._longest_paths`) and her long-range search and decorations (`princess_longrange`) did not.
 

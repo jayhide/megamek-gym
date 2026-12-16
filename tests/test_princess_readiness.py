@@ -158,11 +158,15 @@ READINESS_RANKS = {
 # changes nothing here): every decision not rank-exact, (end states compared,
 # rank-exact), by owner (docs/TODO.md; ``princess_range_cache.py explain``).
 RESIDUES = {
-    # T-623: small terms, not traced (-1.3 .. -3.3; +2.5). (deep Locust s2
-    # r16: 13 end states compared before her runs onto BattleForce 2's bridge
-    # deck off its exits were illegal and her collapse rule counted her once,
-    # 59 after; none exact either way)
-    ("deep", "Locust", 2, 16, 0): (59, 0),
+    # T-682: the fixture stores no building state; Java's CF at (6,2) is 36,
+    # the board file's 40, and her building hazard reads it on every path
+    # through (6,2) (+0.067 per entry; ``TestDeepLocust``). Her roof at (5,2)
+    # (Downtown, the "deep" scenario's name only): 13 end states compared while
+    # her collapse rule counted her twice, 59 since (19 with only that rule
+    # off: test_princess_bridges.py); none exact before her building hazard
+    # (calcBuildingHazard) was ported, the 4 paths that do not enter (6,2) since
+    ("deep", "Locust", 2, 16, 0): (59, 4),
+    # T-623: small terms, not traced (+2.5)
     ("pondarm", "Trebuchet", 3, 4, 0): (28, 19),
 }
 
@@ -170,8 +174,32 @@ RESIDUES = {
 # (deeplt Jenner s3's six former T-621 residues are exact since Princess's
 # jump list has no collapse margin, T-641: with the margin put back they
 # return)
-RANK_TOTALS = {"compared": 153, "end states": 7450, "end states exact": 7382,
+RANK_TOTALS = {"compared": 153, "end states": 7450, "end states exact": 7386,
                "every rank exact": 151, "not compared: her unit has moved": 1}
+
+
+class TestDeepLocust:
+    """deep Locust s2 r16 (Downtown, her unit on the roof at (5,2)): Java's
+    rank of every end state differs from the replay's by her building hazard
+    at (6,2) alone (``calcBuildingHazard``, BasicPathRanker.java:2948-2973:
+    current CF / 10 x (1 - oddsAbove(piloting) / 100) per hex entered). The
+    stored hazard (Java's ``checkPathForHazards`` per path) is that term with
+    CF 36 at (6,2), the replay's board holds the board file's 40 (the fixture
+    stores no building state, T-682)."""
+
+    def _d(self):
+        return next(d for d in _fixture()["decisions"] if _ident(d) == ("deep", "Locust", 2, 16, 0))
+
+    def test_exact_at_javas_cf(self):
+        d = self._d()
+        assert _ranks(d) == (None, 59, 4)
+        assert _ranks(dict(d, bstate={"cf": [[6, 2, 36]], "rubble": []})) == (None, 59, 59)
+
+    def test_without_the_building_term_none_is_exact(self, monkeypatch):
+        from megamek_gym.sim import princess_hazard as ph
+        monkeypatch.setattr(ph, "building_hazard", lambda *a: 0.0)
+        d = self._d()
+        assert _ranks(dict(d, bstate={"cf": [[6, 2, 36]], "rubble": []})) == (None, 59, 0)
 
 
 class TestReadiness:

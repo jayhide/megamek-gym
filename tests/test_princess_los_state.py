@@ -307,7 +307,7 @@ class TestInsideBuildings:
         # the score reads it (cache "rel"), and the shortcut to the sim's
         # standing table is off with the enemy inside the building
         cache = {"bias": 0, "mine": {}, "theirs": {}}
-        her = {"x": 8, "y": 8, "prone": False, "facing": 0, "weapons": [], "armor": []}
+        her = {"x": 8, "y": 8, "prone": False, "facing": 0, "weapons": [], "armor": [], "piloting": 5}
         en = dict(inside, facing=3, weapons=[])
         assert not b._bldg_cf[8][8]
         P.score_move_parts({"dest_x": 8, "dest_y": 8, "facing": 0, "mp_used": 0}, her, en, b,

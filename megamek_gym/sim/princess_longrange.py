@@ -966,7 +966,7 @@ def _bridge_run_refused(board: Board, x: int, y: int, nx: int, ny: int, d: int, 
     hex, not the path's first step (*first*: a forward step with no step
     before it but ``CLIMB_MODE_ON``) and not a pavement step
     (``movement._pavement_step_onto_bridge``). Such a step compiles to
-    ``MOVE_ILLEGAL``, and so does every step after it (:1872): the RL list's
+    ``MOVE_ILLEGAL``, and so does every step after it (:3189-3195): the RL list's
     rule (``movement._runs_onto_bridge_off_pavement``) and her unit paths'
     (``princess_paths._longest_paths``); 2026-12-16-port-t601-bridges."""
     if mp <= walk or first or (nx, ny) == start:
@@ -1400,8 +1400,8 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
                 if refused < len(steps):
                     continue
             legal = _ground_step_legal(unit, steps, step_mp, wets, ctx)
-            # a run onto a bridge deck off its exits (T-601): that step and
-            # every one after it
+            # a run onto a bridge deck off its exits (2026-12-16-port-t601-bridges):
+            # that step and every one after it
             climb_illegal = min(climb_illegal,
                                 _bridge_run_cut(unit, board, steps, step_mp, ctx.walk))
             if climb_illegal < len(steps):

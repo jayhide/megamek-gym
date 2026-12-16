@@ -939,20 +939,18 @@ LIVE_KNOWN: dict = {
     ("Downtown", "Trebuchet", 2, 26, 0): ("set: long-range list", "T-680"),
 }
 # test_ranks_and_pick_of_the_long_range_list
-LIVE_RANKS: dict = {"decisions": 167, "exact": 156, "stored paths": 3011, "no valid unit path": 0,
+LIVE_RANKS: dict = {"decisions": 167, "exact": 159, "stored paths": 3071, "no valid unit path": 0,
                     "stored units later than the decision": 3,
                     "a stored path is not in the sim's list": 2}
 # BattleForce 2 Locust seed 3 round 3: a sim-only long-range path is first
 # (LIVE_KNOWN); Downtown Preta seed 0 round 8: expected damage off
 # (test_princess_unmoved FOUR_BOARD_OFF); the Locust mirror's seed 2 (a
-# building fell, T-009) and seed 3 (rounds 9 / 10: paths onto the roof
-# (13, 14) 0.67 off, T-038's building hazard; round 16: a stored end state
-# listed more often than in the sim's list, T-650)
+# building fell, T-009; round 30 exact since her building hazard is ported,
+# integ-1217a, as are seed 3 rounds 9 / 10, whose paths onto the roof
+# (13, 14) were 0.67 off) and seed 3 round 16 (a stored end state listed more
+# often than in the sim's list, T-650)
 LIVE_RANKS_BAD: dict = {("BattleForce", "Locust", 3, 3, 0): ("pick", "T-604"),
                         ("Downtown", "Locust", 2, 11, 0): ("ranks", "T-009"),
-                        ("Downtown", "Locust", 2, 30, 0): ("ranks", "T-009"),
-                        ("Downtown", "Locust", 3, 9, 0): ("ranks", "T-038"),
-                        ("Downtown", "Locust", 3, 10, 0): ("ranks", "T-038"),
                         ("Downtown", "Locust", 3, 16, 0): ("ranks", "T-650"),
                         ("Downtown", "Preta", 0, 8, 0): ("ranks", "T-451")}
 # Her damage at range 1 off the sim's (Java's, the sim's): a replay artifact,
