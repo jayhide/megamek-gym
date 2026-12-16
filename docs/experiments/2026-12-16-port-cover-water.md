@@ -2,7 +2,7 @@
 
 > **Bottom line** — *Cover and jump-into-water rules ported to the merged Java* · kind `sim-port` · verdict `ported`
 > **Q:** Does the sim match the merged MegaMek's water / building cover, inside hit table, jump-into-water PSR and basement roll exactly?
-> **A:** Yes on every new live case (water cover 15, building cover 26, jump water 5, basement 4 tests). Pre-merge fixtures replay under switched-back rules until T-208 re-collects them (T-350).
+> **A:** Yes on every new live case (water cover 17, building cover 26, jump water 5, basement 5 tests). Pre-merge fixtures replay under switched-back rules until T-208 re-collects them (T-350).
 
 Date: 2026-12-16 · Status: concluded
 Git: megamek-gym branch `port-cover-water`, megamek `39282d3e55` (upstream `1ead294a6b` + bridge, Java 21, Total Warfare)
@@ -32,7 +32,11 @@ Validation (all against megamek `39282d3e55`, `--port 44000`, 4 JVMs):
   shoot in to or out of water." where the old said "LOS blocked" (`WaterBlocksShot`,
   ComputeToHitIsImpossible.java:171-172): `compare_reports` reads both as no line. Coverage now
   requires the "(water)" +1 (`java_water_cover`). Before the port (diagnostic plugin forcing
-  `water_cover_plus` False): 4 fail.
+  `water_cover_plus` False): 4 fail. Review additions (17 tests): `test_submerged_weapon_plan`
+  (`compare_plans`: the sim's plan to-hit of every weapon in Java's fire plan; `water_depth2_depth1`,
+  the Locust's Medium Laser from (7, 8) depth 2 at the Jenner in (7, 7) depth 1: Java 5 / 4 / 4 / 4,
+  sim 6 / 5 / 5 / 5 before the fix, equal after) and `TestOldRules` (`pre_merge_rules(cover)` fails
+  exactly `water_from_bank` and `deck_from_pond`).
 - `tests/test_val_building_cover.py` (new, 26 tests): the 7 B4 building duels, `same_building_floors`
   and 3 new duels (`upper_floor`, `ground_floor_two_storey`, `line_and_short`;
   `building_fire.COVER_FIRE_FIXTURES`): exchange replays, every firing report's cover / table, coverage
@@ -40,9 +44,9 @@ Validation (all against megamek `39282d3e55`, `--port 44000`, 4 JVMs):
 - `tests/test_val_jump_water_psr.py` (new, 5 tests): a Jenner's legal-move odds for every jump into
   water (BattleForce 2 depth 1; Downtown (7, 7) depth 1 and (7, 8) depth 2) and the landing roll; the
   walking-table control differs in depth 1 only. No supported board has depth 3.
-- `tests/test_val_basement.py` (new, 4 tests): Java's deployment basement rolls on Downtown (1, 6),
+- `tests/test_val_basement.py` (new, 5 tests): Java's deployment basement rolls on Downtown (1, 6),
   seeds 20 / 13 / 3 / 22 / 4 / 5 (rolls 9, 2, 3, 10, 11, none) through `_roll_basement`; with the old
-  table seed 20 fails.
+  table seed 20 fails. `TestSharedBoard`: the sim's roll works on a snapshot of the cached board.
 
 ## Results
 
@@ -112,6 +116,11 @@ locust_bf2_sprint 2, locust_bf2_1v2 1, preta_bf2 1, treb_bf2 1, treb_downtown 1)
 `game_hashes_long.json` 16 of 88 (jenner_bf2_jumpaction_long 8, urbie_downtown_long 4,
 urbie_downtown_rlphys_long 4). With the pre-merge switches applied (cover, jump water, basement) both
 references are IDENTICAL, so every difference is this port's.
+
+Review fixes (tree `ac9d559`, measured): Princess's fire-phase plan no longer adds the water +1 for a
+submerged weapon (`princess_guess` removed); the three `PLAN_CHOICE_RESIDUE` pins are unchanged. Gate:
+the same single MOVED group with the same numbers (park3-13, WIN +10.0, LOSS -7.8), none BRANCH.
+Game-hash check: still 61 of 320 and 16 of 88 games differ (not re-recorded).
 
 ## Conclusion
 
