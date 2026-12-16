@@ -321,8 +321,7 @@ JENNER = "Jenner JR7-D"
 # engine's +5 per hit added in ``_resolve_heat`` since melee-parity). Found by a
 # scan of seeds 0-400 on retrain-batch (2026-12-09); a sim change that moves
 # these games changes the pins, not the rule checked. The Hunchback's moved
-# with the upstream melee and crippled rules (port-melee-getup, T-209 /
-# T-301): seeds 0-1000
+# with the upstream melee and crippled rules (port-melee-getup): seeds 0-1000
 # rescanned, 624 is the first heat ending. Rescanned (seeds 0-1000, the first
 # of each kind) with Princess's closing incentive (T-214, 2026-12-16): her
 # moves changed, so did every game. Rescanned again (the first of each kind)

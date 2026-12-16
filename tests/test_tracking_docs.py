@@ -192,3 +192,42 @@ def test_sim_status_cells_are_short_and_undated():
         if re.search(r"20\d\d-\d\d-\d\d", re.sub(r"\(experiments/[^)]*\)", "", line)):
             bad.append(f"line {n}: a date in the row (history belongs in the entry): {cells[0][:40]}")
     assert not bad, "docs/sim-status.md:\n" + "\n".join(bad)
+
+
+# --- residue owners and the tools listing (P4 review, 2026-12-16) ---
+
+def _ported_labels() -> set[str]:
+    """Ported causes kept as labels of test_princess_rank_terms' separability
+    table (its ``PORTED`` keys): finished items whose lines are deleted."""
+    import ast
+    tree = ast.parse((ROOT / "tests" / "test_princess_rank_terms.py").read_text())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "PORTED" for t in node.targets):
+            return {k.value for k in node.value.keys}
+    raise AssertionError("test_princess_rank_terms.PORTED not found")
+
+
+def test_residue_owners_are_on_the_list():
+    """Every ``"T-nnn"`` a test names as a string of its own (an owner in a
+    known-residue table: ``KNOWN``, ``PIN``, ``CHOICE_KNOWN``, ...) has a line
+    in docs/TODO.md, but for the ported causes labelled in the rank-term
+    separability table."""
+    import ast
+    known = {i for i, _, _ in items(TODO)} | _ported_labels()
+    missing = []
+    for f in sorted((ROOT / "tests").rglob("*.py")):
+        for node in ast.walk(ast.parse(f.read_text())):
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and re.fullmatch(r"T-\d{3}", node.value) and node.value not in known):
+                missing.append(f"{f.relative_to(ROOT)}:{node.lineno}: {node.value}")
+    assert not missing, "residue owners not in docs/TODO.md:\n" + "\n".join(missing)
+
+
+def test_every_tool_script_is_listed():
+    """tools/README.md has a line for every script under tools/ (CLAUDE.md
+    "Project Structure": a new script gets its line there)."""
+    listed = (ROOT / "tools" / "README.md").read_text()
+    missing = [str(p.relative_to(ROOT)) for p in sorted((ROOT / "tools").rglob("*.py"))
+               if "__pycache__" not in p.parts and p.name != "__init__.py"
+               and f"`{p.relative_to(ROOT)}`" not in listed]
+    assert not missing, "scripts without a line in tools/README.md:\n" + "\n".join(missing)

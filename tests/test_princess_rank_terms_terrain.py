@@ -367,7 +367,7 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 # term it reads is (the damage she takes).
 _W_TOTAL = ("T-410", "T-451", "T-452")
 _W_ALL = _W_TOTAL + ("T-453", "T-481")
-_D_TOTAL = ("T-038", "T-213", "T-451", "T-453", "T-541")
+_D_TOTAL = ("T-038", "T-451", "T-453", "T-541", "T-670")
 _D_ALL = _D_TOTAL + ("T-480", "T-521", "T-570")
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
@@ -392,7 +392,7 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     # unit inside a building (2 decisions, and s4 r9's terms);
     # T-570: the replay seats a prone RL unit Java has inside a building on
     # its roof (Locust seed 8, 5 decisions);
-    # T-038: the building hazard (unported); T-213: her physical choice with
+    # T-038: the building hazard (unported); T-670: her physical terms with
     # the RL unit in a building (absolute levels); T-541: the RL unit's
     # threat with it inside a building and her path's end in one; T-451: the unmoved enemy's
     # end set; T-480: one decision whose replayed posture lacks rounds the set
@@ -402,15 +402,15 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "fallMod": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
         "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(33, "T-038", "T-521")),
         "myAttackFiring": (PIN(1, "T-453"), PIN(13, "T-451")),
-        "myAttackPhysical": (PIN(13, "T-213"), MATCHES),
+        "myAttackPhysical": (PIN(13, "T-670"), MATCHES),
         "rlEnemyFire": (PIN(1, "T-453"), PIN(9, "T-451")),
         "rlEnemyPhys": (PIN(3, "T-541"), PIN(16, "T-451")),
         "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(49, *_D_TOTAL, "T-521")),
         "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(52, *_D_TOTAL, "T-521")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(17, "T-038", "T-451")),
-        "positionHoldMod": (PIN(1, "T-038", "T-213"), MATCHES),
+        "positionQuality": (PIN(8, "T-038", "T-670"), PIN(17, "T-038", "T-451")),
+        "positionHoldMod": (PIN(1, "T-038", "T-670"), MATCHES),
         "utility": (PIN(50, *_D_ALL), PIN(56, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
