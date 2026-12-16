@@ -199,7 +199,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
         # (the RL unit inside a building: the level-aware stacking check)
         round_paths = RoundPaths(opp, board, (rl.x, rl.y),
                                  stacking_occupant(rl, board) if board.has_any_building else None,
-                                 sprint=game.allow_sprint)
+                                 sprint=game.allow_sprint, share_searches=True)
         opp_moves = round_paths.base
         if not opp_moves:
             predict = False
