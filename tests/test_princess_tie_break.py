@@ -196,12 +196,24 @@ class TestJavaTieOrder:
     # Decisions whose sim list holds Java's paths in another order.
     # Woodland: ground paths of a unit whose enemy had moved, two paths of one
     # HashMap bucket swapped (insertion order; T-380). Desert Mountain: jump
-    # lists of the Jenner and the UrbanMech (T-381), counted, not listed.
+    # lists of the Jenner and the UrbanMech (T-381), as unit -> seed -> rounds
+    # (all k = 0).
     KNOWN_ORDER = {
         ("16x17 Woodland", "Hunchback", 6, 2, 0),
         ("16x17 Woodland", "Trebuchet", 9, 6, 0),
     }
-    KNOWN_ORDER_DESERT_JUMP = 50
+    KNOWN_ORDER_DESERT_JUMP = {
+        "Jenner": {0: [5], 1: [7], 2: [16, 19, 20], 3: [8], 4: [3]},
+        "UrbanMech": {0: [2, 4, 5, 6, 7, 8, 9, 10, 11, 12], 1: [2, 3, 4, 5, 6, 7],
+                      2: [2, 7, 8, 9, 10, 11], 3: [2, 4, 5, 8], 4: [3, 5, 6, 7, 8, 15],
+                      5: [2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 15]},
+    }
+
+    @classmethod
+    def known_desert_jump_ids(cls) -> set:
+        return {("16x17 Desert Mountain 2", unit, seed, rnd, 0)
+                for unit, seeds in cls.KNOWN_ORDER_DESERT_JUMP.items()
+                for seed, rounds in seeds.items() for rnd in rounds}
     # The one tie the sim gives another path: a Desert jump list (T-381).
     KNOWN_TIE = [("16x17 Desert Mountain 2", "UrbanMech", 5, 6, 0)]
 
@@ -231,7 +243,8 @@ class TestJavaTieOrder:
         off = [c for c in same_set if not c["same_order"]]
         desert_jump = [c for c in off if "Desert" in c["id"][0] and _jumps(c["d"])]
         assert {c["id"] for c in off} - {c["id"] for c in desert_jump} == self.KNOWN_ORDER
-        assert len(desert_jump) == self.KNOWN_ORDER_DESERT_JUMP
+        assert {c["id"] for c in desert_jump} == self.known_desert_jump_ids()
+        assert len(desert_jump) == 50
         assert sum(c["same_order"] for c in same_set if "Woodland" in c["id"][0]) == 606
 
     def test_sim_takes_javas_path_in_every_tie(self):
