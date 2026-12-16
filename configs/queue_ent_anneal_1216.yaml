@@ -1,0 +1,43 @@
+# Entropy anneal on the new Princess (D-029; docs/experiments/2026-12-16-ent-anneal-new-princess.md). Inbox name 99zd-ent-anneal-np.yaml.
+# Configs: configs/ent_anneal_1216/ = the cell's sb1202 config (open_board_retrain_1202/<cell>[_s9402].yaml) with
+# exp_name cnn-mir-<cell>-<arm>-ea1216; arm const = unchanged (ent_coef 0.05), lin = ent_coef_end 0.005.
+# 3 cells x 2 arms x 2 seeds (9401, 9402) = 12 runs, longest cell first; evals: 2 x 1000 deterministic greedy episodes
+# per run (eval seeds 1, 2), own config, chained. 12 training + 24 eval entries = 36 commands.
+# Estimate: ~77 training lane-h + ~3 eval lane-h, ~11 h wall on 8 lanes (entry 'Cost').
+runs:
+- name: ea2-locust-woodland-const-s1
+  config: configs/ent_anneal_1216/locust_woodland_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | locust woodland constant ent_coef 0.05 | seed 9401'}
+- name: ea2-locust-woodland-lin-s1
+  config: configs/ent_anneal_1216/locust_woodland_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | locust woodland ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea2-locust-woodland-const-s2
+  config: configs/ent_anneal_1216/locust_woodland_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | locust woodland constant ent_coef 0.05 | seed 9402'}
+- name: ea2-locust-woodland-lin-s2
+  config: configs/ent_anneal_1216/locust_woodland_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | locust woodland ent_coef 0.05 -> 0.005 linear | seed 9402'}
+- name: ea2-preta-woodland-const-s1
+  config: configs/ent_anneal_1216/preta_woodland_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | preta woodland constant ent_coef 0.05 | seed 9401'}
+- name: ea2-preta-woodland-lin-s1
+  config: configs/ent_anneal_1216/preta_woodland_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | preta woodland ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea2-preta-woodland-const-s2
+  config: configs/ent_anneal_1216/preta_woodland_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | preta woodland constant ent_coef 0.05 | seed 9402'}
+- name: ea2-preta-woodland-lin-s2
+  config: configs/ent_anneal_1216/preta_woodland_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | preta woodland ent_coef 0.05 -> 0.005 linear | seed 9402'}
+- name: ea2-hbk-woodland-const-s1
+  config: configs/ent_anneal_1216/hbk_woodland_const_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | hbk woodland constant ent_coef 0.05 | seed 9401'}
+- name: ea2-hbk-woodland-lin-s1
+  config: configs/ent_anneal_1216/hbk_woodland_lin_s1.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | hbk woodland ent_coef 0.05 -> 0.005 linear | seed 9401'}
+- name: ea2-hbk-woodland-const-s2
+  config: configs/ent_anneal_1216/hbk_woodland_const_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | hbk woodland constant ent_coef 0.05 | seed 9402'}
+- name: ea2-hbk-woodland-lin-s2
+  config: configs/ent_anneal_1216/hbk_woodland_lin_s2.yaml
+  evals: {seeds: [1, 2], label: 'ent anneal new Princess 2026-12 | hbk woodland ent_coef 0.05 -> 0.005 linear | seed 9402'}
