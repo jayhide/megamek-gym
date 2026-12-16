@@ -96,7 +96,7 @@ def _physical_games() -> dict:
 
 def _physical() -> dict[str, list[str]]:
     """Errors per stored physical game (Princess direction), without the
-    games' pinned ones (``test_physical_replay_games.KNOWN``, T-661)."""
+    games' pinned ones (``test_physical_replay_games.KNOWN``)."""
     from megamek_gym.sim.board import BOARD
     from tests.test_physical_replay_games import _new_errors
     out = {}

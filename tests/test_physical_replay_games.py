@@ -10,7 +10,7 @@ reproducible from a seed) and stored with ``physical_exchange.game_record``
 (``tests/data/physical_trebuchet_jenner_games.json.gz``; entry
 docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md). Every game is
 replayed through the JVM test's own validator (``validate_physical_trace``)
-in both role directions, and must be exact but for ``KNOWN``.
+in both role directions, and must be exact (``KNOWN`` is empty).
 
 The rules the seeded controls take out, each failing exactly its games:
 
@@ -21,6 +21,9 @@ The rules the seeded controls take out, each failing exactly its games:
   destroyed, its slots hit rather than missing, so the end-of-phase piloting
   roll has no +2 for its hip (``LEG_AT_ZERO_FALL``: base roll 5, not 7).
 * ``BLOWN_OFF``: a limb Java blew off on a 12.
+* ``UNCONSCIOUS_FALL``: the pilot is knocked out earlier in the phase, then the
+  unit falls; Java's roll to avoid the fall's pilot damage is an automatic
+  failure (``crew.avoid_target_now``).
 * Engine slots: Java keeps an engine slot hittable until it is hit
   (``CriticalSlot.isHittable``), a third engine hit or not. No game of this
   set reaches it (a 12 on the center torso of a Jenner with two engine hits):
@@ -63,17 +66,14 @@ LEG_AT_ZERO_FALL = ("g103_s204", "g108_s209", "g25_s126", "g47_s148")
 # a limb Java blew off on a 12 (fire_exchange.java_blows_limb_off)
 BLOWN_OFF = ("g141_s242", "g154_s255", "g183_s284", "g190_s291", "g30_s131", "g33_s134",
              "g51_s152", "g90_s191")
-# Replay errors by owner, both directions. T-661: the Jenner's pilot falls
-# unconscious earlier in the phase (an ammunition explosion's pilot damage,
-# a failed automatic ejection), then falls at the end of it (a leg
-# destroyed); Java's roll to avoid the fall's pilot damage is an automatic
-# failure (unconscious), the sim's a number
-KNOWN = {
-    "g11_s112": "round 4: roll to avoid pilot damage of unit 1: target sim 10, Java 2147483646",
-    "g27_s128": "round 1: roll to avoid pilot damage of unit 1: target sim 10, Java 2147483646",
-    "g61_s162": "round 1: roll to avoid pilot damage of unit 1: target sim 12, Java 2147483646",
-}
-KNOWN_OWNER = "T-661"
+# a pilot knocked out earlier in the phase by an ammunition explosion's
+# pilot damage and a failed automatic ejection, then a fall at the phase's
+# end: Java's roll to avoid the fall's pilot damage is an automatic failure
+# (``crew.avoid_target_now``, TWGameManager.java:25309-25312)
+UNCONSCIOUS_FALL = ("g11_s112", "g27_s128", "g61_s162")
+# Replay errors pinned by owner (game -> first error), both directions: none
+KNOWN: dict[str, str] = {}
+KNOWN_OWNER = "none"
 
 
 @pytest.fixture(scope="module")
@@ -91,7 +91,7 @@ def _replay(record, swap):
 
 def test_fixture_shape(games):
     assert len(games) == 211
-    for tag in LEG_AT_ZERO + BLOWN_OFF + tuple(KNOWN):
+    for tag in LEG_AT_ZERO + BLOWN_OFF + UNCONSCIOUS_FALL + tuple(KNOWN):
         assert tag in games
 
 
@@ -250,6 +250,19 @@ def _explosions_ignored():
         fire_exchange._own_record = orig
 
 
+@contextmanager
+def _conscious_avoid():
+    """Undo the rule: the pilot rolls to avoid a fall's damage on the
+    assembled target even when unconscious."""
+    from megamek_gym.sim import crew
+    orig = crew.avoid_target_now
+    crew.avoid_target_now = lambda unit, target: target
+    try:
+        yield
+    finally:
+        crew.avoid_target_now = orig
+
+
 @pytest.mark.parametrize("control, tags, message, shown", [
     (_old_leg_rule, LEG_AT_ZERO, "base roll sim 7 java 5", LEG_AT_ZERO_FALL),
     (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True",
@@ -260,9 +273,10 @@ def _explosions_ignored():
     (_no_explosion_crit, EXPLODED, "not made by the sim", EXPLODED),
     (_crit_at_zero_structure, EXPLODED_AT_ZERO, "where Java's next record is", EXPLODED_AT_ZERO),
     (_explosions_ignored, EXPLODED, "not made by the sim", EXPLODED),
+    (_conscious_avoid, UNCONSCIOUS_FALL, "Java 2147483646", UNCONSCIOUS_FALL),
 ], ids=["leg-at-zero", "leg-at-zero-blown-off", "no-blow-off", "engine-slots",
      "explosion-no-transfer", "explosion-no-crit", "explosion-crit-at-zero",
-     "explosion-records-ignored"])
+     "explosion-records-ignored", "unconscious-avoid"])
 def test_control(games, control, tags, message, shown):
     """The control's games fail with errors beyond their ``KNOWN`` one, and
     only those; *message* is among the errors of the games *shown*."""

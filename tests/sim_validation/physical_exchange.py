@@ -567,13 +567,15 @@ def _java_physical(phase: _Phase, res: PhysicalResult, dice: _PhysDice, game: Ga
         else:
             rec = q.popleft()
             res.pilot_avoid += 1
-            sim_target = avoid_target + (fall_height - 1 if fall_height > 1 and
-                                         avoid_target < 2 ** 31 - 2 else 0)
-            if sim_target != rec["target"]:
-                errors.append(f"{where}: roll to avoid pilot damage of unit {unit.entity_id}: "
-                              f"target sim {sim_target}, Java {rec['target']}")
             if rec["roll"] >= 0:
                 dice.push2d6(rec["roll"])
+            out = orig["avoid"](unit, avoid_target, fall_height, dice)
+            # the target the sim rolled on (an unconscious pilot's automatic
+            # failure, the height of the fall included)
+            if out["pilot_avoid_target"] != rec["target"]:
+                errors.append(f"{where}: roll to avoid pilot damage of unit {unit.entity_id}: "
+                              f"target sim {out['pilot_avoid_target']}, Java {rec['target']}")
+            return out
         return orig["avoid"](unit, avoid_target, fall_height, dice)
 
     def resolve_psrs(unit):
