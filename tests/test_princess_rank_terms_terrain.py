@@ -631,6 +631,92 @@ def test_long_range_search(name):
     assert n == LONG_RANGE[name], dict(n)
 
 
+# ---------------------------------------------------------------------------
+# Her long-range destinations (T-450): every logged search, its destination
+# set against the sim's, element by element in Java's HashSet order
+# ---------------------------------------------------------------------------
+
+DEST_FIXTURES = {**FIXTURES, "open": base.FIXTURES["open"], "bf2": base.TERM_FIXTURES["bf2"][0]}
+
+
+@lru_cache(maxsize=None)
+def _dest_fixture(name: str):
+    return prt.load_fixture(DEST_FIXTURES[name])[1]
+
+
+def _end_phases(name: str) -> dict:
+    """Per game, the RL unit at each end phase as Java's Princess tracked it
+    in her enemy heat map (``Princess.updateEnemyHeatMaps``,
+    Princess.java:6131): ``round -> (hex or None, walk MP, jump MP)``. The hex
+    is the end-phase log's (``hm_age``: every unit's position, logged with
+    her friendly map in the same ``endOfTurnProcessing``); the MP the next
+    round's decision record holds (nothing changes them between the end
+    phase and the next movement). A round without both is left out."""
+    hexes: dict = {}
+    mps: dict = {}
+    for d in _dest_fixture(name):
+        g = (d["board"], d["unit"], d["seed"], d.get("cell"))
+        rid = d["rl"]["id"]
+        for a in d.get("hm_age") or []:
+            pos = next(((u[1], u[2]) for u in a["units"] if u[0] == rid), None)
+            hexes.setdefault(g, {})[a["round"]] = pos
+        mps.setdefault(g, {}).setdefault(d["round"], (d["rl"]["mp_walk"], d["rl"]["mp_jump"]))
+    out = {}
+    for g, h in hexes.items():
+        m = mps.get(g, {})
+        out[g] = {r: (pos, *m[r + 1]) for r, pos in h.items() if r + 1 in m}
+    for g in mps:
+        out.setdefault(g, {})
+    return out
+
+
+def _sim_destinations(d: dict, b, opp, rl, history: dict):
+    """The sim's destinations of the logged search: ``(why not, dests)``."""
+    from megamek_gym.sim import princess_longrange as lr
+    return None, lr.destinations([(rl.x, rl.y)])
+
+
+# Per fixture: the logged searches by outcome ("same": the sim's destination
+# list equals Java's, order included). T-450: under MoveToContact Java's
+# destinations are her enemy heat map's hot spots or the far board edge,
+# the sim's the enemy's hex and ring.
+DESTINATIONS: dict[str, Counter] = {
+    "water": Counter({"Engaged: same": 1, "MoveToContact: other": 103}),
+    "downtown": Counter({"MoveToContact: other": 377}),
+    "sprint": Counter({"MoveToContact: other": 89}),
+    "open": Counter({"MoveToContact: other": 83}),
+    "bf2": Counter({"MoveToContact: other": 34}),
+}
+
+
+@pytest.mark.parametrize("name", list(DEST_FIXTURES))
+def test_long_range_destinations(name):
+    """``updateLongRangePaths``'s destination set (PathEnumerator.java:
+    479-531) on every logged search: the tracker's behaviour at the paths'
+    first use (``getLongRangePathsFor``, :716-729, built lazily since the
+    upstream merge) picks the branch; under ``MoveToContact`` (her
+    ``rankPaths`` override, PathRanker.java:244-245, comes before the first
+    use) the enemy heat map's hot spots, without any the far edge's hexes
+    in her board cluster; else the enemy's hex and ring."""
+    import tests.test_princess_longrange as lrt
+    history = _end_phases(name)
+    n = Counter()
+    for d in _dest_fixture(name):
+        c = (d.get("lr") or {}).get("calc")
+        if not c:
+            continue
+        b = lrt._board_for(d)
+        opp, rl = lrt._units(d)
+        opp.x, opp.y, opp.facing = c["x"], c["y"], c["facing"]
+        why, dests = _sim_destinations(d, b, opp, rl, history)
+        if why:
+            n[f"{c['behavior']}: skipped: {why}"] += 1
+            continue
+        same = dests == [tuple(h) for h in c["dests"]]
+        n[f"{c['behavior']}: {'same' if same else 'other'}"] += 1
+    assert n == DESTINATIONS[name], dict(n)
+
+
 # T-336: the unmoved RL unit's potential end positions facing 5 (upstream's
 # ``getEntitiesWithLocation`` loops facings 0..5, base 0..4). Per fixture
 # (the existing open and BattleForce 2 sets too): unmoved decisions compared,
