@@ -853,11 +853,17 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
     # oracle entries size themselves (eval.py, search_oracle.py). Lanes wait
     # for admission up to LANE_ADMIT_WAIT (nobody waits at a terminal); one
     # that gives up fails with exit 75 and --resume retries it.
+    # MEGAMEK_WS_MEM in the queue's environment sizes its training lanes only:
+    # an eval / oracle lane sizes itself (eval_cap, its workers), never as a
+    # training lane.
     cmd = build_cmd(run, resume_from)
-    env.setdefault(workstation.ADMIT_WAIT_ENV, str(workstation.LANE_ADMIT_WAIT))
+    wait = workstation.admit_wait(env, default=workstation.LANE_ADMIT_WAIT)
+    env[workstation.ADMIT_WAIT_ENV] = str(wait)
     if run.get("kind", "train") == "train":
         cmd = workstation.lane_argv(cmd, "train", label=env.get(workstation.LABEL_ENV) or run["name"],
-                                    wait=float(env[workstation.ADMIT_WAIT_ENV]), env=env)
+                                    wait=wait, env=env)
+    else:
+        env.pop(workstation.MEM_ENV, None)
     # start_new_session detaches the child from our process group so a
     # terminal Ctrl+C reaches only the queue, enabling the graceful drain.
     proc = subprocess.Popen(cmd, env=env,

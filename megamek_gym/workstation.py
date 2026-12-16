@@ -497,12 +497,17 @@ class AdmissionTimeout(RuntimeError):
     """A job was not admitted within its wait bound; the message says who holds the budget."""
 
 
-def admit_wait(env=None):
+def admit_wait(env=None, default=ADMIT_WAIT):
+    """``MEGAMEK_WS_ADMIT_WAIT`` in seconds, *default* when unset or not a number (with a warning)."""
     env = os.environ if env is None else env
+    if not env.get(ADMIT_WAIT_ENV):
+        return default
     try:
-        return float(env.get(ADMIT_WAIT_ENV) or ADMIT_WAIT)
+        return float(env[ADMIT_WAIT_ENV])
     except ValueError:
-        return ADMIT_WAIT
+        _warn(f"{ADMIT_WAIT_ENV}={env[ADMIT_WAIT_ENV]!r} is not a number of seconds; "
+              f"using {default:.0f}")
+        return default
 
 
 def _holders(jobs):
@@ -932,8 +937,9 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
 
     *workers*: the job's worker count when the caller knows it; otherwise, with
     *default_workers*, it is read from the command line (`workers_from_argv`).
-    *cap*: the caller's own sizing in bytes (`eval_cap`). ``MEGAMEK_WS_MEM``
-    overrides the cap."""
+    *cap*: the caller's own sizing in bytes, or a function of the command
+    line's arguments that returns it (`eval_cap`: called here, inside the
+    guard). ``MEGAMEK_WS_MEM`` overrides the cap."""
     try:
         if os.environ.get(JOB_ENV) or not enabled():
             return
@@ -944,6 +950,8 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
             workers = workers_from_argv(argv, default_workers)
         if os.environ.get(MEM_ENV):
             cap = parse_size(os.environ[MEM_ENV])
+        elif callable(cap):
+            cap = cap(sys.argv[1:])
         elif cap is None:
             cap = kind_cap(kind, workers, base_gb, per_worker_gb)
         me = ws_script()

@@ -210,3 +210,16 @@ def test_a_real_n2_session(tmp_path, markexpr, test):
     assert ("created: 2/2 workers" in out) == (test == "test_unit"), out
     leased = list((tmp_path / "ws" / "ports").glob("block-*"))
     assert len(leased) == (1 if test == "test_jvm_suite" else 0), leased
+
+
+def test_selected_suites_falls_back_to_the_word_scan_on_any_error(monkeypatch):
+    """Review 2, finding 6: ``_pytest.mark.expression`` is private API, so an
+    error while evaluating the expression (not only compiling it) falls back
+    to reading the words."""
+    from _pytest.mark import expression
+
+    def boom(self, matcher):
+        raise TypeError("changed API")
+    monkeypatch.setattr(expression.Expression, "evaluate", boom)
+    assert plugin.selected_suites("integration or validation") == {"integration", "validation"}
+    assert plugin.selected_suites("not integration") == set()

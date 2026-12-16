@@ -567,14 +567,41 @@ def test_eval_cap_follows_the_backend(reg, monkeypatch, tmp_path):
     assert ws.eval_cap([]) == 2 * GB
     assert ws.EVAL_JAVA_MEM >= 4 * GB
     text = (ROOT / "eval.py").read_text().partition('if __name__ == "__main__":')[2]
-    assert 'workstation.ensure_job("eval", cap=workstation.eval_cap(sys.argv[1:]))' in text
+    assert 'workstation.ensure_job("eval", cap=workstation.eval_cap)' in text
     called = []
     monkeypatch.setattr(os, "execv", lambda exe, argv: called.append(argv))
     orig = [sys.executable, "eval.py", "--config", str(tmp_path / "java.yaml")]
     monkeypatch.setattr(sys, "orig_argv", orig)
     monkeypatch.setattr(sys, "argv", orig[1:])
-    ws.ensure_job("eval", cap=ws.eval_cap(sys.argv[1:]))
+    ws.ensure_job("eval", cap=ws.eval_cap)
     assert called[0][called[0].index("--mem") + 1] == str(ws.EVAL_JAVA_MEM)
+
+
+def test_ensure_job_sizes_the_cap_inside_its_guard(reg, monkeypatch, capsys):
+    """Review 2, finding 6: eval.py passes `eval_cap` itself, so an error in
+    sizing (an unreadable config) is caught like any other and the run goes on
+    unconfined."""
+    text = (ROOT / "eval.py").read_text().partition('if __name__ == "__main__":')[2]
+    assert 'workstation.ensure_job("eval", cap=workstation.eval_cap)' in text
+    called = []
+    monkeypatch.setattr(os, "execv", lambda exe, argv: called.append(argv))
+    monkeypatch.setattr(sys, "orig_argv", [sys.executable, "eval.py", "--config", "c.yaml"])
+    monkeypatch.setattr(sys, "argv", ["eval.py", "--config", "c.yaml"])
+
+    def bad(args):
+        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "binary config")
+    ws.ensure_job("eval", cap=bad)
+    assert not called and "running unconfined" in capsys.readouterr().err
+    ws.ensure_job("eval", cap=lambda args: 3 * GB if args == ["--config", "c.yaml"] else 0)
+    assert called[0][called[0].index("--mem") + 1] == str(3 * GB)
+
+
+def test_a_bad_admit_wait_falls_back_with_a_warning(capsys):
+    assert ws.admit_wait({ws.ADMIT_WAIT_ENV: "soon"}) == ws.ADMIT_WAIT
+    assert "MEGAMEK_WS_ADMIT_WAIT" in capsys.readouterr().err
+    assert ws.admit_wait({ws.ADMIT_WAIT_ENV: "soon"}, default=ws.LANE_ADMIT_WAIT) == ws.LANE_ADMIT_WAIT
+    assert ws.admit_wait({ws.ADMIT_WAIT_ENV: "30"}) == 30.0
+    assert ws.admit_wait({}) == ws.ADMIT_WAIT
 
 
 def test_ensure_job_never_raises(reg, monkeypatch, capsys):
@@ -646,10 +673,50 @@ def test_train_queue_runner_is_not_a_job_its_lanes_are(reg, monkeypatch, tmp_pat
     eval_cmd, eval_env = seen[3]
     assert eval_cmd[1] == "eval.py" and "ws.py" not in " ".join(eval_cmd)
     assert float(eval_env[ws.ADMIT_WAIT_ENV]) == ws.LANE_ADMIT_WAIT
+    # Review 2, finding 6: MEGAMEK_WS_MEM in the queue's environment sizes its
+    # training lanes, never an eval / oracle lane (those size themselves); a
+    # non-numeric MEGAMEK_WS_ADMIT_WAIT falls back to the lanes' bound.
+    seen.clear()
+    monkeypatch.setenv(ws.MEM_ENV, "12G")
+    monkeypatch.setenv(ws.ADMIT_WAIT_ENV, "later")
+    tq.launch_run({"name": "r", "config": "c.yaml"}, 0, 2, tmp_path, False)
+    tq.launch_run({"name": "o", "config": "c.yaml", "kind": "oracle", "checkpoint": "x.pt"}, 1, 2,
+                  tmp_path, False)
+    (cmd, env), (ocmd, oenv) = seen
+    assert cmd[cmd.index("--mem") + 1] == str(12 * GB)
+    assert float(cmd[cmd.index("--wait") + 1]) == ws.LANE_ADMIT_WAIT
+    assert ws.MEM_ENV not in oenv and float(oenv[ws.ADMIT_WAIT_ENV]) == ws.LANE_ADMIT_WAIT
+    monkeypatch.delenv(ws.MEM_ENV)
+    monkeypatch.delenv(ws.ADMIT_WAIT_ENV)
     seen.clear()
     monkeypatch.setenv(ws.JOB_ENV, "megamek-outer.scope")       # inside a job: nothing is wrapped again
     tq.launch_run({"name": "r", "config": "c.yaml"}, 0, 1, tmp_path, False)
     assert seen[0][0][1] == "train_ppo.py"
+
+
+def test_lanes_are_not_wrapped_in_docker_or_ci(monkeypatch, tmp_path):
+    """The Docker image (the box) and CI run a lane's command byte for byte as
+    before the workstation jobs: no ``ws.py run`` around it."""
+    tq = _queue_module()
+    cmd = [sys.executable, "train_ppo.py", "--config", "c.yaml"]
+    for k in (ws.DIR_ENV, ws.JOB_ENV, ws.OFF_ENV, "CI", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(k, raising=False)
+    assert ws.lane_argv(cmd, env={"CI": "true"}) == cmd
+    assert ws.lane_argv(cmd, env={"GITHUB_ACTIONS": "true", ws.MEM_ENV: "12G"}) == cmd
+    real_exists = os.path.exists
+    monkeypatch.setattr(ws.os.path, "exists", lambda p: p == "/.dockerenv" or real_exists(p))
+    assert ws.lane_argv(cmd, env={}) == cmd
+    seen = []
+
+    class FakePopen:
+        def __init__(self, argv, env=None, **kw):
+            seen.append(argv)
+            self.pid = 0
+    monkeypatch.setattr(tq.subprocess, "Popen", FakePopen)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "c.yaml").write_text("{}\n")
+    tq.launch_run({"name": "r", "config": "c.yaml"}, 0, 1, tmp_path, False)
+    assert seen == [tq.build_cmd({"name": "r", "config": "c.yaml"})]
 
 
 def test_a_wrapped_lane_counts_as_its_trainer_running(monkeypatch, tmp_path):
@@ -1221,6 +1288,46 @@ def test_hook_blocks_with_exit_2_and_names_the_replacement():
     assert run(json.dumps({"tool_name": "Write", "tool_input": {"command": "killall x"}})).returncode == 0
     assert run("not json").returncode == 0
     assert run(json.dumps({"tool_name": "Bash"})).returncode == 0
+
+
+def test_hook_fails_open_on_an_internal_error(monkeypatch, capsys):
+    """Review 2, finding 6: a bug in the hook must not block every Bash call:
+    any exception in it allows the call (exit 0) with a note on stderr, never
+    exit 1 or 2; unknown arguments do not make argparse exit 2 either."""
+    hook = _hook()
+
+    def boom(*a, **k):
+        raise IndexError("hook bug")
+    monkeypatch.setattr(hook, "violation", boom)
+    monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(
+        json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})))
+    assert hook.main([]) == 0
+    assert "hook bug" in capsys.readouterr().err
+    script = str(ROOT / "tools/hooks/deny_unscoped_kill.py")
+    r = subprocess.run([sys.executable, script, "--unknown"], capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+    assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("command", ["$(" * 25000 + ")" * 25000, "$(" * 25000, "(" * 50000,
+                                     "echo " + "$(" * 3000 + "ls" + ")" * 3000,
+                                     '"$(echo "$(echo "$(' * 3000, "a" * 200000],
+                         ids=["nested", "unclosed", "parens", "deep-closed", "dq-subs", "long-word"])
+def test_hook_stays_fast_on_adversarial_input(command):
+    """Review 2, finding 6: nested ``$(`` and very long lines are capped
+    (depth, size): beyond the cap the conservative word scan decides, so
+    the hook answers in well under 100 ms."""
+    hook = _hook()
+    t0 = time.perf_counter()
+    assert hook.violation(command) is None
+    assert time.perf_counter() - t0 < 0.1
+
+
+def test_hook_still_blocks_beyond_its_caps():
+    hook = _hook()
+    assert hook.violation("echo " + "$(" * 40 + "pkill -f x" + ")" * 40) == PK
+    assert hook.violation("x" * 300000 + "; killall java") == KA
+    assert hook.violation("echo " + "$(" * 40 + "ls" + ")" * 40) is None
 
 
 # --------------------------------------------------------------------------- added: mechanisms end to end

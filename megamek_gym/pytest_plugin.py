@@ -45,12 +45,19 @@ def selected_suites(markexpr):
     if not markexpr:
         return set()
     try:
-        from _pytest.mark.expression import Expression
-        expr = Expression.compile(markexpr)
-    except Exception:   # noqa: BLE001 -- pytest itself reports a bad -m; read the words instead
+        return _evaluate_suites(markexpr)
+    except Exception:   # noqa: BLE001 -- a bad -m (pytest reports it) or a change of the private API
         words = re.findall(r"\w+", markexpr)
         return {w for i, w in enumerate(words)
                 if w in SUITE_MARKERS and (i == 0 or words[i - 1] != "not")}
+
+
+def _evaluate_suites(markexpr):
+    """`selected_suites` through pytest's own expression parser
+    (``_pytest.mark.expression``, private API: any error in it, compile or
+    evaluate, falls back to the word scan in the caller)."""
+    from _pytest.mark.expression import Expression
+    expr = Expression.compile(markexpr)
 
     def matcher(true, seen):
         def match(name, /, **_kw):

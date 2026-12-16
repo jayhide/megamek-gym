@@ -16,9 +16,16 @@ The line is read the way the shell reads it: quotes, comments, ``;`` ``&&``
 ``timeout 5``, ``watch``, ``xargs`` …), ``bash -c`` / ``-lc`` strings, and
 here-documents (their body is data unless a shell runs it or, unquoted, it
 expands ``$(…)``). A line it cannot parse (an unterminated quote) gets a
-conservative word scan that blocks a kill word anywhere in it. Known limit: a
+conservative word scan that blocks a kill word anywhere in it; so does a line
+beyond the caps that keep adversarial input fast (`MAX_LEN` characters,
+`MAX_DEPTH` nested ``$(…)`` / ``bash -c`` levels). Known limit: a
 kill inside another interpreter's string (``python -c 'os.system("pkill -f
 x")'``) or on another machine (``ssh box 'pkill -f x'``) is not seen.
+
+The hook **fails open**, deliberately: an internal error (any exception, input
+that is not the hook's JSON, unknown arguments) allows the call with exit 0 and
+a note on stderr, never exit 1 or 2, so a bug in the hook cannot block every
+Bash call of every agent.
 
 Settings to add (the hook is not installed by this file; ``docs/training.md``
 "Workstation jobs")::
@@ -46,6 +53,10 @@ _WRAPPERS = {
     "while": set(), "until": set(), "!": set(), "{": set(), "}": set(),
 }
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+#: Beyond these the line gets the conservative word scan (`_scan`) instead of a
+#: parse: each nesting level re-reads its text, so this bounds the work.
+MAX_LEN = 32768
+MAX_DEPTH = 6
 _OPS = ";&|()"
 
 
@@ -365,6 +376,8 @@ def _scan(text):
 def violation(command, depth=0):
     """``"killall"`` / ``"pkill -f"`` / ``"pgrep -f | kill"`` when a command of
     the line is one, else None."""
+    if len(command) > MAX_LEN or depth > MAX_DEPTH:
+        return _scan(command)
     try:
         return _check(command, depth)
     except _Unparsable:
@@ -374,9 +387,19 @@ def violation(command, depth=0):
 
 
 def main(argv=None):
+    """Exit status for Claude Code: 2 = blocked, 0 = allowed, also on any
+    internal error (fails open, with a note on stderr)."""
+    try:
+        return _main(argv)
+    except Exception as exc:   # noqa: BLE001 -- a hook bug must not block every Bash call
+        print(f"deny_unscoped_kill: internal error, the call is allowed: {exc!r}", file=sys.stderr)
+        return 0
+
+
+def _main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  epilog="Reads the hook's JSON from stdin; exit 2 = blocked.")
-    ap.parse_args(argv)
+    ap.parse_known_args(argv)
     try:
         data = json.load(sys.stdin)
         if data.get("tool_name") not in (None, "Bash"):
