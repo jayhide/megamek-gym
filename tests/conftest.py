@@ -1009,9 +1009,9 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     for k, (name, spec) in enumerate(FIRE_PLAN_FIXTURES.items()):
         seed = spec["seed"] if rng_seed == -1 else rng_seed * 100 + k
         tasks[name] = partial(
-            collect_fire_plan_trace, megamek_dir, base_port + 58 + k,
+            collect_fire_plan_trace, megamek_dir, base_port + spec.get("port", 58 + k),
             spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
-            spec["damage"], spec.get("rounds", 8))
+            spec["damage"], spec.get("rounds", 8), spec.get("ammo"))
 
     # 70-79, 83-85, 131-137. exchange_* — hold duels whose firing phases are replayed through
     # the sim on Java's dice (tests/sim_validation/fire_exchange.py). Pinned

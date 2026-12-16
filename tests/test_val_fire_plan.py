@@ -21,7 +21,20 @@ Java on the state Java reports, so the tests are ``validation``.
 
 import pytest
 
-from tests.sim_validation.fire_plan import FIRE_PLAN_FIXTURES
+from tests.sim_validation.fire_plan import (
+    FIRE_PLAN_FIXTURES, PRE_MERGE_FIRE_CONTROL, needs_ammo_shots, pre_merge_fire_control,
+)
+
+# A shared-bin fixture re-fills its bins at every movement decision; the
+# injection is not always in force by the firing phase, so the plan is only
+# comparable on the bins Java reports at the volley.
+NO_AMMO_SHOTS = ("firing_report has no ammo_shots: this Java build predates megamek branch "
+                 "rl-firectl-dump (merge it into main and recompile)")
+
+
+def _skip_without_ammo_shots(res, name):
+    if needs_ammo_shots(name) and not res.ammo_shots:
+        pytest.skip(NO_AMMO_SHOTS)
 
 pytestmark = pytest.mark.validation
 
@@ -48,6 +61,7 @@ class TestFirePlanParity:
         so do the weapon-list order, heat capacity and the can-twist / can-flip
         flags the plan is built from."""
         res = results[name]
+        _skip_without_ammo_shots(res, name)
         assert not res.errors, "\n".join(res.errors[:10])
         assert len(res.records) >= 6, f"only {len(res.records)} firing phases compared"
         bad = [f"{r.detail}\n    java {r.java}\n    sim  {r.sim}" for r in res.mismatches]
@@ -57,6 +71,7 @@ class TestFirePlanParity:
     def test_firing_order_matches_java(self, results, name):
         """Weapons are fired in Java's order (FiringPlan.sortPlan)."""
         res = results[name]
+        _skip_without_ammo_shots(res, name)
         bad = [f"{r.detail}\n    java {r.java_order}\n    sim  {r.sim_order}"
                for r in res.records if r.match and r.java_order != r.sim_order]
         assert not bad, "\n".join(bad[:8])
@@ -83,6 +98,42 @@ class TestFirePlanParity:
         assert any(r.rear and r.java[3] for r in recs), "no shot at an enemy behind the unit"
         assert any(not r.java[3] for r in recs), "no phase without fire"
 
+    def test_shared_bin_coverage(self, results):
+        """The shared-bin fixtures reach what they are there for (T-339): a
+        weapon with rounds in its bins that Java's plan leaves out (a shot
+        loadAmmo dropped, or one the split conservation share rated out)."""
+        shared = {n: r for n, r in results.items() if needs_ammo_shots(n)}
+        if not all(r.ammo_shots for r in shared.values()):
+            pytest.skip(NO_AMMO_SHOTS)
+        assert any(r.ammo_left_out for res in shared.values() for r in res.records), (
+            "no plan leaves out a weapon with rounds in its bins")
+
+
+class TestPreMergeRulesAreCaught:
+    """Seeded-error controls: the pre-merge Java's version of each fire-control
+    rule the merge changed (T-212 heat tolerance; T-339 valuation on the damage
+    on a hit, split conservation share, loadAmmo's dropped shots;
+    ``fire_plan.PRE_MERGE_FIRE_CONTROL``), switched in alone, makes the
+    fixtures' plans differ from Java's. Measured counts are in
+    docs/experiments/2026-12-16-port-fire-control.md."""
+
+    @pytest.mark.parametrize("rule", list(PRE_MERGE_FIRE_CONTROL))
+    def test_pre_merge_rule_differs_from_java(self, fire_plan_traces, monkeypatch, rule):
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import trace_unit_names, validate_fire_plan_trace
+        los = LosTable(BOARD)
+        pre_merge_fire_control(monkeypatch, rule)
+        differ = 0
+        for name, trace in fire_plan_traces.items():
+            res = validate_fire_plan_trace(trace.steps, trace_unit_names(trace.steps), BOARD, los)
+            if needs_ammo_shots(name) and not res.ammo_shots:
+                if rule in ("pooled", "load_ammo"):
+                    pytest.skip(NO_AMMO_SHOTS)
+                continue
+            differ += len(res.mismatches)
+        assert differ > 0, f"the pre-merge {rule} rule plays every fixture plan as Java"
+
 
 class TestToHitNumbers:
     """Per-weapon to-hit numbers of every reported firing phase, exact.
@@ -96,6 +147,7 @@ class TestToHitNumbers:
     @pytest.mark.parametrize("name", list(FIRE_PLAN_FIXTURES))
     def test_to_hit_matches_java(self, results, name):
         res = results[name]
+        _skip_without_ammo_shots(res, name)
         assert res.tn_compared >= 10, f"only {res.tn_compared} to-hit numbers compared"
         assert not res.tn_errors, (f"{len(res.tn_errors)} of {res.tn_compared} differ:\n"
                                    + "\n".join(res.tn_errors[:8]))

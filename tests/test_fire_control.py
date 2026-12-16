@@ -10,9 +10,11 @@ import pytest
 
 from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.firing import (
+    _criticals_and_kill,
     best_firing_plan,
     can_flip_arms,
     compute_to_hit,
+    conservation_shots,
     heat_tolerance,
     java_hex_direction,
     max_torso_twist,
@@ -223,3 +225,44 @@ class TestPlanUnderHeat:
         _, opp_results = game._resolve_firing()
         fired = [h["weapon"] for h in opp_results[0]["hits"]]
         assert fired == [opp.template.weapons[wi].name for wi in expected.weapons]
+
+
+class TestAmmoRules:
+    """The merged Java's ammunition rules of the plan (T-339; live:
+    ``tests/test_val_fire_plan.py`` shared-bin fixtures)."""
+
+    @pytest.mark.parametrize("ammo, share", [([15, 15], 15), ([3, 0], 2), ([1, 0], 1), ([0, 0], 0)])
+    def test_conservation_share_is_split_among_launchers(self, ammo, share):
+        """Princess.calcAmmoConservation (Princess.java:2263-2274): the pooled
+        rounds over the launchers that share them, rounded up."""
+        a = _unit(TBT, 1, 8, 8, 0)
+        a.ammo_remaining[:] = ammo
+        srms = [i for i, w in enumerate(a.template.weapons) if w.name == "SRM 6"]
+        assert len(srms) == 2
+        assert [conservation_shots(a, i) for i in srms] == [share, share]
+        assert conservation_shots(a, 0) is None  # a medium laser
+
+    @pytest.mark.parametrize("ammo", [[1, 0], [0, 1]])
+    def test_the_last_round_feeds_one_launcher(self, los, ammo):
+        """FireControl.loadAmmo (FireControl.java:3520-3588): with one round
+        left the second SRM 6 of the plan finds no bin and is dropped."""
+        a, t = _unit(TBT, 1, 8, 8, 0), _unit(TBT, 2, 8, 5, 3)
+        a.ammo_remaining[:] = ammo
+        plan = best_firing_plan(a, t, BOARD, los)
+        assert _names(a, plan) == [("Medium Laser", "LA"), ("Medium Laser", "RA"),
+                                   ("Medium Laser", "RA"), ("SRM 6", "LA")]
+
+    def test_one_round_in_each_bin_feeds_both_launchers(self, los):
+        a, t = _unit(TBT, 1, 8, 8, 0), _unit(TBT, 2, 8, 5, 3)
+        a.ammo_remaining[:] = [1, 1]
+        assert sum(n == "SRM 6" for n, _ in _names(a, best_firing_plan(a, t, BOARD, los))) == 2
+
+    @pytest.mark.parametrize("damage, kill", [(5.0, True), (4.9, False)])
+    def test_kill_needs_the_damage_on_a_hit_to_reach_the_structure(self, damage, kill):
+        """WeaponFireInfo.java:1230: ``getDamageOnHit() >= armor + internals``
+        on the center torso is a kill chance, whatever the hit chance."""
+        t = _unit(TBT, 2, 8, 5, 3)
+        front, rear, _ = t.armor[Location.CT]
+        t.armor[Location.CT] = (0, rear, 5)
+        _, k = _criticals_and_kill(t, damage, 0.25, 0)
+        assert (k > 0) == kill

@@ -63,3 +63,58 @@ Other live cases, T-212 alone (measured):
 - Not fixed by the sim and not sim rules: `test_val_pilot.py::TestGameEndPhase` (Java-only: the
   survivor no longer reaches heat 14) and the `test_val_fire_exchange.py` declared-shot count floor
   (374 for 407, unchanged: Java fires fewer shots, a coverage floor of Java's games); see below.
+
+## T-339: plan valuation, conservation share, loadAmmo
+
+Java, three rules:
+
+- Kill / crit chance per hit location on the damage on a hit, `>=` for a destroyed location
+  (WeaponFireInfo.java:1230, :1239: `getDamageOnHit() >= armor + internals`, `> armor`).
+  Pre-merge: P(hit) x damage, `>`. Sim: `firing._criticals_and_kill`.
+- Ammunition conservation rates each launcher at ceil(pooled usable rounds / launchers of the type)
+  (Princess.java:2263-2274, `countLaunchersSharingAmmo` :2304-2321). Pre-merge: every launcher rated
+  the whole pool. Sim: `firing.conservation_shots`.
+- `FireControl.loadAmmo` / `chooseAmmo` (FireControl.java:3520-3588, 3603-3642), run before `sortPlan`
+  (Princess.java:1928-1940): each ammo shot takes its planned bin (the first usable bin of its type,
+  Entity.java:5567-5581) if a round there is still unpromised; else another bin with a round, only if
+  `toHitWith` <= 12 and the odds clear the conservation threshold; else the shot is dropped.
+  `toHitWith` is the real to-hit on the unit as it stands (no twist, no flip), so a shot the plan
+  twists into arc and that must switch bins is dropped (Java logs `LoadAmmo.CauseMiss`).
+  Pre-merge: no drop. Sim: `firing._load_ammo`, inside `best_firing_plan`; the expected damage is
+  recomputed after it.
+
+New fixtures (`FIRE_PLAN_FIXTURES`, conftest ports 180-182): `fire_plan_trebuchet_pooled` (one round
+in each SRM 6 bin), `fire_plan_trebuchet_last_round` (one round in all), `fire_plan_locust_pooled`
+(two machine-gun rounds), bins re-filled at every movement decision. The injection is deferred for a
+dual-bot unit (`RLBotClient.applyDeferredInjection`, start of its next movement turn), so the
+observed bins can be wrong at the volley: a first probe on the observation's ammunition left 5
+mismatches that were all one owner per game. The fixtures therefore read Java's bins at the volley
+from a new report field, `ammo_shots` (megamek branch `rl-firectl-dump`, below), and skip with that
+reason on a Java build without it. The same branch reports `heat_buildup`; the validator checks it
+equals `heat.movement_heat` of the rebuilt unit (it showed the stand-up heat of a unit that got up,
+which the rebuild now counts).
+
+Measured on one set of pickled traces of all 11 fixtures (`ammo_shots` build), plan mismatches with
+each pre-merge rule switched back alone (`fire_plan.PRE_MERGE_FIRE_CONTROL`, the seeded-error controls
+of `TestPreMergeRulesAreCaught`):
+
+| Rules | mismatches | where |
+|---|---|---|
+| all ported | 0 | |
+| pre-merge tolerance (T-212) | 15 | jenner 6, hunchback 1, trebuchet 3, preta_hbk 1, jenner_hbk 4 |
+| pre-merge valuation | 6 | jenner 4, hunchback 1, preta_hbk 1 |
+| pre-merge conservation share | 3 | trebuchet_pooled 2, locust_pooled 1 |
+| no loadAmmo drop | 13 | trebuchet_pooled 3, trebuchet_last_round 10 |
+| T-212 commit `f6ed8f2` (the three T-339 rules pre-merge) | 22 | |
+| master `f35b93b` (all four pre-merge) | 29 | |
+
+Live, `test_val_fire_plan.py` on the `rl-firectl-dump` build: 40 of 41 pass; the one failure is the
+UrbanMech to-hit count floor (6 for 10, the same on master: Java-side coverage, T-352). On the main
+checkout (no `ammo_shots`): 28 pass, 12 skip (the shared-bin fixtures and the controls that need
+them), the same UrbanMech floor fails. Water / building cover: every `PLAN_CHOICE_RESIDUE` line is
+gone (the pins are now empty), `TestOldRules` passes. Unit pins: `test_fire_control.py::TestAmmoRules`.
+
+Behaviour change of the RL unit's own automatic fire (it uses the same plan, as Java's
+`PrincessFireProxy` does, which also runs `loadAmmo`): a shot no bin can supply is no longer
+declared (before: declared and the round not spent), and shared-bin launchers are rated at their
+share. Size: only on the last rounds of a shared bin.

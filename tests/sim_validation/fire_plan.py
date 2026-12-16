@@ -63,7 +63,25 @@ FIRE_PLAN_FIXTURES = {
                                       damage="weapon_last"),
     "fire_plan_jenner_hunchback": dict(rl=JR7D, opp=HBK, seed=6, facing="any", heat="warm",
                                        damage="weapon"),
+    # Shared bins, re-filled every round (``ammo``; T-339): the Trebuchet's two
+    # SRM 6 on one round per bin (each launcher's conservation share is 1;
+    # the second SRM 6 is dropped when it has to switch bins out of arc) and on
+    # one round in all (the second one is dropped); the Locust's two machine
+    # guns on two rounds. Need the report's ``ammo_shots`` (megamek
+    # ``rl-firectl-dump``): the injection is not always in force by the firing
+    # phase. Conftest ports 180-182.
+    "fire_plan_trebuchet_pooled": dict(rl=TBT, opp=TBT, seed=1, facing="any", heat="natural",
+                                       damage="none", ammo=[1, 1], port=180),
+    "fire_plan_trebuchet_last_round": dict(rl=TBT, opp=TBT, seed=2, facing="any", heat="natural",
+                                           damage="none", ammo=[1, 0], port=181),
+    "fire_plan_locust_pooled": dict(rl=LCT, opp=LCT, seed=4, facing="any", heat="natural",
+                                    damage="none", ammo=[2], port=182),
 }
+
+
+def needs_ammo_shots(name: str) -> bool:
+    """Whether the fixture is only valid with the report's ``ammo_shots``."""
+    return FIRE_PLAN_FIXTURES[name].get("ammo") is not None
 
 
 # Hex pairs on Woodland (low hex, high hex) whose line of sight runs along
@@ -154,10 +172,13 @@ def make_walk_action(seed: int, facing_mode: str = "face",
 def collect_fire_plan_trace(megamek_dir: str, port: int, rl_unit: str, opponent_unit: str,
                             seed: int = 1, facing_mode: str = "face",
                             heat_mode: str = "natural", damage: str = "none",
-                            max_rounds: int = 10,
+                            max_rounds: int = 10, ammo: list[int] | None = None,
                             board: str = "Map Set 6/16x17 Woodland",
                             start: tuple[tuple[int, int], tuple[int, int]] = ((8, 8), (8, 11))):
-    """One dual-bot Java game for the fire-plan comparison (see module docstring)."""
+    """One dual-bot Java game for the fire-plan comparison (see module docstring).
+
+    ``ammo``: rounds per bin (-1 = unchanged) injected into both units at every
+    movement decision, so every firing phase starts with these bins."""
     from tests.sim_validation.dual_collector import collect_dual_game_trace
     tol = HEAT_MODES[heat_mode]
     damaged: set[int] = set()
@@ -173,6 +194,8 @@ def collect_fire_plan_trace(megamek_dir: str, port: int, rl_unit: str, opponent_
         cap = (me.get("crit_state") or {}).get("heat_capacity")
         if tol is not None and cap is not None:
             fields["heat"] = max(0, cap + 5 - tol)
+        if ammo is not None:
+            fields["ammo"] = list(ammo)
         return fields or None
 
     trace = collect_dual_game_trace(
@@ -204,6 +227,9 @@ class PlanRecord:
     full_heat: int       # heat of every weapon the sim could fire (free twist / flip)
     rear: bool           # enemy outside every untwisted, unflipped upper-body arc
     detail: str = ""
+    # Java's plan leaves out an ammunition weapon that has rounds in its bins,
+    # can hit and would fit the heat tolerance (ammo conservation, loadAmmo)
+    ammo_left_out: bool = False
 
     @property
     def match(self) -> bool:
@@ -222,6 +248,8 @@ class PlanResult:
     # from ``firing.compute_to_hit`` on the same state, and how many were compared
     tn_errors: list[str] = field(default_factory=list)
     tn_compared: int = 0
+    # the reports carried the firing-time bins (``ammo_shots``)
+    ammo_shots: bool = False
 
     @property
     def mismatches(self) -> list[PlanRecord]:
@@ -325,6 +353,21 @@ def _steps_by_round(steps) -> dict[int, list]:
     return by_round
 
 
+def _standup_attempts(round_steps, ent: dict) -> int:
+    """Stand-up attempts of a unit this round (1 heat each, ``heat.movement_heat``):
+    one if it was prone at its own movement decision and then moved or is
+    standing at the firing phase (a random-walk move from prone starts with a
+    get-up step; the report has no count)."""
+    for st in round_steps:
+        if st.active_entity_id != ent.get("entity_id"):
+            continue
+        me = next((u for u in st.raw_obs.get("units", []) if u.get("id") == ent.get("entity_id")), None)
+        if me is not None and me.get("prone"):
+            return int(ent.get("moved") != "MOVE_NONE" or not ent.get("prone"))
+        return 0
+    return 0
+
+
 def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table,
                              plan_fn=None) -> PlanResult:
     """Compare the sim's firing plan with Java's for every reported firing phase.
@@ -334,6 +377,13 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
         unit_names: owner id -> sim template name.
         plan_fn: sim plan function ``(attacker, target, board, los_table) ->
             ((target, twist, flip, weapons), order)``; default ``sim_plan``.
+
+    The bins both units fire from are the report's ``ammo_shots`` (usable
+    rounds per bin at the firing turn; megamek ``rl-firectl-dump``) when the
+    Java build sends them: an injection made at a movement decision is not
+    always in force by the firing phase, so the observation's bins can be
+    wrong. The report's ``heat_buildup`` (Java ``Entity.heatBuildup``) must
+    equal the sim's ``heat.movement_heat`` of the rebuilt unit.
     """
     plan_fn = plan_fn or sim_plan
     result = PlanResult()
@@ -361,7 +411,25 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
             en = reconstruct_unit(pre_en, unit_names[enemy])
             _apply_fire_state(me, fr["rl_entity"])
             _apply_fire_state(en, fr["opp_entity"])
+            for u, ent in ((me, fr["rl_entity"]), (en, fr["opp_entity"])):
+                shots = ent.get("ammo_shots")
+                if shots is not None:
+                    result.ammo_shots = True
+                    if len(shots) != len(u.ammo_remaining):
+                        result.errors.append(f"round {rnd} owner {owner}: {len(shots)} Java bins, "
+                                             f"{len(u.ammo_remaining)} sim bins")
+                    else:
+                        u.ammo_remaining[:] = list(shots)
             where = f"round {rnd} owner {owner} ({unit_names[owner]})"
+            for u, ent in ((me, fr["rl_entity"]), (en, fr["opp_entity"])):
+                u.standup_attempts = _standup_attempts(by_round[rnd], ent)
+            if "heat_buildup" in fr["rl_entity"]:
+                from megamek_gym.sim.heat import movement_heat
+                if fr["rl_entity"]["heat_buildup"] != movement_heat(me):
+                    result.errors.append(
+                        f"{where}: heatBuildup java={fr['rl_entity']['heat_buildup']} "
+                        f"sim movement heat={movement_heat(me)} ({me.movement_type}, "
+                        f"{me.moved_hexes} hexes)")
             if fr["rl_entity"].get("heat_capacity") != me.heat_capacity:
                 result.errors.append(f"{where}: heat capacity java="
                                      f"{fr['rl_entity'].get('heat_capacity')} sim={me.heat_capacity}")
@@ -385,12 +453,20 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
             sp, sorder = plan_fn(me, en, board, los_table)
             tol = firing.heat_tolerance(me)
             full_heat, frontal = 0, False
+            java_keys = set(jp[0][3])
+            java_heat = sum(w.heat for w in me.template.weapons
+                            if _weapon_key(w.name, w.location) in java_keys)
+            ammo_left_out = False
             for wi, w in enumerate(me.template.weapons):
                 if (me.weapon_destroyed[wi] or me.loc_destroyed[w.location]
                         or not me.has_ammo_for(wi)):
                     continue
                 if firing.compute_to_hit(me, en, w, board, los_table) is not None:
                     full_heat += w.heat
+                    if (me.shots_left_for(wi) and java_keys
+                            and _weapon_key(w.name, w.location) not in java_keys
+                            and java_heat + w.heat <= tol):
+                        ammo_left_out = True
                 if (w.location not in (Location.RL, Location.LL)
                         and firing.compute_to_hit(me, en, w, board, los_table,
                                                   twisted_facing=me.facing) is not None):
@@ -399,9 +475,67 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
                 round_num=rnd, owner=owner, unit=unit_names[owner],
                 java=jp[0], sim=sp, java_order=jp[1], sim_order=sorder,
                 heat=me.heat, tolerance=tol, full_heat=full_heat, rear=not frontal,
+                ammo_left_out=ammo_left_out,
                 detail=(f"{where}: at ({me.x},{me.y}) f{me.facing} heat {me.heat} tol {tol} "
                         f"{me.movement_type}{' prone' if me.prone else ''} -> enemy ({en.x},{en.y}) "
                         f"dist {board.hex_distance(me.x, me.y, en.x, en.y)}"),
             )
             result.records.append(rec)
     return result
+
+
+# ---------------------------------------------------------------------------
+# The pre-merge Java's fire control, for the seeded-error controls
+# ---------------------------------------------------------------------------
+
+def _pre_merge_criticals_and_kill(target, damage, prob, direction):
+    """``firing._criticals_and_kill`` as the pre-merge Java had it: the
+    expected damage (P(hit) x damage on a hit) against the location, ``>``."""
+    expected = prob * damage
+    criticals = firing._ROLL_TWO * firing._EXPECTED_CRITICAL_HIT_COUNT * prob
+    kill = 0.0
+    table = (firing._HIT_PROB_RIGHT if direction == 2
+             else firing._HIT_PROB_LEFT if direction == 4 else firing._HIT_PROB_FRONT)
+    rear = direction == 3
+    headless_odds = 0.0
+    for i in range(8):
+        loc = Location(i)
+        while target.loc_destroyed[loc] and loc != Location.CT:
+            if loc == Location.HD:
+                headless_odds = table[Location.HD]
+                break
+            loc = firing._INNER_LOCATION[loc]
+        p_loc = table[loc] + table[loc] * headless_odds
+        front_a, rear_a, internal = target.armor[loc]
+        has_rear = target.template.armor[loc][1] > 0
+        armor = max(0, rear_a if (rear and has_rear) else front_a)
+        internal = max(0, internal)
+        if expected > armor + internal:
+            criticals += p_loc * prob
+            if loc in (Location.CT, Location.HD):
+                kill += p_loc * prob
+        elif expected > armor:
+            criticals += p_loc * prob * firing._EXPECTED_CRITICAL_HIT_COUNT
+    return criticals, kill
+
+
+#: rule -> (firing attribute, the pre-merge Java's version)
+PRE_MERGE_FIRE_CONTROL = {
+    # T-212: capacity - heat + 5, this round's movement and engine heat left out
+    "tolerance": ("heat_tolerance", lambda a: a.heat_capacity - a.heat + 5),
+    # T-339: kill / crit terms on the expected damage
+    "valuation": ("_criticals_and_kill", _pre_merge_criticals_and_kill),
+    # T-339: every launcher rates the whole pool of its bins
+    "pooled": ("conservation_shots", lambda a, wi: a.shots_left_for(wi)),
+    # T-339: no shot dropped by loadAmmo
+    "load_ammo": ("_load_ammo", lambda a, t, shots, board, los: shots),
+}
+
+
+def pre_merge_fire_control(monkeypatch, *rules: str) -> None:
+    """Switch ``firing`` back to the pre-merge Java's fire control for *rules*
+    (keys of ``PRE_MERGE_FIRE_CONTROL``), through ``monkeypatch``: seeded-error
+    controls only, never a production switch."""
+    for rule in rules:
+        attr, fn = PRE_MERGE_FIRE_CONTROL[rule]
+        monkeypatch.setattr(firing, attr, fn)
