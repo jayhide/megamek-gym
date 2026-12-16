@@ -22,10 +22,12 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
 
 from megamek_gym.sim import melee
 from megamek_gym.sim.board import BOARD
@@ -162,8 +164,7 @@ def test_state_reconstruction_matches_java():
                 _where(d), side)
 
 
-def test_each_attack_legality_to_hit_and_table():
-    """Legality, to-hit number and hit table of the four attacks, exact."""
+def _to_hit_errors() -> list[str]:
     errors = []
     for d in _decisions():
         a, t, fired = _pair(d)
@@ -189,11 +190,16 @@ def test_each_attack_legality_to_hit_and_table():
             table = melee.physical_hit_table(kind, a, t, BOARD)
             if table != _TABLES[j["table"]]:
                 errors.append(f"{_where(d)} {key}: sim table {table}, Java {_TABLES[j['table']]}")
-    errors = _without_old_java_rules("to_hit", errors)
+    return errors
+
+
+def test_each_attack_legality_to_hit_and_table():
+    """Legality, to-hit number and hit table of the four attacks, exact."""
+    errors = _without_old_java_rules("to_hit", _to_hit_errors())
     assert not errors, f"{len(errors)} mismatches:\n" + "\n".join(errors[:20])
 
 
-def test_damage_and_threat_arc():
+def _damage_errors() -> list[str]:
     errors = []
     for d in _decisions():
         a, t, _ = _pair(d)
@@ -205,7 +211,11 @@ def test_damage_and_threat_arc():
         if melee.threat_hit_arc(t, a) != _SIDES[d["arc"]]:
             errors.append(f"{_where(d)}: arc sim {melee.threat_hit_arc(t, a)}, "
                           f"Java {_SIDES[d['arc']]}")
-    errors = _without_old_java_rules("damage", errors)
+    return errors
+
+
+def test_damage_and_threat_arc():
+    errors = _without_old_java_rules("damage", _damage_errors())
     assert not errors, "\n".join(errors[:20])
 
 
@@ -220,8 +230,7 @@ def _sim_type(best) -> int | None:
     return _KICK_LEFT if idx == 1 else _KICK_RIGHT
 
 
-def test_choice_and_expected_damage_match_java():
-    """The attack Princess picks and its score, exactly (no tolerance)."""
+def _choice_errors() -> list[str]:
     errors = []
     for d in _decisions():
         a, t, fired = _pair(d)
@@ -235,8 +244,82 @@ def test_choice_and_expected_damage_match_java():
         elif best is not None and best["expected_damage"] != d["best_dmg"]:
             errors.append(f"{_where(d)}: score sim {best['expected_damage']!r}, "
                           f"Java {d['best_dmg']!r}")
-    errors = _without_old_java_rules("choice", errors)
+    return errors
+
+
+def test_choice_and_expected_damage_match_java():
+    """The attack Princess picks and its score, exactly (no tolerance)."""
+    errors = _without_old_java_rules("choice", _choice_errors())
     assert not errors, f"{len(errors)} of {len(_decisions())}:\n" + "\n".join(errors[:20])
+
+
+# The three rules as the sim had them before the port (branch base 4ab88f4,
+# the old Java's): test-side only, so that the exemptions above can be shown
+# to be exactly the rule change.
+def _old_compute_kick_tn(attacker, target, leg_idx, board=None):
+    leg_loc = Location.RL if leg_idx == 0 else Location.LL
+    if attacker.loc_destroyed[leg_loc]:
+        return None
+    if attacker.hip_hits[0] or attacker.hip_hits[1]:
+        return None
+    tn = attacker.template.piloting - 2
+    tn += melee._common_modifiers(attacker, target, board)
+    if attacker.upper_leg_destroyed[leg_idx]:
+        tn += 2
+    if attacker.lower_leg_destroyed[leg_idx]:
+        tn += 2
+    if attacker.foot_destroyed[leg_idx]:
+        tn += 1
+    return tn
+
+
+def _old_kick_damage(attacker, leg_idx, board=None):
+    if attacker.hip_hits[leg_idx]:
+        return 0
+    damage = math.floor(attacker.template.tonnage / 5)
+    multiplier = 1.0
+    if attacker.upper_leg_destroyed[leg_idx]:
+        multiplier /= 2.0
+    if attacker.lower_leg_destroyed[leg_idx]:
+        multiplier /= 2.0
+    out = math.floor(damage * multiplier)
+    leg_loc = Location.RL if leg_idx == 0 else Location.LL
+    if melee._location_wet(attacker, leg_loc, board):
+        out = math.ceil(out * 0.5)
+    return out
+
+
+def _old_punch_damage(attacker, arm_idx, board=None):
+    arm_loc = Location.RA if arm_idx == 0 else Location.LA
+    damage = math.ceil(attacker.template.tonnage / 10)
+    multiplier = 1.0
+    if attacker.upper_arm_destroyed[arm_idx]:
+        multiplier /= 2.0
+    if not melee._lower_arm_working(attacker, arm_idx):
+        multiplier /= 2.0
+    if attacker.shoulder_destroyed[arm_idx]:
+        damage = 0
+    out = math.floor(damage * multiplier)
+    if melee._location_wet(attacker, arm_loc, board):
+        out = math.ceil(out * 0.5)
+    return out
+
+
+@pytest.fixture
+def old_java_rules(monkeypatch):
+    monkeypatch.setattr(melee, "compute_kick_tn", _old_compute_kick_tn)
+    monkeypatch.setattr(melee, "kick_damage", _old_kick_damage)
+    monkeypatch.setattr(melee, "punch_damage", _old_punch_damage)
+
+
+def test_old_java_rules_are_exactly_the_exemptions(old_java_rules):
+    """With the pre-port rules substituted, the stored old-Java decisions agree
+    with no exemption at all: ``OLD_JAVA_RULES`` exempts the rule change and
+    nothing else (the tests above show each exempted decision disagrees on the
+    ported rules)."""
+    assert _to_hit_errors() == []
+    assert _damage_errors() == []
+    assert _choice_errors() == []
 
 
 _DECLARED = {"punch_left": _PUNCH_LEFT, "punch_right": _PUNCH_RIGHT,

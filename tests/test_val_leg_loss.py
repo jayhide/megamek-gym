@@ -114,9 +114,10 @@ class TestMovement:
             for s, me, en in _decisions(trace):
                 unit, enemy = _sim_unit(me), _sim_unit(en)
                 # Java enumerated these moves on the RL client's copy, which
-                # autoWakePilot has woken (the server keeps an unconscious pilot
-                # out and stands the unit still; the sim env offers only that,
-                # docs/java-bridge.md "Unconscious pilot"): compare on a conscious pilot
+                # autoWakePilot has woken (RLBotClient.java:715); the server
+                # plays a chosen get-up at IMPOSSIBLE, the sim offers the stay
+                # alone: known gap T-361 (test_val_get_up_immobile). Compared
+                # here on a conscious pilot
                 unit.unconscious = False
                 java = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
                         for m in s.raw_obs["legal_moves"]}
@@ -187,12 +188,13 @@ class TestPilotingRolls:
                 target = game.stand_up_target(unit)
                 act = s.raw_obs["legal_moves"][s.action_taken]
                 if unit.unconscious:
-                    # the pilot was knocked out in the last firing phase and
-                    # the bridge's client copy, which builds the list, has not
-                    # heard yet (the observation reads the server's crew):
-                    # Java offers the get-up and plays it at IMPOSSIBLE. The
-                    # sim's list, on the true state, is the stay alone, as
-                    # Java's own with the state known (test_val_get_up_immobile)
+                    # the pilot was knocked out in the last firing phase; the
+                    # bridge's autoWakePilot (RLBotClient.java:715, on in the
+                    # collector) cleared the flag on the client copy that builds
+                    # the list (the observation reads the server's crew), so
+                    # Java offers the get-up and the server plays it at
+                    # IMPOSSIBLE. The sim's list, on the true state, is the stay
+                    # alone: known gap T-361 (test_val_get_up_immobile)
                     assert target == IMPOSSIBLE
                     assert [m["mp_used"] for m in enumerate_moves(unit, game.board, enemy)] == [0]
                     unit.unconscious = False

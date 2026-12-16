@@ -1629,10 +1629,15 @@ class MovementPhaseMixin:
         An automatic base is the roll as it stands (``Entity.checkGetUp`` on
         ``getBasePilotingRoll``, Entity.java:9104; a modifier does not move an
         automatic result): ``IMPOSSIBLE`` for an unconscious pilot (Entity.java:
-        8892-8895), ``AUTOMATIC_FAIL`` otherwise. Neither list offers an
-        immobile unit a get-up (``movement.enumerate_moves``); Java plays one
-        when the bridge's client copy has not yet heard of the knock-out
-        (``test_val_get_up_immobile``, docs/experiments/2026-12-16-port-melee-getup.md)."""
+        8892-8895), ``AUTOMATIC_FAIL`` otherwise. The sim offers an immobile
+        unit the stay alone (``movement.enumerate_moves``). Java's search finds
+        the get-up (GET_UP skips ``isMovementPossible``, MoveStep.java:3164-3170)
+        and its RL list drops it at success probability 0, unless
+        ``auto_wake_pilot`` (on in ``MegaMekConfig``) has woken the client copy
+        of a knocked-out unit before the enumeration (RLBotClient.java:715): Java
+        then offers the get-up and plays it at IMPOSSIBLE. Known gap, a user
+        decision: docs/TODO.md T-361 (``test_val_get_up_immobile``,
+        docs/experiments/2026-12-16-port-melee-getup.md)."""
         base = unit.base_piloting_target()
         if base >= AUTOMATIC_FAIL:
             return base
