@@ -95,3 +95,84 @@ def compare_reports(steps, board, los_table) -> ReportResult:
                     res.errors.append(f"{where}: {w.name}: sim {tn} cover {sim_plus}, "
                                       f"Java {jw['to_hit_value']} [{desc}]")
     return res
+
+
+@dataclass
+class PlanResult:
+    errors: list[str] = field(default_factory=list)
+    checked: int = 0            # Java-declared weapons whose plan to-hit number was compared
+    submerged: int = 0          # ... of them fired from a submerged location
+    # weapons the sim's plan fires and Java's does not: weapon name -> plans
+    sim_only: Counter = field(default_factory=Counter)
+
+
+def compare_plans(steps, board, los_table) -> PlanResult:
+    """Princess's fire-phase plan of every firing report against the sim's.
+
+    Java's fire phase rates each shot at the real to-hit number
+    (Princess.java:1931 ``getBestFiringPlan`` -> ``getFullFiringPlan``,
+    FireControl.java:2377 -> ``buildWeaponFireInfo(..., guess=false)`` ->
+    ``calcRealToHit``, WeaponFireInfo.java:1084-1085), the same ComputeToHit
+    the report's telemetry carries per weapon (``to_hit_value``); its plan
+    sends no probability, so that number is the plan's. For every weapon of
+    Java's plan (``fire_plan``) the sim's ``best_firing_plan`` must fire it too,
+    rated at that number (``_Shot.tn``). Weapons the sim's plan fires on top
+    are counted in ``sim_only`` for the caller to pin."""
+    res = PlanResult()
+    names = trace_unit_names(steps)
+    by_round = _steps_by_round(steps)
+    for rnd in sorted(by_round):
+        pre_obs = by_round[rnd][-1].raw_obs
+        done = set()
+        for step in by_round.get(rnd + 1, []):
+            fr = step.raw_obs.get("firing_report")
+            if not fr or "rl_entity" not in fr or "opp_entity" not in fr or not fr.get("fire_plan"):
+                continue
+            owner, enemy = fr["rl_entity"]["owner"], fr["opp_entity"]["owner"]
+            if owner in done:
+                continue
+            done.add(owner)
+            pm, pe = extract_unit_state(pre_obs, owner), extract_unit_state(pre_obs, enemy)
+            if pm is None or pe is None:
+                continue
+            me, en = reconstruct_unit(pm, names[owner]), reconstruct_unit(pe, names[enemy])
+            _apply_fire_state(me, fr["rl_entity"])
+            _apply_fire_state(en, fr["opp_entity"])
+            where = f"round {rnd} owner {owner} ({me.x},{me.y}) -> ({en.x},{en.y})"
+            rated: dict[int, set[int]] = {}
+            make_shot = firing._make_shot
+
+            def recording(*args, **kwargs):
+                shot = make_shot(*args, **kwargs)
+                if shot is not None:
+                    rated.setdefault(shot.weapon, set()).add(shot.tn)
+                return shot
+            firing._make_shot = recording
+            try:
+                plan = firing.best_firing_plan(me, en, board, los_table)
+            finally:
+                firing._make_shot = make_shot
+            tel = {w["weapon_index"]: w for w in fr.get("rl_weapons") or []}
+            sim = Counter(me.template.weapons[wi].name for wi in plan.weapons)
+            java = Counter()
+            # Java's weapon indices are equipment numbers; the sim's plan is
+            # matched by name, the to-hit number by the sim weapon of that name
+            for jw in fr["fire_plan"]["weapons"]:
+                java[jw["weapon_name"]] += 1
+                t = tel.get(jw["weapon_index"]) or {}
+                want = max(2, t.get("to_hit_value") or 0)
+                cands = [wi for wi in plan.weapons
+                         if me.template.weapons[wi].name == jw["weapon_name"]
+                         and int(me.template.weapons[wi].location) == int(jw["location"])]
+                if not cands:
+                    res.errors.append(f"{where}: Java's plan fires {jw['weapon_name']}, the sim's does not")
+                    continue
+                got = set().union(*(rated.get(wi, set()) for wi in cands))
+                res.checked += 1
+                res.submerged += any(firing.weapon_submerged(me, me.template.weapons[wi]) for wi in cands)
+                if got != {want}:
+                    res.errors.append(f"{where}: {jw['weapon_name']}: sim plan to-hit {sorted(got)}, "
+                                      f"Java {want}")
+            for name, n in (sim - java).items():
+                res.sim_only[name] += n
+    return res

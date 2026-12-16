@@ -142,6 +142,24 @@ class TestWaterCover:
         want = {**SIM_ONLY.get(name, {}), **SIM_ONLY_UNEXPLAINED.get(name, {})}
         assert dict(res.sim_only) == want, dict(res.sim_only)
 
+    def test_submerged_weapon_plan(self, water_traces):
+        """Princess's fire-phase plan rates a submerged weapon's shot at a
+        target in depth-1 water at the real to-hit number, without the water's
+        +1 (``compare_plans``: Java's fire phase takes ``calcRealToHit``,
+        WeaponFireInfo.java:1084-1085; only the path ranker's GUESS plans use
+        ``guessToHitModifierForWeapon``, FireControl.java:1035-1049, which adds
+        it). The Locust stands in depth-2 water at (7,8), every location WET,
+        and fires its centre-torso Medium Laser at the Jenner standing in
+        depth 1 at (7,7): Java's plan 5 (walked, round 1) then 4."""
+        from tests.sim_validation.water_cover import compare_plans
+        board, los = _board(WATER_FIXTURES["water_depth2_depth1"][0])
+        res = compare_plans(water_traces["water_depth2_depth1"].steps, board, los)
+        assert not res.errors, "\n".join(res.errors)
+        assert res.checked >= 4 and res.submerged == res.checked, (res.checked, res.submerged)
+        # the sim's plans fire what Java's underwater weapon rules forbid
+        # (SIM_ONLY: the Locust's Machine Guns, the Jenner's whole loadout)
+        assert dict(res.sim_only) == {"Medium Laser": 16, "SRM 4": 4, "Machine Gun": 8}, dict(res.sim_only)
+
     def test_coverage(self, exchanges, reports, water_traces):
         """The duels contain what the rules are about (pinned seed)."""
         # Water from the bank: hits on the mek in the water (entity 1) on the

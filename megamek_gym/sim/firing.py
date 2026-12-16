@@ -59,8 +59,7 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                    board: Board, los_table: LosTable,
                    twisted_facing: int | None = None,
-                   arms_flipped: bool = False,
-                   princess_guess: bool = False) -> int | None:
+                   arms_flipped: bool = False) -> int | None:
     """Compute the to-hit target number (2d6 >=).
 
     Returns None if the shot is impossible.
@@ -74,10 +73,6 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         arms_flipped: With ``twisted_facing``: the arms are flipped, so arm
             weapons fire into the rear arc of the torso facing instead of their
             own arc (Java Mek.getWeaponArc with getArmsFlipped()).
-        princess_guess: Princess's own estimate (``FireControl.
-            guessToHitModifierForWeapon``, FireControl.java:1035-1049): the
-            water a standing target stands in gives its +1 whatever the
-            weapon (no submerged-weapon exception, ``water_cover_plus``).
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -174,7 +169,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # none; ``water_cover_plus``).
     if (line_cover
             or (board.has_any_building and short_building_cover(target, board))
-            or water_cover_plus(attacker, target, weapon, board, princess_guess)):
+            or water_cover_plus(attacker, target, weapon, board)):
         tn += 1
 
     # "target in a building hex": attacker and target inside the same
@@ -400,6 +395,7 @@ class _Shot(NamedTuple):
     damage: float      # damage on a hit, as Princess estimates it
     criticals: float   # expected criticals
     kill: float        # probability of destroying the head or center torso
+    tn: int = 0        # the to-hit number the plan rates the shot at
 
 
 class FirePlan(NamedTuple):
@@ -566,10 +562,17 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
                los_table: LosTable, facing: int, flipped: bool,
                dist: int, direction: int) -> _Shot | None:
     """Java WeaponFireInfo.initDamage for one weapon, or None when the shot is
-    not added to the full plan (FireControl.getFullFiringPlan)."""
+    not added to the full plan (FireControl.getFullFiringPlan).
+
+    The to-hit number is the real one: the fire phase builds every shot with
+    ``guess=false`` (FireControl.java:2416-2423), and ``initDamage`` then takes
+    ``calcRealToHit`` (WeaponFireInfo.java:1084-1085), the server's
+    ComputeToHit, submerged-weapon branch included. Only the path ranker's
+    GUESS plans use ``guessToHitModifierForWeapon`` (FireControl.java:1035-1049),
+    and the harness's ranker (RLPrincess.useQuickDamageEstimate) uses none."""
     w = attacker.template.weapons[wi]
     tn = compute_to_hit(attacker, target, w, board, los_table,
-                        twisted_facing=facing, arms_flipped=flipped, princess_guess=True)
+                        twisted_facing=facing, arms_flipped=flipped)
     if tn is None:
         return None
     prob = to_hit_probability(tn)
@@ -612,7 +615,7 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
                 kill += p_loc * prob
         elif expected > armor:
             criticals += p_loc * prob * _EXPECTED_CRITICAL_HIT_COUNT
-    return _Shot(wi, w.heat, prob, damage, criticals, kill)
+    return _Shot(wi, w.heat, prob, damage, criticals, kill, tn)
 
 
 def _plan_utility(shots: list[_Shot], tolerance: int, potential_mult: float,
@@ -987,16 +990,13 @@ def weapon_submerged(attacker: Unit, weapon: WeaponData) -> bool:
     return bool(st) and st[int(weapon.location)] == WET
 
 
-def water_cover_plus(attacker: Unit, target: Unit, weapon: WeaponData, board: Board,
-                     princess_guess: bool = False) -> bool:
+def water_cover_plus(attacker: Unit, target: Unit, weapon: WeaponData, board: Board) -> bool:
     """The water's own +1 "target has partial cover (water)"
     (ComputeTerrainMods.java:256-260, 268-295): the target in partial water
     (``water_partial_cover``) and the weapon not submerged (a submerged one
     takes the partial-cover table and no +1). The caller adds it only when
-    the line gave no cover (``addWaterPartial``). Princess's estimate has no
-    submerged-weapon branch (FireControl.java:1035-1049)."""
-    return (water_partial_cover(target, board)
-            and (princess_guess or not weapon_submerged(attacker, weapon)))
+    the line gave no cover (``addWaterPartial``)."""
+    return water_partial_cover(target, board) and not weapon_submerged(attacker, weapon)
 
 
 def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: LosTable,

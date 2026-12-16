@@ -19,7 +19,7 @@ Rules (merged Java file:line) and the sim change:
 
 | Rule | Java | Sim |
 |------|------|-----|
-| A standing mek in depth-1 water: +1 "target has partial cover (water)", only when the line gave none; not for a weapon in a WET location (that weapon gets the table only); Princess's estimate adds it regardless | `PartialCover.isInPartialWater` PartialCover.java:83-93; ComputeTerrainMods.java:256-260, 293-295; ComputeToHit.java:340; FireControl.java:1035-1049 | `firing.water_cover_plus`, `weapon_submerged`, `compute_to_hit(princess_guess=)` (`_make_shot` passes True) |
+| A standing mek in depth-1 water: +1 "target has partial cover (water)", only when the line gave none; not for a weapon in a WET location (that weapon gets the table only); Princess's fire-phase plans rate shots at this real number (only the path ranker's guess, unused by the harness's quick estimate, adds the +1 regardless) | `PartialCover.isInPartialWater` PartialCover.java:83-93; ComputeTerrainMods.java:256-260, 293-295; ComputeToHit.java:340; plans: FireControl.java:2377, 2416-2423, WeaponFireInfo.java:1084-1085 (guess: FireControl.java:1035-1049) | `firing.water_cover_plus`, `weapon_submerged`, `compute_to_hit` (`_make_shot` too; live `test_val_water_cover.py::test_submerged_weapon_plan`) |
 | Short-building cover: the target's level one below the roof (`relHeight() == BLDG_ELEV`), was `== 1` | WeaponAttackAction.java:796-817 | `firing.short_building_cover` |
 | One +1 for cover, never two (line cover and short building / water do not stack) | ComputeToHit.java:694-709; LosEffects.java:1176-1186 | `compute_to_hit` single `or`; `firing.partial_cover_plus` |
 | Inside one building: hit table "above" / "below" from the attacker's `getElevation()` (was 1 standing, 0 prone) | ComputeToHit.java:483, 2102-2107; ComputeTerrainMods.java:379-393 | `firing.inside_hit_table` |
@@ -51,7 +51,7 @@ Behaviour changes (all measured on this branch unless marked):
 - **Firing**: +1 to-hit for a standing target in depth-1 water (both sides' fire, Princess's plans);
   short-building cover moves from "ground floor of any building" to "one level below the roof";
   inside-building hit tables follow the attacker's elevation.
-- **Princess**: her fire plans see the water +1 (also for a submerged weapon, as FireControl does);
+- **Princess**: her fire plans see the water +1 (not for a submerged weapon: the fire phase takes the real to-hit);
   her jump odds into water and long-range jump probabilities use the flat 0 (depth 1 harder, depth 3+
   easier).
 - **Movement**: jumps into depth-1 water are harder (target +1), depth 3+ easier (-1), in the RL

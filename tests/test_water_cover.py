@@ -104,8 +104,11 @@ class TestCoverRules:
     def test_submerged_weapon_takes_the_table_and_no_plus_one(self):
         """``underWater`` (the weapon's location WET, ComputeToHit.java:340)
         against a target in partial water: the partial-cover table, no +1
-        (ComputeTerrainMods.java:269-272); Princess's own estimate adds it
-        anyway (FireControl.java:1035-1049)."""
+        (ComputeTerrainMods.java:269-272). Princess's fire-phase plan rates
+        the shot at that same number (``calcRealToHit``,
+        WeaponFireInfo.java:1084-1085); only the path ranker's guess
+        (FireControl.java:1035-1049) adds the +1, and the sim has no such
+        guess (live: ``test_val_water_cover.py::test_submerged_weapon_plan``)."""
         from megamek_gym.sim.breach import WET
         from megamek_gym.sim.unit import Location
         board, los = _board(BF2)
@@ -114,7 +117,10 @@ class TestCoverRules:
         att.loc_status = [0] * len(Location)
         att.loc_status[int(laser.location)] = WET
         assert firing.compute_to_hit(att, tgt, laser, board, los) == 4 + 2 + 1
-        assert firing.compute_to_hit(att, tgt, laser, board, los, princess_guess=True) == 4 + 2 + 1 + 1
+        wi = att.template.weapons.index(laser)
+        shot = firing._make_shot(att, tgt, wi, board, los, att.facing, False,
+                                 board.hex_distance(7, 13, 3, 13), 0)
+        assert shot is not None and shot.tn == 4 + 2 + 1
         assert firing.target_has_partial_cover(att, tgt, board, los)
 
     def test_same_pond_gets_line_cover_once(self):
