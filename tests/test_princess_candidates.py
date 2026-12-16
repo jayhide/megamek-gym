@@ -217,6 +217,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_java_pick_is_first_under_the_sim_keys()
 
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_java_pick_is_first_under_the_sim_keys()
+
     # Java's jump MP is below the sim's: a jump jet is hit, which the sim's
     # unit does not model (docs/sim-status.md). Not compared.
     JUMP_JETS_HIT = {

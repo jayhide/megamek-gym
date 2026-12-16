@@ -268,6 +268,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_choice(_herding_filtered.__wrapped__()[0])
 
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_choice(_herding_filtered.__wrapped__()[0])
+
     def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
         sim's order (up to the tie-break stand-in)."""

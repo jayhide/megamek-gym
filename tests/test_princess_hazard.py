@@ -605,6 +605,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_hazard_and_rank_of_the_sims_paths()
 
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_hazard_and_rank_of_the_sims_paths()
+
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path
         whose end state Java ranked is Java's, and its rank is Java's bit for

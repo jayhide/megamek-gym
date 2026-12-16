@@ -37,6 +37,7 @@ def _fresh_copy():
     (princess, "physical_context"),
     (princess, "my_physical_damage_of"),
     (princess, "their_physical_threat"),
+    (princess, "position_hold_credit"),
 ])
 def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     own = getattr(mod, name)
@@ -98,6 +99,7 @@ def test_switches_apply_and_undo():
         assert princess.physical_context is pm.old_physical_context                 # physical: default
         assert princess.my_physical_damage_of is pm.old_my_kick_damage
         assert princess.their_physical_threat is pm.old_their_kick_damage
+        assert princess.position_hold_credit is pm.old_position_hold_credit         # hold: default
         pm.pre_merge_rules(m, unmoved=True)
         assert princess.attacker_movement_damage_discount is pm.old_attacker_movement_damage_discount
         assert princess.incoming_fire_terrain_discount is pm.old_incoming_fire_terrain_discount
@@ -122,6 +124,15 @@ def test_switches_apply_and_undo():
                                                     pm.NEW_THEIR_PHYSICAL)
         pm.pre_merge_rules(m, physical=False)
         assert princess.physical_context is pm.NEW_PHYS_CONTEXT
+        pm.merged_rules(m)
+        # hold (T-331): on by default, undone by merged_hold / merged_rules, off when asked
+        assert princess.position_hold_credit is pm.NEW_HOLD
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, physical=False)
+        assert princess.position_hold_credit is pm.old_position_hold_credit
+        pm.merged_hold(m)
+        assert princess.position_hold_credit is pm.NEW_HOLD
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, physical=False, hold=False)
+        assert princess.position_hold_credit is pm.NEW_HOLD
         pm.merged_rules(m)
         # posture (T-330): off unless asked, both hooks, undone by merged_posture / merged_rules
         mixin = game_movement.MovementPhaseMixin

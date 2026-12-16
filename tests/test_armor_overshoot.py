@@ -148,9 +148,15 @@ class TestNotInTheObservationOrReward:
         assert view["armor_overshot"] == ["LA"]
         # beyond the observation: the arms, clubs and locations lost her
         # physical terms read (``princess_physical.arm_state``, T-213)
-        extra = {"armor_overshot", "arms", "clubs", "loc_bad"}
+        # and the hold credit's heat profile (``princess_hold``, T-331): the
+        # unit's gunnery, heat capacities and each weapon's heat / rack
+        extra = {"armor_overshot", "arms", "clubs", "loc_bad",
+                 "gunnery", "heat_capacity", "water_bonus_1", "water_bonus_deep"}
         assert set(view) - set(u.to_obs_dict()) == extra
-        assert {k: v for k, v in view.items() if k not in extra} == u.to_obs_dict()
+        profile = {"heat", "cluster_size", "per_missile"}
+        rest = {k: v for k, v in view.items() if k not in extra}
+        rest["weapons"] = [{k: v for k, v in w.items() if k not in profile} for w in rest["weapons"]]
+        assert rest == u.to_obs_dict()
         # the bias: left = -3 + LL + LT against the right side's
         left = -3 + sum(u.armor[loc][0] for loc in (Location.LL, Location.LT))
         right = sum(u.armor[loc][0] for loc in (Location.RA, Location.RL, Location.RT))

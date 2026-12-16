@@ -69,7 +69,8 @@ FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
 # closing incentive, square-up facing and their inputs; T-332's fire
 # estimates, discounts and hex labels (partial cover: depth-1 water, not on
 # the open boards); T-213's physical terms; T-330's aggression term, posture
-# and current distance (its posture replay: ``test_posture_replay``). The fire estimates' damage
+# and current distance (its posture replay: ``test_posture_replay``); T-331's
+# hold credit, its quality and the water labels. The fire estimates' damage
 # totals and bravery are not pinned there: the water hazard differs (T-334).
 T214_FIELDS = ("closeRangeIncentive", "facingMod", "rlClosePremium", "rlCloseProximity", "rlMelee",
                "rlSquareUp")
@@ -79,8 +80,9 @@ T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDisc
 # unmoved: the flank kick), water and the bridge included
 T213_FIELDS = ("myAttackPhysical", "rlEnemyPhys")
 T330_FIELDS = ("aggressionMod", "combatPosture", "rlCurDist")
+T331_FIELDS = ("positionHoldMod", "positionQuality", "rlHeatSinkBoost", "rlHeatSinkHex")
 TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz",
-                         T214_FIELDS + T332_FIELDS + T213_FIELDS + T330_FIELDS)}
+                         T214_FIELDS + T332_FIELDS + T213_FIELDS + T330_FIELDS + T331_FIELDS)}
 
 
 class Pending(tuple):
@@ -113,7 +115,6 @@ SIM_ABSENT = {
 NOT_COMPARED = ("isSprinting",)
 SUBSETS = ("moved", "unmoved")
 
-T331 = PENDING("T-331")
 # Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through, the sim
 # not (TODO.md T-079); the only moved-enemy fire estimates off
 _DIVIDED_MINE = {("Woodland", "Locust", 5, 2, 0), ("Woodland", "Locust", 6, 2, 0)}
@@ -146,39 +147,39 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "facingMod": _both(MATCHES),                   # T-214's square-up included
     "rlSelfPres": _both(MATCHES),
     "sprintExposurePenalty": _both(MATCHES),       # no sprint in this set (T-333: the sprint set)
-    "positionHoldMod": _both(T331),
+    "positionHoldMod": _both(MATCHES),            # T-331, ported (a zero-hex path in contact)
     "rlAerospace": _both(MATCHES),
     "rlOffBoard": _both(MATCHES),
-    "utility": _both(PENDING("T-331")),
-    # inputs of the new terms (T-214's, T-330's, T-332's ported; the others the sim has none of yet)
+    # every term ported: the divided-line decisions (T-079) are the only ones off
+    "utility": {"moved": KNOWN("T-079", _DIVIDED_MINE | _DIVIDED_THEIRS), "unmoved": MATCHES},
+    # inputs of the new terms (T-214's, T-330's, T-331's, T-332's, all ported)
     "rlClosePremium": _both(MATCHES),
     "rlCloseProximity": _both(MATCHES),
     "rlMelee": _both(MATCHES),
     "rlSquareUp": _both(MATCHES),
     "combatPosture": _both(MATCHES),               # T-330: the sim's replayed posture
     "rlCurDist": _both(MATCHES),                   # the DEFEND gate reads her current distance
-    "positionQuality": _both(T331),
-    "rlHeatSinkBoost": _both(T331),
+    "positionQuality": _both(MATCHES),            # T-331: P x max damage x boost - damage taken
+    "rlHeatSinkBoost": _both(MATCHES),            # 1 on every stored path (TODO.md T-470)
     "rlMoveDiscount": _both(MATCHES),              # T-332, ported (an input on every path)
     "rlTerrainDiscount": _both(MATCHES),
     "rlConcealment": _both(MATCHES),
     "rlConcealmentEdge": _both(MATCHES),
     "rlPartialCover": _both(MATCHES),
-    "rlHeatSinkHex": _both(T331),
+    "rlHeatSinkHex": _both(MATCHES),
 }
 STATUS = {(f, s): v for f, by in STATUS_BY_FIELD.items() for s, v in by.items()}
 
 # Terms that read other pending terms' values, and what they wait for
-DEPENDS = {
-    "utility": ("T-331",),
-}
+# (none left: every audited term of the open boards is ported)
+DEPENDS: dict[str, tuple] = {}
 
 # What the replay compares of each fixture, and why the rest is left out
 FILTER = {"open": {"compared": 849, "not Engaged": 88, "fell (stored state is after her move)": 13,
                    "her unit already moved": 17, "stale list": 6, "Java path not a sim candidate": 4},
           "bf2": {"compared": 221, "not Engaged": 34, "stale list": 1, "Java path not a sim candidate": 0}}
 # Java's pick among the sim's best keys (rank, hexes moved, expected damage)
-CHOICE = {"open": PENDING("T-331")}
+CHOICE = {"open": MATCHES}
 # Java's posture per decision against the sim's (replayed over each game: _sim_posture)
 POSTURE = {"open": MATCHES}
 # The stored posture records by Java's posture (test_posture_record)
@@ -550,7 +551,7 @@ class TestOnlyTheAuditedCauses:
 # "Separability"): a pending cause is active on a decision where one of its
 # fields mismatches on a kept path; a ported cause, which mismatches nowhere,
 # where Java's own value (on the decision's subset) shows it acting.
-CAUSE_FIELDS = {"T-331": ("positionHoldMod",)}
+CAUSE_FIELDS: dict[str, tuple] = {}
 CAUSE_SUBSET: dict[str, str] = {}
 PORTED = {
     # the closing incentive acts (and square-up needs it > 0)
@@ -564,6 +565,8 @@ PORTED = {
         java["myAttackPhysical"] != 0 or java["rlEnemyPhys"] != 0),
     # DEFEND with her current distance in contact: the aggression term is 0
     "T-330": lambda java, sub: java["combatPosture"] == 1.0 and java["rlCurDist"] <= 15,
+    # a hold credit (a zero-hex path in contact with a positive exchange)
+    "T-331": lambda java, sub: java["positionHoldMod"] != 0,
 }
 # Active cause sets per compared decision (the entry's separability table)
 CAUSE_SETS = {"open": Counter({
@@ -580,10 +583,16 @@ CAUSE_SETS = {"open": Counter({
 # at the bridge (2,6) and beside it that Java's lack (TODO.md T-410): the
 # convex area, hence the range of both unmoved estimates, differs
 _BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
+# BattleForce 2 Preta at the road hexes (3,5) / (4,5): the sim scores a
+# piloting roll on paths whose Java successProbability is 1.0 (TODO.md
+# T-471), zero-hex ones included, so her hold quality differs there (credit 0
+# both ways)
+_BF2_ROAD_PSR = {("BattleForce", "Preta", 2, 5, 0), ("BattleForce", "Preta", 3, 14, 0)}
 TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
-              ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS)}
+              ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
+              ("bf2", "positionQuality", "moved"): KNOWN("T-471", _BF2_ROAD_PSR)}
 # Decisions whose every active cause is ported: utility exact on every kept path
-UTILITY_EXACT = {"open": 768}
+UTILITY_EXACT = {"open": 846}
 
 
 def _causes(sub: str, paths, ident=None) -> tuple:

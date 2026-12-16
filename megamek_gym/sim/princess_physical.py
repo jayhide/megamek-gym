@@ -52,6 +52,7 @@ from typing import NamedTuple
 from megamek_gym.reward import hex_distance as _hex_distance_math, weapon_unusable
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import java_hex_direction, target_movement_modifier, to_hit_probability
+from megamek_gym.sim.heat import compute_water_heat_bonus
 from megamek_gym.sim.los import (
     _degree, _intervening, _intervening_split, _mek_elevation, _translated, java_los,
     los_in_building,
@@ -84,6 +85,18 @@ def princess_view(unit) -> dict:
                              if unit.armor_overshot[loc][0] and not unit.loc_destroyed[loc]]
     # her physical guesses' arms, clubs and locations (``arm_state``, T-213)
     obs.update(arm_state(unit))
+    # the hold credit's heat-sink boost (``princess_hold``, T-331): Java's
+    # ``DamageProfile`` reads the crew's gunnery, each weapon's heat and
+    # cluster rack, ``getHeatCapacity`` and, standing in water,
+    # ``getHeatCapacityWithWater`` (the sinks underwater: depth 1 or 2+)
+    obs["gunnery"] = unit.template.gunnery
+    obs["heat_capacity"] = unit.heat_capacity
+    obs["water_bonus_1"] = compute_water_heat_bonus(unit, 1)
+    obs["water_bonus_deep"] = compute_water_heat_bonus(unit, 2)
+    for wd, w in zip(obs["weapons"], unit.template.weapons):
+        wd["heat"] = w.heat
+        if w.is_cluster:
+            wd["cluster_size"], wd["per_missile"] = w.cluster_size, w.damage
     return obs
 
 

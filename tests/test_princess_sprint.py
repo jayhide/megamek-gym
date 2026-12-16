@@ -541,6 +541,16 @@ class TestAgainstJava:
                    if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
         assert changed
 
+    def test_the_merged_hold_rule_differs(self, monkeypatch):
+        """Under the merged Java's position-hold credit (T-331: a zero-hex
+        path in contact earns its exchange) the pre-merge records no longer
+        replay as pinned: the ``hold`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hold
+        merged_hold(monkeypatch)
+        changed = [c for c in EXACT_CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
     def test_she_sprints(self):
         """What the exact cells pin, in total: sprint decorations, sprint
         paths ranked bit for bit (with own damage: scored as if she could

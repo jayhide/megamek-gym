@@ -43,6 +43,7 @@ from megamek_gym.sim.princess_physical import (
 from megamek_gym.sim.princess_physical import (
     my_physical_damage as my_physical_damage_of,
 )
+from megamek_gym.sim.princess_hold import position_hold_credit
 from megamek_gym.sim.princess_posture import THREAT_CONTACT_RANGE
 
 # Java default behavior settings (all index 5)
@@ -835,9 +836,20 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
                                                            board, cache["bias"])
 
+    # --- positionHoldMod: a path that moves no hex within contact range
+    # holds its exchange (calculatePositionHoldMod, BasicPathRanker.java:
+    # 2244-2245, 2400-2437; T-331, princess_hold): on the clipped copy's end
+    # hex and hexes moved, with the bravery term's inputs and the posture ---
+    hold_dist = board.hex_distance(dest_x, dest_y, ex, ey)
+    hold_mod, hold_quality, hold_boost = position_hold_credit(
+        move, unit_obs, board, hold_dist, success_prob, max_damage_done, expected_damage_taken,
+        defend, _HYPER_AGGRESSION)
+
     # Java's sum order (BasicPathRanker.java:2256-2269; the terms the sim
-    # does not have are 0 there in 1v1 and change no value)
+    # does not have are 0 there in 1v1 and change no value): the hold credit
+    # after the facing term (:2266)
     utility = -fall_mod + bravery_mod - aggression_mod + close_incentive - herding_mod - facing_mod
+    utility += hold_mod
     if parts is not None:
         parts.update(closeRangeIncentive=close_incentive, rlMelee=melee,
                      rlSquareUp=1.0 if square_up else 0.0)
@@ -861,6 +873,15 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      rlConcealment=float(cov.concealment),
                      rlConcealmentEdge=1.0 if cov.concealment_edge else 0.0,
                      rlPartialCover=1.0 if cov.partial_cover else 0.0)
+        # T-331: quality and credit (0 where it exits early), the boost where
+        # the dump logs it (a zero-hex path within contact range), the end
+        # hex's water label on the path as listed (HexProperties.heatSink:
+        # depth >= 1, HexPropertiesMap.java:124, 136)
+        parts.update(positionQuality=hold_quality, positionHoldMod=hold_mod,
+                     rlHeatSinkHex=1.0 if board.in_bounds(ux, uy) and board.water_depth(ux, uy) >= 1
+                     else 0.0)
+        if hold_boost is not None:
+            parts["rlHeatSinkBoost"] = hold_boost
     return (utility, max_damage_done)
 
 

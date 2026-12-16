@@ -43,10 +43,16 @@ records that use it.
   through ``princess`` directly, under ATTACK (``defend`` False), the old
   Java's only rule. The merged rule is pinned by
   ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_posture.py``.
+* ``hold`` (T-331): Princess without upstream's position-hold credit
+  (``princess.position_hold_credit`` 0: the pre-merge Java had no such term).
+  On by default in ``pre_merge_rules``, as ``physical``: every stored
+  old-Java Princess set predates it (a set without a zero-hex path in contact
+  with a positive exchange is not touched); the merged rule is pinned by
+  ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_hold.py``.
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_movement, movement, princess, princess_paths
+from megamek_gym.sim import firing, game_movement, movement, princess, princess_hold, princess_paths
 from megamek_gym.sim import princess_physical as pp
 from megamek_gym.sim.elevation import unit_elevation
 
@@ -72,6 +78,7 @@ _OWN_SPEC = {
     "NEW_PHYS_CONTEXT": (princess, "physical_context", pp.__name__, "physical_context"),
     "NEW_MY_PHYSICAL": (princess, "my_physical_damage_of", pp.__name__, "my_physical_damage"),
     "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
+    "NEW_HOLD": (princess, "position_hold_credit", princess_hold.__name__, "position_hold_credit"),
     "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
                     "MovementPhaseMixin.princess_defends"),
     "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
@@ -238,6 +245,11 @@ def old_their_kick_damage(move: dict, unit_obs: dict, ctx, board) -> float:
     return old_kick_expected(ctx.their_kick_dmg, old_their_kick_tn(move, unit_obs, ctx, board))
 
 
+def old_position_hold_credit(*_args, **_kw) -> tuple[float, float, None]:
+    """The pre-merge Princess: no hold credit (T-331)."""
+    return 0.0, 0.0, None
+
+
 def _old_princess_defends(self) -> bool:
     """The pre-merge Princess: no posture (ATTACK)."""
     return False
@@ -249,7 +261,8 @@ def _old_princess_defends_preview(self, enemy_xy) -> bool:
 
 
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
-                    unmoved: bool = False, physical: bool = True, posture: bool = False) -> None:
+                    unmoved: bool = False, physical: bool = True, posture: bool = False,
+                    hold: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
     if posture:
@@ -258,6 +271,8 @@ def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: boo
         if _in_force("NEW_DEFENDS_PREVIEW"):
             m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview",
                       _old_princess_defends_preview)
+    if hold and _in_force("NEW_HOLD"):
+        m.setattr(princess, "position_hold_credit", old_position_hold_credit)
     if closing and _in_force("NEW_CLOSING"):
         m.setattr(princess, "close_range_incentive", old_close_range_incentive)
     if physical:
@@ -298,6 +313,14 @@ def merged_rules(m) -> None:
     merged_unmoved(m)
     merged_physical(m)
     merged_posture(m)
+    merged_hold(m)
+
+
+def merged_hold(m) -> None:
+    """The merged Java's position-hold credit alone with the ``monkeypatch``
+    *m*: the old-record tests' control that the ``hold`` switch is
+    load-bearing (T-331)."""
+    m.setattr(princess, "position_hold_credit", _own("NEW_HOLD"))
 
 
 def merged_physical(m) -> None:
