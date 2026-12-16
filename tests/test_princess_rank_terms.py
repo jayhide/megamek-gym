@@ -73,7 +73,8 @@ FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
 # hold credit, its quality and the water labels; T-334 / T-351's water terms
 # (the path success probability with the water-entry forgiveness, the fall
 # term, the water hazard). The damage totals and bravery are not pinned
-# there: T-410's bridge ends and T-471's road rolls reach them.
+# there: T-471's road rolls reach them (and reached T-410's bridge ends, Java's
+# since her runs onto the bridge deck off its exits are illegal, T-601).
 T214_FIELDS = ("closeRangeIncentive", "facingMod", "rlClosePremium", "rlCloseProximity", "rlMelee",
                "rlSquareUp")
 T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDiscount", "rlConcealment",
@@ -611,11 +612,10 @@ CAUSE_SETS = {"open": Counter({
     ("T-330",): 4, ("T-331",): 2, ("T-213",): 2, ("T-330", "T-331"): 1,
     # the divided-line decisions (T-079, KNOWN on braveryMod): their own cause
     ("T-079", "T-213", "T-214", "T-330"): 3})}
-# Accepted gaps of single-port fixtures: BattleForce 2 Locust seed 0 round 2,
-# the sim's potential end positions of the unmoved RL unit include end states
-# at the bridge (2,6) and beside it that Java's lack (TODO.md T-410): the
-# convex area, hence the range of both unmoved estimates, differs
-_BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
+# Accepted gaps of single-port fixtures. (BattleForce 2 Locust seed 0 round
+# 2, the unmoved RL unit's end positions at the bridge (2,6) and beside it
+# that Java's lack, former T-410, is exact: the RL unit's runs onto the deck
+# off its exits are illegal, T-601.)
 # BattleForce 2 Preta seed 3 round 14 at the road hex (4,5): the sim scores a
 # piloting roll on paths whose Java successProbability is 1.0 (TODO.md T-471).
 # The other five decisions once pinned here (Preta seed 2 round 5, seed 3
@@ -623,9 +623,7 @@ _BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
 # the raw candidates, not from the validated paths first as the game does
 # (``_paired``); with the game's order they are exact
 _BF2_ROAD_MOVED = {("BattleForce", "Preta", 3, 14, 0)}
-TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
-              ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
-              **{("bf2", f, "moved"): KNOWN("T-471", _BF2_ROAD_MOVED)
+TERM_KNOWN = {**{("bf2", f, "moved"): KNOWN("T-471", _BF2_ROAD_MOVED)
                  for f in ("successProbability", "fallMod")}}
 # Decisions whose every active cause is ported: utility exact on every kept path
 UTILITY_EXACT = {"open": 846}

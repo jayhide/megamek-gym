@@ -584,12 +584,12 @@ COVERAGE = {'1000 by [0, 1]': 1,
 SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
                  'compared, unit paths': 198,
                  'decisions': 238,
-                 'decisions with every rank exact': 208,
+                 'decisions with every rank exact': 213,
                  "end state listed more often in Java's list": 11,
                  'end states with a hazard': 5269,
-                 'end states with a hazard: rank exact': 5159,
+                 'end states with a hazard: rank exact': 5196,
                  'end states without a hazard': 36462,
-                 'end states without a hazard: rank exact': 36349,
+                 'end states without a hazard: rank exact': 36364,
                  "not compared: behaviour is not Java's": 1,
                  'not compared: her unit has moved': 3,
                  "not compared: stored units are not the ranker's": 2},
@@ -615,7 +615,12 @@ SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
 #   are the far edge.
 # (Ten former entries -- T-621's seven, the flank-kick term against an RL
 # Jenner, two T-623, one T-625 -- are exact since Princess's jump list has no
-# collapse margin, T-641; with the margin put back all ten return.)
+# collapse margin, T-641; with the margin put back all ten return. Five more
+# -- north Locust s2 r15 (T-620: a unit path over the bridge whose
+# CLIMB_MODE_ON step puts her start hex's water in, ``_mark_bridge_climbs``),
+# north Locust s3 r9, pond Locust s1 r2 (T-623), pondarm / pondrt Locust s2
+# r4 (T-622) -- are exact since her paths over BattleForce 2's bridge are
+# Java's, 2026-12-16-port-t601-bridges.)
 RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('bridge', 'Hunchback', 0, 3, 0): 'T-620',
  ('bridge', 'Hunchback', 1, 8, 0): 'T-625',
@@ -644,13 +649,9 @@ RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('deepleg', 'UrbanMech', 0, 20, 0): 'T-620',
  ('deeprt', 'Jenner', 1, 3, 0): 'T-625',
  ('deeprt', 'Preta', 3, 11, 0): 'T-623',
- ('north', 'Locust', 2, 15, 0): 'T-620',
- ('north', 'Locust', 3, 9, 0): 'T-623',
- ('pond', 'Locust', 1, 2, 0): 'T-623',
  ('pond', 'Trebuchet', 1, 2, 0): 'T-623',
  ('pond', 'UrbanMech', 2, 20, 0): 'T-625',
  ('pond', 'UrbanMech', 2, 21, 0): 'T-625',
- ('pondarm', 'Locust', 2, 4, 0): 'T-622',
  ('pondarm', 'Preta', 2, 10, 0): 'T-625',
  ('pondleg', 'Locust', 0, 9, 0): 'T-623',
  ('pondleg', 'Locust', 0, 10, 0): 'T-623',
@@ -659,8 +660,7 @@ RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('pondlt', 'Locust', 3, 10, 0): 'T-622',
  ('pondlt', 'Preta', 1, 3, 0): 'T-623',
  ('pondlt', 'Trebuchet', 1, 3, 0): 'T-620',
- ('pondrt', 'Hunchback', 3, 5, 0): 'T-625',
- ('pondrt', 'Locust', 2, 4, 0): 'T-622'}
+ ('pondrt', 'Hunchback', 3, 5, 0): 'T-625'}
 # decisions whose hazard values on an end state Java ranked are not Java's
 # (T-620; each is in RANK_OFF)
 HAZARD_DIFFERS = [('bridge', 'Hunchback', 0, 2, 0),
@@ -669,18 +669,16 @@ HAZARD_DIFFERS = [('bridge', 'Hunchback', 0, 2, 0),
  ('deepinlt', 'UrbanMech', 1, 2, 0),
  ('deepleg', 'Preta', 1, 14, 0),
  ('deepleg', 'UrbanMech', 0, 20, 0),
- ('north', 'Locust', 2, 15, 0),
  ('pondlt', 'Hunchback', 3, 5, 0),
  ('pondlt', 'Trebuchet', 1, 3, 0)]
 # decisions with an end state whose rank is off by the term (T-620), and
 # such entries
 FAULT_DECISIONS = [('bridge', 'Hunchback', 0, 2, 0),
- ('bridge', 'Hunchback', 0, 3, 0),
- ('north', 'Locust', 2, 15, 0)]
-FAULTS = 51
+ ('bridge', 'Hunchback', 0, 3, 0)]
+FAULTS = 16
 # test_control_sim_side: with the term out of the score, the end states
 # whose rank is then the term's fault
-NO_TERM_FAULTS = 7589
+NO_TERM_FAULTS = 7591
 
 
 class TestAgainstJava:
