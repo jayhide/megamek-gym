@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -31,6 +32,9 @@ from megamek_gym.sim import princess
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.princess import rank_moves, select_move
 from megamek_gym.sim.princess_paths import candidate_paths, validate_paths
+
+# ``princess_path_states`` lives in tools/validation (as in test_princess_candidates).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
 
 FIXTURE = Path(__file__).parent / "data" / "princess_tie_states.json.gz"
 ORDER_FIXTURE = Path(__file__).parent / "data" / "princess_tie_order_states.json.gz"
