@@ -124,6 +124,11 @@ newly passes.
   (the new files untracked at the time; since fixed) and `test_pathfind_ext::test_eval_fails_at_start_when_the_compiled_form_is_expected`
   (passes alone: it starts `eval.py`, a workstation job that queues for memory, while the suite and another agent's
   suite filled the budget; not touched by this branch).
+- `tools/validation/game_hash.py check` (not re-recorded): `game_hashes.json` 320 of 320 games differ from the
+  references (merged tree: 320), `game_hashes_long.json` 88 of 88 (merged: 88); the hold credit changes 69 of the 320
+  and 17 of the 88 digests relative to the merged tree's. Compiled and `MEGAMEK_PURE_PYTHON_PATHFIND=1` give the same
+  DIFF lines. Parity gate: not run (assignment).
+- `tests/test_tracking_docs.py`, `tests/test_doc_consistency.py`: pass.
 
 ## Conclusion
 
