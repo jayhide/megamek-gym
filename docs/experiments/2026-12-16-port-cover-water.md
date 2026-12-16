@@ -122,6 +122,18 @@ submerged weapon (`princess_guess` removed); the three `PLAN_CHOICE_RESIDUE` pin
 the same single MOVED group with the same numbers (park3-13, WIN +10.0, LOSS -7.8), none BRANCH.
 Game-hash check: still 61 of 320 and 16 of 88 games differ (not re-recorded).
 
+**Integration** (branch `sim-integ-1216`: master `dc2c9cd` + this branch + `port-melee-getup`, merge
+`b71d206`; conflicts in `docs/TODO.md` and the index only; measured). `ruff` clean. Unit `-n 6`:
+3,612 passed, 7 failed (6 `test_game_hash`, Preta T-291), 386 s. Parity gate: the same single MOVED
+group (park3-13, WIN +10.0, LOSS -7.8), none BRANCH. Game hash before re-recording: 78 of 320 and 18
+of 88 games differ, the exact union of the two branches' sets (cover 61 / 16, melee 22 / 3, overlap
+5 / 1), the same games compiled and pure Python. Live validation on the new Java (`39282d3e55`): 288
+passed, 41 failed of 329; against master's 48 the water-cover 6 and the leg-loss get-up record pass,
+no new failure (`[legged_prone_trace]` now stops at T-360). Integration 25 / 26:
+`test_validate_caches_los[rl_prone]` ended by a Java victory in round 1 before the RL unit moved
+first, a Java-only game whose harness files are master's. Re-recorded on `b71d206` (both forms
+IDENTICAL); unit suite after: 3,618 passed, Preta T-291 alone failing.
+
 ## Conclusion
 
 Both T- lines are ported and pinned live; T-210 and T-211 are deleted. What stays: the old-rule
