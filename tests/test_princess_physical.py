@@ -516,7 +516,24 @@ class TestScoreWiring:
             ctx = pp.physical_context(pp.princess_view(opp), pp.princess_view(rl), g.board, True)
             assert pp.their_kick_tn(move, opp.to_obs_dict(), ctx, g.board) == (3 if rf != d else None)
             out.append(pp.their_physical_threat(move, pp.princess_view(opp), ctx, g.board))
-        assert out[0] > math.floor(rl.template.tonnage / 5) * pp.to_hit_probability(3)
+        # Facing her, by hand from the Java rule: calculateEnemyPhysicalThreat
+        # (BasicPathRanker.java:704-721) takes the best of the kick and the two
+        # punches together; each is physicalThreatValue (:731-742): expected
+        # damage + criticals x 30 + pilot hits x 100 + kill odds x 1000, from
+        # PhysicalInfo.initDamage (PhysicalInfo.java:189-357). Level, both
+        # standing: punches on the punch table, the kick on the kick table,
+        # from the front (direction 0). A punch: TN 5 (piloting 5), P = 83.3 / 100
+        # (Compute.oddsAbove, Compute.java:438-439), damage ceil(50 / 10) = 5,
+        # criticals 0.028 x 0.611 x P (PhysicalInfo.java:306-307,
+        # ProbabilityCalculator.java:201-202; no location of the pristine
+        # Hunchback has armor below 5), pilot hits 1/6 x P (the head's share
+        # of the front punch table, ProbabilityCalculator.java:54;
+        # PhysicalInfo.java:317-318), no kill. The kick (TN 3, P = 0.972,
+        # damage 10 on legs with 20 armor, no head on the kick table) is
+        # 10.22, below the punches' 36.95.
+        p = 83.3 / 100
+        punch = p * 5 + (0.028 * 0.611 * p) * 30.0 + ((1 / 6) * p) * 100.0 + 0.0 * 1000
+        assert out[0] == punch + punch
         assert out[1] == 0.0
 
     def test_game_passes_the_enemy_end_positions(self, monkeypatch):
