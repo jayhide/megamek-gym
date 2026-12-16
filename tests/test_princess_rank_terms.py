@@ -58,8 +58,8 @@ import princess_rank_terms as prt  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
-from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
-from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
+from megamek_gym.sim.princess_paths import candidate_end_states  # noqa: E402
+from megamek_gym.sim.princess_physical import obs_with_elevation, physical_context, princess_view  # noqa: E402
 from megamek_gym.sim.princess_posture import DEFEND, PostureResolver, centroid  # noqa: E402
 
 DATA = Path(__file__).parent / "data"
@@ -265,12 +265,24 @@ def _replay(d: dict):
         return "fell (stored state is after her move)", None
     if d["java"]["behavior"] != "Engaged":
         return "not Engaged", None
-    opp, rl, cands, ranked = tu._sim_lists(d)
+    opp, rl, cands, ranked = _rebuilt(d)
     if tc._mp(opp) != tc._java_mp(d):
         return "MP not Java's", None
+    return None, (opp, rl, tc._game(d["unit"], d["board"]), cands, ranked)
+
+
+def _rebuilt(d: dict):
+    """``(opp, rl, cands, ranked)`` of a stored decision (no filter): the
+    units rebuilt from their records, seated at the elevation the live game
+    holds them at (``reconstruct.seat_as_live``), as the live sim holds them
+    (``_as_in_the_sim``, ``_arms_blown_off``), her candidates and her ranked
+    list. ``tests/test_princess_scorer_inputs.py`` runs it on the sim's own
+    state dumps."""
+    _tc, _th, tu = _helpers()
+    opp, rl, cands, ranked = tu._sim_lists(d, seat=True)
     tu._as_in_the_sim(d, opp, rl)
     _arms_blown_off(d, opp, rl)
-    return None, (opp, rl, tc._game(d["unit"], d["board"]), cands, ranked)
+    return opp, rl, cands, ranked
 
 
 def _arms_blown_off(d: dict, opp, rl) -> None:
@@ -283,12 +295,20 @@ def _arms_blown_off(d: dict, opp, rl) -> None:
 
 def _context(d, opp, rl, g):
     """``(enemy moved, her view, the enemy's view, its potential end
-    positions, their hexes)``, as ``Game._princess_context`` gives them."""
-    moved = _subset(d) == "moved"
-    ends = None if moved else {(m["dest_x"], m["dest_y"], m["facing"])
-                               for m in candidate_paths(rl, g.board, [opp])}
+    positions, their hexes)``, as ``Game._princess_context`` gives them
+    (``scorer_inputs``)."""
+    return scorer_inputs(opp, rl, g.board, _subset(d) == "moved")
+
+
+def scorer_inputs(opp, rl, board, moved: bool) -> tuple:
+    """What the live game hands her scorer (``Game._opponent_moves``): the
+    views ``obs_with_elevation`` builds of both units, and, for an unmoved
+    enemy, its end states (``candidate_end_states``, as
+    ``Game._princess_context``) and their hexes. Pinned to the live game's own
+    inputs by ``tests/test_princess_scorer_inputs.py``."""
+    ends = None if moved else candidate_end_states(rl, board, [opp])
     hexes = set() if moved else {(x, y) for x, y, _ in ends}
-    return moved, princess_view(opp), princess_view(rl), ends, hexes
+    return moved, obs_with_elevation(opp, board), obs_with_elevation(rl, board), ends, hexes
 
 
 def _anchor(d: dict):

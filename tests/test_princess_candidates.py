@@ -72,10 +72,15 @@ def _ident(d: dict) -> tuple:
     return (_SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
 
-def _units(d: dict):
-    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
+def _units(d: dict, seat=None):
+    """The stored units rebuilt; *seat* a board: re-seated at the elevation
+    the live game holds them at (``reconstruct.seat_as_live``)."""
+    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit, seat_as_live
     opp = reconstruct_unit(d["opp"], d["unit"])
     rl = reconstruct_unit(d["rl"], d["unit"])
+    if seat is not None:
+        seat_as_live(opp, seat)
+        seat_as_live(rl, seat)
     ps.impose_readiness(rl, d["rl"])          # Java's readiness, where recorded (T-206)
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]

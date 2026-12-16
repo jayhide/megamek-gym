@@ -233,6 +233,20 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     return unit
 
 
+def seat_as_live(unit: Unit, board) -> None:
+    """Re-seat a rebuilt *unit* at the elevation the live game holds a unit
+    at in its hex: where a move or a fall puts it (``elevation.settle``:
+    ``hex_elevation``, the deck, the roof or the bottom of the water), unless
+    the record has it inside a building (``in_building``: a skid, a basement),
+    the one place the live game seats a unit elsewhere (the
+    ``MEGAMEK_CHECK_ELEVATION=hex`` invariant). Java's observation field
+    ``elevation`` can be stale (the Jenner on dry ground at (0,16) reading -1,
+    a unit prone in depth-1 water reading 0); ``reconstruct_unit`` stores it."""
+    from megamek_gym.sim.elevation import in_building, settle
+    if not in_building(unit, board):
+        settle(unit, board)
+
+
 def arms_lost_with_torso(unit: Unit, java_unit_dict: dict) -> None:
     """An arm lost with its side torso is blown off (Java
     ``Entity.destroyLocation``'s dependent location, Entity.java:13970-13973:
@@ -241,8 +255,13 @@ def arms_lost_with_torso(unit: Unit, java_unit_dict: dict) -> None:
     (``hasWorkingSystem``), which Princess's punch / club guess reads (T-213).
     The observation's bad-slot counts include missing slots, so
     ``reconstruct_unit`` marks them destroyed; an actuator hit before the arm
-    went is not told apart (taken as intact)."""
-    gone = {a["location"] for a in java_unit_dict.get("armor", []) if a["internal"] == -3}
+    went is not told apart (taken as intact), nor an arm destroyed before its
+    torso (taken as blown off; TODO.md T-510). A sim record (``blown_off``,
+    which ``reconstruct_unit`` reads) says which limbs were blown off: left
+    as it is."""
+    if "blown_off" in java_unit_dict:
+        return
+    gone ={a["location"] for a in java_unit_dict.get("armor", []) if a["internal"] == -3}
     for i, (arm, torso) in enumerate(((Location.RA, "RT"), (Location.LA, "LT"))):
         if arm.name in gone and torso in gone:
             unit.blown_off_locs.add(arm)

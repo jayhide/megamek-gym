@@ -137,14 +137,15 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
                     u.blown_off_locs.add(w.location)
 
 
-def _sim_lists(d: dict):
+def _sim_lists(d: dict, seat: bool = False):
     """``tests.test_princess_candidates._sim_lists`` with the stored units'
     jump jets matched to Java's jump MP first (``_match_jets``: the
     reconstruction carries no jet damage), so a decision of a unit that has
-    lost jets is scored on Java's MP instead of being dropped."""
+    lost jets is scored on Java's MP instead of being dropped. *seat*: the
+    units at the elevation the live game holds them at (``tc._units``)."""
     th, tc = _herding(), _cands()
     g = tc._game(d["unit"], d["board"])
-    opp, rl = tc._units(d)
+    opp, rl = tc._units(d, g.board if seat else None)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
