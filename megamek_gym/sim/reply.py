@@ -232,6 +232,10 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                          mp_used=mg.mp_used, prone=bool(stays_prone),
                          delta_distance=mg.moved_hexes,
                          elevation=move_end_elevation(rl, board, move))
+            # her posture as her ranking after this move would resolve it
+            # (Game.princess_defends with the RL unit at the hex; T-330)
+            defend = (game.princess_defends_preview((hx, hy))
+                      if hasattr(game, "princess_defends_preview") else False)
             # as Game._opponent_moves: the list she ranks last (her valid unit
             # paths, or her long-range list: princess_longrange.ranked_list)
             choice = ranked_list(
@@ -239,7 +243,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                 # both called inside ranked_list, in this iteration
                 lambda: round_paths.long_paths((hx, hy), damage_at_1, crippled),  # noqa: B023
                 lambda ms: _order_keys(ms, opp_obs, e_obs, board, game.board_hexes, los,  # noqa: B023
-                                       True, anchor, set(), None),
+                                       True, anchor, set(), None, defend),  # noqa: B023
                 damage_at_1, max_range, calc_enemy_xy=round_paths.calc_hex((hx, hy)),
                 others={(hx, hy): rl.template.tonnage}, sprint=game.allow_sprint)
             cands = choice.paths
@@ -247,7 +251,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
                                    enemy_has_moved=True, friends_coords=anchor,
                                    enemy_reachable_hexes=set(),
                                    tie_break=game.princess_tie_break(opp),
-                                   keys=choice.keys)]
+                                   keys=choice.keys, defend=defend)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)
                 opp_g = posed(opp_g, opp, by_hex.get((opp_g.x, opp_g.y)), rule, game)

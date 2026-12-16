@@ -123,6 +123,18 @@ def test_switches_apply_and_undo():
         pm.pre_merge_rules(m, physical=False)
         assert princess.physical_context is pm.NEW_PHYS_CONTEXT
         pm.merged_rules(m)
+        # posture (T-330): off unless asked, both hooks, undone by merged_posture / merged_rules
+        mixin = game_movement.MovementPhaseMixin
+        assert mixin.princess_defends is pm.NEW_DEFENDS
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, posture=True)
+        assert mixin.princess_defends is pm._old_princess_defends
+        assert mixin.princess_defends_preview is pm._old_princess_defends_preview
+        pm.merged_posture(m)
+        assert mixin.princess_defends is pm.NEW_DEFENDS
+        assert mixin.princess_defends_preview is pm.NEW_DEFENDS_PREVIEW
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, posture=True)
+        pm.merged_rules(m)
+        assert mixin.princess_defends is pm.NEW_DEFENDS
         assert (firing.short_building_cover, firing.inside_hit_table, firing.water_cover_plus,
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own
     finally:

@@ -36,6 +36,13 @@ records that use it.
   Java replays under it (a set without a path next to the enemy is not
   touched); the merged Java's terms are pinned by
   ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_physical.py``.
+* ``posture`` (T-330, off unless asked): Princess without upstream's combat
+  posture (``Game.princess_defends`` / ``princess_defends_preview`` False:
+  ATTACK every round, the aggression term on every path). Only game-level
+  replays need it; the stored old-Java decision sets score single decisions
+  through ``princess`` directly, under ATTACK (``defend`` False), the old
+  Java's only rule. The merged rule is pinned by
+  ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_posture.py``.
 """
 from __future__ import annotations
 
@@ -65,6 +72,10 @@ _OWN_SPEC = {
     "NEW_PHYS_CONTEXT": (princess, "physical_context", pp.__name__, "physical_context"),
     "NEW_MY_PHYSICAL": (princess, "my_physical_damage_of", pp.__name__, "my_physical_damage"),
     "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
+    "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
+                    "MovementPhaseMixin.princess_defends"),
+    "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
+                            game_movement.__name__, "MovementPhaseMixin.princess_defends_preview"),
 }
 _OWN: dict = {}
 
@@ -227,10 +238,26 @@ def old_their_kick_damage(move: dict, unit_obs: dict, ctx, board) -> float:
     return old_kick_expected(ctx.their_kick_dmg, old_their_kick_tn(move, unit_obs, ctx, board))
 
 
+def _old_princess_defends(self) -> bool:
+    """The pre-merge Princess: no posture (ATTACK)."""
+    return False
+
+
+def _old_princess_defends_preview(self, enemy_xy) -> bool:
+    """The pre-merge Princess: no posture (ATTACK)."""
+    return False
+
+
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
-                    unmoved: bool = False, physical: bool = True) -> None:
+                    unmoved: bool = False, physical: bool = True, posture: bool = False) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if posture:
+        if _in_force("NEW_DEFENDS"):
+            m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _old_princess_defends)
+        if _in_force("NEW_DEFENDS_PREVIEW"):
+            m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview",
+                      _old_princess_defends_preview)
     if closing and _in_force("NEW_CLOSING"):
         m.setattr(princess, "close_range_incentive", old_close_range_incentive)
     if physical:
@@ -270,6 +297,7 @@ def merged_rules(m) -> None:
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
     merged_unmoved(m)
     merged_physical(m)
+    merged_posture(m)
 
 
 def merged_physical(m) -> None:
@@ -279,6 +307,13 @@ def merged_physical(m) -> None:
     m.setattr(princess, "physical_context", _own("NEW_PHYS_CONTEXT"))
     m.setattr(princess, "my_physical_damage_of", _own("NEW_MY_PHYSICAL"))
     m.setattr(princess, "their_physical_threat", _own("NEW_THEIR_PHYSICAL"))
+
+
+def merged_posture(m) -> None:
+    """The merged Java's combat posture alone with the ``monkeypatch`` *m*
+    (T-330)."""
+    m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _own("NEW_DEFENDS"))
+    m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview", _own("NEW_DEFENDS_PREVIEW"))
 
 
 def merged_unmoved(m) -> None:
