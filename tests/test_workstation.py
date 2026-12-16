@@ -34,6 +34,9 @@ def reg(tmp_path, monkeypatch):
     monkeypatch.setenv(ws.SLICE_ENV, f"megamekwstest{os.getpid()}.slice")
     for k in (ws.JOB_ENV, ws.OFF_ENV, ws.MEM_ENV, ws.BUDGET_ENV, ws.SLOTS_ENV, ws.LABEL_ENV):
         monkeypatch.delenv(k, raising=False)
+    # Admission never waits on the machine's own free memory in a test (other
+    # agents' suites may hold it): only the tests of that rule set a floor.
+    monkeypatch.setenv("MEGAMEK_WS_MIN_AVAIL", "0")
     yield d
     if (d / "jobs").exists() and ws.scope_available():     # the test's own, empty slice
         subprocess.run(["systemctl", "--user", "stop", os.environ[ws.SLICE_ENV]],
@@ -341,12 +344,27 @@ def test_admit_clamps_a_request_above_the_whole_budget(reg, monkeypatch):
 
 def test_admit_waits_for_available_memory_but_not_forever(reg, monkeypatch):
     monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    monkeypatch.setenv("MEGAMEK_WS_MIN_AVAIL", "3G")
     monkeypatch.setattr(ws, "meminfo", lambda: {"MemAvailable": 1 * GB, "MemTotal": 28 * GB})
     said = []
     t0 = time.monotonic()
     ws.admit(1 * GB, cmd=["x"], poll=0.05, log=said.append, memavail_wait=0.5)
     assert time.monotonic() - t0 >= 0.5
     assert any("low MemAvailable" in s for s in said) and any("starting anyway" in s for s in said)
+
+
+def test_admission_does_not_depend_on_the_machines_free_memory(reg, monkeypatch):
+    """Review finding 4: with the floor overridden (the `reg` fixture sets it to
+    0) a test is admitted at once however little the machine has free."""
+    import threading
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    monkeypatch.setattr(ws, "meminfo", lambda: {"MemAvailable": GB // 2, "MemTotal": 28 * GB})
+    done = []
+    th = threading.Thread(target=lambda: done.append(ws.admit(1 * GB, cmd=["x"], poll=0.05,
+                                                              log=lambda s: None)), daemon=True)
+    th.start()
+    th.join(5)
+    assert done and done[0][1] == 1 * GB
 
 
 # --------------------------------------------------------------------------- ensure_job

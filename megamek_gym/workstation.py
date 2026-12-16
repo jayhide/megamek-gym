@@ -25,6 +25,9 @@ Environment:
 - ``MEGAMEK_WS_JVM_SLOTS``: JVMs at once on the machine (default 12).
 - ``MEGAMEK_WS_JVM_WAIT``: seconds a JVM waits for a slot before it starts
   without one, with a warning (default 900).
+- ``MEGAMEK_WS_MIN_AVAIL``: MemAvailable below which a job is not started
+  (default ``3G``; the tests set ``0`` so that they never depend on what the
+  machine has free).
 - ``MEGAMEK_WS_DIR`` / ``MEGAMEK_WS_SLICE``: the lock / registry directory and the
   slice of a private instance (tests; never the machine's own).
 - ``MEGAMEK_WS_JOB``: set inside a job (the scope's unit name); `ensure_job`
@@ -51,6 +54,7 @@ JVM_WAIT_ENV = "MEGAMEK_WS_JVM_WAIT"
 DIR_ENV = "MEGAMEK_WS_DIR"
 JOB_ENV = "MEGAMEK_WS_JOB"
 SLICE_ENV = "MEGAMEK_WS_SLICE"
+MIN_AVAIL_ENV = "MEGAMEK_WS_MIN_AVAIL"
 
 GB = 1024 ** 3
 SLICE = "megamek.slice"
@@ -71,6 +75,17 @@ JVM_WAIT = 900.0
 #: Automatic port blocks: below Linux's ephemeral range (32768+), above the hand-given 9999.
 PORT_LO, PORT_HI, PORT_BLOCK = 20000, 32600, 200
 POLL = 2.0
+
+
+def memavail_floor(env=None):
+    """`MEMAVAIL_FLOOR`, or ``MEGAMEK_WS_MIN_AVAIL`` when set (a size; ``0`` turns the check off)."""
+    env = os.environ if env is None else env
+    if env.get(MIN_AVAIL_ENV):
+        try:
+            return parse_size(env[MIN_AVAIL_ENV])
+        except ValueError:
+            _warn(f"{MIN_AVAIL_ENV}={env[MIN_AVAIL_ENV]!r} is not a size; using the default")
+    return MEMAVAIL_FLOOR
 REPORT_EVERY = 30.0
 
 #: Default caps by kind of job (docs/workstation-resource-plan.md "Measurements").
@@ -484,10 +499,11 @@ def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait
                 used = sum(j.get("cap", 0) for j in jobs)
                 first = not tickets or tickets[0][0] == os.path.basename(ticket)
                 waited = time.monotonic() - t0
-                avail = meminfo().get("MemAvailable", MEMAVAIL_FLOOR)
-                mem_ok = avail >= MEMAVAIL_FLOOR or waited >= memavail_wait
+                floor = memavail_floor()
+                avail = meminfo().get("MemAvailable", floor) if floor else floor
+                mem_ok = avail >= floor or waited >= memavail_wait
                 if first and used + cap <= budget and mem_ok:
-                    if avail < MEMAVAIL_FLOOR:
+                    if avail < floor:
                         log(f"only {fmt_size(avail)} available after {waited:.0f}s; starting anyway")
                     job = dict(me, unit=unit, cwd=os.getcwd(),
                                cmd=" ".join([os.path.basename(cmd[0]), *cmd[1:]] if cmd else [])[:300])
@@ -559,7 +575,7 @@ def scope_argv(unit, cap, cmd):
 
 def _degraded_wait(cap, log=_warn):
     """No scopes here: wait (bounded) until the cap's worth of memory is available."""
-    need = min(cap, budget_bytes()) // 2 + MEMAVAIL_FLOOR
+    need = min(cap, budget_bytes()) // 2 + memavail_floor()
     t0 = time.monotonic()
     said = False
     while meminfo().get("MemAvailable", need) < need and time.monotonic() - t0 < MEMAVAIL_WAIT:
