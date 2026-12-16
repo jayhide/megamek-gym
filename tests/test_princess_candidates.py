@@ -72,10 +72,15 @@ def _ident(d: dict) -> tuple:
     return (_SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
 
-def _units(d: dict):
-    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
+def _units(d: dict, seat=None):
+    """The stored units rebuilt; *seat* a board: re-seated at the elevation
+    the live game holds them at (``reconstruct.seat_as_live``)."""
+    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit, seat_as_live
     opp = reconstruct_unit(d["opp"], d["unit"])
     rl = reconstruct_unit(d["rl"], d["unit"])
+    if seat is not None:
+        seat_as_live(opp, seat)
+        seat_as_live(rl, seat)
     ps.impose_readiness(rl, d["rl"])          # Java's readiness, where recorded (T-206)
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]
@@ -173,6 +178,44 @@ def _tie_case(rec: dict) -> bool | None:
     return all(k[1:] <= pick[1:] for v, k in zip(packed, keys) if v in sim_tie)
 
 
+def _pick_cases() -> tuple[dict, list]:
+    """``test_java_pick_is_first_under_the_sim_keys``'s comparison: per board
+    the decisions compared (ranked set Java's, both rankers' best-rank tie
+    the same), and the ones whose Java pick is not first under the sim's
+    remaining keys."""
+    n, bad = Counter(), []
+    for r in _classified():
+        d = r["d"]
+        if (r["skip"] or d["other"] or d["java"]["behavior"] == "MoveToContact"
+                or not r["ranked_equal"]):
+            continue
+        res = _tie_case(r)
+        if res is None:
+            continue
+        n[r["id"][0]] += 1
+        if not res:
+            bad.append(r["id"])
+    return dict(n), bad
+
+
+# _pick_cases: decisions compared per board (the pre-merge rules), and under
+# each merged rule alone (decisions compared, picks not first): each switch's
+# rank term changes which decisions' best-rank ties are Java's (the picks
+# stay first under the remaining keys)
+PICK_FIRST = {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
+PICK_MERGED = {
+    "closing": ({"Woodland": 91, "Desert": 53, "Downtown": 21, "BattleForce": 12}, 0),
+    "unmoved": ({"Woodland": 182, "Desert": 105, "Downtown": 23, "BattleForce": 22}, 0),
+    "physical": ({"Woodland": 173, "Desert": 151, "Downtown": 31, "BattleForce": 19}, 0),
+    "hold": ({"Woodland": 220, "Desert": 155, "Downtown": 35, "BattleForce": 24}, 0),
+}
+
+
+def _merged_pick_cases() -> tuple[dict, int]:
+    n, bad = _pick_cases()
+    return n, len(bad)
+
+
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
@@ -196,8 +239,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_java_pick_is_first_under_the_sim_keys()
+        assert _merged_pick_cases() == PICK_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -205,8 +247,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_java_pick_is_first_under_the_sim_keys()
+        assert _merged_pick_cases() == PICK_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -214,8 +255,7 @@ class TestAgainstJava:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_java_pick_is_first_under_the_sim_keys()
+        assert _merged_pick_cases() == PICK_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -223,8 +263,7 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_java_pick_is_first_under_the_sim_keys()
+        assert _merged_pick_cases() == PICK_MERGED["hold"]
 
     # Java's jump MP is below the sim's: a jump jet is hit, which the sim's
     # unit does not model (docs/sim-status.md). Not compared.
@@ -457,17 +496,8 @@ class TestAgainstJava:
         Java's pick on the sim's next keys (hexes moved, expected damage). The
         tie fixture's two keys-above cases and four fewer-hexes cases
         (``test_princess_tie_break.py``) were of this kind with the RL list."""
-        n = Counter()
-        for r in _classified():
-            d = r["d"]
-            if (r["skip"] or d["other"] or d["java"]["behavior"] == "MoveToContact"
-                    or not r["ranked_equal"]):
-                continue
-            res = _tie_case(r)
-            if res is None:
-                continue
-            n[r["id"][0]] += 1
-            assert res, r["id"]
+        n, bad = _pick_cases()
+        assert bad == []
         # Re-pinned on the merged batch (skid rule + no jump from depth-2 water
         # + water cover + unmoved-enemy estimate, 2026-11-28): each branch
         # alone gave 172 / 91 / 20 / 20 (skid + deep water) and 219 / 157 /
@@ -481,7 +511,7 @@ class TestAgainstJava:
         # 17 on that branch before the facing term)
         # BattleForce 2 23 -> 25 with the deck-to-water rule (2026-12-01): the two
         # ranked sets above are Java's now
-        assert n == {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
+        assert n == PICK_FIRST
 
 
 # ---------------------------------------------------------------------------

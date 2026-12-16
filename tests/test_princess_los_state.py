@@ -132,6 +132,10 @@ EXPECTED_DAMAGE = {
 }
 
 
+# Stored paths off under the merged Java's physical terms (the old-record
+# control, ``test_the_merged_physical_rule_differs``)
+MERGED_PHYSICAL_OFF = {"both standing on dry ground: off": 462,
+                       "a unit prone, in water or above its hex: off": 437}
 # Stored paths off (both classes) under each control
 CONTROLS = {
     "the sim's standing table only": 2543,
@@ -153,7 +157,9 @@ class TestAgainstJava:
         """Under the merged Java's physical path terms (T-213) the pre-merge
         records no longer replay as pinned: the ``physical`` switch is
         load-bearing."""
-        assert dict(_expected_damage(physical=False)) != EXPECTED_DAMAGE
+        got = _expected_damage(physical=False)
+        off = {k: v for k, v in got.items() if isinstance(k, str) and k.endswith(": off")}
+        assert off == MERGED_PHYSICAL_OFF
 
     @pytest.mark.parametrize("variant", sorted(_VARIANTS))
     def test_control(self, variant):

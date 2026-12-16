@@ -56,7 +56,8 @@ def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     # and is never taken for the sim's rule
     m = pytest.MonkeyPatch()
     try:
-        with pytest.raises(AssertionError, match=name):
+        # the assertion that the sim's own *name* was never seen, not another
+        with pytest.raises(AssertionError, match=rf"^pre_merge: \S+ is patched .* the sim's own {name} was never seen$"):
             pm.merged_rules(m)
     finally:
         m.undo()
@@ -80,7 +81,8 @@ def test_first_import_under_a_basement_patch(monkeypatch):
         assert cls._roll_basement(None, 0, 0) == "patched"
     finally:
         m.undo()
-    with pytest.raises(AssertionError, match="_roll_basement"):
+    with pytest.raises(AssertionError,
+                       match=r"^pre_merge: \S+ is patched .* the sim's own _roll_basement was never seen$"):
         _ = pm.NEW_ROLL_BASEMENT
     monkeypatch.undo()
     assert pm.NEW_ROLL_BASEMENT is own

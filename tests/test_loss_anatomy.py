@@ -132,6 +132,31 @@ def test_cause(after, expected):
     assert la.cause(la.diff(b, a), b, a) == expected
 
 
+def test_nested_damage_call_is_recorded_once():
+    """An ``apply_damage`` nested in one on the same unit (an ammunition explosion inside the hit
+    that set it off: once counted twice, 310 recorded against 243 hit points) is part of the outer
+    call's change, counted once; a nested call on the other unit is its own event."""
+    from megamek_gym.sim.unit import Location
+    game = Game(rl_unit_name="Hunchback HBK-4G", opponent_unit_names="Hunchback HBK-4G")
+    game.reset(seed=0)
+    rec = la.Anatomy()
+    rec.start(game)
+    rl, opp = game.rl_unit, game.opp_units[0]
+
+    def hit(u, n, then=None):
+        def call():
+            u.armor[Location.CT][0] -= n
+            if then:
+                then()
+        return call
+    inner = hit(rl, 3)
+    other = hit(opp, 4)
+    rec.wrap_damage("fire", rl, Location.CT, 2, hit(rl, 2, lambda: (
+        rec.wrap_damage("fire", rl, Location.CT, 3, inner),
+        rec.wrap_damage("physical", opp, Location.CT, 4, other))))
+    assert [(e["side"], e["label"], e["dmg"]) for e in rec.events] == [("opp", "physical", 4), ("rl", "fire", 5)]
+
+
 def test_spent_bin_is_not_an_explosion():
     b, a = _st(ammo=[0]), _st(ammo=[0], ammo_hit=[True], destroyed=True, loc_destroyed=[False, True] + [False] * 6)
     assert la.cause(la.diff(b, a), b, a) == ("ct", None)

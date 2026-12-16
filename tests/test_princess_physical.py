@@ -116,6 +116,15 @@ def _tn(v: int):
     return None if v > _IMPOSSIBLE else v
 
 
+# moved_cases: the decisions compared, and what is left out by reason
+# (decisions; "enemy hex" / "prone turn": paths), pinned by test_coverage
+MOVED_COMPARED = 334
+MOVED_SKIPPED = {"a location lost since the last round": 66,
+                 "the enemy stood up or fell after its observation": 33,
+                 "club in an arm lost without its torso": 10,
+                 "prone turn": 25}
+
+
 @lru_cache(maxsize=1)
 def moved_cases():
     """([(decision, me, enemy, context, [(path row, sim move)])], skipped Counter)."""
@@ -248,7 +257,10 @@ class TestFixture:
                   "enemy threat above its damage (crits, pilot, kill)",
                   "wooded target + woods on the line"):
             assert n[k] >= 20, (k, n)
-        assert skipped["prone turn"] > 0
+        # what the replay leaves out, by reason, exactly: a decision (of the
+        # 443 moved-enemy ones; 334 compared) or, for the last two, a path
+        assert len(cases) == MOVED_COMPARED
+        assert dict(skipped) == MOVED_SKIPPED
 
     def test_java_ranker_uses_the_logged_own_physical(self):
         """Java's ranked path carries ``myAttackPhysical`` = her best physical
@@ -380,7 +392,8 @@ class TestAgainstJava:
             for r, m in rows:
                 n["my"] += pm.old_my_kick_damage(m, me, old, board) != r["my"]
                 n["their"] += pm.old_their_kick_damage(m, me, old, board) != r["their"]
-        assert n["my"] > 0 and n["their"] > 0, n
+        # paths whose kick-only value differs from Java's merged term
+        assert n == {"my": 2270, "their": 5091}, n
 
     def test_flank_kick_per_end_position(self):
         """Unmoved enemy: the flank-kick term of every end hex / facing Java
@@ -503,7 +516,24 @@ class TestScoreWiring:
             ctx = pp.physical_context(pp.princess_view(opp), pp.princess_view(rl), g.board, True)
             assert pp.their_kick_tn(move, opp.to_obs_dict(), ctx, g.board) == (3 if rf != d else None)
             out.append(pp.their_physical_threat(move, pp.princess_view(opp), ctx, g.board))
-        assert out[0] > math.floor(rl.template.tonnage / 5) * pp.to_hit_probability(3)
+        # Facing her, by hand from the Java rule: calculateEnemyPhysicalThreat
+        # (BasicPathRanker.java:704-721) takes the best of the kick and the two
+        # punches together; each is physicalThreatValue (:731-742): expected
+        # damage + criticals x 30 + pilot hits x 100 + kill odds x 1000, from
+        # PhysicalInfo.initDamage (PhysicalInfo.java:189-357). Level, both
+        # standing: punches on the punch table, the kick on the kick table,
+        # from the front (direction 0). A punch: TN 5 (piloting 5), P = 83.3 / 100
+        # (Compute.oddsAbove, Compute.java:438-439), damage ceil(50 / 10) = 5,
+        # criticals 0.028 x 0.611 x P (PhysicalInfo.java:306-307,
+        # ProbabilityCalculator.java:201-202; no location of the pristine
+        # Hunchback has armor below 5), pilot hits 1/6 x P (the head's share
+        # of the front punch table, ProbabilityCalculator.java:54;
+        # PhysicalInfo.java:317-318), no kill. The kick (TN 3, P = 0.972,
+        # damage 10 on legs with 20 armor, no head on the kick table) is
+        # 10.22, below the punches' 36.95.
+        p = 83.3 / 100
+        punch = p * 5 + (0.028 * 0.611 * p) * 30.0 + ((1 / 6) * p) * 100.0 + 0.0 * 1000
+        assert out[0] == punch + punch
         assert out[1] == 0.0
 
     def test_game_passes_the_enemy_end_positions(self, monkeypatch):

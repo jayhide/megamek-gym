@@ -145,7 +145,7 @@ def _replay(d: dict):
     b, why = _board_at(d, g.board)
     if why:
         return why, None
-    opp, rl = tc._units(d)
+    opp, rl = tc._units(d, b)       # seated as the live game seats them (reconstruct.seat_as_live)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -162,15 +162,15 @@ def _replay(d: dict):
 def _context(d, opp, rl, b, ends_filter=None):
     """``(enemy moved, her view, the enemy's view, its potential end
     positions, their hexes)`` as ``Game._princess_context`` gives them
-    (sprint as the game had it). *ends_filter*: keep only the end positions
+    (``base.scorer_inputs``: ``obs_with_elevation`` views, sprint as the
+    game had it). *ends_filter*: keep only the end positions
     it accepts (T-336's facing-5 check)."""
-    moved = base._subset(d) == "moved"
-    ends = None if moved else {(m["dest_x"], m["dest_y"], m["facing"])
-                               for m in pp.candidate_paths(rl, b, [opp], sprint=_sprint(d))}
+    moved, uo, eo, ends, hexes = base.scorer_inputs(opp, rl, b, base._subset(d) == "moved",
+                                                    sprint=_sprint(d))
     if ends is not None and ends_filter is not None:
         ends = {e for e in ends if ends_filter(e)}
-    hexes = set() if moved else {(x, y) for x, y, _ in ends}
-    return moved, princess_view(opp), princess_view(rl), ends, hexes
+        hexes = {(x, y) for x, y, _ in ends}
+    return moved, uo, eo, ends, hexes
 
 
 def _sim_parts(d, opp, rl, b, g, moves, ends_filter=None, defend: bool = False) -> list[dict]:
@@ -368,7 +368,7 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 # term it reads is (the damage she takes).
 _W_TOTAL = ("T-410", "T-451", "T-452")
 _W_ALL = _W_TOTAL + ("T-453", "T-481")
-_D_TOTAL = ("T-038", "T-213", "T-451", "T-453")
+_D_TOTAL = ("T-038", "T-213", "T-451", "T-453", "T-541")
 _D_ALL = _D_TOTAL + ("T-454", "T-480")
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
@@ -388,7 +388,8 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     }),
     # Downtown. T-454: her success probability off the water (most of it);
     # T-038: the building hazard (unported); T-213: her physical choice with
-    # the RL unit in a building (absolute levels); T-451: the unmoved enemy's
+    # the RL unit in a building (absolute levels); T-541: the RL unit's
+    # threat with it inside a building and her path's end in one; T-451: the unmoved enemy's
     # end set; T-480: one decision whose replayed posture lacks rounds the set
     # did not store. The pool's water terms are ported (T-334 / T-351)
     "downtown": _pins({
@@ -396,16 +397,16 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "fallMod": (PIN(77, "T-454"), PIN(168, "T-454")),
         "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(32, "T-038")),
         "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
-        "myAttackPhysical": (PIN(24, "T-213"), MATCHES),
+        "myAttackPhysical": (PIN(13, "T-213"), MATCHES),
         "rlEnemyFire": (PIN(1, "T-453"), PIN(13, "T-451")),
-        "rlEnemyPhys": (MATCHES, PIN(42, "T-451")),
+        "rlEnemyPhys": (PIN(3, "T-541"), PIN(42, "T-451")),
         "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(71, *_D_TOTAL)),
-        "braveryMod": (PIN(80, *_D_TOTAL, "T-454"), PIN(123, *_D_TOTAL, "T-454")),
+        "braveryMod": (PIN(70, *_D_TOTAL, "T-454"), PIN(123, *_D_TOTAL, "T-454")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(13, "T-038", "T-213", "T-454"), PIN(21, "T-038", "T-451", "T-454")),
-        "positionHoldMod": (PIN(3, "T-038", "T-213", "T-454"), MATCHES),
-        "utility": (PIN(108, *_D_ALL), PIN(211, *_D_ALL)),
+        "positionQuality": (PIN(12, "T-038", "T-213", "T-454"), PIN(21, "T-038", "T-451", "T-454")),
+        "positionHoldMod": (PIN(2, "T-038", "T-213", "T-454"), MATCHES),
+        "utility": (PIN(99, *_D_ALL), PIN(211, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
@@ -442,7 +443,7 @@ CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(40, *_D_A
 RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 811, "Java extra": 4, "sim extra": 36, "both": 5}),
     # T-454's probabilities reach the tolerance; the collapse check (T-338) is not separated here
-    "downtown": Counter({"same": 453, "both": 156, "Java extra": 95, "sim extra": 18}),
+    "downtown": Counter({"same": 453, "both": 155, "Java extra": 96, "sim extra": 18}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 
@@ -883,6 +884,10 @@ _DOWN_T480 = {("Downtown", "Preta", 8, 37, 0): "T-480"}
 # pin is the whole check)
 ANY = (("*",), {})
 _DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-453"}
+# the RL Locust inside a building (elevation 0), her path's end in the
+# building next to it: her end elevation read as the roof (T-541)
+_DOWN_T541 = {("Downtown", "Locust", 4, 6, 0): "T-541", ("Downtown", "Locust", 5, 6, 0): "T-541",
+              ("Downtown", "Locust", 5, 7, 0): "T-541"}
 CAUSES: dict[str, dict[str, tuple]] = {
     "water": {
         "successProbability": ((), {**_WATER_T443_PSR, **_WATER_T443_POS}),
@@ -908,7 +913,7 @@ CAUSES: dict[str, dict[str, tuple]] = {
         "myAttackFiring": (("d:ends differ",), _DOWN_T443),
         "rlEnemyFire": (("d:ends differ",), _DOWN_T443),
         "myAttackPhysical": (("d:rl in building",), {}),
-        "rlEnemyPhys": (("d:ends differ",), {}),
+        "rlEnemyPhys": (("d:ends differ",), _DOWN_T541),
         "damageExpectedTotal": ANY,
         "braveryMod": ANY,
         "positionQuality": ANY,

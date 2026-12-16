@@ -58,8 +58,8 @@ import princess_rank_terms as prt  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
-from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
-from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
+from megamek_gym.sim.princess_paths import candidate_end_states  # noqa: E402
+from megamek_gym.sim.princess_physical import obs_with_elevation, physical_context, princess_view  # noqa: E402
 from megamek_gym.sim.princess_posture import DEFEND, PostureResolver, centroid  # noqa: E402
 
 DATA = Path(__file__).parent / "data"
@@ -274,12 +274,24 @@ def _replay(d: dict):
         return "fell (stored state is after her move)", None
     if d["java"]["behavior"] != "Engaged":
         return "not Engaged", None
-    opp, rl, cands, ranked = tu._sim_lists(d)
+    opp, rl, cands, ranked = _rebuilt(d)
     if tc._mp(opp) != tc._java_mp(d):
         return "MP not Java's", None
+    return None, (opp, rl, tc._game(d["unit"], d["board"]), cands, ranked)
+
+
+def _rebuilt(d: dict):
+    """``(opp, rl, cands, ranked)`` of a stored decision (no filter): the
+    units rebuilt from their records, seated at the elevation the live game
+    holds them at (``reconstruct.seat_as_live``), as the live sim holds them
+    (``_as_in_the_sim``, ``_arms_blown_off``), her candidates and her ranked
+    list. ``tests/test_princess_scorer_inputs.py`` runs it on the sim's own
+    state dumps."""
+    _tc, _th, tu = _helpers()
+    opp, rl, cands, ranked = tu._sim_lists(d, seat=True)
     tu._as_in_the_sim(d, opp, rl)
     _arms_blown_off(d, opp, rl)
-    return None, (opp, rl, tc._game(d["unit"], d["board"]), cands, ranked)
+    return opp, rl, cands, ranked
 
 
 def _arms_blown_off(d: dict, opp, rl) -> None:
@@ -292,12 +304,21 @@ def _arms_blown_off(d: dict, opp, rl) -> None:
 
 def _context(d, opp, rl, g):
     """``(enemy moved, her view, the enemy's view, its potential end
-    positions, their hexes)``, as ``Game._princess_context`` gives them."""
-    moved = _subset(d) == "moved"
-    ends = None if moved else {(m["dest_x"], m["dest_y"], m["facing"])
-                               for m in candidate_paths(rl, g.board, [opp])}
+    positions, their hexes)``, as ``Game._princess_context`` gives them
+    (``scorer_inputs``)."""
+    return scorer_inputs(opp, rl, g.board, _subset(d) == "moved")
+
+
+def scorer_inputs(opp, rl, board, moved: bool, sprint: bool = False) -> tuple:
+    """What the live game hands her scorer (``Game._opponent_moves``): the
+    views ``obs_with_elevation`` builds of both units, and, for an unmoved
+    enemy, its end states (``candidate_end_states``, as
+    ``Game._princess_context``, with the game's TacOps *sprint* option) and
+    their hexes. Pinned to the live game's own inputs by
+    ``tests/test_princess_scorer_inputs.py``."""
+    ends = None if moved else candidate_end_states(rl, board, [opp], sprint=sprint)
     hexes = set() if moved else {(x, y) for x, y, _ in ends}
-    return moved, princess_view(opp), princess_view(rl), ends, hexes
+    return moved, obs_with_elevation(opp, board), obs_with_elevation(rl, board), ends, hexes
 
 
 def _anchor(d: dict):
@@ -338,8 +359,11 @@ def _paired(name: str):
             continue
         opp, rl, g, cands, ranked = rep
         obs = princess_view(opp)
+        # the paths she ranks as the game scores them (``validate_paths``
+        # refills the success-probability cache with the paths that reach its
+        # check), then the other candidates (as the terrain module)
         by_key: dict[int, dict] = {}
-        for m in cands:
+        for m in list(ranked) + list(cands):
             by_key.setdefault(ps.sim_path_key(m, opp, obs), m)
         rows = [(j, r) for j, r in enumerate(d["ranked"]) if r[1] in by_key]
         drop["Java path not a sim candidate"] += len(d["ranked"]) - len(rows)
@@ -592,21 +616,17 @@ CAUSE_SETS = {"open": Counter({
 # at the bridge (2,6) and beside it that Java's lack (TODO.md T-410): the
 # convex area, hence the range of both unmoved estimates, differs
 _BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
-# BattleForce 2 Preta at the road hexes (3,5) / (4,5): the sim scores a
-# piloting roll on paths whose Java successProbability is 1.0 (TODO.md
-# T-471), zero-hex ones included, so her hold quality differs there (credit 0
-# both ways)
-_BF2_ROAD_PSR = {("BattleForce", "Preta", 2, 5, 0), ("BattleForce", "Preta", 3, 14, 0)}
-# the same decisions' success probability and fall term (T-471), and those of
-# the Preta seed 3 rounds 12-16 at (3,4) / (4,5)
-_BF2_ROAD_MOVED = _BF2_ROAD_PSR | {("BattleForce", "Preta", 3, 13, 0)}
-_BF2_ROAD_UNMOVED = {("BattleForce", "Preta", 3, 12, 0), ("BattleForce", "Preta", 3, 15, 0),
-                     ("BattleForce", "Preta", 3, 16, 0)}
+# BattleForce 2 Preta seed 3 round 14 at the road hex (4,5): the sim scores a
+# piloting roll on paths whose Java successProbability is 1.0 (TODO.md T-471).
+# The other five decisions once pinned here (Preta seed 2 round 5, seed 3
+# rounds 12, 13, 15, 16) were the replay's: its probability cache seeded from
+# the raw candidates, not from the validated paths first as the game does
+# (``_paired``); with the game's order they are exact
+_BF2_ROAD_MOVED = {("BattleForce", "Preta", 3, 14, 0)}
 TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
               ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
-              ("bf2", "positionQuality", "moved"): KNOWN("T-471", _BF2_ROAD_PSR),
-              **{("bf2", f, sub): KNOWN("T-471", known) for f in ("successProbability", "fallMod")
-                 for sub, known in (("moved", _BF2_ROAD_MOVED), ("unmoved", _BF2_ROAD_UNMOVED))}}
+              **{("bf2", f, "moved"): KNOWN("T-471", _BF2_ROAD_MOVED)
+                 for f in ("successProbability", "fallMod")}}
 # Decisions whose every active cause is ported: utility exact on every kept path
 UTILITY_EXACT = {"open": 846}
 

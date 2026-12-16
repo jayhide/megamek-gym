@@ -108,9 +108,49 @@ def _ranks(d: dict) -> tuple[str | None, int, int]:
     return None, n, exact
 
 
+def _readiness_ranks() -> dict:
+    """The readiness class: per decision ``_ranks`` as collected (before
+    T-206) and with Java's readiness (``test_readiness_class``)."""
+    return {_ident(d): (_ranks(rc.as_collected(d)), _ranks(d))
+            for d in _fixture()["decisions"] if d["cls"] == "readiness"}
+
+
+def _exact_totals(got: dict) -> tuple:
+    """End states rank-exact over a ``_readiness_ranks`` result: as
+    collected, with Java's readiness."""
+    return tuple(sum(v[i][2] for v in got.values()) for i in (0, 1))
+
+
+def _range_zero_ranks() -> tuple[dict, Counter]:
+    """The range-0 class (``test_range_zero_class``): the decisions not
+    rank-exact, and the totals."""
+    got, tot = {}, Counter()
+    for d in _fixture()["decisions"]:
+        if d["cls"] != "range 0":
+            continue
+        skip, n, exact = _ranks(d)
+        if skip:
+            tot[f"not compared: {skip}"] += 1
+            continue
+        tot["compared"] += 1
+        tot["end states"] += n
+        tot["end states exact"] += exact
+        tot["every rank exact"] += n == exact
+        if n != exact:
+            got[_ident(d)] = (n, exact)
+    return got, tot
+
+
 # --- pins -------------------------------------------------------------------
 
 FIXTURE_CLASSES = {"readiness": 20, "range 0": 151}
+# Under each merged rule alone (the old-record controls): the readiness
+# class's end states rank-exact (as collected, with Java's readiness;
+# 2,990 / 4,028 under the pre-merge rules), the range-0 class's end states
+# exact and decisions with every rank exact: the rule the switch owns
+READINESS_MERGED = {"jump": (2966, 3974), "closing": (72, 72), "physical": (2195, 3085),
+                    "hold": (2990, 4008), "water": (2958, 3961)}
+RANGE_ZERO_MERGED = {"unmoved": (11616, 122)}
 
 # The readiness class: per decision (reason not compared, end states compared,
 # rank-exact) rebuilt from the observation alone (as collected, before T-206)
@@ -222,13 +262,14 @@ class TestReadiness:
 
 class TestRanks:
     def test_the_merged_jump_rule_differs(self, monkeypatch):
-        """Under the merged Java's jump-into-water rule (T-211) the readiness
-        class no longer replays as recorded: the old-rule pin is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_rules
-        merged_rules(monkeypatch)
-        got = {_ident(d): (_ranks(rc.as_collected(d)), _ranks(d))
-               for d in _fixture()["decisions"] if d["cls"] == "readiness"}
-        assert got != READINESS_RANKS
+        """Under the merged Java's jump-into-water rule (T-211) alone the
+        readiness class no longer replays as recorded: the old-rule pin is
+        load-bearing."""
+        from megamek_gym.sim import game_movement, movement, princess_paths
+        from tests.sim_validation.pre_merge import _own
+        for mod in (movement, game_movement, princess_paths):
+            monkeypatch.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
+        assert _exact_totals(_readiness_ranks()) == READINESS_MERGED["jump"]
 
     def test_the_merged_closing_rule_differs(self, monkeypatch):
         """Under the merged Java's closing incentive and square-up (T-214)
@@ -236,8 +277,7 @@ class TestRanks:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_readiness_class()
+        assert _exact_totals(_readiness_ranks()) == READINESS_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -245,8 +285,8 @@ class TestRanks:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_range_zero_class()
+        _got, tot = _range_zero_ranks()
+        assert (tot["end states exact"], tot["every rank exact"]) == RANGE_ZERO_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -254,8 +294,7 @@ class TestRanks:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_readiness_class()
+        assert _exact_totals(_readiness_ranks()) == READINESS_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -263,8 +302,7 @@ class TestRanks:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_readiness_class()
+        assert _exact_totals(_readiness_ranks()) == READINESS_MERGED["hold"]
 
     def test_the_merged_water_rule_differs(self, monkeypatch):
         """Under the merged Java's water estimates (T-334 / T-351: the
@@ -273,37 +311,16 @@ class TestRanks:
         load-bearing."""
         from tests.sim_validation.pre_merge import merged_water
         merged_water(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_readiness_class()
+        assert _exact_totals(_readiness_ranks()) == READINESS_MERGED["water"]
 
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected
         and with Java's readiness."""
-        got = {}
-        for d in _fixture()["decisions"]:
-            if d["cls"] != "readiness":
-                continue
-            before = _ranks(rc.as_collected(d))
-            after = _ranks(d)
-            got[_ident(d)] = (before, after)
-        assert got == READINESS_RANKS
+        assert _readiness_ranks() == READINESS_RANKS
 
     def test_range_zero_class(self):
         """The 151 decisions with a live maximum weapon range of 0: every
         decision not rank-exact is pinned with its cause (docs/TODO.md)."""
-        got, tot = {}, Counter()
-        for d in _fixture()["decisions"]:
-            if d["cls"] != "range 0":
-                continue
-            skip, n, exact = _ranks(d)
-            if skip:
-                tot[f"not compared: {skip}"] += 1
-                continue
-            tot["compared"] += 1
-            tot["end states"] += n
-            tot["end states exact"] += exact
-            tot["every rank exact"] += n == exact
-            if n != exact:
-                got[_ident(d)] = (n, exact)
+        got, tot = _range_zero_ranks()
         assert got == RESIDUES
         assert dict(tot) == RANK_TOTALS

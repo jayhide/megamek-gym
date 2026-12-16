@@ -151,11 +151,14 @@ def _class(game) -> str:
     return "pending" if enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint) else "known"
 
 
-def _posture(rl, mv) -> bool:
+def _posture(game, rl, mv) -> bool:
     """The RL unit's posture after its representative move, restated for the states these
-    tests play (the stay, a destroyed gyro; tests/test_obs_los_rule.py owns the rule)."""
+    tests play (the stay, a destroyed gyro, a get-up no roll of 2d6 makes: its target
+    above 12; no sprint here; tests/test_obs_los_rule.py owns the rule)."""
     jump = mv.get("is_jump") or mv.get("jumping")
-    return bool(rl.prone and not jump and (mv.get("mp_used", 0) == 0 or rl.gyro_hits >= 2))
+    assert not mv.get("is_sprint")
+    return bool(rl.prone and not jump and (mv.get("mp_used", 0) == 0 or rl.gyro_hits >= 2
+                                           or game.stand_up_target(rl) > 12))
 
 
 def expected_block(game, fill: str, flag: bool, cls: str | None = None) -> np.ndarray:
@@ -174,7 +177,7 @@ def expected_block(game, fill: str, flag: bool, cls: str | None = None) -> np.nd
     for (hx, hy), mv in representative_moves(game._cached_rl_moves, board, opp.x, opp.y).items():
         s = _ghost(rl, hx, hy, mv["facing"], mv)
         if rule:
-            s.prone = _posture(rl, mv)
+            s.prone = _posture(game, rl, mv)
             has = bool(unit_los(s, e, board, los)[0])
         else:
             has = los.has_los(hx, hy, e.x, e.y)

@@ -80,6 +80,18 @@ HERDING_FILTER = {"kept": 821, "RL moved or immobile": 1146, "not Engaged": 211,
 # the facing term off (until 2026-11-28): 566 pick first, 54 ties, 42 with a
 # sim path above Java's stored ranks (the facing term, all of them)
 CHOICE = {"pick first": 821, "of them: tie longer than the stored paths": 56}
+# Under each merged rule alone (the old-record controls): the decisions whose
+# stored ranks stop being Java's (the rank term the switch owns), and the
+# rest; no pick that is not first
+_TIE = "of them: tie longer than the stored paths"
+CHOICE_MERGED = {
+    "closing": ({"a stored rank not Java's": 797, "pick first": 24, _TIE: 2}, 0),
+    "unmoved": ({"a stored rank not Java's": 717, "sim path above Java's stored ranks": 15,
+                 "pick first": 89, _TIE: 18}, 0),
+    "hot_spot": ({"a stored rank not Java's": 6, "pick first": 815, _TIE: 56}, 0),
+    "hold": ({"a stored rank not Java's": 48, "sim path above Java's stored ranks": 2,
+              "pick first": 771, _TIE: 55}, 0),
+}
 # Expected damage of every stored path, path fixture, unmoved decisions
 # What test_expected_damage_on_four_boards compares of the path fixture's 727
 # decisions: 379 unmoved decisions (7,313 stored paths; 376 / 7,253 until
@@ -137,14 +149,39 @@ def _as_in_the_sim(d: dict, opp, rl) -> None:
                     u.blown_off_locs.add(w.location)
 
 
-def _sim_lists(d: dict):
+def _choice_cases(cases) -> tuple[dict, list]:
+    """``TestAgainstJava.test_choice``'s comparison on *cases*: the counts,
+    and the decisions whose every stored rank is Java's but whose Java pick
+    is not first under the sim's order."""
+    n, bad = Counter(), []
+    for d, _opp, _rl, _ranked, packed, keys in cases:
+        kk = dict(zip(packed, keys))
+        if not all(kk[v][0] == rank for v, rank, _ in d["top"]):
+            n["a stored rank not Java's"] += 1
+            continue
+        floor = d["top"][-1][1]
+        stored = {t[0] for t in d["top"]}
+        if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
+            n["sim path above Java's stored ranks"] += 1
+            continue
+        if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
+            n["of them: tie longer than the stored paths"] += 1
+        if kk[d["java"]["best"]] != max(keys):
+            bad.append(_herding()._ident(d))
+            continue
+        n["pick first"] += 1
+    return dict(n), bad
+
+
+def _sim_lists(d: dict, seat: bool = False):
     """``tests.test_princess_candidates._sim_lists`` with the stored units'
     jump jets matched to Java's jump MP first (``_match_jets``: the
     reconstruction carries no jet damage), so a decision of a unit that has
-    lost jets is scored on Java's MP instead of being dropped."""
+    lost jets is scored on Java's MP instead of being dropped. *seat*: the
+    units at the elevation the live game holds them at (``tc._units``)."""
     th, tc = _herding(), _cands()
     g = tc._game(d["unit"], d["board"])
-    opp, rl = tc._units(d)
+    opp, rl = tc._units(d, g.board if seat else None)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -235,8 +272,8 @@ class TestAgainstJava:
         load-bearing."""
         from tests.sim_validation.pre_merge import merged_hot_spot
         merged_hot_spot(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice(_herding_filtered.__wrapped__()[0])
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["hot_spot"]
 
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
@@ -266,8 +303,8 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice(_herding_filtered.__wrapped__()[0])
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -275,8 +312,8 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice(_herding_filtered.__wrapped__()[0])
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["unmoved"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -284,26 +321,14 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice(_herding_filtered.__wrapped__()[0])
+        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
+        assert (n, len(bad)) == CHOICE_MERGED["hold"]
 
     def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
         sim's order (up to a full tie: identity hash in that Java)."""
-        n = Counter()
-        for d, opp, rl, ranked, packed, keys in (_herding_cases() if cases is None else cases):
-            kk = dict(zip(packed, keys))
-            if not all(kk[v][0] == rank for v, rank, _ in d["top"]):
-                continue
-            floor = d["top"][-1][1]
-            stored = {t[0] for t in d["top"]}
-            if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
-                n["sim path above Java's stored ranks"] += 1
-                continue
-            if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
-                n["of them: tie longer than the stored paths"] += 1
-            assert kk[d["java"]["best"]] == max(keys), _herding()._ident(d)
-            n["pick first"] += 1
+        n, bad = _choice_cases(_herding_cases() if cases is None else cases)
+        assert bad == []
         assert n == CHOICE
 
     def test_scoring_memos_change_nothing(self, monkeypatch):

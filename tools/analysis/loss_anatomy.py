@@ -13,12 +13,13 @@ writes one JSON record per game:
 * ``exp``: per round the fire-control plan's expected damage of each side against the other
   (``Game._fire_plan``, the plan the phase resolves: [RL → opp, opp → RL]); ``None`` when a side
   had no plan that round;
-* ``events``: every damage call on either unit (weapon fire, kick / punch, fall, movement:
+* ``events``: every outermost damage call on either unit (a call nested in one on the same unit, an
+  ammunition explosion inside the hit that set it off, is part of it; weapon fire, kick / punch, fall, movement:
   ``apply_damage`` of ``firing`` / ``melee`` / ``game_psr`` / ``game_movement``) and every phase
   method of the round loop, each reduced to what changed on the unit: location destroyed, engine /
   gyro hits, actuator / hip hits, pilot hits, unconscious, prone, an ammunition bin that exploded,
   shutdown, destroyed. A call that changed only armor / structure is kept as damage only;
-* ``end``: per side, the innermost call or phase in which the unit became destroyed, with its
+* ``end``: per side, the outermost call or phase in which the unit became destroyed, with its
   ``cause``: ``ammo_explosion`` (a bin's slot hit with shots left: Java's auto-eject or the
   location lost), ``head`` (head destroyed or cockpit hit), ``ct`` (center torso destroyed),
   ``engine`` (third engine hit; ``via`` ``critical`` or ``side_torso`` when a side torso took its
@@ -166,10 +167,12 @@ class Anatomy:
         self.phys_turns: list[list] = []
         self.xm: list[list] = []
         self.in_mirror = False
+        self._in_damage: set[str] = set()     # sides inside a recorded damage call
 
     def start(self, game: Game) -> None:
         self.game, self.events, self.end, self.exp, self.phase = game, [], {}, {}, None
         self.phys_turns, self.xm, self.in_mirror = [], [], False
+        self._in_damage = set()
 
     def physical_hook(self, arm: str):
         """The live game's ``rl_physical_policy`` for ``arm``: records the RL unit's physical
@@ -228,10 +231,16 @@ class Anatomy:
 
     def wrap_damage(self, label: str, target, loc, dmg, call):
         s = self.side(target)
-        if s is None:
+        if s is None or s in self._in_damage:
+            # a call nested in one already recording the unit (an ammunition explosion's
+            # ``apply_damage`` inside the hit that set it off): the outer call's change holds it
             return call()
         b = state(target)
-        out = call()
+        self._in_damage.add(s)
+        try:
+            out = call()
+        finally:
+            self._in_damage.discard(s)
         a = state(target)
         self._record(s, label, b, a, loc=loc.name if hasattr(loc, "name") else str(loc), hit=int(dmg))
         return out
