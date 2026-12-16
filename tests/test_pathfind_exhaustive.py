@@ -34,7 +34,9 @@ tonnage + 10, enemy hex, the landing-roll probabilities). Enumerated:
   depth-3+ factor).
 
 The enemy check comes before and independently of the probability in both
-loops, so A x B is not crossed.
+loops, so A x B is not crossed. Princess's jump list (no collapse margin,
+T-641): product A on Downtown and BattleForce 2, also checked against the RL
+list's.
 
 Ground move dicts. ``build_moves`` reads the six search result dicts and the
 start state; enumerated: the five boards x every start hex x facing x every
@@ -282,11 +284,12 @@ def _bstep_starts(bd, chunk):
 @pytest.mark.parametrize("board,chunk", [pytest.param(b, k, id=f"{_short(b)}-{k}")
                                          for b in _BSTEP_BOARDS for k in range(CHUNKS)])
 def test_building_steps_every_start(boards, compiled_pathfind, monkeypatch, board, chunk):
-    """Her search with Java's building steps (``java_bsteps``, T-454 / T-520):
-    every start hex of Downtown -- ground, building, water -- and BattleForce
-    2's bridge and water starts, x facing x the supported units' MP pairs x
-    forward / backward, compiled against the Python body: results and accepted
-    paths equal, and the compiled form answered every call."""
+    """Her search with Java's building steps (``java_bsteps``, T-454 / T-520;
+    no turn on a roof the backward pass backed onto, T-640): every start hex
+    of Downtown -- ground, building, water -- and BattleForce 2's bridge and
+    water starts, x facing x the supported units' MP pairs x forward /
+    backward, compiled against the Python body: results and accepted paths
+    equal, and the compiled form answered every call."""
     bd = boards[board]
     calls = [0, 0]
     real = compiled_pathfind.facing_bfs_deque
@@ -316,3 +319,43 @@ def test_building_steps_every_start(boards, compiled_pathfind, monkeypatch, boar
                     assert repr(acc_c) == repr(acc_p), what
                     n += 1
     assert n > 0 and calls == [n, 0]
+
+
+@pytest.mark.parametrize("board,chunk", [pytest.param(b, k, id=f"{_short(b)}-{k}")
+                                         for b in _BSTEP_BOARDS for k in range(CHUNKS)])
+def test_jumps_without_collapse_margin_every_start(boards, spy, board, chunk):
+    """Her jump list (``collapse_margin`` off, T-641): every start hex of
+    Downtown and BattleForce 2 (its bridge) x every (jumper, jump MP, stand
+    cost) of product A x enemy: none and every hex within reach + 1, compiled
+    against the Python loop; and against the RL list's (margin on) from the
+    same state: a superset whose extra landings are all on a building or
+    bridge whose CF is below the unit's weight + 10, some on every board."""
+    bd = boards[board]
+    hexes = [(x, y) for x in range(bd.width) for y in range(bd.height)]
+    counts = [0, 0, 0]
+    extra = 0
+    for x, y in _starts(bd, chunk):
+        for name, jump, sc in JUMP_COMBOS:
+            u = _jumper(name, x, y, jump)
+            reach = jump - sc
+            weak = u.template.tonnage + 10
+            for e in [None] + [h for h in hexes if bd.hex_distance(x, y, h[0], h[1]) <= reach + 1]:
+                what = f"{name} jump {jump} stand {sc} at ({x}, {y}) enemy {e}"
+                kw = dict(enemy_xy=e, stand_cost=sc, collapse_margin=False)
+                compiled = mv._enumerate_jump_moves(u, bd, **kw)
+                python = _python(mv._enumerate_jump_moves, u, bd, **kw)
+                _same(compiled, python, what)
+                counts[0] += 1
+                counts[1] += mv.jump_mp_with_terrain(u, bd) - sc > 0
+                counts[2] += len(python)
+                rl = {(m["dest_x"], m["dest_y"], m["facing"]): m
+                      for m in _python(mv._enumerate_jump_moves, u, bd, enemy_xy=e, stand_cost=sc)}
+                hers = {(m["dest_x"], m["dest_y"], m["facing"]): m for m in python}
+                assert rl.keys() <= hers.keys(), what
+                assert all(marshal.dumps(rl[k], 2) == marshal.dumps(hers[k], 2) for k in rl), what
+                for hx, hy, _f in hers.keys() - rl.keys():
+                    cf = bd._bldg_cf[hx][hy] if bd._bldg_cf[hx][hy] > 0 else bd._bridge_cf[hx][hy]
+                    assert 0 < cf < weak, what
+                    extra += 1
+    assert spy["enumerate_jump_moves"] == [counts[1], 0]
+    assert counts[1] > 0.5 * counts[0] and extra > 0

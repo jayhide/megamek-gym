@@ -4,8 +4,10 @@ against the real Princess.
 Java herds to her friendly heat map's hot spot (``PathRanker.java:119``,
 ``Princess.getFriendlyHotSpot``). The fixture
 (``tests/data/princess_herding_states.json.gz``, written by
-``tools/validation/princess_path_states.py --compact --slim`` from a collection
-with the bridge's ``rl.debug.paths`` dump, megamek ``04ee0bed90``) holds per
+``tools/validation/princess_path_states.py --compact --slim`` from the
+rank-term collections of the upstream Princess, megamek ``3954a1b63b`` /
+``39282d3e55`` (behaviour-equal; the latter's seeds stored + 100): Woodland
+and Desert Mountain 2, 14 / 12 games per unit, six mirrors) holds per
 real-Princess move decision her unit, the heat map as Java logged it at the
 decision (activity map in ``HashMap`` iteration order, last known positions,
 hot-spot ratings, the anchor), the herding term of the first 20 ranked paths,
@@ -28,7 +30,6 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -46,47 +47,26 @@ from megamek_gym.sim.unit import UNIT_TEMPLATES, Location, Unit  # noqa: E402
 
 FIXTURE = Path(__file__).parent / "data" / "princess_herding_states.json.gz"
 # MoveToContact paths of no MP (CLIMB_MODE_ON only): Java's one step, not empty
-MTC_CLIMB = 5
-# test_choice_with_the_anchor: per-path ranks of the stored first 20 equal
-# Java's (bit for bit) with the anchor in 556 decisions, without it in 174
-# (none in which only no-anchor matches); the Preta's are exact since its
-# damage estimate leaves the Snub-Nose PPC out (35 decisions) and counts its
-# AMS within one hex (118, 2026-11-28: FireControl.getMaxDamageAtRange lists
-# the AMS among the weapons, damage 2 at ranges 0-1); the 254 hold the other
-# open terms of her score. Jump-jet damage is matched to Java's jump MP since
-# the 2026-11-26 review (468 / 162 / 333 while such decisions were skipped).
-# The facing term on Java's Coords.direction (fdlibm atan, Math.round half up)
-# and front-armor side bias (2026-11-28): rank-exact with the anchor 556 -> 759
-# (exact choice 510 -> 746, sim paths above Java's stored ranks 34 -> 1); the 51
-# left hold the other open terms
-# Since 2026-11-30 (her moved-enemy line of sight at the units' current state,
-# ``princess.los_as_they_stand``): Woodland Hunchback seed 16 round 18 (the RL
-# unit prone) is rank-exact (was anchor False / none False: 51 -> 50, 525 -> 526),
-# and the one decision with a sim path above Java's stored ranks is exact (746 ->
-# 748 with the first).
-# Since 2026-12-07 the harness's reconstructed units carry their leg actuator
-# hits one by one (``reconstruct_unit``: upper / lower leg / foot; before only
-# the hip and a sum), which her guess of a kick reads (+2 / +2 / +1): 8 more
-# decisions rank-exact with the anchor (50 -> 42), exact choice 748 -> 756.
-CHOICE = {"exact": 756, "ranks: anchor False, none False": 42,
-          "ranks: anchor True, none False": 531, "ranks: anchor True, none True": 237,
-          "rank-exact UrbanMech": 212, "rank-exact Locust": 124, "rank-exact Hunchback": 100,
-          "rank-exact Jenner": 83, "rank-exact Trebuchet": 74, "rank-exact Preta": 175,
-          "tie longer than the stored paths": 12, "not in the sim's list": 10}
-# Under each merged rule alone (the old-record controls): the decisions by
-# whether the sim's rank of every stored path is Java's with / without the
-# anchor, and the rank-exact ones whose pick is not first: the rank term the
-# switch owns
-CHOICE_MERGED = {
-    "closing": ({"ranks: anchor False, none False": 809, "ranks: anchor True, none True": 1}, 0),
-    "physical": ({"ranks: anchor False, none False": 468, "ranks: anchor True, none False": 257,
-                  "ranks: anchor True, none True": 85}, 0),
-    "hot_spot": ({"ranks: anchor False, none False": 52, "ranks: anchor True, none False": 521,
-                  "ranks: anchor True, none True": 237}, 0),
-    "hold": ({"ranks: anchor False, none False": 139, "ranks: anchor True, none False": 439,
-              "ranks: anchor True, none True": 232}, 0),
-}
-SKIPS = {None: 2172, "fell": 40}
+MTC_CLIMB = 4
+# test_choice_with_the_anchor (new Java, 2026-12-16): per-path ranks of the
+# stored first 20 equal Java's (bit for bit) with the anchor in 407 of the 410
+# compared decisions, without it in 169 (none in which only no-anchor
+# matches); her pick first in all 407. The units as the rank-term replay
+# rebuilds them and her replayed posture (DEFEND in 191). The three off:
+# CHOICE_OFF. (Old Java's fixture, megamek 2af35b0971, the pre-merge rules:
+# 756 / 42 off.)
+CHOICE = {"exact": 407, "ranks: anchor False, none False": 3,
+          "ranks: anchor True, none False": 238, "ranks: anchor True, none True": 169,
+          "rank-exact UrbanMech": 90, "rank-exact Locust": 81, "rank-exact Hunchback": 51,
+          "rank-exact Jenner": 47, "rank-exact Trebuchet": 41, "rank-exact Preta": 97,
+          "not in the sim's list": 1, "DEFEND": 191}
+# Not rank-exact: her fire estimate on a divided line of sight (TODO.md T-079:
+# Locust seeds 5 / 6 round 2, test_princess_rank_terms ``_DIVIDED_MINE``; the
+# Preta's rank is off by the same 3.15). Not in the sim's list: Locust seed 3
+# round 7, Java's list found again after the RL unit's move (T-602).
+CHOICE_OFF = {("Woodland", "Locust", 5, 2, 0): "T-079", ("Woodland", "Locust", 6, 2, 0): "T-079",
+              ("Woodland", "Preta", 104, 4, 0): "T-079"}
+SKIPS = {None: 1842, "fell": 22}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}
 
 
@@ -149,10 +129,14 @@ def _unit(d: dict) -> Unit:
     return u
 
 
-def _rl_unit(d: dict) -> Unit:
+def _rl_unit(d: dict, readiness: bool = True) -> Unit:
+    """The RL unit as stored; *readiness*: with Java's weapon readiness as
+    she saw it at her decision (``eweap``, T-206: a weapon a fall in its own
+    move destroyed, after the round's morale check)."""
     from tests.sim_validation.reconstruct import reconstruct_unit
     u = reconstruct_unit(d["rl"], d["unit"])
-    ps.impose_readiness(u, d["rl"])           # Java's readiness, where recorded (T-206)
+    if readiness:
+        ps.impose_readiness(u, d["rl"])       # Java's readiness, where recorded (T-206)
     _match_jets(u, d["rl"])
     u.pilot_hits = d["rl"].get("crit_state", {}).get("pilot_hits", 0)
     return u
@@ -234,18 +218,35 @@ def _empty(best: list) -> bool:
     return best[3] == 0 and not best[6]
 
 
-def _choice_cases() -> tuple[dict, list]:
-    """``test_choice_with_the_anchor``'s comparison: the counts, and the
-    rank-exact decisions whose Java pick is not first under the sim's order."""
+@lru_cache(maxsize=1)
+def _postures() -> dict:
+    """Per decision her combat posture resolver after it, each stored game
+    replayed in round order (``test_princess_rank_terms.replay_postures``,
+    on the posture inputs Java logged: ``[rl-rank-posture]``)."""
+    from tests.test_princess_rank_terms import replay_postures
+    return replay_postures(_fixture()["decisions"], _ident,
+                           lambda d: (d["board"], d["unit"], d["seed"]))
+
+
+def _choice_cases() -> tuple[dict, list, set]:
+    """``test_choice_with_the_anchor``'s comparison: the counts, the
+    rank-exact decisions whose Java pick is not first under the sim's order,
+    and the decisions not rank-exact.
+    The units as the rank-term replay rebuilds them
+    (``test_princess_rank_terms._rebuilt``: seated as the live game holds
+    them, jets and destroyed locations as the live sim holds them), scored
+    under her replayed posture (``_postures``: DEFEND or not)."""
     import tests.test_princess_candidates as tc
+    import tests.test_princess_rank_terms as rt
     from megamek_gym.sim import princess
-    n, bad = Counter(), []
+    from megamek_gym.sim.princess_posture import DEFEND
+    n, bad, off = Counter(), [], set()
     for d in _fixture()["decisions"]:
         if (_SHORT[d["board"]] != "Woodland" or not (d["rl_moved"] or d["rl_immobile"])
                 or d["java"]["behavior"] != "Engaged" or d["opp"]["mp_used"] > 0
                 or d["opp"]["prone"] or d["stale"] or not d.get("hm") or _skip(d)):
             continue
-        opp, rl, cands, ranked = tc._sim_lists(d)
+        opp, rl, cands, ranked = rt._rebuilt(d)
         if tc._mp(opp) != tc._java_mp(d):
             continue
         obs = princess_view(opp)
@@ -255,15 +256,18 @@ def _choice_cases() -> tuple[dict, list]:
             continue
         g = tc._game(d["unit"], d["board"])
         anchor = _map(d["hm"]).hot_spot((opp.x, opp.y))
+        defend = _postures()[_ident(d)].posture == DEFEND
+        n["DEFEND"] += defend
         res = {}
         for arm, fc in (("anchor", anchor), ("none", None)):
             keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
-                                        g.los_table, True, fc, set(), None)
+                                        g.los_table, True, fc, set(), None, defend=defend)
             rank = dict(zip(packed, (k[0] for k in keys)))
             res[arm] = (keys, all(rank[v] == jr for v, jr, _ in d["top"]))
         keys, exact = res["anchor"]
         n["ranks: anchor %s, none %s" % (exact, res["none"][1])] += 1
         if not exact:
+            off.add(_ident(d))
             continue
         n["rank-exact " + d["unit"].split()[0]] += 1
         floor = d["top"][-1][1]
@@ -281,63 +285,15 @@ def _choice_cases() -> tuple[dict, list]:
             bad.append(_ident(d))
             continue
         n["exact"] += 1
-    return dict(n), bad
+    return dict(n), bad, off
 
 
-@pytest.fixture
-def _pre_merge_closing(monkeypatch):
-    """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214;
-    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
-    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_hot_spot, pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
-    pre_merge_hot_spot(monkeypatch)     # the direction bound (2026-12-16-port-small-terrain-terms)
-
-
-@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
-    def test_the_merged_hot_spot_rule_differs(self, monkeypatch):
-        """Under the merged Java's hot spot (the distance bound) the
-        pre-merge anchors no longer replay: the ``hot_spot`` switch is
-        load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hot_spot
-        merged_hot_spot(monkeypatch)
-        n, bad = _choice_cases()
-        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["hot_spot"]
-
-    def test_the_merged_closing_rule_differs(self, monkeypatch):
-        """Under the merged Java's closing incentive and square-up (T-214)
-        the pre-merge records no longer replay as pinned: the ``closing``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_closing
-        merged_closing(monkeypatch)
-        n, bad = _choice_cases()
-        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["closing"]
-
-    def test_the_merged_physical_rule_differs(self, monkeypatch):
-        """Under the merged Java's physical path terms (T-213: best of kick /
-        punches / club, the priced threat, no gate) the pre-merge records no
-        longer replay as pinned: the ``physical`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_physical
-        merged_physical(monkeypatch)
-        n, bad = _choice_cases()
-        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["physical"]
-
-    def test_the_merged_hold_rule_differs(self, monkeypatch):
-        """Under the merged Java's position-hold credit (T-331: a zero-hex
-        path in contact earns its exchange) the pre-merge records no longer
-        replay as pinned: the ``hold`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hold
-        merged_hold(monkeypatch)
-        n, bad = _choice_cases()
-        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["hold"]
-
     def test_fixture(self):
         data = _fixture()
         decs = data["decisions"]
-        assert data["meta"]["megamek_git"].startswith("2af35b0971")
-        assert Counter(_ident(d)[0] for d in decs) == {"Woodland": 1825, "Desert": 387}
+        assert data["meta"]["megamek_git"] == "3954a1b63b"
+        assert Counter(_ident(d)[0] for d in decs) == {"Woodland": 918, "Desert": 946}
         # why a stored unit is not her state at the round's movement start
         assert Counter(_skip(d) for d in decs) == SKIPS
 
@@ -349,7 +305,7 @@ class TestAgainstJava:
             for rec in [d.get("hm"), d.get("hm_move"), *d.get("hm_age", [])]:
                 if rec:
                     n[_map(rec).activity.cap] += 1
-        assert n == {16: 6410, 32: 221}, n
+        assert n == {16: 5598, 32: 13}, n
 
     def test_weight_is_javas(self):
         """``getTeamWeightAdjustment``: Java's BV is the morale check's (her
@@ -378,12 +334,7 @@ class TestAgainstJava:
             assert (u.walk_mp, u.jump_mp) == (mv["walk"], mv["anyjmp"]), _ident(d)
             assert move_weight(bv, u.walk_mp, u.jump_mp) == mv["weight"], _ident(d)
             n["broken" if rally else "damaged" if bv != u.template.bv else "pristine"] += 1
-        assert n == {"damaged": 1248, "pristine": 493, "broken": 331, "blade unobserved": 48,
-                     "walk changed": 1}, n
-
-    # Decisions stored on the old Java whose damage level the upstream
-    # crippled rule changes (T-301 port; empty the set when T-208 re-collects)
-    OLD_JAVA_CRIPPLED = {("Woodland", "Locust", 21, 8, 0), ("Woodland", "Locust", 21, 9, 0)}
+        assert n == {"damaged": 897, "pristine": 388, "broken": 169, "blade unobserved": 99}, n
 
     def test_morale_check_is_javas(self):
         """``MoraleUtil.checkMorale`` at the round's movement start: the damage
@@ -397,17 +348,11 @@ class TestAgainstJava:
             mo, bvl = d.get("morale"), d.get("hm_bv")
             if not mo or not bvl or len(mo["units"]) != 1 or _skip(d):
                 continue
-            u, e = _unit(d), _rl_unit(d)
+            # the check runs at the round's movement start: before the RL
+            # unit's move, so without the readiness she saw at her decision
+            u, e = _unit(d), _rl_unit(d, readiness=False)
             ju = mo["units"][0]
             rally = ju["rally"]
-            if _ident(d) in self.OLD_JAVA_CRIPPLED:
-                # T-301 ported: an engine hit with a destroyed gyro is crippling
-                # upstream (Mek.java:6975); the old Java's record says HEAVY.
-                # Must still disagree until T-208 re-collects the fixture.
-                assert (u.engine_hits, u.gyro_hits) == (1, 2), _ident(d)
-                assert damage_level(u) == ju["damage_level"] + 1, _ident(d)
-                n["old java crippled"] += 1
-                continue
             assert damage_level(u) == ju["damage_level"], _ident(d)
             assert rally or mo["friendly_bv"] in _bvs(u), _ident(d)
             assert not rally or mo["friendly_bv"] == 0, _ident(d)
@@ -431,8 +376,7 @@ class TestAgainstJava:
             assert g.princess_round_bv.get(0, -1) == now["bv"], _ident(d)
             n["rolled" if roll is not None else "no roll"] += 1
             n["broken"] += now["broken"]
-        assert n == {"no roll": 1490, "rolled": 554, "broken": 395, "blade unobserved": 98,
-                     "old java crippled": 2}, n
+        assert n == {"no roll": 1254, "rolled": 395, "broken": 254, "blade unobserved": 175}, n
 
     def test_empty_path_rule(self):
         """An empty ``MovePath`` (no step) is a chosen path of no MP that is not
@@ -453,7 +397,7 @@ class TestAgainstJava:
             if mv["len"]:
                 assert tuple(mv["last_step"]) == (best[0], best[1]), _ident(d)
             n[mv["len"] == 0] += 1
-        assert n == {False: 2101, True: 57, "mtc": MTC_CLIMB}, n
+        assert n == {False: 1463, True: 366, "mtc": MTC_CLIMB}, n
 
     def test_move_update(self):
         """``updateTrackers(MovePath)``: map before + her move = map after."""
@@ -467,7 +411,7 @@ class TestAgainstJava:
             hm.record_move(d["opp"]["id"], mv["len"] == 0, last, mv["weight"])
             assert _lists(hm) == _logged(after), _ident(d)
             n += 1
-        assert n == 2163
+        assert n == 1833
 
     def test_end_phase(self):
         """``updateFriendlyHeatMap``: last known positions refreshed, the
@@ -480,7 +424,7 @@ class TestAgainstJava:
                 hm.end_phase({k: pos.get(k) for k in hm.last})
                 assert _lists(hm) == _logged(after), _ident(d)
                 n[len(after["activity"]) < len(before["activity"])] += 1
-        assert n == {False: 1576, True: 657}, n        # True: entries trimmed
+        assert n == {False: 1210, True: 688}, n        # True: entries trimmed
 
     def test_ratings_and_anchor(self):
         """``getHotSpotRating`` of every positive entry and
@@ -496,11 +440,13 @@ class TestAgainstJava:
             a = hm.hot_spot((d["opp"]["x"], d["opp"]["y"]))
             assert a == (tuple(st["anchor"]) if st["anchor"] else None), _ident(d)
             n["none" if a is None else "own" if a == (d["opp"]["x"], d["opp"]["y"]) else "other"] += 1
-        assert n == {"own": 1116, "none": 739, "other": 357}, n
+        assert n == {"own": 766, "none": 897, "other": 201}, n
 
     def test_herding_per_ranked_path(self):
         """``calculateHerdingMod``: distance from the anchor to the path's end
-        (herd mentality 1.0), 0 without an anchor — every stored ranked path."""
+        (herd mentality 1.0), 0 without an anchor — every stored ranked path
+        (upstream's ``mutualSupportMod``, read from the rank-term dump:
+        ``princess_path_states._herd``)."""
         n = 0
         for d in _fixture()["decisions"]:
             st, herd = d.get("hm"), d.get("herd")
@@ -511,7 +457,7 @@ class TestAgainstJava:
                 x, y = v & 31, v >> 5 & 31
                 assert h == (0.0 if a is None else float(hex_distance(a[0], a[1], x, y))), _ident(d)
                 n += 1
-        assert n == 43056
+        assert n == 36005
 
     def test_whole_game_chain(self):
         """The map as the sim builds it through a game, from its own weights
@@ -553,7 +499,7 @@ class TestAgainstJava:
                     hm.end_phase({k: pos.get(k) for k in hm.last})
                 n["decisions"] += 1
             n["games"] += 1
-        assert n == {"decisions": 1758, "games": 178, "skip": 12, "gap": 25, "walk changed": 1}, n
+        assert n == {"decisions": 1566, "games": 146, "skip": 3, "gap": 19}, n
 
 
     def test_choice_with_the_anchor(self):
@@ -562,13 +508,14 @@ class TestAgainstJava:
         sim's validated candidates): where the sim's rank of every stored path
         is Java's (the anchor from the logged map: ``test_ratings_and_anchor``),
         Java's pick is first under the sim's whole order (rank, hexes moved,
-        expected damage) up to a full tie (these decisions are from the Java
-        whose ties went by identity hash); without the anchor the
+        expected damage) up to a full tie (her list's order:
+        ``test_princess_tie_break.py``); without the anchor the
         same decisions' ranks are not Java's. Ranks compare exactly: Java's
         logged doubles are the sim's bit for bit on every rank-exact decision."""
-        n, bad = _choice_cases()
+        n, bad, off = _choice_cases()
         assert bad == []
         assert n == CHOICE, n
+        assert off == set(CHOICE_OFF)
 
 
 class TestRules:
@@ -627,20 +574,19 @@ class TestRules:
         assert hm2.activity.items() == [] and hm2.hot_spot((5, 5)) is None
 
     def test_hot_spot_bound_is_the_distance(self):
-        """The merged Java's loop keeps the nearest top-rated entry
+        """The upstream loop keeps the nearest top-rated entry
         (HeatMap.java:391-400): from (8, 2) the tied (10, 2), two hexes off.
-        The pre-merge loop set its bound to the first entry's direction
-        (``pre_merge.old_hot_spot``: (2, 2)'s direction to (8, 2) is 2, and
-        (10, 2) is not nearer than 2)."""
-        from tests.sim_validation.pre_merge import old_hot_spot
+        The old Java's loop set its bound to the first entry's direction
+        ((2, 2)'s direction to (8, 2) is 2, and (10, 2) is not nearer than 2),
+        so it kept (2, 2)."""
         hm = FriendlyHeatMap()
         for k in [(2, 2), (10, 2)]:
             hm.activity.put(k, 100)
         assert hm.activity.keys() == [(2, 2), (10, 2)]
         assert [hm.rating(k) for k in hm.activity.keys()] == [100, 100]
         assert java_direction(2, 2, 8, 2) == 2
+        assert hex_distance(10, 2, 8, 2) == 2
         assert hm.hot_spot((8, 2)) == (10, 2)
-        assert old_hot_spot(hm, (8, 2)) == (2, 2)
 
     def test_battle_value_pristine(self):
         for name, t in UNIT_TEMPLATES.items():
@@ -772,7 +718,7 @@ class TestRules:
             m.put(k, 1)
         assert m.cap == 64 and m.treeified == 0
 
-    def test_submerged_jets_leave_bv_and_weight_alone(self, megamek_dir):
+    def test_jets_under_water_leave_bv_and_weight_alone(self, megamek_dir):
         """Java's BV and heat-map weight read the unit's jump MP wherever it
         stands: ``BVCalculator.setJumpMP`` uses ``getJumpMP(BV_CALCULATION)``
         (BVCalculator.java:320-322) and ``HeatMap.getTeamWeightAdjustment``

@@ -14,7 +14,8 @@
  * movement._facing_bfs_deque puts into accepted_out (or None). Two optional
  * trailing arguments, movement._building_step_table's (steps, tall), switch on
  * its java_bsteps building steps for a java_search (an illegal climb is an
- * accepted entry with run_blocked 2: no neighbours, never an output).
+ * accepted entry with run_blocked 2: no neighbours, never an output; no turn
+ * on a roof the path backed onto).
  *
  * movement._facing_bfs_deque calls it when the module (top-level
  * _megamek_pathfind) is importable and was built from the sources beside it --
@@ -781,9 +782,20 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         }
         int cur_cap = (e.rb && split_rb) ? walk_mp : eff_run_mp;
         int new_mp_t = is_js ? e.mp : e.mp + turn_cost;
+        /* on a roof it backed onto no turn (java_bsteps; movement.py turns_ok) */
+        int turns_ok = 1;
+        if (java_bsteps && e.bwd) {
+            long bcf;
+            int r = get2(c.bldg_cf, e.x, e.y, &bcf);
+            if (r < 0) {
+                if (r == DECLINE) { too_long = 1; break; }
+                goto done;
+            }
+            turns_ok = bcf <= 0;
+        }
 
         n = e;
-        if (eff_last != S_TL && !(eff_last == S_TR && e.consec >= MAXC) && new_mp_t <= cur_cap) {
+        if (turns_ok && eff_last != S_TL && !(eff_last == S_TR && e.consec >= MAXC) && new_mp_t <= cur_cap) {
             seq++;
             n.mp = new_mp_t;
             n.key = java_search ? (int64_t)new_mp_t * 1024 - e.hm
@@ -792,7 +804,7 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
             n.consec = eff_last == S_TR ? e.consec + 1 : 1;
             if (push(&q, &n) < 0) goto done;
         }
-        if (eff_last != S_TR && !(eff_last == S_TL && e.consec >= MAXC) && new_mp_t <= cur_cap) {
+        if (turns_ok && eff_last != S_TR && !(eff_last == S_TL && e.consec >= MAXC) && new_mp_t <= cur_cap) {
             seq++;
             n.mp = new_mp_t;
             n.key = java_search ? (int64_t)new_mp_t * 1024 - e.hm
