@@ -1130,6 +1130,58 @@ def test_java_process_start_takes_a_jvm_slot_and_its_port_lock(reg, tmp_path, mo
                 j._process.wait()
 
 
+def test_path_legality_runs_each_jvm_in_a_slot(reg, tmp_path, monkeypatch):
+    """Review finding 8: the one direct ``java`` launch outside JavaProcess
+    (tools/validation/path_legality.py ``run``) takes a JVM slot per JVM."""
+    import importlib.util
+    import types
+    spec = importlib.util.spec_from_file_location("path_legality_t",
+                                                  ROOT / "tools/validation/path_legality.py")
+    pl = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pl)
+    monkeypatch.setattr(pl, "classpath", lambda d: "unused.jar")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    # java -Xmx2g -cp CP CLASS IN OUT: writes its open descriptors' targets to OUT
+    (bindir / "java").write_text('#!/bin/sh\nfor f in /proc/$$/fd/*; do readlink "$f"; done > "$6"\n')
+    (bindir / "java").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv(ws.SLOTS_ENV, "1")
+    (tmp_path / "mm" / "megamek").mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    for c in range(2):
+        (work / f"in_{c}.jsonl").write_text("")
+    pl.run(types.SimpleNamespace(megamek_dir=str(tmp_path / "mm"), dir=str(work), jobs=2))
+    for c in range(2):
+        fds = (work / f"out_{c}.jsonl").read_text()
+        assert str(reg / "jvm" / "slot-00") in fds, fds
+    assert ws.jvm_slot_holders() == []
+
+
+def test_status_names_the_jvms_without_a_slot(reg, tmp_path, monkeypatch, capsys):
+    """Review finding 8: a JVM started without a slot (the 15-minute fallback,
+    or a launch that bypasses the slots) is listed by `ws.py status`; the
+    fallback itself says so loudly."""
+    java = _fake_java(tmp_path)
+    fd = ws.acquire_jvm_slot(port=5)
+    slotted = subprocess.Popen([str(java), "30"], pass_fds=(fd,))
+    os.close(fd)
+    loose = subprocess.Popen([str(java), "30"])
+    try:
+        st = ws.status()
+        pids = [pid for pid, *_ in st["jvms_without_slot"]]
+        assert loose.pid in pids and slotted.pid not in pids
+        assert "JVMs WITHOUT a slot: 1" in ws.format_status(dict(st, jvms_without_slot=[
+            j for j in st["jvms_without_slot"] if j[0] == loose.pid]))
+        monkeypatch.setenv(ws.SLOTS_ENV, "1")
+        said = []
+        assert ws.acquire_jvm_slot(port=6, timeout=0.2, poll=0.05, log=said.append) is None
+        assert any("WARNING" in s and "WITHOUT a slot" in s and "ws.py status" in s for s in said)
+    finally:
+        _reap(slotted, loose)
+
+
 @needs_scopes
 def test_status_counts_the_jvms_of_a_job_and_the_ones_outside(reg, tmp_path):
     java = _fake_java(tmp_path)

@@ -274,8 +274,13 @@ def acquire_jvm_slot(port=None, timeout=None, poll=0.5, log=_warn):
                 return fd
         waited = time.monotonic() - t0
         if waited >= timeout:
-            log(f"no JVM slot after {waited:.0f}s ({n} slots, {JVM_WAIT_ENV}); starting the JVM "
-                f"on port {port} WITHOUT a slot")
+            who = sorted({(h.get("label") or h.get("job") or f"pid {h.get('pid')}")
+                          for _, h in jvm_slot_holders()})
+            log("WARNING " + "=" * 64)
+            log(f"WARNING: no JVM slot after {waited:.0f}s ({n} slots, held by "
+                f"{', '.join(who) or '?'}; {JVM_WAIT_ENV}): starting the JVM on port {port} "
+                f"WITHOUT a slot, beyond the machine's JVM limit. `ws.py status` lists such JVMs.")
+            log("WARNING " + "=" * 64)
             return None
         if said is None or waited - said >= REPORT_EVERY:
             said = waited
@@ -979,6 +984,45 @@ def outside_jobs(min_python=GB):
     return out
 
 
+def _holds_slot(pid, slot_prefix):
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        return True          # gone, or not ours to read: not reported
+    for fd in fds:
+        try:
+            if os.readlink(f"/proc/{pid}/fd/{fd}").startswith(slot_prefix):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def jvms_without_slot():
+    """This user's JVMs that hold no JVM slot (the waiting fallback, or a
+    launch that bypasses `acquire_jvm_slot`): [(pid, rss, cmdline)]."""
+    prefix = os.path.join(state_dir(), "jvm", "slot-")
+    uid = os.getuid()
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != uid or _comm(pid) != "java":
+                continue
+        except OSError:
+            continue
+        if not _holds_slot(pid, prefix):
+            try:
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    cmd = f.read().replace(b"\0", b" ").decode(errors="replace")
+            except OSError:
+                cmd = ""
+            out.append((pid, _rss(pid), cmd[:100]))
+    return out
+
+
 def status():
     """Everything `ws.py status` prints, as a dict."""
     jobs = []
@@ -1005,6 +1049,7 @@ def status():
         "used": sum(j["mem"] for j in jobs), "jobs": jobs,
         "waiting": [t for _, t in _live_tickets()],
         "jvm_slots": jvm_slots(), "jvm_held": [n for _, n in jvm_slot_holders()],
+        "jvms_without_slot": jvms_without_slot(),
         "port_blocks": [(b, n) for b, n in blocks], "ports_locked": [p for p, _ in ports],
         "mem_available": mi.get("MemAvailable", 0), "mem_total": mi.get("MemTotal", 0),
         "swap_used": mi.get("SwapTotal", 0) - mi.get("SwapFree", 0), "load": load,
@@ -1044,6 +1089,11 @@ def format_status(st):
         who[k] = who.get(k, 0) + 1
     lines.append(f"JVM slots {len(held)}/{st['jvm_slots']}"
                  + (": " + ", ".join(f"{k} x{v}" for k, v in sorted(who.items())) if who else ""))
+    if st.get("jvms_without_slot"):
+        lines.append(f"JVMs WITHOUT a slot: {len(st['jvms_without_slot'])} (beyond the machine's "
+                     f"JVM limit: a JVM that waited {JVM_WAIT_ENV}, or a launch that bypasses the slots)")
+        for pid, rss, cmd in st["jvms_without_slot"]:
+            lines.append(f"  pid {pid} {fmt_size(rss)}  {cmd}")
     if st["port_blocks"]:
         lines.append("port blocks: " + ", ".join(
             f"{b}-{b + PORT_BLOCK - 1} ({n.get('label') or n.get('job') or 'pid ' + str(n.get('pid'))})"
