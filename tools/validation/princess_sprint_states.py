@@ -16,6 +16,10 @@ Takes ``princess_path_states.py``'s arguments, e.g.::
 
 (the entry lists the 17 cells)."""
 import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 
 from tools.validation import princess_hazard_states as hs
 from tools.validation import princess_path_states as ps
@@ -53,8 +57,10 @@ def compact(rows, *a, **kw):
 
 
 def main(argv: list[str]) -> int:
+    """``princess_path_states.main`` (its argparse parser reads *argv*) with
+    the posture-keeping hooks and, for a collection, a leased port block."""
     ps.parse_log, ps.attach_states, ps.compact = parse_log, attach_states, compact
-    if "--compact" not in argv and "--port" not in argv:
+    if not {"--compact", "--port", "-h", "--help"} & set(argv):
         from megamek_gym import workstation
         port = workstation.lease_port_blocks()
         assert port, "no port block leased"
