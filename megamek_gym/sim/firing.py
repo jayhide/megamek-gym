@@ -811,10 +811,15 @@ def _load_ammo(attacker: Unit, target: Unit, shots: list[_Shot], board: Board,
     3603-3642) on the plan in its unsorted order. Each ammo weapon takes one
     round (``shotsPerAttack``: no Ultra or rotary weapon in the roster):
 
-    - from its planned bin, the first bin of its type with a round left
-      (``Entity.getAmmo(weapon)``, Entity.java:5567-5581, ``isAmmoUsable``;
-      ``getPreferredAmmo`` returns the same bin for standard ammunition), if
-      that bin still has a round not promised to an earlier weapon of the plan;
+    - from its planned bin, the first bin of its type with a round left (the
+      exact plan, ``getFullFiringPlan``, rates every ammo weapon on
+      ``Entity.getAmmo(weapon)``, FireControl.java:2417-2419, Entity.java:
+      5567-5581, ``isAmmoUsable``; ``getPreferredAmmo`` returns the same bin
+      for standard ammunition), if that bin still has a round not promised to
+      an earlier weapon of the plan. Not the bin the weapon is linked to: that
+      one persists across rounds (``loadWeapon``) but only the guess paths
+      (:2058, :2207) plan with it (pinned live:
+      ``test_val_fire_plan.TestLinkedBinDoesNotDecide``);
     - otherwise from the first other bin of the type with an unpromised round,
       but only if ``toHitWith`` that bin is at most 12 and its hit chance
       clears the weapon's conservation threshold. ``toHitWith`` is the real

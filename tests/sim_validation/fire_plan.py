@@ -230,6 +230,9 @@ class PlanRecord:
     # Java's plan leaves out an ammunition weapon that has rounds in its bins,
     # can hit and would fit the heat tolerance (ammo conservation, loadAmmo)
     ammo_left_out: bool = False
+    # the shooter's ammunition weapons are linked to different bins in Java's
+    # report (``ammo_linked``; megamek ``rl-firectl-dump``)
+    split_links: bool = False
 
     @property
     def match(self) -> bool:
@@ -423,6 +426,8 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
                                              f"{len(u.ammo_remaining)} sim bins")
                     else:
                         u.ammo_remaining[:] = list(shots)
+            links = java_ammo_links(me, fr["rl_entity"])
+            me.java_ammo_linked = links          # read by linked_bin_load_ammo (control) only
             where = f"round {rnd} owner {owner} ({unit_names[owner]})"
             for u, ent in ((me, fr["rl_entity"]), (en, fr["opp_entity"])):
                 u.standup_attempts = _standup_attempts(by_round[rnd], ent)
@@ -479,12 +484,65 @@ def validate_fire_plan_trace(steps, unit_names: dict[int, str], board, los_table
                 java=jp[0], sim=sp, java_order=jp[1], sim_order=sorder,
                 heat=me.heat, tolerance=tol, full_heat=full_heat, rear=not frontal,
                 ammo_left_out=ammo_left_out,
+                split_links=bool(links) and len({b for b in links.values() if b >= 0}) > 1,
                 detail=(f"{where}: at ({me.x},{me.y}) f{me.facing} heat {me.heat} tol {tol} "
                         f"{me.movement_type}{' prone' if me.prone else ''} -> enemy ({en.x},{en.y}) "
                         f"dist {board.hex_distance(me.x, me.y, en.x, en.y)}"),
             )
             result.records.append(rec)
     return result
+
+
+def java_ammo_links(unit, state: dict) -> dict[int, int] | None:
+    """sim weapon index -> the bin Java's report says it is linked to
+    (``ammo_linked``: ``getWeaponList()`` order, an index into ``getAmmo()``),
+    for the ammunition weapons; None without the field."""
+    links = state.get("ammo_linked")
+    order = unit.template.weapon_fire_order
+    if links is None or len(links) != len(order):
+        return None
+    ammo_names = {b.weapon_name for b in unit.template.ammo}
+    return {wi: links[j] for j, wi in enumerate(order)
+            if unit.template.weapons[wi].name in ammo_names}
+
+
+def linked_bin_load_ammo(attacker, target, shots, board, los_table):
+    """A seeded-error control for ``firing._load_ammo``: each weapon's planned
+    bin is the one it is linked to (Java's ``ammo_linked``) instead of the
+    first bin with a round. Java's exact plan (``getFullFiringPlan``,
+    FireControl.java:2377-2422) plans with ``shooter.getAmmo(weapon)``, the
+    first usable bin; only the guess paths (:2058, :2207) take the linked one.
+    The pooled Trebuchet reaches twisted rounds with its two SRM 6 on different
+    bins, where this rule keeps the second launcher and Java drops it
+    (docs/experiments/2026-12-16-port-fire-control.md)."""
+    links = getattr(attacker, "java_ammo_linked", None) or {}
+    tmpl = attacker.template
+    taken: dict[int, int] = {}
+    kept = []
+
+    def left(b):
+        return 0 if attacker.bin_breached(b) else attacker.ammo_remaining[b] - taken.get(b, 0)
+
+    for s in shots:
+        w = tmpl.weapons[s.weapon]
+        bins = [b for b, ab in enumerate(tmpl.ammo) if ab.weapon_name == w.name]
+        if not bins:
+            kept.append(s)
+            continue
+        usable = [b for b in bins if left(b) + taken.get(b, 0) > 0]
+        planned = links.get(s.weapon, usable[0] if usable else -1)
+        chosen = planned if planned in bins and left(planned) >= 1 else None
+        if chosen is None:
+            tn = firing.compute_to_hit(attacker, target, w, board, los_table,
+                                       twisted_facing=attacker.facing, arms_flipped=False)
+            threshold = firing.ammo_conservation_threshold(firing.conservation_shots(attacker, s.weapon))
+            if tn is not None and tn <= 12 and firing.to_hit_probability(tn) > threshold:
+                chosen = next((b for b in bins if left(b) >= 1), None)
+        if chosen is None:
+            continue
+        taken[chosen] = taken.get(chosen, 0) + 1
+        kept.append(s)
+    return kept
 
 
 # ---------------------------------------------------------------------------

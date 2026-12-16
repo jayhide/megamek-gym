@@ -75,13 +75,19 @@ Java, three rules:
   (Princess.java:2263-2274, `countLaunchersSharingAmmo` :2304-2321). Pre-merge: every launcher rated
   the whole pool. Sim: `firing.conservation_shots`.
 - `FireControl.loadAmmo` / `chooseAmmo` (FireControl.java:3520-3588, 3603-3642), run before `sortPlan`
-  (Princess.java:1928-1940): each ammo shot takes its planned bin (the first usable bin of its type,
-  Entity.java:5567-5581) if a round there is still unpromised; else another bin with a round, only if
+  (Princess.java:1928-1940): each ammo shot takes its planned bin (the first usable bin of its type:
+  the exact plan, `getFullFiringPlan`, rates every ammo weapon on `Entity.getAmmo(weapon)`,
+  FireControl.java:2417-2419, Entity.java:5567-5581) if a round there is still unpromised; else another bin with a round, only if
   `toHitWith` <= 12 and the odds clear the conservation threshold; else the shot is dropped.
   `toHitWith` is the real to-hit on the unit as it stands (no twist, no flip), so a shot the plan
   twists into arc and that must switch bins is dropped (Java logs `LoadAmmo.CauseMiss`).
   Pre-merge: no drop. Sim: `firing._load_ammo`, inside `best_firing_plan`; the expected damage is
-  recomputed after it.
+  recomputed after it. Not the weapon's linked bin (review): `loadWeapon` moves the link and it
+  persists across rounds, but only the guess paths plan with it (FireControl.java:2058, :2207).
+  Measured on the dump's new `ammo_linked` (megamek `rl-firectl-dump`): in eight 15-round pooled
+  Trebuchet games (seeds 1-8) the first-usable rule plays 1 of 186 plans unlike Java (a to-hit gap,
+  T-374) and a linked-bin rule 15; `test_val_fire_plan.TestLinkedBinDoesNotDecide` pins it on the
+  pooled fixture (round 3: the SRM 6 on different bins, twisted, Java drops the second launcher).
 
 New fixtures (`FIRE_PLAN_FIXTURES`, conftest ports 180-182): `fire_plan_trebuchet_pooled` (one round
 in each SRM 6 bin), `fire_plan_trebuchet_last_round` (one round in all), `fire_plan_locust_pooled`

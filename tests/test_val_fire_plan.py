@@ -135,6 +135,52 @@ class TestPreMergeRulesAreCaught:
         assert differ > 0, f"the pre-merge {rule} rule plays every fixture plan as Java"
 
 
+def _has_ammo_linked(trace) -> bool:
+    return any("ammo_linked" in ((s.raw_obs.get("firing_report") or {}).get("rl_entity") or {})
+               for s in trace.steps)
+
+
+class TestLinkedBinDoesNotDecide:
+    """Princess's exact plan loads each launcher from the first bin with a
+    round (``getFullFiringPlan`` plans with ``shooter.getAmmo(weapon)``,
+    FireControl.java:2417-2419; ``chooseAmmo`` prefers that planned bin), not
+    from the bin the weapon is linked to, which persists across rounds
+    (``loadWeapon``, FireControl.java:3555). The pooled Trebuchet (one round
+    per bin every round) reaches twisted plans with its two SRM 6 linked to
+    different bins; a linked-bin rule (``fire_plan.linked_bin_load_ammo``)
+    keeps the second launcher there and Java drops it. Needs the report's
+    ``ammo_linked`` (megamek ``rl-firectl-dump``)."""
+
+    NAME = "fire_plan_trebuchet_pooled"
+
+    def test_coverage(self, results, fire_plan_traces):
+        if not _has_ammo_linked(fire_plan_traces[self.NAME]):
+            pytest.skip("firing_report has no ammo_linked: this Java build predates megamek "
+                        "branch rl-firectl-dump")
+        recs = results[self.NAME].records
+        assert any(r.split_links and r.java[1] != 0 and r.match for r in recs), (
+            "no twisted plan with the SRM 6 on different bins")
+
+    def test_linked_bin_rule_differs_from_java(self, fire_plan_traces, monkeypatch):
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.board import BOARD
+        from megamek_gym.sim.los import LosTable
+        from tests.sim_validation.fire_plan import (
+            linked_bin_load_ammo,
+            trace_unit_names,
+            validate_fire_plan_trace,
+        )
+        trace = fire_plan_traces[self.NAME]
+        if not _has_ammo_linked(trace):
+            pytest.skip("firing_report has no ammo_linked: this Java build predates megamek "
+                        "branch rl-firectl-dump")
+        monkeypatch.setattr(firing, "_load_ammo", linked_bin_load_ammo)
+        res = validate_fire_plan_trace(trace.steps, trace_unit_names(trace.steps),
+                                       BOARD, LosTable(BOARD))
+        assert any(r.split_links for r in res.mismatches), (
+            "the linked-bin rule plays every pooled plan as Java")
+
+
 class TestToHitNumbers:
     """Per-weapon to-hit numbers of every reported firing phase, exact.
 
