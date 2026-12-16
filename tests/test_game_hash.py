@@ -107,7 +107,11 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: sim-integ-1216, megamek_gym last changed in b71d206 -- the merge of
+#: integ-1216b, megamek_gym last changed in 9fabf33 -- the upstream-port batch
+#: (Princess's rank terms, long-range destinations, building steps, the
+#: divided-line fire rule: docs/experiments/2026-12-16-upstream-port-integration.md);
+#: 320 / 320 and 88 / 88 games changed against b71d206, compiled and pure
+#: Python identical; before, sim-integ-1216, megamek_gym last changed in b71d206 -- the merge of
 #: port-cover-water (depth-1 water cover, building cover, jump-into-water PSR,
 #: basement roll 9) and port-melee-getup (kick / punch rules, crippled,
 #: immobile get-up); 78 / 320 and 18 / 88 games changed against 2ae8c33, the
@@ -119,7 +123,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "b71d206"
+REFERENCE_SIM = "9fabf33"
 
 
 def test_reference_covers_the_cells(reference):
