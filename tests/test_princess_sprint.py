@@ -426,7 +426,7 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                 'long lists': 17,
                 'no destination': 5,
                 'rank exact': 105,
-                'search differs': 1,
+                # 'search differs': 1 before the leg-breach water rule (2026-12-16)
                 'skip: enumerator thread': 2,
                 'skip: partial': 1,
                 'sprint paths ranked exact': 106,

@@ -309,6 +309,10 @@ class _Search:
         self.dest_floor = b._elev[cx][cy] - b._depth[cx][cy]
         self.dest_bldg = b._bldg_elev[cx][cy]
         self.dest_bridge = b._bridge_elev[cx][cy] if b._bridge_cf[cx][cy] > 0 else 0
+        # CachedEntityState.getNumBreachedLegs (CachedEntityState.java:194-211):
+        # a biped's legs with no front armor left (destroyed included)
+        from megamek_gym.sim.unit import Location
+        self.leg_breached = any(unit.armor[loc][0] <= 0 for loc in (Location.LL, Location.RL))
 
     # -- AStarComparator (DestructionAwareDestinationPathfinder.java:355-398)
     def key(self, n: dict) -> tuple:
@@ -554,6 +558,11 @@ class _Search:
                     if accept and abs(change) > self.jump_mp and not self._share_cluster(ch):
                         continue        # irreversibleJumpDown into another cluster
                 else:
+                    # underwaterLegBreachCheck (DestructionAwareDestinationPathfinder
+                    # .java:281-283, :359-367): with a leg's armor gone a ground
+                    # path never steps into water (any depth, bridge hexes too)
+                    if self.leg_breached and self.board._depth[ch["x"]][ch["y"]] > 0:
+                        continue
                     accept = (not weak) or needs_leveling     # mli.isLegal() || canLevel
                 ck = self.key(ch)
                 xy = (ch["x"], ch["y"])

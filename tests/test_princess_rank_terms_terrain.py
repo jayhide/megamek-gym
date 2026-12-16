@@ -581,12 +581,12 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
 # from the sim's own destinations (``_sim_destinations``; Java's where the
 # sim's cannot be rebuilt: "Java's dests") with the enemy where it stands
 # (``RoundPaths.search_hex``); ``wades``: Java's ground path steps into water.
-# T-455: "ground other" — her leg armor gone, Java's search never steps into
-# water (``underwaterLegBreachCheck``, DestructionAwareDestinationPathfinder
-# .java:281-283, :359-367), the sim's does (5 searches: 4 water, 1 bf2).
+# Every search compared is exact (ported, 2026-12-16-port-small-terrain-terms: with a leg's armor gone the
+# ground search never steps into water, ``underwaterLegBreachCheck``,
+# DestructionAwareDestinationPathfinder.java:281-283, :359-367).
 LONG_RANGE: dict[str, Counter] = {
-    "water": Counter({"Java's dests": 13, "closest same": 98, "ground none": 1, "ground other": 4,
-                      "ground same": 93, "jump same": 21, "skipped: her elevation": 2, "skipped: partial": 4}),
+    "water": Counter({"Java's dests": 13, "closest same": 98, "ground none": 1,
+                      "ground same": 97, "jump same": 21, "skipped: her elevation": 2, "skipped: partial": 4}),
     "downtown": Counter({"Java's dests": 29, "closest same": 366, "ground none": 76, "ground same": 290,
                          "jump same": 65, "skipped: her elevation": 5, "skipped: partial": 5,
                          "skipped: search state not the observation's": 1}),
@@ -594,8 +594,7 @@ LONG_RANGE: dict[str, Counter] = {
                        "jump same": 10, "skipped: partial": 1}),
     "open": Counter({"Java's dests": 80, "closest same": 81, "ground none": 3, "ground same": 78,
                      "jump same": 16, "skipped: partial": 2}),
-    "bf2": Counter({"Java's dests": 33, "closest same": 34, "ground other": 1, "ground same": 33,
-                    "jump same": 19}),
+    "bf2": Counter({"Java's dests": 33, "closest same": 34, "ground same": 34, "jump same": 19}),
 }
 
 
@@ -988,15 +987,16 @@ _LR_D = {"successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpecte
          "rlCloseProximity": ("T-456",), "myAttackFiring": ("T-456",), "rlEnemyPhys": ("T-456",),
          "rlMoveDiscount": ("T-456",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
-    # wading cost ported: 59 more kept paths found, 8 fewer fall terms off
-    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2107, "decisions": 92,
-                       "other paths": 2107, "no kept path in the sim's list": 5, "skipped: partial": 4,
+    # wading cost ported: 59 more kept paths found, 8 fewer fall terms off; the
+    # leg-breach water rule (2026-12-16-port-small-terrain-terms): 4 more decisions' kept paths found
+    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2116, "decisions": 96,
+                       "other paths": 2116, "no kept path in the sim's list": 1, "skipped: partial": 4,
                        "skipped: her elevation": 2}),
-              _lr({("aggressionMod", "other"): 41, ("braveryMod", "other"): 9, ("closestEnemyDistance", "other"): 1,
-                   ("combatPosture", "other"): 41, ("damageExpectedPath", "other"): 8,
+              _lr({("aggressionMod", "other"): 42, ("braveryMod", "other"): 9, ("closestEnemyDistance", "other"): 1,
+                   ("combatPosture", "other"): 42, ("damageExpectedPath", "other"): 8,
                    ("damageExpectedTotal", "other"): 8, ("facingMod", "other"): 1, ("fallMod", "other"): 14,
-                   ("myAttackFiring", "other"): 1, ("positionQuality", "other"): 92, ("rlCurDist", "other"): 92,
-                   ("rlHeatSinkBoost", "other"): 37, ("rlHeatSinkHex", "other"): 92, ("rlMoveDiscount", "other"): 1,
+                   ("myAttackFiring", "other"): 1, ("positionQuality", "other"): 96, ("rlCurDist", "other"): 96,
+                   ("rlHeatSinkBoost", "other"): 37, ("rlHeatSinkHex", "other"): 96, ("rlMoveDiscount", "other"): 1,
                    ("successProbability", "other"): 14}, _LR_W)),
     "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
                           "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
