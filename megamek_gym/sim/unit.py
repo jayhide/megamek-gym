@@ -1563,7 +1563,7 @@ class Unit:
 
         True when 3+ limbs or 2+ torsos have taken internal damage (a torso counts
         once its front armor is gone), a side torso is destroyed, the engine has 2
-        hits or 1 with a gyro hit, both sensor slots are hit, the pilot has taken
+        hits or 1 with one or more gyro hits, both sensor slots are hit, the pilot has taken
         4+ hits, or no viable weapon is left (``has_viable_weapons``) — which is how
         an UrbanMech whose AC/10 bin runs dry becomes crippled with full armor.
 
@@ -1587,7 +1587,9 @@ class Unit:
             return True
         if self.loc_destroyed[Location.LT] or self.loc_destroyed[Location.RT]:
             return True
-        if self.engine_hits >= 2 or (self.engine_hits == 1 and self.gyro_hits == 1):
+        # an engine hit with any gyro hit (upstream Mek.isCrippled, Mek.java:6975:
+        # >= 1 each; engine 1 + gyro 2 was HEAVY before the merge)
+        if self.engine_hits >= 2 or (self.engine_hits >= 1 and self.gyro_hits >= 1):
             return True
         if self.sensor_hits > 1:
             return True

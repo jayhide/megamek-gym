@@ -181,6 +181,8 @@ class TestCrippled:
         assert not u.is_crippled()
         u.gyro_hits = 1
         assert u.is_crippled()
+        u.gyro_hits = 2           # upstream Mek.isCrippled: >= 1 each (test_val_crippled.py)
+        assert u.is_crippled()
         u.gyro_hits, u.engine_hits = 0, 2
         assert u.is_crippled()
 

@@ -269,6 +269,10 @@ class TestAgainstJava:
         assert n == {"damaged": 1248, "pristine": 493, "broken": 331, "blade unobserved": 48,
                      "walk changed": 1}, n
 
+    # Decisions stored on the old Java whose damage level the upstream
+    # crippled rule changes (T-301 port; empty the set when T-208 re-collects)
+    OLD_JAVA_CRIPPLED = {("Woodland", "Locust", 21, 8, 0), ("Woodland", "Locust", 21, 9, 0)}
+
     def test_morale_check_is_javas(self):
         """``MoraleUtil.checkMorale`` at the round's movement start: the damage
         level, both BV sums, the ratio's term and the target number are the
@@ -284,6 +288,14 @@ class TestAgainstJava:
             u, e = _unit(d), _rl_unit(d)
             ju = mo["units"][0]
             rally = ju["rally"]
+            if _ident(d) in self.OLD_JAVA_CRIPPLED:
+                # T-301 ported: an engine hit with a destroyed gyro is crippling
+                # upstream (Mek.java:6975); the old Java's record says HEAVY.
+                # Must still disagree until T-208 re-collects the fixture.
+                assert (u.engine_hits, u.gyro_hits) == (1, 2), _ident(d)
+                assert damage_level(u) == ju["damage_level"] + 1, _ident(d)
+                n["old java crippled"] += 1
+                continue
             assert damage_level(u) == ju["damage_level"], _ident(d)
             assert rally or mo["friendly_bv"] in _bvs(u), _ident(d)
             assert not rally or mo["friendly_bv"] == 0, _ident(d)
@@ -307,7 +319,8 @@ class TestAgainstJava:
             assert g.princess_round_bv.get(0, -1) == now["bv"], _ident(d)
             n["rolled" if roll is not None else "no roll"] += 1
             n["broken"] += now["broken"]
-        assert n == {"no roll": 1490, "rolled": 556, "broken": 395, "blade unobserved": 98}, n
+        assert n == {"no roll": 1490, "rolled": 554, "broken": 395, "blade unobserved": 98,
+                     "old java crippled": 2}, n
 
     def test_empty_path_rule(self):
         """An empty ``MovePath`` (no step) is a chosen path of no MP that is not

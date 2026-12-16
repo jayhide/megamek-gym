@@ -335,9 +335,11 @@ def compute_kick_tn(attacker: Unit, target: Unit, leg_idx: int,
     """Kick to-hit number for one leg (0=RL, 1=LL): Java
     ``KickAttackAction.toHit``. None if the leg cannot kick.
 
-    Base piloting - 2, the common modifiers (``_common_modifiers``; terrain only
-    with *board*), +2 / +2 / +1 for the kicking leg's upper leg / lower leg /
-    foot actuator."""
+    Base piloting - 2 (``TWRulesPhysical.getKickModifier``), the common
+    modifiers (``_common_modifiers``; terrain only with *board*), +2 / +2 / +1
+    for each upper leg / lower leg / foot actuator not working in **either**
+    leg, stacking across the legs (``getLegLocs``: both legs of a biped,
+    KickAttackAction.java:381-392)."""
     leg_loc = Location.RL if leg_idx == 0 else Location.LL
     if attacker.loc_destroyed[leg_loc]:
         return None
@@ -345,12 +347,13 @@ def compute_kick_tn(attacker: Unit, target: Unit, leg_idx: int,
         return None
     tn = attacker.template.piloting - 2
     tn += _common_modifiers(attacker, target, board)
-    if attacker.upper_leg_destroyed[leg_idx]:
-        tn += 2
-    if attacker.lower_leg_destroyed[leg_idx]:
-        tn += 2
-    if attacker.foot_destroyed[leg_idx]:
-        tn += 1
+    for leg in (0, 1):      # Mek.LOC_RIGHT_LEG, LOC_LEFT_LEG
+        if attacker.upper_leg_destroyed[leg]:
+            tn += 2
+        if attacker.lower_leg_destroyed[leg]:
+            tn += 2
+        if attacker.foot_destroyed[leg]:
+            tn += 1
     return tn
 
 
@@ -534,46 +537,48 @@ def _location_wet(unit: Unit, loc: Location, board: Board | None) -> bool:
 
 
 def kick_damage(attacker: Unit, leg_idx: int, board: Board | None = None) -> int:
-    """Kick damage for a specific leg: Java ``KickAttackAction.getDamageFor``.
+    """Kick damage for a specific leg: Java ``KickAttackAction.getDamageFor``
+    (KickAttackAction.java:114-191).
 
-    floor(tonnage / 5) x 1/2 per destroyed upper / lower leg actuator
-    (floored once), 0 if the hip is destroyed, halved rounding up when the leg
-    is underwater (``_location_wet``, with *board*)."""
-    if attacker.hip_hits[leg_idx]:
-        return 0
+    floor(tonnage / 5), halved rounding down for each upper / lower leg
+    actuator not working in **either** leg (both legs, right then left), 0 if
+    either hip is gone (unreachable: a kick needs both hips), halved rounding
+    down when the kicking leg is underwater (``_location_wet``, with *board*),
+    at least 1."""
     damage = math.floor(attacker.template.tonnage / 5)
-    multiplier = 1.0
-    if attacker.upper_leg_destroyed[leg_idx]:
-        multiplier /= 2.0
-    if attacker.lower_leg_destroyed[leg_idx]:
-        multiplier /= 2.0
-    out = math.floor(damage * multiplier)
+    for leg in (0, 1):      # getLegLocs: Mek.LOC_RIGHT_LEG, LOC_LEFT_LEG
+        if attacker.upper_leg_destroyed[leg]:
+            damage //= 2
+        if attacker.lower_leg_destroyed[leg]:
+            damage //= 2
+        if attacker.hip_hits[leg]:
+            return 0
     leg_loc = Location.RL if leg_idx == 0 else Location.LL
     if _location_wet(attacker, leg_loc, board):
-        out = math.ceil(out * 0.5)
-    return out
+        damage //= 2
+    return max(1, damage)
 
 
 def punch_damage(attacker: Unit, arm_idx: int, board: Board | None = None) -> int:
-    """Punch damage for a specific arm: Java ``PunchAttackAction.getDamageFor``.
+    """Punch damage for a specific arm: Java ``PunchAttackAction.getDamageFor``
+    (PunchAttackAction.java:391-449).
 
-    ceil(tonnage / 10) x 1/2 per upper / lower arm actuator not working (a
-    missing lower arm counts: the Preta's right arm, the arms of the units
-    without lower arms) floored once, 0 with the shoulder destroyed, halved
-    rounding up when the arm is underwater."""
+    ceil(tonnage / 10), halved rounding down for the upper arm and again for
+    the lower arm actuator not working (a missing lower arm counts: the
+    Preta's right arm, the arms of the units without lower arms), 0 with the
+    shoulder destroyed (returned before the minimum), halved rounding down
+    when the arm is underwater, at least 1."""
     arm_loc = Location.RA if arm_idx == 0 else Location.LA
     damage = math.ceil(attacker.template.tonnage / 10)
-    multiplier = 1.0
     if attacker.upper_arm_destroyed[arm_idx]:
-        multiplier /= 2.0
+        damage //= 2
     if not _lower_arm_working(attacker, arm_idx):
-        multiplier /= 2.0
+        damage //= 2
     if attacker.shoulder_destroyed[arm_idx]:
-        damage = 0
-    out = math.floor(damage * multiplier)
+        return 0
     if _location_wet(attacker, arm_loc, board):
-        out = math.ceil(out * 0.5)
-    return out
+        damage //= 2
+    return max(1, damage)
 
 
 # ---------------------------------------------------------------------------

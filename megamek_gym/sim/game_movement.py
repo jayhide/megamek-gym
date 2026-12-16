@@ -9,6 +9,7 @@ from megamek_gym.sim.board import Terrain
 
 from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
+from megamek_gym.sim.unit import AUTOMATIC_FAIL
 from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
 from megamek_gym.sim.melee import _At
 from megamek_gym.sim.elevation import (
@@ -1634,7 +1635,22 @@ class MovementPhaseMixin:
         """The target of *unit*'s "getting up" piloting roll where it lies
         (``_stand_up``): the base piloting roll plus the terrain modifier of
         its hex. Above 12 no get-up can succeed (``movement._psr_success_prob``
-        0): the observation's posture rule reads it (``obs_los.move_ends_prone``)."""
+        0): the observation's posture rule reads it (``obs_los.move_ends_prone``).
+        An automatic base is the roll as it stands (``Entity.checkGetUp`` on
+        ``getBasePilotingRoll``, Entity.java:9104; a modifier does not move an
+        automatic result): ``IMPOSSIBLE`` for an unconscious pilot (Entity.java:
+        8892-8895), ``AUTOMATIC_FAIL`` otherwise. The sim offers an immobile
+        unit the stay alone (``movement.enumerate_moves``). Java's search finds
+        the get-up (GET_UP skips ``isMovementPossible``, MoveStep.java:3164-3170)
+        and its RL list drops it at success probability 0, unless
+        ``auto_wake_pilot`` (on in ``MegaMekConfig``) has woken the client copy
+        of a knocked-out unit before the enumeration (RLBotClient.java:715): Java
+        then offers the get-up and plays it at IMPOSSIBLE. Known gap, a user
+        decision: docs/TODO.md T-361 (``test_val_get_up_immobile``,
+        docs/experiments/2026-12-16-port-melee-getup.md)."""
+        base = unit.base_piloting_target()
+        if base >= AUTOMATIC_FAIL:
+            return base
         return self.piloting_target(unit) + terrain_psr_modifier(self.board, unit.x, unit.y)
 
     def _stand_up(self, unit: Unit, move: dict,
