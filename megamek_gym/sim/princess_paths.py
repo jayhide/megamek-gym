@@ -432,20 +432,28 @@ def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
     enemy's hex included (the enumerator filters them out afterwards). Order:
     ``movement._java_node_order`` (bucket at the final capacity, insertion
     order within it). Depends on the start state, the jump MP and the board's
-    heights only: memoised (``_JUMP_ORDER_CACHE``) per board terrain --
-    while no hex has changed (terrain generation 0) the heights are those of
-    the board's shared ``_hexes``, so every snapshot of one pristine board
-    shares the memo; after a change, per board object."""
+    heights only: memoised per board terrain -- while no hex has changed
+    (terrain generation 0) the heights are those of the board's shared
+    ``_hexes``, so every snapshot of one pristine board shares the memo
+    (``_JUMP_ORDER_CACHE``, keyed by the ``_hexes`` of the boards loaded:
+    a few); after a change (a collapse), on the board object itself
+    (``board.__dict__["_jump_orders"]``, as ``movement._board_move_sets``:
+    freed with the board, rebuilt when its generation moves on)."""
     gen = getattr(board, "_terrain_generation", 0)
-    owner = board._hexes if gen == 0 else board
     if jump_reach is None:
         jump_reach = reach
-    key = (sx, sy, sf, reach, max_alt, jump_reach, gen)
-    per_board = _JUMP_ORDER_CACHE.get(id(owner))
-    if per_board is None or per_board[0] is not owner:
-        if len(_JUMP_ORDER_CACHE) > 64:
-            _JUMP_ORDER_CACHE.clear()
-        per_board = _JUMP_ORDER_CACHE[id(owner)] = (owner, {})
+    key = (sx, sy, sf, reach, max_alt, jump_reach)
+    if gen == 0:
+        owner = board._hexes
+        per_board = _JUMP_ORDER_CACHE.get(id(owner))
+        if per_board is None or per_board[0] is not owner:
+            if len(_JUMP_ORDER_CACHE) > 64:
+                _JUMP_ORDER_CACHE.clear()
+            per_board = _JUMP_ORDER_CACHE[id(owner)] = (owner, {})
+    else:
+        per_board = board.__dict__.get("_jump_orders")
+        if per_board is None or per_board[0] != gen:
+            per_board = board._jump_orders = (gen, {})
     got = per_board[1].get(key)
     if got is not None:
         return got

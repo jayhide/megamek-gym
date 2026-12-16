@@ -635,6 +635,69 @@ class TestJumpSearchDepth:
             pp._jump_node_order(dt, 6, 8, u.facing, 4, cap)
 
 
+class TestJumpOrderMemo:
+    """``princess_paths._jump_node_order``'s memo: shared by the snapshots of a
+    pristine board, on the board object itself once its terrain changed."""
+
+    DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
+    # the building block west of the Jenner's jump start (1, 2)
+    BLOCK = ((1, 3), (2, 3), (2, 4), (3, 3), (3, 4))
+
+    def _game(self):
+        g = _order_game("Jenner JR7-D", self.DOWNTOWN).clone(0)
+        u = g.opp_unit
+        u.x, u.y, u.facing = 1, 2, 2
+        return g
+
+    @staticmethod
+    def _order(game):
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import _enumerate_jump_moves
+        u = game.opp_unit
+        return [(m["dest_x"], m["dest_y"], m["facing"])
+                for m in pp.java_jump_order(_enumerate_jump_moves(u, game.board), u, game.board)]
+
+    def test_memo_of_a_changed_board_dies_with_it(self):
+        import gc
+        import weakref
+        g = self._game()
+        for h in self.BLOCK:
+            g.board.collapse_building(*h)
+        assert g.board._terrain_generation == 5
+        assert self._order(g)
+        ref = weakref.ref(g.board)
+        del g
+        gc.collect()
+        assert ref() is None
+
+    def test_collapse_then_clone_recomputes(self):
+        """After a collapse a clone (its own snapshot, the generation kept)
+        orders the jumps for the changed terrain: what a memo-less search
+        gives, not the pristine board's order."""
+        g = self._game()
+        pristine = self._order(g)
+        for h in self.BLOCK:
+            g.board.collapse_building(*h)
+        c = g.clone(0)
+        assert c.board is not g.board and c.board._terrain_generation == 5
+        got = self._order(c)
+        assert c.board.__dict__.pop("_jump_orders")[0] == 5    # on the board
+        assert got == self._order(c)                    # recomputed from scratch
+        assert (len(pristine), len(got)) == (120, 150)  # the block no longer caps the jump
+        assert self._order(g) == got                    # the live board alike
+
+    def test_pristine_snapshots_share(self):
+        from megamek_gym.sim import princess_paths as pp
+        g = self._game()
+        self._order(g)
+        c = g.clone(0)
+        assert c.board._terrain_generation == 0
+        n = len(pp._JUMP_ORDER_CACHE[id(g.board._hexes)][1])
+        self._order(c)
+        assert len(pp._JUMP_ORDER_CACHE[id(c.board._hexes)][1]) == n
+        assert "_jump_orders" not in c.board.__dict__
+
+
 # ---------------------------------------------------------------------------
 # java.util.HashMap iteration order (movement._java_node_order)
 # ---------------------------------------------------------------------------
