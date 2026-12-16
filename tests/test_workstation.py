@@ -505,6 +505,32 @@ def test_ensure_job_reexecutes_the_original_command_under_run(reg, monkeypatch):
     assert argv[argv.index("--mem") + 1] == str(12 * GB)
 
 
+def test_eval_cap_follows_the_backend(reg, monkeypatch, tmp_path):
+    """Review finding 9: a Java-backend eval runs a JVM next to the policy, so
+    its cap is larger than a sim eval's 2 GB; the backend is read from
+    --config, else from the checkpoint's run directory (config.yaml)."""
+    (tmp_path / "java.yaml").write_text("rl_unit: Locust LCT-1V\nbackend: java\n")
+    (tmp_path / "sim.yaml").write_text("backend: sim\n")
+    run = tmp_path / "runs" / "r1"
+    (run / "checkpoints").mkdir(parents=True)
+    (run / "config.yaml").write_text("backend: 'java'\n")
+    assert ws.eval_cap(["--checkpoint", "x.pt", "--config", str(tmp_path / "java.yaml")]) == ws.EVAL_JAVA_MEM
+    assert ws.eval_cap([f"--config={tmp_path / 'sim.yaml'}"]) == ws.KIND_MEM["eval"] == 2 * GB
+    assert ws.eval_cap(["--checkpoint", str(run / "checkpoints" / "latest.pt")]) == ws.EVAL_JAVA_MEM
+    assert ws.eval_cap(["--checkpoint", "nowhere/latest.pt"]) == 2 * GB          # the default backend: sim
+    assert ws.eval_cap([]) == 2 * GB
+    assert ws.EVAL_JAVA_MEM >= 4 * GB
+    text = (ROOT / "eval.py").read_text().partition('if __name__ == "__main__":')[2]
+    assert 'workstation.ensure_job("eval", cap=workstation.eval_cap(sys.argv[1:]))' in text
+    called = []
+    monkeypatch.setattr(os, "execv", lambda exe, argv: called.append(argv))
+    orig = [sys.executable, "eval.py", "--config", str(tmp_path / "java.yaml")]
+    monkeypatch.setattr(sys, "orig_argv", orig)
+    monkeypatch.setattr(sys, "argv", orig[1:])
+    ws.ensure_job("eval", cap=ws.eval_cap(sys.argv[1:]))
+    assert called[0][called[0].index("--mem") + 1] == str(ws.EVAL_JAVA_MEM)
+
+
 def test_ensure_job_never_raises(reg, monkeypatch, capsys):
     def boom(*a):
         raise OSError("no exec today")

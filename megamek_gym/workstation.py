@@ -108,6 +108,9 @@ KIND_MEM = {
     "tool": 2 * GB,          # 1 GB + 0.7 GB per worker when the worker count is known
     "job": 4 * GB,           # `ws.py run` without --mem
 }
+#: A Java-backend eval: the policy process (2 GB, as a sim eval) plus its JVM
+#: (-Xmx512m heap, about 1 GB resident with metaspace and threads) and headroom.
+EVAL_JAVA_MEM = 4 * GB
 UNIT_BASE, UNIT_PER_WORKER = int(0.6 * GB), int(1.4 * GB)
 TOOL_BASE, TOOL_PER_WORKER = 1 * GB, int(0.7 * GB)
 
@@ -853,6 +856,44 @@ def light_command(args, subcommand=True):
     return subcommand and bool(args) and args[0] in LIGHT_SUBCOMMANDS
 
 
+def _argv_value(args, flag):
+    for i, a in enumerate(args):
+        if a == flag and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def _yaml_backend(path):
+    try:
+        with open(path) as f:
+            for line in f:
+                m = re.match(r"""backend:\s*['"]?(\w+)""", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
+def eval_cap(args):
+    """The cap of an ``eval.py`` command line (*args* without the program): a
+    Java-backend eval (`EVAL_JAVA_MEM`) runs a JVM beside the policy, a sim one
+    does not (``KIND_MEM["eval"]``). The backend is the one eval.py will use:
+    ``--config``'s, else the checkpoint's run directory's ``config.yaml``,
+    else the default (sim). Read with a regex, so the check imports nothing."""
+    backend = None
+    config = _argv_value(args, "--config")
+    if config:
+        backend = _yaml_backend(config)
+    else:
+        ckpt = _argv_value(args, "--checkpoint")
+        if ckpt:
+            backend = _yaml_backend(os.path.join(os.path.dirname(os.path.dirname(ckpt)), "config.yaml"))
+    return EVAL_JAVA_MEM if backend == "java" else KIND_MEM["eval"]
+
+
 def ws_script():
     """``ws.py`` of the checkout this module belongs to: the command line of this
     module, and the supervisor `ensure_job` re-executes through."""
@@ -863,7 +904,7 @@ def ws_script():
 
 
 def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
-               base_gb=None, per_worker_gb=None):
+               base_gb=None, per_worker_gb=None, cap=None):
     """Make this process a job if it is not inside one: re-execute the original
     command line under `run_job` (through this file, so the supervisor imports
     nothing heavy). Returns when there is nothing to do (inside a job, system
@@ -871,7 +912,8 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
 
     *workers*: the job's worker count when the caller knows it; otherwise, with
     *default_workers*, it is read from the command line (`workers_from_argv`).
-    ``MEGAMEK_WS_MEM`` overrides the cap."""
+    *cap*: the caller's own sizing in bytes (`eval_cap`). ``MEGAMEK_WS_MEM``
+    overrides the cap."""
     try:
         if os.environ.get(JOB_ENV) or not enabled():
             return
@@ -880,7 +922,10 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
             return
         if workers is None and default_workers is not None:
             workers = workers_from_argv(argv, default_workers)
-        cap = parse_size(os.environ[MEM_ENV]) if os.environ.get(MEM_ENV) else kind_cap(kind, workers, base_gb, per_worker_gb)
+        if os.environ.get(MEM_ENV):
+            cap = parse_size(os.environ[MEM_ENV])
+        elif cap is None:
+            cap = kind_cap(kind, workers, base_gb, per_worker_gb)
         me = ws_script()
         new = [sys.executable, "-I", me, "run", "--mem", str(cap), "--kind", kind, "--", *argv]
         if before_exec is not None:
