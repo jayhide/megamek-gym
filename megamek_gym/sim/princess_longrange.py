@@ -540,6 +540,9 @@ class _Search:
         # min(cands))
         cands: dict[tuple, dict] = {self.key(start): start}
         heap = list(cands)
+        # every hex the search compares with the enemy's (the popped paths'
+        # hexes, the children's): ``find_path``'s memo
+        touched = self.touched = {(start["x"], start["y"])}
         shortest: dict[tuple[int, int], tuple] = {(start["x"], start["y"]): self.key(start)}
         best = best_key = None
         maximum = _INT_MAX
@@ -550,6 +553,7 @@ class _Search:
                 ch = self.child(cur, turns)
                 if ch is None:
                     continue
+                touched.add((ch["x"], ch["y"]))
                 change, weak = ch.pop("mli")
                 needs_leveling = bool(ch["lev"])
                 if self.jump:
@@ -587,18 +591,94 @@ class _Search:
 
 def find_path(unit: Unit, board: Board, dests: list[tuple[int, int]],
               enemy_xy: tuple[int, int] | None, damage_at_1: float,
-              jump: bool = False, enemy_occupant=None, sprint: bool = False) -> LongPath | None:
+              jump: bool = False, enemy_occupant=None, sprint: bool = False,
+              memo: dict | None = None) -> LongPath | None:
     """``DestructionAwareDestinationPathfinder.findPathToCoords`` (:71-144).
     *enemy_occupant*: the enemy on *enemy_xy* as ``movement.stacking_occupant``
     gives it (None: where its hex puts a unit), for ``judged_from_inside``.
     *sprint*: the TacOps sprinting option is on (``legal_mp``: a step within
     sprint MP is a legal move, so the path's leveling costs and the steps
-    ``clipToPossible`` keeps reach that far)."""
+    ``clipToPossible`` keeps reach that far).
+
+    *memo*: a dict the caller keeps for one unit state, board and *sprint*
+    (``RoundPaths``: the reply oracle asks for the same search with the enemy
+    on many hexes, T-590): ``_enemy_free_search``."""
+    if memo is None:
+        return _find_path(unit, board, dests, enemy_xy, damage_at_1, jump, enemy_occupant, sprint)
+    key = (tuple(dests), damage_at_1, jump)
+    got = memo.get(key)
+    if got is None:
+        got = memo[key] = _enemy_free_search(unit, board, dests, damage_at_1, jump, sprint)
+    closest, lp, touched = got
+    if closest is None:
+        return None
+    if not jump and enemy_xy is not None and enemy_xy in touched:
+        if leveling_cost(board, enemy_xy[0], enemy_xy[1], damage_at_1, unit.run_mp) > CANNOT_LEVEL:
+            lp = _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump, 0,
+                         sprint=sprint).run()
+        else:
+            lp = _with_enemy(lp, unit, board, enemy_xy)
+    return _judged(unit, board, lp, jump, enemy_xy, enemy_occupant)
+
+
+def _enemy_free_search(unit: Unit, board: Board, dests, damage_at_1: float, jump: bool,
+                       sprint: bool) -> tuple:
+    """``find_path``'s search with no enemy on the board: (closest
+    destination, the path, the hexes the search compared with the enemy's),
+    (None, None, None) with no destination.
+
+    The search reads the enemy's hex (``_Search.child``) only on a ground
+    path: a step into it is no legal move (stacking), and that step and a
+    turn in it add the hex's leveling cost (``_note_illegal``). A jump search
+    never reads it, and a ground search compares it only with the hexes it
+    visits (*touched*): with the enemy elsewhere it finds this path. With the
+    enemy on a visited hex with nothing to level (``CANNOT_LEVEL``) the costs,
+    keys and so the search are the same, and the path differs only in the
+    legality of its steps into that hex (``_with_enemy``); on a hex with a
+    building to level ``find_path`` searches again."""
+    closest = closest_coords(dests, unit, board, damage_at_1)
+    if closest is None:
+        return None, None, None
+    s = _Search(unit, board, dests, closest, None, damage_at_1, jump,
+                unit.jump_mp if jump else 0, sprint=sprint)
+    lp = s.run()
+    return closest, lp, getattr(s, "touched", frozenset())
+
+
+def _with_enemy(lp: LongPath | None, unit: Unit, board: Board,
+                enemy_xy: tuple[int, int]) -> LongPath | None:
+    """The enemy-free ground path *lp* with the enemy on *enemy_xy*, a hex
+    with nothing to level: its steps into that hex are no legal move
+    (``_Search.child``: ``step_ok``) unless the building lets both stand."""
+    if lp is None or enemy_xy not in lp.path:
+        return lp
+    if _building_allows_stacking(board, unit.x, unit.y, enemy_xy[0], enemy_xy[1]):
+        return lp
+    legal = list(lp.step_legal)
+    f = 0
+    for i, c in enumerate(lp.steps):
+        if c == "F":
+            if lp.path[f] == enemy_xy:
+                legal[i] = False
+            f += 1
+    return lp._replace(step_legal=tuple(legal))
+
+
+def _find_path(unit: Unit, board: Board, dests, enemy_xy, damage_at_1: float, jump: bool,
+               enemy_occupant, sprint: bool) -> LongPath | None:
+    """``find_path`` without a memo."""
     closest = closest_coords(dests, unit, board, damage_at_1)
     if closest is None:
         return None
     lp = _Search(unit, board, dests, closest, enemy_xy, damage_at_1, jump,
                  unit.jump_mp if jump else 0, sprint=sprint).run()
+    return _judged(unit, board, lp, jump, enemy_xy, enemy_occupant)
+
+
+def _judged(unit: Unit, board: Board, lp: LongPath | None, jump: bool, enemy_xy,
+            enemy_occupant) -> LongPath | None:
+    """The search's path as ``find_path`` returns it (``judged_from_inside``
+    for a ground path on a board with buildings)."""
     if lp is not None and not jump and board.has_any_building:
         lp = judged_from_inside(unit, board, lp, _enemy_levels(board, enemy_xy, enemy_occupant))
     return lp

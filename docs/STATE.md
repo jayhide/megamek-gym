@@ -17,14 +17,14 @@ Last updated: 2026-12-16.
 
 ## Programme (user, 2026-12-15)
 
-- All effort on upstream MegaMek until the sim matches the new Java. Done: Java cut over (megamek `main` = `6463b6e96d`: upstream `1ead294a6b` + bridge with rank-term / fire-control dumps, slot injection, both terminal reports; nothing pushed), rules ports, and the Princess port batch ([integration](experiments/2026-12-16-upstream-port-integration.md)). Left, in order: reply-oracle speed (T-590), re-collect the old-Java stored sets and drop the test-side old-rule switches (T-208 / T-350), re-record the parity accepted table (T-581), re-measure passive starts before any Downtown training (T-400), then one retrain (timing is the user's).
+- All effort on upstream MegaMek until the sim matches the new Java. Done: Java cut over (megamek `main` = `6463b6e96d`: upstream `1ead294a6b` + bridge with rank-term / fire-control dumps, slot injection, both terminal reports; nothing pushed), rules ports, and the Princess port batch ([integration](experiments/2026-12-16-upstream-port-integration.md)). Left, in order: re-collect the old-Java stored sets and drop the test-side old-rule switches (T-208 / T-350), re-record the parity accepted table (T-581), re-measure passive starts before any Downtown training (T-400), then one retrain (timing is the user's).
 - Agents: at most one Fable agent at a time, or up to three when all are Opus; complex work is split into Opus-sized pieces with the validating tests written first (user, 2026-12-15).
 
 ## State of master (merged 2026-12-16)
 
 - Master `66c6f3b`: the port batch. Princess against stored new-Java decisions: her pick differs on 0 of 849 open-board, 4 of 856 water, 2 of 551 sprint, 19 of 723 Downtown decisions. Unit suite 4,377 passed (needs `MEGAMEK_WS_MEM=14G`: the default 9 GB cap kills it, T-592); exhaustive 76; integration 26; validation 355 of 356 before the T-583 test fix. Game hashes re-recorded (`REFERENCE_SIM = "9fabf33"`).
 - Every seeded game changed: checkpoints trained before `66c6f3b` face a different Princess (defensive posture, hold credit, new long-range targets, fewer kicks and sprints; games against a random policy about 25 % longer).
-- Open sim gaps found on the way: bridge collapse damage and load sum (T-540), Downtown building entries (T-521, T-522, T-541, T-570 to T-572), `predict_replies` 2.5x slower (T-590), parity gate 12 groups against old-Java cells (T-581).
+- Open sim gaps found on the way: bridge collapse damage and load sum (T-540), Downtown building entries (T-521, T-522, T-541, T-570 to T-572), parity gate 12 groups against old-Java cells (T-581).
 - Not deployed: the box still runs master `45d7dae`; deploy between queues only.
 
 ## Held branches

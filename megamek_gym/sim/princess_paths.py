@@ -386,14 +386,18 @@ class RoundPaths:
     oracle asks for many enemy destinations of the same round."""
 
     def __init__(self, unit: Unit, board: Board, enemy_xy: tuple[int, int],
-                 occupant=None, sprint: bool = False):
+                 occupant=None, sprint: bool = False, share_searches: bool = False):
         """*occupant*: the enemy on *enemy_xy* when it is inside a building
         (``movement.stacking_occupant``); None: where its hex puts a unit.
         *sprint*: the TacOps sprinting option is on. Her unit paths' searches
         do not change with it (``PathEnumerator`` searches to run MP,
         PathEnumerator.java:289; a prone unit's turns can be sprints,
         ``_prone_paths``); her long-range paths do
-        (``princess_longrange.find_path``)."""
+        (``princess_longrange.find_path``). *share_searches*: the caller asks
+        for many enemy hexes (the reply oracle): her ``MoveToContact``
+        searches, whose destinations do not move with the enemy, go through
+        ``find_path``'s memo, one search for all of them (T-590);
+        off, one search per enemy hex, as the live game asks for one."""
         self.sprint = sprint
         self.unit, self.board, self.enemy_xy = unit, board, enemy_xy
         self.occupant = occupant
@@ -408,6 +412,8 @@ class RoundPaths:
         self.ends = {(m["dest_x"], m["dest_y"]) for m in self.base if m["facing"] < 5}
         self._fresh: dict[tuple[int, int], list[dict]] = {}
         self._long: dict[tuple, list] = {}
+        self._search_memo: dict | None = {} if share_searches else None
+        self._contact_dests: dict = {}
 
     def after_enemy_move(self, xy: tuple[int, int], occupant=None) -> list[dict]:
         """Her paths once the enemy stands on *xy* (lists are shared between
@@ -466,17 +472,29 @@ class RoundPaths:
         *hot_spots* (``Game.princess_hot_spots``), or with none to the far
         board edge (``princess_longrange.contact_destinations``); none for a
         unit without walk MP."""
-        from megamek_gym.sim import princess_longrange as lr
         at = self.search_hex(xy)
         hs = tuple(hot_spots) if hot_spots else ()
         return self._found(("contact", at, damage_at_1, hs), at, occupant,
-                           lambda: lr.contact_destinations(self.unit, self.board, hs, damage_at_1),
-                           damage_at_1)
+                           lambda: self._contact_destinations(hs, damage_at_1), damage_at_1,
+                           # the same destinations for every enemy hex: one search
+                           memo=self._search_memo)
 
-    def _found(self, key: tuple, at: tuple[int, int], occupant, dests_fn, damage_at_1: float) -> list:
+    def _contact_destinations(self, hot_spots: tuple, damage_at_1: float) -> list:
+        """``princess_longrange.contact_destinations``, found once per round:
+        it does not read the enemy's hex (T-590)."""
+        from megamek_gym.sim import princess_longrange as lr
+        key = (hot_spots, damage_at_1)
+        got = self._contact_dests.get(key)
+        if got is None:
+            got = self._contact_dests[key] = lr.contact_destinations(
+                self.unit, self.board, hot_spots, damage_at_1)
+        return got
+
+    def _found(self, key: tuple, at: tuple[int, int], occupant, dests_fn, damage_at_1: float,
+               memo: dict | None = None) -> list:
         """The ground and jump path to ``dests_fn()`` (``find_path``; none for
         a unit without walk MP, PathEnumerator.java:464), kept per *key* and
-        the enemy's occupant."""
+        the enemy's occupant; *memo*: ``find_path``'s."""
         from megamek_gym.sim import princess_longrange as lr
         occ = self.occupant if at == self.enemy_xy else occupant
         key = key + (occ,)
@@ -488,7 +506,8 @@ class RoundPaths:
                 dests = dests_fn()
                 for jump in (False, True) if dests else ():
                     lp = lr.find_path(u, self.board, dests, at, damage_at_1, jump=jump,
-                                      enemy_occupant=occ, sprint=self.sprint)
+                                      enemy_occupant=occ, sprint=self.sprint,
+                                      memo=memo)
                     if lp is not None:
                         got.append(lp)
             self._long[key] = got
