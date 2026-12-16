@@ -22,7 +22,6 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -94,6 +93,10 @@ def _sim_lists(d: dict, fresh: bool = False):
     her paths found around the RL unit's hex as it is (no kept list)."""
     g = _game(d["unit"], d["board"])
     opp, rl = _units(d)
+    # she is deciding, so her crew is awake: the stored observation can be
+    # older than her wake-up roll (``crew_unconscious`` on 2 prone Woodland
+    # decisions; an unconscious unit's only path is the empty one)
+    opp.unconscious = False
     was = tuple(d["rl_was"]) if d["rl_moved"] and not fresh else None
     cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
     # the sim's own maximum weapon range (test_max_weapon_range_is_javas)
@@ -198,80 +201,22 @@ def _pick_cases() -> tuple[dict, list]:
     return dict(n), bad
 
 
-# _pick_cases: decisions compared per board (the pre-merge rules), and under
-# each merged rule alone (decisions compared, picks not first): each switch's
-# rank term changes which decisions' best-rank ties are Java's (the picks
-# stay first under the remaining keys)
-PICK_FIRST = {"Woodland": 219, "Desert": 157, "Downtown": 34, "BattleForce": 25}
-PICK_MERGED = {
-    "closing": ({"Woodland": 91, "Desert": 53, "Downtown": 21, "BattleForce": 12}, 0),
-    "unmoved": ({"Woodland": 182, "Desert": 105, "Downtown": 23, "BattleForce": 22}, 0),
-    "physical": ({"Woodland": 173, "Desert": 151, "Downtown": 31, "BattleForce": 19}, 0),
-    "hold": ({"Woodland": 220, "Desert": 155, "Downtown": 35, "BattleForce": 24}, 0),
-}
+# _pick_cases: decisions compared per board
+PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 112, "BattleForce": 85}
 
 
-def _merged_pick_cases() -> tuple[dict, int]:
-    n, bad = _pick_cases()
-    return n, len(bad)
-
-
-@pytest.fixture
-def _pre_merge_closing(monkeypatch):
-    """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214) and the unmoved-enemy
-    discounts (T-332;
-    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
-    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
-
-
-@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
     """The sim's lists on real-Princess decisions (Java games, megamek
-    ``f7057d5b41``: 8 games per unit on Woodland, 6 on Desert Mountain 2 for
-    three units, 3 each on BattleForce 2 and City (Downtown) for two)."""
-
-    def test_the_merged_closing_rule_differs(self, monkeypatch):
-        """Under the merged Java's closing incentive and square-up (T-214)
-        the pre-merge records no longer replay as pinned: the ``closing``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_closing
-        merged_closing(monkeypatch)
-        assert _merged_pick_cases() == PICK_MERGED["closing"]
-
-    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
-        """Under the merged Java's unmoved-enemy discounts (T-332)
-        the pre-merge records no longer replay as pinned: the ``unmoved``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_unmoved
-        merged_unmoved(monkeypatch)
-        assert _merged_pick_cases() == PICK_MERGED["unmoved"]
-
-    def test_the_merged_physical_rule_differs(self, monkeypatch):
-        """Under the merged Java's physical path terms (T-213: best of kick /
-        punches / club, the priced threat, no gate) the pre-merge records no
-        longer replay as pinned: the ``physical`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_physical
-        merged_physical(monkeypatch)
-        assert _merged_pick_cases() == PICK_MERGED["physical"]
-
-    def test_the_merged_hold_rule_differs(self, monkeypatch):
-        """Under the merged Java's position-hold credit (T-331: a zero-hex
-        path in contact earns its exchange) the pre-merge records no longer
-        replay as pinned: the ``hold`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hold
-        merged_hold(monkeypatch)
-        assert _merged_pick_cases() == PICK_MERGED["hold"]
+    ``3954a1b63b``, upstream Princess: 8 games per unit on Woodland, 6 on
+    Desert Mountain 2, 3 each on BattleForce 2 and City (Downtown), six
+    mirrors each; ``princess_path_states.py --compact``)."""
 
     # Java's jump MP is below the sim's: a jump jet is hit, which the sim's
-    # unit does not model (docs/sim-status.md). Not compared.
-    JUMP_JETS_HIT = {
-        ("Desert", "Jenner", 1, 5, 0), ("Desert", "Jenner", 1, 6, 0), ("Desert", "Jenner", 1, 7, 0),
-        ("Desert", "Jenner", 1, 8, 0), ("Desert", "Jenner", 1, 9, 0),
-        ("Woodland", "UrbanMech", 0, 8, 0), ("Woodland", "UrbanMech", 0, 9, 0),
-    }
+    # unit does not model (docs/sim-status.md). Not compared. Per game:
+    JUMP_JETS_HIT = {("BattleForce", "Jenner", 0): 1, ("BattleForce", "Jenner", 1): 34,
+                     ("BattleForce", "Jenner", 2): 2, ("Desert", "Jenner", 0): 3,
+                     ("Desert", "Jenner", 3): 8, ("Woodland", "Jenner", 2): 1,
+                     ("Woodland", "Jenner", 6): 8}
 
     # The sim holds jump paths Java does not, and nothing else differs: the
     # sim offers every facing of every hex in jump range (the RL list's jump
@@ -279,22 +224,31 @@ class TestAgainstJava:
     # and facing its ShortestPathFinder keeps, and where the straight lines
     # are closed by height some hex / facing pairs are not reached. All on
     # Desert Mountain 2, the board with level-4 hexes. docs/TODO.md T-054, "Jump
-    # destinations: Java's ShortestPathFinder representatives".
+    # destinations: Java's ShortestPathFinder representatives". The ranked
+    # set differs in the first five (in the other two the extra jumps fail
+    # validation).
     SIM_ONLY_JUMPS = {
-        ("Desert", "Jenner", 0, 5, 0), ("Desert", "Jenner", 1, 3, 0), ("Desert", "Jenner", 1, 4, 0),
-        ("Desert", "Jenner", 2, 5, 0), ("Desert", "Jenner", 2, 18, 0),
+        ("Desert", "Jenner", 1, 3, 0), ("Desert", "Jenner", 1, 4, 0), ("Desert", "Jenner", 1, 5, 0),
+        ("Desert", "Jenner", 1, 7, 0), ("Desert", "Jenner", 4, 6, 0),
+        ("Desert", "Jenner", 1, 8, 0), ("Desert", "Jenner", 1, 9, 0),
     }
+    # The RL unit moved first and Java's list is the one found again around
+    # its new hex (the sim's with ``fresh``), where the sim keeps the list
+    # found before its move (``RoundPaths.after_enemy_move``: found again only
+    # when the enemy ends in her reach). docs/TODO.md T-602.
+    FOUND_AGAIN = {("Woodland", "Hunchback", 4, 3, 0), ("Woodland", "Locust", 3, 7, 0)}
 
     def test_fixture(self):
         meta, decs = _fixture()
-        assert meta["megamek_git"] == "f7057d5b41"
+        assert meta["megamek_git"] == "3954a1b63b"
         assert Counter(_SHORT[d["board"]] for d in decs) == {
-            "Woodland": 385, "Desert": 219, "Downtown": 80, "BattleForce": 43}
-        assert {d["unit"].split()[0] for d in decs if d["board"] == WOODLAND} == {
-            "Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"}
+            "Woodland": 476, "Desert": 497, "Downtown": 259, "BattleForce": 176}
+        for board in (WOODLAND, DESERT, BATTLEFORCE, DOWNTOWN):
+            assert {d["unit"].split()[0] for d in decs if d["board"] == board} == {
+                "Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"}
         assert Counter(d["java"]["behavior"] for d in decs) == {
-            "Engaged": 653, "MoveToContact": 52, "NoPathToDestination": 22}
-        assert sum(bool(d["opp"]["prone"]) for d in decs) == 49
+            "Engaged": 1232, "MoveToContact": 150, "NoPathToDestination": 26}
+        assert sum(bool(d["opp"]["prone"]) for d in decs) == 110
 
     def test_decisions_not_compared(self):
         """What is left out, and why: a second movement turn of the round (her
@@ -303,9 +257,9 @@ class TestAgainstJava:
         Java's path enumerator runs on its own thread and had not caught up),
         and units whose MP the sim does not reproduce (jump jets hit)."""
         skips = Counter(r["skip"] for r in _classified())
-        assert skips == {None: 703, "partial": 11, "stale": 6, "mp": 7}
+        assert skips == {None: 1319, "partial": 19, "stale": 13, "mp": 57}
         mp = {r["id"]: r["mp"] for r in _classified() if r["skip"] == "mp"}
-        assert set(mp) == self.JUMP_JETS_HIT
+        assert Counter(i[:3] for i in mp) == self.JUMP_JETS_HIT
         assert all(s[:2] == j[:2] and s[2] > j[2] for s, j in mp.values())
 
     def test_max_weapon_range_is_javas(self):
@@ -313,7 +267,7 @@ class TestAgainstJava:
         (``max_weapon_range``) is Java's (``Entity.getMaxWeaponRange``) in
         every compared decision, damaged units included."""
         recs = [r for r in _classified() if not r["skip"]]
-        assert len(recs) == 703
+        assert len(recs) == 1319
         bad = [(r["id"], pp.max_weapon_range(r["opp"]), r["d"]["java"]["max_range"]) for r in recs
                if pp.max_weapon_range(r["opp"]) != r["d"]["java"]["max_range"]]
         assert not bad
@@ -321,8 +275,9 @@ class TestAgainstJava:
     def test_candidate_paths_are_javas_on_open_boards(self):
         """Her enumerator's paths, exact: on Woodland and Desert Mountain 2 the
         sim's set equals Java's legal paths in every compared decision but the
-        five with extra jump paths. Whatever she then does with them
-        (``MoveToContact`` decisions included: the list is found before)."""
+        seven with extra jump paths (T-054) and the two whose list Java found
+        again after the RL unit's move (T-602). Whatever she then does with
+        them (``MoveToContact`` decisions included: the list is found before)."""
         n = Counter()
         diff = set()
         for r in _classified():
@@ -331,11 +286,16 @@ class TestAgainstJava:
             n[r["id"][0]] += 1
             if not r["enum_equal"]:
                 diff.add(r["id"])
+                if r["id"] in self.FOUND_AGAIN:
+                    # Java's list is the sim's found around the RL unit's new hex
+                    opp, _rl, fresh, _ranked = _sim_lists(r["d"], fresh=True)
+                    assert _keys(fresh, opp) == r["legal"], r["id"]
+                    continue
                 sim = _keys(r["cands"], r["opp"])
                 assert not (r["legal"] - sim), r["id"]              # nothing of Java's is missing
                 assert all(v >> 26 & 1 for v in sim - r["legal"]), r["id"]   # extra: jumps only
-        assert n == {"Woodland": 376, "Desert": 208}
-        assert diff == self.SIM_ONLY_JUMPS
+        assert n == {"Woodland": 459, "Desert": 471}
+        assert diff == self.SIM_ONLY_JUMPS | self.FOUND_AGAIN
 
     def test_ranked_paths_are_javas_on_open_boards(self):
         """``validatePaths`` on top: the paths she ranks, exact, wherever she
@@ -350,8 +310,9 @@ class TestAgainstJava:
             n[r["id"][0]] += 1
             if not r["ranked_equal"]:
                 diff.add(r["id"])
-        assert n == {"Woodland": 335, "Desert": 203}
-        assert diff == self.SIM_ONLY_JUMPS
+        assert n == {"Woodland": 421, "Desert": 436}
+        assert diff == (self.SIM_ONLY_JUMPS - {("Desert", "Jenner", 1, 8, 0), ("Desert", "Jenner", 1, 9, 0)}
+                        | self.FOUND_AGAIN)
 
     def test_validation_removes_paths(self):
         """Negative control: without ``validate_paths`` the ranked set would be
@@ -361,79 +322,75 @@ class TestAgainstJava:
         for r in _classified():
             if not r["skip"] and r["d"]["board"] == WOODLAND:
                 cut += len(r["ranked"]) < len(r["cands"])
-        assert cut == 117
+        assert cut == 121
 
-    # Decisions whose Java list holds a path onto the RL unit's hex (all
-    # three: kept lists, the hex reached at facing 5 only), and the one in
-    # which Java's Princess chose it.
-    ON_ENEMY_HEX = {("Woodland", "Hunchback", 6, 2, 0), ("Woodland", "Jenner", 2, 1, 0),
-                    ("Woodland", "Trebuchet", 4, 4, 0)}
-    ON_ENEMY_HEX_CHOSEN = {("Woodland", "Trebuchet", 4, 4, 0)}
+    # Decisions whose Java list holds a path onto the RL unit's hex: a kept
+    # list, the hex reached at facing 5 only (round 2), and the RL Locust
+    # inside the building at (6, 11) (rounds 3-7: her paths end on its roof).
+    # The upstream Princess ranks none of them (on the old Java's fixture she
+    # ranked all three such kept-list paths and chose one: Woodland Trebuchet
+    # seed 4 round 4).
+    ON_ENEMY_HEX = {("Downtown", "Locust", 2, r, 0) for r in range(2, 8)}
 
     def test_path_onto_the_enemy_hex(self):
         """Java's list can hold a path that ends on the RL unit's hex: kept from
         before its move (``PathEnumerator.getEntitiesWithLocation`` reads
         facings 0-4, PathEnumerator.java:132, so an RL unit that ends where she
-        reaches only at facing 5 does not get her paths found again), and
-        ``validatePaths`` does not recheck stacking: she ranked it in all three
-        decisions and chose it in one (Trebuchet, seed 4, round 4: run 8 MP
-        onto (5,6)). The server then stops the move at its last legal step
-        (``MovePathHandler.processMovement``: the end step is MOVE_ILLEGAL by
-        the stacking violation, ``break`` at MovePathHandler.java:1512, before
-        the position is updated). The sim leaves such paths out of her list
-        (``RoundPaths.after_enemy_move``): not ported, docs/TODO.md T-056, "enemy-hex paths"."""
+        reaches only at facing 5 does not get her paths found again; the sim
+        leaves such paths out of her list, ``RoundPaths.after_enemy_move``,
+        docs/TODO.md T-056), or onto the roof of the building the RL unit
+        stands in (the sim's list holds those too). The upstream Princess
+        ranks none of them (``validatePaths``)."""
         on = {r["id"]: r for r in _classified() if r.get("on_enemy")}
         assert set(on) == self.ON_ENEMY_HEX
         ranked = {i for i, r in on.items()
                   if r["on_enemy"] & {r["d"]["paths"][k] for k in r["d"]["valid"]}}
         chosen = {i for i, r in on.items() if r["d"]["java"]["best"] in r["on_enemy"]}
-        assert ranked == self.ON_ENEMY_HEX and chosen == self.ON_ENEMY_HEX_CHOSEN
+        assert ranked == set() and chosen == set()
         for i, r in on.items():
-            assert all(v >> 10 & 7 == 5 for v in r["on_enemy"]), i        # facing 5 only
-            assert r["d"]["rl_moved"] and not any(
-                (m["dest_x"], m["dest_y"]) == (r["rl"].x, r["rl"].y) for m in r["cands"]), i
+            on_rl = any((m["dest_x"], m["dest_y"]) == (r["rl"].x, r["rl"].y) for m in r["cands"])
+            if i[3] == 2:
+                assert all(v >> 10 & 7 == 5 for v in r["on_enemy"]), i        # facing 5 only
+                assert r["d"]["rl_moved"] and not on_rl, i
+            else:
+                assert (r["rl"].x, r["rl"].y) == (6, 11) and r["d"]["rl"]["in_building"] and on_rl, i
 
-    # BattleForce 2: enumerations that differ, all at the bridge hex (2,6):
-    # Java jumps onto it (every facing), the sim walks and runs over it
-    # (PathEnumerator / adjustPathsForBridges not ported). In Jenner seed 2
-    # round 7 Java also holds a walk path to (2,5) facing 0, the water hex
-    # beside the bridge (5 MP, 1 hex), whose node the sim drops (its longest
-    # path there runs into water beyond walk MP).
-    BF2_ENUM = {("BattleForce", "Jenner", 0, 4, 0), ("BattleForce", "Jenner", 0, 5, 0),
-                ("BattleForce", "Jenner", 0, 6, 0), ("BattleForce", "Jenner", 0, 7, 0),
+    # BattleForce 2: enumerations that differ, all at the bridge hex (2,6)
+    # (PathEnumerator / adjustPathsForBridges not ported; docs/TODO.md
+    # T-601): Java holds paths that end on it the sim lacks, the sim paths
+    # that end on it or run over it Java lacks (Jenner seed 0 round 4 / 1, 4
+    # / 2, 9 and Locust seed 2 round 5 also hexes beside it, each path
+    # crossing (2,6)).
+    BF2_ENUM = {("BattleForce", "Jenner", 0, 3, 0), ("BattleForce", "Jenner", 0, 4, 0),
                 ("BattleForce", "Jenner", 1, 3, 0), ("BattleForce", "Jenner", 1, 4, 0),
-                ("BattleForce", "Jenner", 2, 3, 0), ("BattleForce", "Jenner", 2, 7, 0),
-                ("BattleForce", "Trebuchet", 2, 4, 0)}
-    # BattleForce 2: ranked sets that differ: two of the bridge decisions
-    # above. Until the skid rule (2026-11-28, movement.skid_checks) seven more
-    # differed (Jenner seed 0 rounds 2 / 6 / 7, seed 1 round 2, seed 2 rounds
-    # 2 / 6, Trebuchet seed 1 round 5): Java's success probability holds the
-    # skid roll for running and turning on pavement (Entity.checkSkid, via
-    # SharedUtility.getPSRList: SharedUtility.java:312), under her 0.75 for a
-    # Jenner, and drops such run paths, with the walk paths that share their
-    # cached end-state probability. With the roll in the sim's probability
-    # those seven ranked sets are Java's.
-    # The last two (Jenner seed 2 rounds 3 and 7) are Java's since the
-    # deck-to-water rule (2026-12-01, movement._deck_water_steps: Java's
-    # legality filter never queues a step off the deck into the water,
-    # Entity.calcElevation + isElevationValid, MovePathLegalityFilter.java:79-80;
-    # with those candidates out of the sim's queue too her ranked set is Java's).
-    BF2_RANKED: set = set()
-    # City (Downtown): Java's enumerator enters light buildings (CF 15) the
-    # UrbanMech's weight would collapse, and validatePaths' collapse rule
-    # drops them before ranking; the sim's search does not enter them. Java
-    # holds paths the sim lacks, never the reverse. Since her search takes
-    # Java's building steps (T-454, 2026-12-16) one decision fewer differs
-    # (39 -> 38; (5, 10) 29 -> 28).
-    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 28, (6, 13): 6, (6, 14): 4, (10, 16): 3,
-                           (4, 8): 1, (4, 0): 1}
+                ("BattleForce", "Jenner", 1, 5, 0), ("BattleForce", "Jenner", 2, 3, 0),
+                ("BattleForce", "Jenner", 2, 4, 0), ("BattleForce", "Jenner", 2, 5, 0),
+                ("BattleForce", "Jenner", 2, 7, 0), ("BattleForce", "Jenner", 2, 8, 0),
+                ("BattleForce", "Jenner", 2, 9, 0), ("BattleForce", "Jenner", 2, 12, 0),
+                ("BattleForce", "Jenner", 2, 16, 0), ("BattleForce", "Locust", 2, 5, 0),
+                ("BattleForce", "Preta", 0, 5, 0), ("BattleForce", "Preta", 0, 6, 0),
+                ("BattleForce", "UrbanMech", 2, 12, 0)}
+    # BattleForce 2: ranked sets that differ (T-601): UrbanMech seed 2 round
+    # 12 (one of the bridge enumerations above: the sim's extra run onto
+    # (2,6)) and the Locust standing on the bridge hex (2,6), seed 0 rounds
+    # 5 and 6, its enumeration Java's: in round 5 the sim ranks walks and runs
+    # west of the bridge (success probability 0.51-0.92) Java does not, in
+    # round 6 Java ranks runs the sim does not.
+    BF2_RANKED = {("BattleForce", "UrbanMech", 2, 12, 0), ("BattleForce", "Locust", 0, 5, 0),
+                  ("BattleForce", "Locust", 0, 6, 0)}
+    # City (Downtown): enumerations that differ both ways since the upstream
+    # Princess (on the old Java's fixture Java held paths the sim lacked,
+    # never the reverse: light buildings her enumerator entered): decisions by
+    # direction, and the ranked sets that differ. docs/TODO.md T-600.
+    DOWNTOWN_ENUM = {"sim extra": 52, "java extra": 22, "both": 41}
+    DOWNTOWN_RANKED = 25
 
     def test_water_and_city_boards_are_not_exact(self):
         """BattleForce 2 (water, a bridge, the paved road) and City (Downtown):
         the same code, not Java's lists everywhere. Pinned by decision and
         cause (docs/sim-status.md "Princess's candidate paths"; docs/TODO.md)."""
         enum, ranked, n, n_ranked = {}, {}, Counter(), Counter()
-        dt_hexes: Counter = Counter()
+        dt = Counter()
         for r in _classified():
             d = r["d"]
             if r["skip"] or d["board"] in OPEN_BOARDS:
@@ -444,13 +401,12 @@ class TestAgainstJava:
                 enum.setdefault(b, set()).add(r["id"])
                 sim = _keys(r["cands"], r["opp"])
                 if b == "Downtown":
-                    assert not (sim - r["legal"]), r["id"]
-                    dt_hexes.update({(v & 31, v >> 5 & 31) for v in r["legal"] - sim})
+                    java_x, sim_x = r["legal"] - sim, sim - r["legal"]
+                    dt["both" if java_x and sim_x else "java extra" if java_x else "sim extra"] += 1
                 else:
-                    # Java's extra paths end on the bridge hex (or (2,5)); the
-                    # sim's extra paths end on it or run over it
-                    assert all((v & 31, v >> 5 & 31) in ((2, 6), (2, 5))
-                               for v in r["legal"] - sim), r["id"]
+                    # Java's extra paths end on the bridge hex; the sim's
+                    # extra paths end on it or run over it
+                    assert all((v & 31, v >> 5 & 31) == (2, 6) for v in r["legal"] - sim), r["id"]
                     by_key = {_keys([m], r["opp"]).pop(): m for m in r["cands"]}
                     assert all((v & 31, v >> 5 & 31) == (2, 6) or (2, 6) in by_key[v].get("path", ())
                                for v in sim - r["legal"]), r["id"]
@@ -458,30 +414,29 @@ class TestAgainstJava:
                 n_ranked[b] += 1
                 if not r["ranked_equal"]:
                     ranked.setdefault(b, set()).add(r["id"])
-        assert n == {"BattleForce": 39, "Downtown": 80}
-        assert n_ranked == {"BattleForce": 35, "Downtown": 78}
-        assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
-        assert len(enum["Downtown"]) == 38 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
-        assert ranked.get("BattleForce", set()) == self.BF2_RANKED      # 35 / 35 (33 until 2026-12-01)
-        assert set(ranked) <= {"BattleForce"}                           # Downtown 78 / 78
-        assert self.BF2_RANKED <= self.BF2_ENUM
+        assert n == {"BattleForce": 138, "Downtown": 251}
+        assert n_ranked == {"BattleForce": 125, "Downtown": 197}
+        assert enum["BattleForce"] == self.BF2_ENUM                     # 121 / 138 equal
+        assert dt == self.DOWNTOWN_ENUM                                  # 136 / 251 equal
+        assert ranked["BattleForce"] == self.BF2_RANKED                 # 122 / 125 equal
+        assert len(ranked["Downtown"]) == self.DOWNTOWN_RANKED          # 172 / 197 equal
+        assert ranked["Downtown"] - enum["Downtown"] == {("Downtown", "Locust", 0, 12, 0)}
 
     def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):
         """When no ranked path has expected damage Java's Princess re-ranks her
-        long-range paths (``MoveToContact``: 7 % of these decisions, almost all
+        long-range paths (``MoveToContact``: 11 % of these decisions, most
         of them with the RL unit yet to move). This fixture's lists are her
         unit paths; her long-range list is ported in ``princess_longrange``
-        and pinned in ``tests/test_princess_longrange.py`` (2026-11-28; until
-        then this test was named ``..._is_not_ported`` and the counts were the
-        size of the gap). The counts: how many such decisions the fixture
-        holds and how often Java's long-range pick is also a unit path."""
+        and pinned in ``tests/test_princess_longrange.py``. The counts: how
+        many such decisions the fixture holds and how often Java's long-range
+        pick is also a unit path."""
         mtc = [r for r in _classified() if r["d"]["java"]["behavior"] == "MoveToContact"]
-        assert len(mtc) == 52
-        assert sum(bool(r["d"]["other"]) for r in mtc) == 49       # she ranked another list
-        assert sum(not r["d"]["rl_moved"] for r in mtc) == 46
-        # Java's chosen (long-range) path among what the sim ranks instead: in
-        # 41 of the 52 (end hex, facing, MP, hexes, movement type); the RL
-        # legal-move list the sim ranked before 2026-11-26 held it in 47.
+        assert len(mtc) == 150
+        assert sum(bool(r["d"]["other"]) for r in mtc) == 138       # she ranked another list
+        assert sum(not r["d"]["rl_moved"] for r in mtc) == 86
+        # Java's chosen (long-range) path among what the sim ranks instead, by
+        # (end hex, facing, MP, hexes, movement type), and among the RL
+        # legal-move list
         in_ranked = in_legal = 0
         for r in mtc:
             d = r["d"]
@@ -489,30 +444,17 @@ class TestAgainstJava:
             g = _game(d["unit"], d["board"])
             in_ranked += d["java"]["best"] in _keys(ranked, opp)
             in_legal += d["java"]["best"] in _keys(enumerate_moves(opp, g.board, [rl]), opp)
-        assert (in_ranked, in_legal) == (41, 47)
+        assert (in_ranked, in_legal) == (137, 142)
 
     def test_java_pick_is_first_under_the_sim_keys(self):
         """The choice, where the remaining score differences do not decide it:
         in every decision whose ranked set is Java's and in which the two
         rankers agree on the paths tied for the best rank, no tied path beats
-        Java's pick on the sim's next keys (hexes moved, expected damage). The
-        tie fixture's two keys-above cases and four fewer-hexes cases
-        (``test_princess_tie_break.py``) were of this kind with the RL list."""
+        Java's pick on the sim's next keys (hexes moved, expected damage).
+        (The upstream Princess breaks a full tie by her list's order:
+        ``test_princess_tie_break.py``.)"""
         n, bad = _pick_cases()
         assert bad == []
-        # Re-pinned on the merged batch (skid rule + no jump from depth-2 water
-        # + water cover + unmoved-enemy estimate, 2026-11-28): each branch
-        # alone gave 172 / 91 / 20 / 20 (skid + deep water) and 219 / 157 /
-        # 22 / 17 (unmoved-enemy estimate + facing term), 172 / 91 / 12 / 15
-        # on master before them. The skid roll is in the path success
-        # probability (the fall term of the rank); in UrbanMech seed 0 rounds
-        # 16 and 36 the RL UrbanMech stands in the depth-2 (7, 8), and with its
-        # jumps gone her estimate of where it can be is Java's; the
-        # unmoved-enemy estimate and the facing term on Java's Coords.direction
-        # make the rankers agree on the tie in more decisions (213 / 153 / 22 /
-        # 17 on that branch before the facing term)
-        # BattleForce 2 23 -> 25 with the deck-to-water rule (2026-12-01): the two
-        # ranked sets above are Java's now
         assert n == PICK_FIRST
 
 

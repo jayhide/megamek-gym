@@ -12,12 +12,12 @@ destination. Both lines are stock RL-bridge logging (no ``MEGAMEK_RL_DEBUG``
 dump needed); the heat-phase inputs ``roll_log.heat_breakdown`` that the heat
 entry's runner read come from the ``rl.debug.heat`` dump (``MEGAMEK_RL_DEBUG=heat``).
 
-The output is the fixture of ``tests/test_princess_tie_break.py``
-(``TestJavaTieBreak``, collected on the old Java whose full ties went by
-identity hash): on each stored state the sim ranks its own legal
-moves, and where Java's move is among the sim's moves tied for the best rank
-the sim's deterministic tie keys (hexes moved, expected damage) must not put
-another tied move above it.
+The output was the fixture of ``tests/test_princess_tie_break.py``'s
+``TestJavaTieBreak`` (old Java, identity-hash full ties), deleted on
+2026-12-16 (docs/experiments/2026-12-16-recollect-p1-path-sets.md: the
+upstream path and rank-term sets cover its keys); the game helpers here serve
+``princess_physical_states.py`` and ``princess_melee_states.py``, and
+``--order`` builds the tie-order fixture.
 
 Rounds skipped: round 1 when the RL unit moves first is kept, round 1 when it
 moves second is not (Princess's facing before the move is not observed),
@@ -26,7 +26,7 @@ round.
 
 usage:
   poetry run python tools/validation/princess_tie_states.py --megamek-dir D \\
-      --unit "Jenner JR7-D" --games 40 --out tests/data/princess_tie_states.json.gz \\
+      --unit "Jenner JR7-D" --games 40 --out OUT.json.gz \\
       [--port 24000 --lanes 4 --append]
 
 ``--order RAW...`` (no games) builds the fixture of ``TestJavaTieOrder``

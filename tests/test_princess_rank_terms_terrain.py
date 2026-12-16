@@ -735,9 +735,15 @@ def _end_phases(name: str) -> dict:
     her friendly map in the same ``endOfTurnProcessing``); the MP the next
     round's decision record holds (nothing changes them between the end
     phase and the next movement). A round without both is left out."""
+    return end_phases_of(_dest_fixture(name))
+
+
+def end_phases_of(decisions) -> dict:
+    """``_end_phases`` over *decisions* (``test_princess_longrange``'s
+    fixture too)."""
     hexes: dict = {}
     mps: dict = {}
-    for d in _dest_fixture(name):
+    for d in decisions:
         g = (d["board"], d["unit"], d["seed"], d.get("cell"))
         rid = d["rl"]["id"]
         for a in d.get("hm_age") or []:
