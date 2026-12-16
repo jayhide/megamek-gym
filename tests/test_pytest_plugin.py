@@ -109,6 +109,7 @@ MARKEXPRS = [
 @pytest.mark.parametrize("markexpr, runs, jvm", MARKEXPRS)
 def test_one_reading_of_the_marker_expression(tmp_path, monkeypatch, markexpr, runs, jvm):
     monkeypatch.setenv("MEGAMEK_WS_DIR", str(tmp_path / "ws"))   # the port lease: not the machine's
+    monkeypatch.delenv("MEGAMEK_WS", raising=False)              # leasing on, also under MEGAMEK_WS=off
     assert plugin.selected_suites(markexpr) == runs
     opts = types.SimpleNamespace(markexpr=markexpr, numprocesses=6, dist="load",
                                  tx=["popen"] * 6, port=0)
@@ -198,6 +199,10 @@ def test_a_real_n2_session(tmp_path, markexpr, test):
     env["PYTHONPATH"] = os.pathsep.join(p for p in (root, env.get("PYTHONPATH")) if p)
     env["MEGAMEK_WS_DIR"] = str(tmp_path / "ws")       # its port lease: not in the machine's registry
     env["MEGAMEK_WS_MIN_AVAIL"] = "0"                    # admission ignores the machine's free memory
+    env.pop("MEGAMEK_WS", None)                          # leasing on, also under MEGAMEK_WS=off (T-293)
+    # Already "inside a job", as under a job-system session: the probe session never
+    # wraps itself in a systemd scope, also when this session did not (MEGAMEK_WS=off, CI).
+    env.setdefault("MEGAMEK_WS_JOB", "unconfined")
     res = subprocess.run(
         [sys.executable, "-m", "pytest", "-n", "2", *(["-m", markexpr] if markexpr else []),
          "-p", "no:cacheprovider",
