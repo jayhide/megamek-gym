@@ -82,7 +82,7 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
 |-------|------|
-| Unit (default) | ~6 min: 3,566 tests, 347 s wall, ~2,040 CPU-s at `-n auto` with a warm LOS table cache, load 6.6 at the start (2026-12-15, another agent's suite running; at `-n 8`, partly warm: 476 s, ~2,520 CPU-s; before the cache: 542 s, ~3,840 CPU-s at `-n 8`) |
+| Unit (default) | ~6–9 min: 3,676 tests, 553 s at the default `-n 6`, load ~12 (2026-12-15, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
 | Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-15, idle machine: 76 s) |
 | Validation (`-m validation`) | ~10 min: 274 tests at 4 JVMs, pytest process peak 7.0 GB RSS (2026-12-15, idle: 595 s; 19 min under load) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
@@ -202,9 +202,8 @@ docs/
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── remote-compute.md    # The rented box: Docker usage, runbook
 ├── benchmarking.md, demo-figures.md
-├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phase 0 done)
+├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phases 0-1 done, `ws.py`)
 ├── melee-step-design.md, no-contact-cost-design.md, self-play-plan.md, hybrid-compute-plan.md   # Designs and plans
-├── workstation-resource-plan.md   # Workstation job system: measurements, design, what is implemented
 └── experiments/         # Curated experiment log (runs/ is gitignored)
     ├── README.md        # Index, generated from the entries' Bottom line blocks
     ├── SUMMARY.md       # What the log adds up to: claims by theme, tried and rejected (bounded)
