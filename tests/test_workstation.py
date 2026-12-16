@@ -680,6 +680,41 @@ def test_a_wrapped_lane_counts_as_its_trainer_running(monkeypatch, tmp_path):
             pass
 
 
+def test_a_lane_waiting_for_admission_is_not_relaunched_on_resume(reg, monkeypatch, tmp_path):
+    """Review 2, finding 4: a restarted runner (``--resume``) must not launch a
+    second trainer for a lane whose supervisor still waits for admission (no
+    run.json yet): a live lane supervisor, identified by pid and start time,
+    counts as alive; a recorded start time that does not match does not."""
+    tq = _queue_module()
+    monkeypatch.chdir(tmp_path)                           # runs/ of this test only
+    monkeypatch.setenv(ws.BUDGET_ENV, "1")
+    ws.state_dir()
+    hold = _sleeper()
+    lane = None
+    try:
+        _register(reg, "megamek-other-job-1.scope", 1 * GB, hold.pid)
+        env = {k: v for k, v in os.environ.items() if k not in (ws.JOB_ENV, ws.MEM_ENV, ws.LABEL_ENV)}
+        argv = ws.lane_argv(["sleep", "30"], "train", label="lane0", cap=100 * 1024 ** 2, env=env)
+        assert "ws.py" in argv[2]
+        lane = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        assert _wait_for(lambda: len(ws.status()["waiting"]) == 1, 20)
+        entry = tq.lane_state_entry({"index": 0, "run": {"name": "r0", "config": "c.yaml"},
+                                     "proc": lane, "start_time": time.time(), "log_path": None})
+        queue_dir = tmp_path / "queue"
+        queue_dir.mkdir()
+        state = {"lanes": [entry], "completed": []}
+        assert list(tq.adopt_dead_lanes(state, queue_dir)) == [0]
+        assert state["completed"] == []
+        assert entry["pid"] == lane.pid and entry["pid_start"] == ws._proc_start(lane.pid)
+        stale = dict(entry, pid_start=entry["pid_start"] - 1)          # a recycled pid
+        assert not tq._trainer_running(stale, queue_dir)
+    finally:
+        if lane is not None:
+            _reap(lane)
+        _reap(hold)
+
+
 def test_force_killing_a_lane_kills_its_job(reg, tmp_path):
     """train_queue's third Ctrl-C SIGKILLs a lane's group: a supervisor cannot
     forward that, so `kill_job_of` kills the job's own group (and scope)."""

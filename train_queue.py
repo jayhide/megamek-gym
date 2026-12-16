@@ -887,6 +887,8 @@ def lane_state_entry(lane):
     """The queue_state.yaml 'lanes' entry for an in-flight lane."""
     entry = {"index": lane["index"], "name": lane["run"]["name"],
              "config": lane["run"]["config"], "pid": lane["proc"].pid,
+             # with the pid, the lane's identity (a recycled pid is not the lane)
+             "pid_start": workstation._proc_start(lane["proc"].pid),
              **job_fields(lane["run"]),
              "started_at": time.strftime("%Y-%m-%dT%H:%M:%S",
                                          time.localtime(lane["start_time"]))}
@@ -1081,10 +1083,17 @@ def _trainer_running(lane, queue_dir):
     """A training lane a dead runner left is still this queue's trainer: its
     pid is alive and not a zombie, and the run.json claiming the lane's queue
     slot says ``running`` with that same pid (a recycled pid, or a trainer
-    that already wrote its final status, is not watched)."""
+    that already wrote its final status, is not watched); or the pid is the
+    lane's live workstation supervisor (`workstation.supervisor_of`, pid and
+    start time), which may still wait for admission with no run.json yet."""
     pid = lane.get("pid")
     if not run_records.is_pid_alive(pid) or _pid_is_zombie(pid):
         return False
+    start = lane.get("pid_start")
+    if start is not None and workstation._proc_start(pid) != start:
+        return False                    # the lane's pid, recycled
+    if workstation.supervisor_of(pid, start):
+        return True
     run_dir = find_run_dir_by_record(queue_dir, lane["index"])
     record = run_records.load_record(run_dir) if run_dir else None
     # The lane's pid is the trainer's, or that of its workstation job's
