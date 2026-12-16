@@ -330,7 +330,7 @@ def _compare_to_hit(result: PlanResult, where: str, fr: dict, me, en, board, los
         if sim_tn is None:
             continue
         result.tn_compared += 1
-        if sim_tn != max(2, jw["to_hit_value"]):
+        if sim_tn != jw["to_hit_value"]:
             result.tn_errors.append(
                 f"{where}: {w.name} ({me.x},{me.y})->({en.x},{en.y}) to-hit sim {sim_tn} "
                 f"java {jw['to_hit_value']} [{jw.get('to_hit_desc', '')}]"

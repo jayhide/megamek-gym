@@ -841,7 +841,7 @@ def _set_java_rolls(volley, phase: _Phase, errors: list[str], where: str) -> Non
     taken: dict[int, dict] = {}
     nxt = 0                     # records are in firing order: so are their shots
     for rec in recs:
-        tn = max(2, rec["to_hit_tn"])
+        tn = rec["to_hit_tn"]          # unclamped, as Java reports it
         same_name = [i for i in range(nxt, len(shots))
                      if tmpl.weapons[shots[i].weapon_index].name == rec["weapon_name"]]
         exact = [i for i in same_name if shots[i].tn == tn]
@@ -919,14 +919,14 @@ def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
                           f"{w['weapon_index']}) of unit {plan['entity_id']} with no to-hit "
                           f"number in its telemetry ({t})")
             continue
-        out.append((w["weapon_name"], int(w["location"]), max(2, t["to_hit_value"])))
+        out.append((w["weapon_name"], int(w["location"]), t["to_hit_value"]))
     for rec in roll_log.get("weapon_attacks") or []:
         if rec["attacker_id"] != plan["entity_id"]:
             continue
         t = tel.get(rec.get("weapon_index"))
         if records_checked is not None:
             records_checked.append(rec)
-        if t is None or max(2, t.get("to_hit_value") or 0) != max(2, rec["to_hit_tn"]):
+        if t is None or t.get("to_hit_value") != rec["to_hit_tn"]:
             errors.append(f"{where}: Java's {'hit' if rec['hit'] else 'miss'} with "
                           f"{rec['weapon_name']} of unit {rec['attacker_id']} at TN "
                           f"{rec['to_hit_tn']}, its telemetry says "
