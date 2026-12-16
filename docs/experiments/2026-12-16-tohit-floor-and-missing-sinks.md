@@ -84,7 +84,14 @@ reference, the branch 228. The 32 more differ in the round log only: with the ro
 the digest, all 320 games are identical between base and branch (observations, masks, actions,
 outcomes and the reward digest). No observation or reward value changes.
 
-Gates: see the report of this branch (unit suite against the base, the live files).
+Gates (measured on the branch):
+- Live `test_val_pilot.py`, `test_val_crit_state.py`, `test_val_unit_state.py`,
+  `test_val_fire_exchange.py`, `test_val_fire_plan.py`, `test_val_water_cover.py`: failing only
+  the base's known ones: declared shots 349 for a floor of 407 (T-434), the two crit transfers and
+  the PSR coverage (T-435), `fire_plan_urbanmech` 6 to-hit numbers for 10 (T-437),
+  `TestCrewRollRecords[get_up_trace]` (T-432) and `[melee_trace]` (real Princess, T-282 / T-373).
+- Unit suite `-n 6`: 27 failed, 3,812 passed: the 26 `test_game_hash.py` digests and
+  `test_heat_capacity[Preta]` (T-291), as on the base. `ruff check .` clean.
 
 ## Conclusion
 
