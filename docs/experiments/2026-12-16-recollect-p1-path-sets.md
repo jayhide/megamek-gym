@@ -120,3 +120,32 @@ Upstream's creation-order tie rule does not make a seeded real-Princess game rep
 - the hazard, sprint and readiness modules (706 passed);
 - `ruff check .`;
 - `test_tracking_docs.py` and `test_doc_consistency.py`.
+
+## Addendum: T-600, candidates replay against the rank-term replay (branch `t600-downtown-enum`)
+
+Question: the candidates test pins Downtown's enumeration off on 115 of 251 decisions and the ranked set on 25 of
+197, while the rank-term terrain test finds 15 kept Java paths that are not sim candidates. Replay or sim?
+
+### Diagnosis (measured before the prediction)
+
+- The 251 path-set decisions are all in the rank-term Downtown set (same games). On the 165 both modules replay, the
+  sim's candidate sets are identical under the two replays in 164 (seating moves only Locust s0 r2, the RL unit
+  inside a building). Seating is not the gap.
+- The two numbers count different things. T-600: every enumerated path both ways, keyed on MP and hexes moved (a
+  route difference counts twice). FILTER: only the kept rows (≤ 98, mean 42 of 97 ranked), Java's side only,
+  Engaged decisions on boards whose buildings stand.
+- The candidates replay builds the board file's buildings where one fell. 24 of the 115 decisions have a fallen
+  building (`bstate.rubble`, which the rank-term replay skips), and 19 of the 25 ranked-set decisions are among them.
+- On the other 91, the ranked set is Java's in 76: the enumeration differs in paths `validatePaths` cuts.
+
+### Prediction (written before the replay changes)
+
+One shared replay helper (seating as `_seat`, the board at the decision with CF *and* the fallen buildings
+collapsed: enumeration and validation read no line of sight) in the candidates replay:
+
+- Downtown enumeration off: 115 → 91-101 (91 if the rubble explains all 24; 101 if they are off at the intact
+  decisions' rate, 40 %). Ranked set off: 25 → 6-8 (the 6 with standing buildings, plus at most 2).
+- No pin on Woodland, Desert or BattleForce 2 moves; on the other P1 files, only Downtown decisions replayed through
+  the candidates helpers can move.
+- Answer expected: T-600 is a real enumeration gap on ~91 decisions, nearly all in paths her validation cuts, plus a
+  replay artifact (fallen buildings) on 24; not the seating.
