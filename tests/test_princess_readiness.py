@@ -158,8 +158,11 @@ READINESS_RANKS = {
 # changes nothing here): every decision not rank-exact, (end states compared,
 # rank-exact), by owner (docs/TODO.md; ``princess_range_cache.py explain``).
 RESIDUES = {
-    # T-623: small terms, not traced (-1.3 .. -2.5; +2.5)
-    ("deep", "Locust", 2, 16, 0): (13, 0),
+    # T-623: small terms, not traced (-1.3 .. -3.3; +2.5). (deep Locust s2
+    # r16: 13 end states compared before her runs onto BattleForce 2's bridge
+    # deck off its exits were illegal and her collapse rule counted her once,
+    # 59 after; none exact either way)
+    ("deep", "Locust", 2, 16, 0): (59, 0),
     ("pondarm", "Trebuchet", 3, 4, 0): (28, 19),
 }
 
@@ -167,7 +170,7 @@ RESIDUES = {
 # (deeplt Jenner s3's six former T-621 residues are exact since Princess's
 # jump list has no collapse margin, T-641: with the margin put back they
 # return)
-RANK_TOTALS = {"compared": 153, "end states": 7404, "end states exact": 7382,
+RANK_TOTALS = {"compared": 153, "end states": 7450, "end states exact": 7382,
                "every rank exact": 151, "not compared: her unit has moved": 1}
 
 

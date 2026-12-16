@@ -222,7 +222,7 @@ def _pick_cases() -> tuple[dict, list]:
 
 
 # _pick_cases: decisions compared per board
-PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 117, "BattleForce": 85}
+PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 119, "BattleForce": 87}
 
 
 class TestAgainstJava:
@@ -375,26 +375,25 @@ class TestAgainstJava:
             else:
                 assert (r["rl"].x, r["rl"].y) == (6, 11) and r["d"]["rl"]["in_building"] and on_rl, i
 
-    # BattleForce 2: enumerations that differ, all at the bridge hex (2,6)
-    # (PathEnumerator / adjustPathsForBridges not ported; docs/TODO.md
-    # T-601): the sim's paths that end on it or run over it Java lacks
-    # (Jenner seed 0 round 4 / 1, 4 / 2, 9 and Locust seed 2 round 5 also
-    # hexes beside it, each path crossing (2,6)). Java's jumps onto the
-    # bridge (CF 40, below the Jenner's 35 t + 10) are the sim's since its
-    # jump list has no collapse margin (T-641, 2026-12-16-port-roof-steps).
-    BF2_ENUM = {("BattleForce", "Jenner", 0, 4, 0), ("BattleForce", "Jenner", 1, 4, 0),
-                ("BattleForce", "Jenner", 1, 5, 0), ("BattleForce", "Jenner", 2, 3, 0),
-                ("BattleForce", "Jenner", 2, 9, 0), ("BattleForce", "Jenner", 2, 16, 0),
-                ("BattleForce", "Locust", 2, 5, 0), ("BattleForce", "Preta", 0, 5, 0),
-                ("BattleForce", "Preta", 0, 6, 0), ("BattleForce", "UrbanMech", 2, 12, 0)}
-    # BattleForce 2: ranked sets that differ (T-601): UrbanMech seed 2 round
-    # 12 (one of the bridge enumerations above: the sim's extra run onto
-    # (2,6)) and the Locust standing on the bridge hex (2,6), seed 0 rounds
-    # 5 and 6, its enumeration Java's: in round 5 the sim ranks walks and runs
-    # west of the bridge (success probability 0.51-0.92) Java does not, in
-    # round 6 Java ranks runs the sim does not.
-    BF2_RANKED = {("BattleForce", "UrbanMech", 2, 12, 0), ("BattleForce", "Locust", 0, 5, 0),
-                  ("BattleForce", "Locust", 0, 6, 0)}
+    # BattleForce 2: no enumeration differs. Every run path that steps onto
+    # the bridge deck (2,6) over water off the bridge's exits past walk MP is
+    # illegal in Java ("can't run into water" unless a pavement step,
+    # MoveStep.isMovementPossible, MoveStep.java:4238-4247), and so is every
+    # path through such a step: PathEnumerator's isMoveLegal filter drops the
+    # node whose longest path it is (PathEnumerator.java:414-421). The sim's
+    # Princess search had the RL list's rule (movement.
+    # _runs_onto_bridge_off_pavement) missing; with it, the 10 decisions
+    # formerly pinned here (T-601) are Java's. Java's jumps onto the bridge
+    # (CF 40, below the Jenner's 35 t + 10) are the sim's since its jump list
+    # has no collapse margin (T-641, 2026-12-16-port-roof-steps).
+    BF2_ENUM: set = set()
+    # BattleForce 2: no ranked set differs. The Locust standing on the
+    # bridge hex (2,6), seed 0 rounds 5 and 6 (20 t on CF 40), was counted
+    # twice by the sim's collapse rule (her weight + 10 + herself on her start
+    # hex = 50 > 40: every path with a step on the deck dropped); upstream
+    # counts her once (getMassOfAllInBuilding(..., entity), PathRanker.java:
+    # 940-942, megamek 784453a636, issue #9574; docs/TODO.md T-338).
+    BF2_RANKED: set = set()
     # City (Downtown): enumerations that differ (the replay is the rank-term
     # one, ``_sim_lists``), by direction and by cause (a decision can have
     # several): the sim's forward-pass extras (6: the RL Locust inside the
@@ -408,14 +407,15 @@ class TestAgainstJava:
     DOWNTOWN_CAUSES = {"java ground": {("Downtown", "Hunchback", 2, 16, 0)},
                        "sim backward": {("Downtown", "Locust", 2, 5, 0)},
                        "sim forward": set(DOWNTOWN_ENUM)}
-    # Ranked sets that differ, every one with an enumeration Java's: all the
-    # Locust mirror's seeds 0 and 2, both games with a building that fell
-    # (the replay collapses it: rubble entry rolls absent, T-009), her paths
-    # from a roof that the sim's collapse rule drops (T-642) and building
-    # entries the sim ranks and Java cuts (T-643).
-    DOWNTOWN_RANKED = ({("Downtown", "Locust", 0, 12, 0)}
-                       | {("Downtown", "Locust", 2, r, 0) for r in (9, 10, 12, 15, 16, 17, 19, 20,
-                                                                    22, 23, 24, 26, 28, 29, 31)})
+    # Ranked sets that differ, every one with an enumeration Java's: the
+    # Locust mirror's seed 2, a game with a building that fell (the replay
+    # collapses it: rubble entry rolls absent, T-009), and building entries
+    # the sim ranks and Java cuts (T-643): in all of them the sim ranks paths
+    # Java does not, never the reverse. Her paths from a roof that the sim's
+    # collapse rule dropped (seed 0 round 12, seed 2 rounds 15, 19, 24, 26;
+    # formerly T-642) are Java's since the rule counts her once (T-338).
+    DOWNTOWN_RANKED = {("Downtown", "Locust", 2, r, 0)
+                       for r in (9, 10, 12, 16, 17, 20, 22, 23, 28, 29, 31)}
     DOWNTOWN_RANKED_ENUM_EXACT = DOWNTOWN_RANKED
 
     def test_water_and_city_boards_are_not_exact(self):
@@ -459,12 +459,12 @@ class TestAgainstJava:
                     ranked.setdefault(b, set()).add(r["id"])
         assert n == {"BattleForce": 138, "Downtown": 251}
         assert n_ranked == {"BattleForce": 125, "Downtown": 197}
-        assert enum["BattleForce"] == self.BF2_ENUM                     # 128 / 138 equal
+        assert enum.get("BattleForce", set()) == self.BF2_ENUM         # 138 / 138 equal
         assert dt == self.DOWNTOWN_ENUM                                  # 245 / 251 equal
         assert set(dt) == enum["Downtown"]
         assert dt_causes == self.DOWNTOWN_CAUSES
-        assert ranked["BattleForce"] == self.BF2_RANKED                 # 122 / 125 equal
-        assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 181 / 197 equal
+        assert ranked.get("BattleForce", set()) == self.BF2_RANKED     # 125 / 125 equal
+        assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 186 / 197 equal
         assert ranked["Downtown"] - enum["Downtown"] == self.DOWNTOWN_RANKED_ENUM_EXACT
 
     def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):

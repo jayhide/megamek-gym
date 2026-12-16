@@ -472,6 +472,12 @@ class _Search:
                            and not _building_allows_stacking(b, self.unit.x, self.unit.y, nx, ny))
             first_forward = not p["steps"] and not turns
             legal = step_ok and self._mp_legal(mp, run_blocked, first_forward)
+            if legal and _bridge_run_refused(b, x, y, nx, ny, d, mp, self.walk_mp,
+                                             first_forward, (self.unit.x, self.unit.y)):
+                # a run onto a bridge deck off its exits: illegal, and every
+                # later step with it (all past walk MP: run_blocked does it)
+                legal = False
+                run_blocked = True
         n.update(x=nx, y=ny, facing=facing, mp=mp, hexes=p["hexes"] + 1, steps=steps + "F",
                  path=p["path"] + ((nx, ny),), step_mp=step_mp + (mp,),
                  step_legal=step_legal + (legal,), elev=dest_rel, run_blocked=run_blocked,
@@ -949,6 +955,49 @@ def _mp_legal(unit: Unit, mp: int, run_blocked: bool, first_forward: bool) -> bo
     return first_forward and unit.walk_mp > 0 and not unit.prone
 
 
+def _bridge_run_refused(board: Board, x: int, y: int, nx: int, ny: int, d: int, mp: int,
+                        walk: int, first: bool, start: tuple[int, int]) -> bool:
+    """Is a ground step from (*x*, *y*) in direction *d* onto (*nx*, *ny*),
+    *mp* used through it, a run onto a bridge deck over water that Java
+    refuses ("can't run into water" unless a pavement step:
+    ``MoveStep.isMovementPossible``, MoveStep.java:4233-4247)? The step's
+    movement type is a run or sprint (past *walk* MP), the hex has water and
+    an intact bridge (``movement._board_move_sets``), it is not her start
+    hex, not the path's first step (*first*: a forward step with no step
+    before it but ``CLIMB_MODE_ON``) and not a pavement step
+    (``movement._pavement_step_onto_bridge``). Such a step compiles to
+    ``MOVE_ILLEGAL``, and so does every step after it (:1872): the RL list's
+    rule (``movement._runs_onto_bridge_off_pavement``) and her unit paths'
+    (``princess_paths._longest_paths``); 2026-12-16-port-t601-bridges."""
+    if mp <= walk or first or (nx, ny) == start:
+        return False
+    from megamek_gym.sim.movement import _board_move_sets, _pavement_step_onto_bridge
+    bridges = _board_move_sets(board)[3]
+    return (nx, ny) in bridges and not _pavement_step_onto_bridge(board, x, y, nx, ny, d)
+
+
+def _bridge_run_cut(unit: Unit, board: Board, steps: str, step_mp: tuple, walk: int) -> int:
+    """The index of the first step of a ground path given by its steps
+    (``steps_move``'s form) that ``_bridge_run_refused`` refuses, or
+    ``len(steps)``: from it on every step is ``MOVE_ILLEGAL``."""
+    from megamek_gym.sim.movement import _board_move_sets
+    if not _board_move_sets(board)[3]:
+        return len(steps)
+    x, y, f = unit.x, unit.y, unit.facing
+    for i, c in enumerate(steps):
+        if c == "R":
+            f = (f + 1) % 6
+        elif c == "L":
+            f = (f + 5) % 6
+        elif c == "F":
+            nx, ny = translated(x, y, f)
+            if _bridge_run_refused(board, x, y, nx, ny, f, step_mp[i], walk, i == 0,
+                                   (unit.x, unit.y)):
+                return i
+            x, y = nx, ny
+    return len(steps)
+
+
 def _paved_hexes(board: Board) -> set:
     """The hexes ``board.has_pavement`` holds for, kept on the board until its
     terrain changes (a collapse)."""
@@ -1351,6 +1400,10 @@ def decorate(unit: Unit, board: Board, lp: LongPath, n_clip: int,
                 if refused < len(steps):
                     continue
             legal = _ground_step_legal(unit, steps, step_mp, wets, ctx)
+            # a run onto a bridge deck off its exits (T-601): that step and
+            # every one after it
+            climb_illegal = min(climb_illegal,
+                                _bridge_run_cut(unit, board, steps, step_mp, ctx.walk))
             if climb_illegal < len(steps):
                 legal = legal[:climb_illegal] + (False,) * (len(steps) - climb_illegal)
             m = steps_move(unit, board, steps, step_mp, not legal or legal[-1],

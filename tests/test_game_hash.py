@@ -107,6 +107,7 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
+#: integ-1217a, megamek_gym last changed in MERGED -- PLACEHOLDER; before, branch
 #: integ-1216d, megamek_gym last changed in 14e5c70 -- the merge of fix-p4-rules:
 #: an unconscious pilot's roll to avoid a fall's pilot damage fails without a
 #: roll (T-661), so the dice after it shift; a fall without a roll during a
@@ -137,7 +138,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "14e5c70"
+REFERENCE_SIM = "MERGED"
 
 
 def test_reference_covers_the_cells(reference):

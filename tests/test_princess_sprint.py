@@ -31,7 +31,7 @@ ranked set, rank and expected damage bit for bit, her pick first, sprint
 decorations and picks counted. Exact on Woodland, Desert Mountain 2 and the
 prone / kick / Woodland gyro cells (named exceptions, each the same with the
 option's flag off), counted by status on BattleForce 2 and City (Downtown),
-whose unit-path gaps are pinned (T-624, T-572).
+whose remaining gaps are pinned (T-572).
 """
 from __future__ import annotations
 
@@ -250,34 +250,29 @@ def _cell(cell: str) -> tuple[Counter, dict, dict]:
 
 
 # Per cell, every count of ``analyse`` (zero counts left out). The counted
-# cells' differences: her unit paths on BattleForce 2 (c1_bf_park 2,
-# c1_bf_eng 17, gyro_bf 2; docs/TODO.md T-624; Downtown's 118 are Java's
-# since Princess's roof-step / collapse-margin port, T-640 / T-641), and a
-# long-range list, a ranked set, a rank or her pick on every counted cell
-# (T-572).
+# cells' differences: a long-range list, a ranked set, a rank or her pick
+# (T-572). Her unit paths are Java's on every cell: Downtown's 118 since
+# Princess's roof-step / collapse-margin port (T-640 / T-641), BattleForce 2's
+# 21 (former T-624) since her runs onto the bridge deck off its exits are
+# illegal (T-601, docs/experiments/2026-12-16-port-t601-bridges.md).
 EXPECTED: dict[str, dict] = {'c1_bf_eng': {'compared': 112,
-               'decision ok': 93,
+               'decision ok': 110,
                'decision set: long-range list': 2,
-               'decision unit paths': 17,
-               'her pick first': 93,
+               'her pick first': 111,
                'java sprint decorations': 697,
                'long lists': 17,
-               'rank differs': 1,
-               'rank exact': 93,
+               'rank exact': 111,
                'rank: path missing': 1,
                'skip: her elevation': 1,
                'skip: partial': 1,
-               'sprint paths ranked exact': 14},
+               'sprint paths ranked exact': 16},
  'c1_bf_park': {'compared': 116,
-                'decision ok': 113,
-                'decision set: unit paths ranked': 1,
-                'decision unit paths': 2,
-                'her pick first': 113,
+                'decision ok': 116,
+                'her pick first': 116,
                 'java sprint decorations': 172,
                 'long lists': 9,
-                'rank exact': 113,
-                'rank: path missing': 1,
-                'sprint paths ranked exact': 6},
+                'rank exact': 116,
+                'sprint paths ranked exact': 14},
  'c1_des_eng': {'compared': 109,
                 'decision ok': 107,
                 'decision unit paths': 2,
@@ -334,20 +329,19 @@ EXPECTED: dict[str, dict] = {'c1_bf_eng': {'compared': 112,
                   'skip: partial': 2,
                   'sprint paths ranked exact': 26},
  'gyro_bf': {'compared': 38,
-             'decision ok': 34,
+             'decision ok': 36,
              'decision set: long-range list': 2,
-             'decision unit paths': 2,
-             'her pick first': 31,
+             'her pick first': 33,
              'java sprint decorations': 1400,
              'long lists': 16,
              'no walk MP': 1,
              'rank differs': 1,
-             'rank exact': 31,
+             'rank exact': 33,
              'rank: path missing': 2,
              'rank: stale units': 2,
              'skip: partial': 1,
              'skip: state injected after her search': 9,
-             'sprint paths ranked exact': 2},
+             'sprint paths ranked exact': 4},
  'gyro_wood': {'compared': 45,
                'decision ok': 42,
                'decision set: long-range list': 3,
