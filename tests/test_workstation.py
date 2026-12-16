@@ -514,7 +514,7 @@ def test_ensure_job_never_raises(reg, monkeypatch, capsys):
     assert "running unconfined" in capsys.readouterr().err
 
 
-WRAPPED = ["train_queue.py", "eval.py", "search_oracle.py", "tools/validation/outcome_parity.py",
+WRAPPED = ["eval.py", "search_oracle.py", "tools/validation/outcome_parity.py",
            "tools/validation/game_hash.py", "tools/validation/java_corpus.py",
            "tools/validation/path_legality.py", "tools/analysis/knockdown_value.py",
            "tools/analysis/engage_value.py", "tools/analysis/disengage_value.py",
@@ -533,6 +533,121 @@ def test_heavy_entry_points_wrap_themselves_in_their_main_block_only(rel):
     lines = [ln.strip() for ln in main_block.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     assert lines[0] == "from megamek_gym import workstation"
     assert lines[1].startswith("workstation.ensure_job(")
+
+
+# --------------------------------------------------------------------------- train_queue: one job per lane
+
+def _queue_module():
+    import importlib
+    sys.path.insert(0, str(ROOT))
+    return importlib.import_module("train_queue")
+
+
+def test_train_queue_runner_is_not_a_job_its_lanes_are(reg, monkeypatch, tmp_path):
+    """Review findings 1(b, c) and 2: the runner / inbox daemon is not a job
+    (it holds no memory while idle and --detach returns at once); each
+    training lane is its own job of one lane's cap, whatever --parallel or a
+    --resume's stored lane count, so one lane's overrun kills that lane only.
+    eval / oracle lanes size themselves (eval.py, search_oracle.py) and get
+    the lanes' long admission bound."""
+    tq = _queue_module()
+    text = (ROOT / "train_queue.py").read_text()
+    assert "ensure_job" not in text.partition('if __name__ == "__main__":')[2]
+    seen = []
+
+    class FakePopen:
+        def __init__(self, cmd, env=None, **kw):
+            seen.append((cmd, env))
+            self.pid = 0
+    monkeypatch.setattr(tq.subprocess, "Popen", FakePopen)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "c.yaml").write_text("{}\n")
+    for parallel_lane in range(3):
+        tq.launch_run({"name": f"r{parallel_lane}", "config": "c.yaml"}, parallel_lane, 3, tmp_path, False)
+    tq.launch_run({"name": "e", "config": "c.yaml", "kind": "eval", "checkpoint": "x.pt"}, 3, 4,
+                  tmp_path, False)
+    for cmd, env in seen[:3]:
+        assert cmd[:4] == [sys.executable, "-I", str(ROOT / "ws.py"), "run"]
+        assert cmd[cmd.index("--mem") + 1] == str(8 * GB) and cmd[cmd.index("--kind") + 1] == "train"
+        assert float(cmd[cmd.index("--wait") + 1]) == ws.LANE_ADMIT_WAIT
+        assert cmd[cmd.index("--") + 1:][1:3] == ["train_ppo.py", "--config"]
+    eval_cmd, eval_env = seen[3]
+    assert eval_cmd[1] == "eval.py" and "ws.py" not in " ".join(eval_cmd)
+    assert float(eval_env[ws.ADMIT_WAIT_ENV]) == ws.LANE_ADMIT_WAIT
+    seen.clear()
+    monkeypatch.setenv(ws.JOB_ENV, "megamek-outer.scope")       # inside a job: nothing is wrapped again
+    tq.launch_run({"name": "r", "config": "c.yaml"}, 0, 1, tmp_path, False)
+    assert seen[0][0][1] == "train_ppo.py"
+
+
+def test_a_wrapped_lane_counts_as_its_trainer_running(monkeypatch, tmp_path):
+    """A restarted runner must not relaunch a lane whose trainer still runs: the
+    lane's recorded pid is now the job's supervisor, the trainer its child."""
+    tq = _queue_module()
+    sup = subprocess.Popen([sys.executable, "-c",
+                            "import subprocess, sys, time\n"
+                            "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                            "print(c.pid, flush=True)\n"
+                            "c.wait()"], stdout=subprocess.PIPE, text=True)
+    try:
+        trainer = int(sup.stdout.readline())
+        monkeypatch.setattr(tq, "find_run_dir_by_record", lambda q, i: tmp_path)
+        monkeypatch.setattr(tq.run_records, "load_record", lambda d: {"status": "running", "pid": trainer})
+        assert tq._trainer_running({"pid": sup.pid, "index": 0}, tmp_path)       # the supervisor
+        assert tq._trainer_running({"pid": trainer, "index": 0}, tmp_path)       # the trainer itself
+        other = _sleeper()
+        try:
+            assert not tq._trainer_running({"pid": other.pid, "index": 0}, tmp_path)
+        finally:
+            _reap(other)
+    finally:
+        _reap(sup)
+        try:
+            os.kill(trainer, signal.SIGKILL)
+        except (OSError, UnboundLocalError):
+            pass
+
+
+def test_force_killing_a_lane_kills_its_job(reg, tmp_path):
+    """train_queue's third Ctrl-C SIGKILLs a lane's group: a supervisor cannot
+    forward that, so `kill_job_of` kills the job's own group (and scope)."""
+    p = _ws(reg, "run", "--mem", "100M", "--", "sh", "-c", "echo up; exec sleep 30",
+            env=_stub_systemd(tmp_path, True), start_new_session=True)
+    try:
+        assert p.stdout.readline().strip() == "up"
+        job = ws._children(p.pid)
+        assert len(job) == 1 and os.getpgid(job[0]) == job[0] != os.getpgid(p.pid)
+        ws.kill_job_of(p.pid)
+        assert p.wait(timeout=10) == 137          # the supervisor saw its job SIGKILLed
+        assert _wait_for(lambda: ws._proc_start(job[0]) is None)
+    finally:
+        _reap(p)
+
+
+def test_a_detached_inbox_daemon_returns_at_once_and_holds_nothing(reg, tmp_path):
+    """Review finding 1(b, c), end to end: with the budget full, --detach
+    returns in seconds (it used to wait for admission of K lanes' caps, and
+    then held them for the daemon's life, idle or not)."""
+    hold = _sleeper()
+    daemon_pid = None
+    try:
+        _register(reg, "megamek-other-job-1.scope", 9 * GB, hold.pid)
+        env = {k: v for k, v in os.environ.items() if k not in (ws.JOB_ENV, ws.MEM_ENV)}
+        env.update({ws.BUDGET_ENV: "10", "PYTHONPATH": str(ROOT)})
+        t0 = time.monotonic()
+        r = subprocess.run([sys.executable, str(ROOT / "train_queue.py"), "--inbox", str(tmp_path / "inbox"),
+                            "--parallel", "3", "--detach"], cwd=tmp_path, env=env,
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert time.monotonic() - t0 < 20
+        daemon_pid = int(r.stdout.split("pid ")[1].split()[0])
+        assert ws._proc_start(daemon_pid) is not None                 # the idle daemon runs ...
+        assert [j["unit"] for j in ws.live_jobs()] == ["megamek-other-job-1.scope"]   # ... as no job
+    finally:
+        if daemon_pid:
+            os.kill(daemon_pid, signal.SIGINT)                        # drain: an idle daemon exits
+            assert _wait_for(lambda: ws._proc_start(daemon_pid) is None, 30)
+        _reap(hold)
 
 
 # --------------------------------------------------------------------------- real scopes

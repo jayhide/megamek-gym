@@ -82,6 +82,10 @@ POLL = 2.0
 ADMIT_WAIT = 600.0
 #: An older request that has waited this long reserves the room: nothing younger starts before it.
 RESERVE_AFTER = 180.0
+#: The admission bound of a training queue's lanes: a detached queue has nobody
+#: waiting at a terminal, so its lanes wait long; one that gives up fails its
+#: run (exit 75), which `train_queue.py --resume` retries.
+LANE_ADMIT_WAIT = 4 * 3600.0
 EX_TEMPFAIL = 75
 
 
@@ -881,6 +885,44 @@ def ensure_job(kind, workers=None, default_workers=None, before_exec=None,
         os.execv(sys.executable, new)
     except Exception as exc:   # noqa: BLE001 -- never the reason a run fails
         _warn(f"could not start as a workstation job ({exc!r}); running unconfined")
+
+
+def lane_argv(cmd, kind="train", label="", cap=None, wait=LANE_ADMIT_WAIT, env=None):
+    """*cmd* (one lane of a training queue) as its own job: ``ws.py run`` with
+    one lane's cap (``MEGAMEK_WS_MEM`` overrides) and the lanes' admission
+    bound. Unchanged where the system is off or inside a job (the queue
+    itself runs in one: its lanes are already counted)."""
+    env = os.environ if env is None else env
+    if not enabled(env) or env.get(JOB_ENV):
+        return list(cmd)
+    if cap is None:
+        cap = parse_size(env[MEM_ENV]) if env.get(MEM_ENV) else kind_cap(kind)
+    return [sys.executable, "-I", ws_script(), "run", "--mem", str(cap), "--kind", kind,
+            *(["--label", label] if label else []), "--wait", str(wait), "--", *cmd]
+
+
+def _children(pid):
+    try:
+        with open(f"/proc/{pid}/task/{pid}/children") as f:
+            return [int(x) for x in f.read().split()]
+    except (OSError, ValueError):
+        return []
+
+
+def kill_job_of(supervisor_pid):
+    """SIGKILL the job a `run_job` supervisor (a PID the caller started) runs:
+    its process group and, when it has one, its scope. SIGKILL to the
+    supervisor alone cannot be forwarded and would leave the job to its
+    PDEATHSIG (a SIGTERM)."""
+    for child in _children(supervisor_pid):
+        try:
+            os.killpg(child, signal.SIGKILL)
+        except OSError:
+            pass
+    for j in live_jobs(clean=False):
+        if j.get("pid") == supervisor_pid:
+            subprocess.run(["systemctl", "--user", "kill", "--signal=KILL", j["unit"]],
+                           capture_output=True, timeout=30, check=False)
 
 
 # --------------------------------------------------------------------------- status / stop
