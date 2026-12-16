@@ -561,6 +561,43 @@ def _pdeathsig():
         pass
 
 
+def _foreground_tty():
+    """The terminal descriptor when this process runs in its terminal's
+    foreground (a job started from a shell), else None."""
+    for f in (sys.stdin, sys.stdout, sys.stderr):
+        try:
+            fd = f.fileno()
+            if os.isatty(fd) and os.tcgetpgrp(fd) == os.getpgrp():
+                return fd
+        except (OSError, ValueError, AttributeError):
+            continue
+    return None
+
+
+def _give_tty(fd, pgid):
+    """Make *pgid* the terminal's foreground group (as a shell does: SIGTTOU ignored meanwhile)."""
+    old = signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    try:
+        os.tcsetpgrp(fd, pgid)
+    except OSError:
+        pass
+    finally:
+        signal.signal(signal.SIGTTOU, old)
+
+
+def _job_child_setup(tty):
+    """In the job's process before exec: its own process group, which becomes
+    the terminal's foreground when the supervisor had it. Every signal then
+    reaches the command once: the terminal's (Ctrl-C, Ctrl-Z) go to its group
+    alone, and anything sent to the supervisor or its group is forwarded."""
+    def setup():
+        os.setpgid(0, 0)
+        if tty is not None:
+            _give_tty(tty, os.getpgrp())
+        _pdeathsig()
+    return setup
+
+
 # In the scope, before the command: whole-group kill on an overrun (only in the
 # job's own scope, never a cgroup this shell happens to be in), then the mark
 # that tells the supervisor the scope started (`STARTED_ENV`).
@@ -589,27 +626,53 @@ def _degraded_wait(cap, log=_warn):
         time.sleep(POLL)
 
 
-def _supervise(child, signals=(signal.SIGTERM, signal.SIGINT, signal.SIGHUP), cg=None):
-    """Wait for *child*, forwarding *signals* to it; ``(status, peak, oom kills)``
-    read from the job's cgroup *cg* while it runs."""
+def _supervise(argv, env, cg=None, signals=(signal.SIGTERM, signal.SIGINT, signal.SIGHUP)):
+    """Run *argv* in a process group of its own and wait for it; ``(status,
+    peak, oom kills)``, the last two read from the job's cgroup *cg*. Signals
+    to the supervisor are forwarded to the job's group once; at a terminal the
+    job is the foreground (`_job_child_setup`), and a job stopped there
+    (Ctrl-Z) stops the supervisor too, so the shell's job control works."""
+    tty = _foreground_tty()
+    child = subprocess.Popen(argv, env=env, preexec_fn=_job_child_setup(tty))
+    if tty is not None:
+        _give_tty(tty, child.pid)
+
     def forward(signum, _frame):
         try:
-            child.send_signal(signum)
+            os.killpg(child.pid, signum)
         except OSError:
             pass
-    for s in signals:
-        signal.signal(s, forward)
+    old = {s: signal.signal(s, forward) for s in signals}
     peak = kills = 0
-    while True:
-        try:
-            rc = child.wait(timeout=0.2)
-        except subprocess.TimeoutExpired:
-            rc = None
-        if cg:
-            peak = max(peak, _cg_int(cg, "memory.peak"))
-            kills = max(kills, _cg_oom_kills(cg))
-        if rc is not None:
-            return rc, peak, kills
+    try:
+        while True:
+            try:
+                pid, status = os.waitpid(child.pid, os.WNOHANG | os.WUNTRACED)
+            except ChildProcessError:
+                pid, status = child.pid, 0
+            if pid and os.WIFSTOPPED(status):
+                if tty is not None:
+                    _give_tty(tty, os.getpgrp())
+                os.kill(os.getpid(), signal.SIGSTOP)        # `fg` continues us here
+                if tty is not None:
+                    _give_tty(tty, child.pid)
+                try:
+                    os.killpg(child.pid, signal.SIGCONT)
+                except OSError:
+                    pass
+                continue
+            if cg:
+                peak = max(peak, _cg_int(cg, "memory.peak"))
+                kills = max(kills, _cg_oom_kills(cg))
+            if pid:
+                child.returncode = os.waitstatus_to_exitcode(status)
+                return child.returncode, peak, kills
+            time.sleep(0.2)
+    finally:
+        if tty is not None:
+            _give_tty(tty, os.getpgrp())
+        for s, h in old.items():
+            signal.signal(s, h)
 
 
 def run_job(cmd, cap=None, label=None, kind="job"):
@@ -643,8 +706,7 @@ def run_job(cmd, cap=None, label=None, kind="job"):
     t_start = time.time()
     cg = job_cgroup(unit)
     try:
-        child = subprocess.Popen(scope_argv(unit, cap, cmd), env=env, preexec_fn=_pdeathsig)
-        rc, peak, kills = _supervise(child, cg=cg)
+        rc, peak, kills = _supervise(scope_argv(unit, cap, cmd), env, cg=cg)
         scoped = os.path.exists(started)
         if not scoped:
             # systemd refused the scope (the shim never ran, so neither did the
@@ -656,8 +718,7 @@ def run_job(cmd, cap=None, label=None, kind="job"):
                   f"{fmt_size(cap)} in the budget")
             _warn("=" * 72)
             env.pop(STARTED_ENV, None)
-            child = subprocess.Popen(cmd, env=env, preexec_fn=_pdeathsig)
-            rc, peak, kills = _supervise(child)
+            rc, peak, kills = _supervise(cmd, env)
     finally:
         try:
             os.unlink(started)

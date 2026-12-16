@@ -563,6 +563,70 @@ def test_a_failing_systemd_run_falls_back_to_running_unconfined(reg, tmp_path, s
     assert ws.live_jobs() == []
 
 
+_COUNT_SIGINT = """
+import signal, sys, time
+n = []
+signal.signal(signal.SIGINT, lambda s, f: n.append(s))
+print("ready", flush=True)
+t = time.monotonic()
+while time.monotonic() - t < 4 and not (n and time.monotonic() - t > 1.5):
+    time.sleep(0.05)
+time.sleep(0.5)
+print("got", len(n), flush=True)
+"""
+
+
+def _read_until(fd, token, timeout=30.0):
+    import select
+    buf = b""
+    t0 = time.monotonic()
+    while token.encode() not in buf and time.monotonic() - t0 < timeout:
+        r, _, _ = select.select([fd], [], [], 0.2)
+        if r:
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            buf += chunk
+    return buf.decode(errors="replace")
+
+
+@pytest.mark.parametrize("route", ["terminal", "process group", "supervisor pid"])
+@pytest.mark.parametrize("scope", ["stub", "systemd"])
+def test_an_interrupt_reaches_the_job_once(reg, tmp_path, route, scope):
+    """Review finding 5: Ctrl-C at a terminal (the tty signals its foreground
+    group), a SIGINT to the job's process group (train_queue's lanes) and one
+    to the supervisor alone each reach the command exactly once."""
+    if scope == "systemd" and not ws.scope_available():
+        pytest.skip("systemd-run --user --scope is not available here")
+    env = {k: v for k, v in os.environ.items() if k not in (ws.JOB_ENV, ws.MEM_ENV, ws.LABEL_ENV)}
+    if scope == "stub":
+        env.update(_stub_systemd(tmp_path, True))
+    argv = [sys.executable, str(ROOT / "ws.py"), "run", "--mem", "100M", "--label", "sig", "--",
+            sys.executable, "-c", _COUNT_SIGINT]
+    if route == "terminal":
+        # pty.spawn: the supervisor runs on a terminal of its own, as from a shell
+        argv = [sys.executable, "-c", "import pty, sys; pty.spawn(sys.argv[1:])", *argv]
+    p = subprocess.Popen(argv, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        out = _read_until(p.stdout.fileno(), "ready")
+        assert "ready" in out, out
+        time.sleep(0.3)
+        if route == "terminal":
+            p.stdin.write(b"\x03")
+            p.stdin.flush()
+        elif route == "process group":
+            os.killpg(p.pid, signal.SIGINT)
+        else:
+            os.kill(p.pid, signal.SIGINT)
+        out += _read_until(p.stdout.fileno(), "got")
+        assert "got 1" in out, out
+        p.stdin.close()
+        assert p.wait(timeout=30) == 0, out
+    finally:
+        _reap(p)
+
+
 def test_run_with_the_system_off_just_runs_the_command(reg):
     p = _ws(reg, "run", "--mem", "1G", "--", "sh", "-c", 'echo "[$MEGAMEK_WS_JOB]"',
             env={ws.OFF_ENV: "off"})
