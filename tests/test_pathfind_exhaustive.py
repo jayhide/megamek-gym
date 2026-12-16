@@ -259,3 +259,60 @@ def test_move_dicts_every_start_state(boards, spy, board, chunk, monkeypatch):
                 n += 1
     assert seen[0] == n and spy["build_moves"] == [n, 0]
     assert seen[1] > 10 * n and seen[2] > n
+
+
+#: the supported units' (walk, run) MP pairs
+_MP_PAIRS = sorted({(t.walk_mp, t.run_mp) for t in UNIT_TEMPLATES.values()})
+_BSTEP_BOARDS = ["Map Set 6/16x17 City (Downtown)", BF2]
+
+
+def _bstep_starts(bd, chunk):
+    """Every start hex of a board with buildings; on the others its bridge
+    and water hexes and their neighbours."""
+    has_bldg = any(bd._bldg_cf[x][y] > 0 for x in range(bd.width) for y in range(bd.height))
+    out = []
+    for x, y in _starts(bd, chunk):
+        near = [(x, y)] + [bd.neighbor_table[x][y][f] for f in range(6)]
+        if has_bldg or any(nx >= 0 and (bd._bridge_cf[nx][ny] > 0 or bd._depth[nx][ny] > 0)
+                           for nx, ny in near):
+            out.append((x, y))
+    return out
+
+
+@pytest.mark.parametrize("board,chunk", [pytest.param(b, k, id=f"{_short(b)}-{k}")
+                                         for b in _BSTEP_BOARDS for k in range(CHUNKS)])
+def test_building_steps_every_start(boards, compiled_pathfind, monkeypatch, board, chunk):
+    """Her search with Java's building steps (``java_bsteps``, T-454 / T-520):
+    every start hex of Downtown -- ground, building, water -- and BattleForce
+    2's bridge and water starts, x facing x the supported units' MP pairs x
+    forward / backward, compiled against the Python body: results and accepted
+    paths equal, and the compiled form answered every call."""
+    bd = boards[board]
+    calls = [0, 0]
+    real = compiled_pathfind.facing_bfs_deque
+
+    class Spy:
+        SOURCE_HASH = compiled_pathfind.SOURCE_HASH
+
+        @staticmethod
+        def facing_bfs_deque(*a):
+            out = real(*a)
+            calls[0 if out is not None else 1] += 1
+            return out
+    monkeypatch.setattr(mv, "_pathfind", Spy)
+    n = 0
+    for x, y in _bstep_starts(bd, chunk):
+        for f in range(6):
+            for walk, run in _MP_PAIRS:
+                for backward in (False, True):
+                    kw = dict(backward=backward, java_search=True, java_bsteps=True)
+                    acc_c: dict = {}
+                    acc_p: dict = {}
+                    c = mv._facing_bfs_deque(bd, x, y, f, walk, run, 5, **kw, accepted_out=acc_c)
+                    p = _python(mv._facing_bfs_deque, bd, x, y, f, walk, run, 5, **kw, accepted_out=acc_p)
+                    what = f"({x}, {y}, {f}) MP {walk}/{run} backward {backward}"
+                    assert repr(c) == repr(p), what
+                    assert list(acc_c.items()) == list(acc_p.items()), what
+                    assert repr(acc_c) == repr(acc_p), what
+                    n += 1
+    assert n > 0 and calls == [n, 0]

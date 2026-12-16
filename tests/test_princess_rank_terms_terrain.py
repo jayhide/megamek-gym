@@ -45,6 +45,7 @@ import princess_rank_terms as prt  # noqa: E402
 import tests.test_princess_rank_terms as base  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
+from megamek_gym.sim.elevation import hex_elevation  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
 from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
@@ -118,6 +119,27 @@ def _board_at(d: dict, b0):
     return b, None
 
 
+def _seat(d: dict, opp, b) -> None:
+    """Her elevation at the decision (T-520). The stored units are the RL
+    client's observation of the round with her hex, facing and prone state
+    replaced by her own state line (``princess_path_states.attach_states``);
+    the observation is the RL unit's movement turn, so when the RL unit moves
+    after her (``rl_moved`` false) it shows her after her move: its elevation
+    is her end hex's (a ground hex's 0 on a roof, a roof's height on the
+    ground). Her own search ran from her start hex as a move leaves her there
+    (``[rl-search]`` traces: from the roof, pop for pop the board's step rule):
+    seated so (``elevation.hex_elevation``) where the stored value is the
+    after-move one; a unit the RL unit's turn saw before her move keeps it."""
+    if not d["rl_moved"]:
+        opp.place(opp.x, opp.y, hex_elevation(b, opp.x, opp.y))
+
+
+def _her_elevation(d: dict, b) -> int:
+    """The elevation ``_seat`` gives her."""
+    o = d["opp"]
+    return o["elevation"] if d["rl_moved"] else hex_elevation(b, o["x"], o["y"])
+
+
 def _replay(d: dict):
     """``(reason, None)`` for a decision the sim cannot replay, else
     ``(None, (opp, rl, board, game, cands, ranked))``: the open-board
@@ -137,6 +159,7 @@ def _replay(d: dict):
     if why:
         return why, None
     opp, rl = tc._units(d)
+    _seat(d, opp, b)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -360,7 +383,7 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 _W_TOTAL = ("T-410", "T-451", "T-452")
 _W_ALL = _W_TOTAL + ("T-453", "T-481")
 _D_TOTAL = ("T-038", "T-213", "T-451", "T-453")
-_D_ALL = _D_TOTAL + ("T-480", "T-520", "T-521")
+_D_ALL = _D_TOTAL + ("T-480", "T-521")
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
         "successProbability": (PIN(3, "T-453", "T-481"), MATCHES),
@@ -378,28 +401,29 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "utility": (PIN(7, "T-452", "T-453", "T-481"), PIN(4, "T-410", "T-451")),
     }),
     # Downtown. Her search's building steps are Java's (T-454 ported:
-    # docs/experiments/2026-12-16-port-success-probability.md); T-520: a start
-    # in a building keeps the old step rule (1 Locust decision); T-521: the
-    # Locust's routes beside an RL unit inside a building (3 decisions);
+    # docs/experiments/2026-12-16-port-success-probability.md); her start on a
+    # roof is seated as Java's search starts it (``_seat``, T-520: the stored
+    # elevation is after her move); T-521: the Locust's routes beside an RL
+    # unit inside a building (3 decisions, and s4 r9's terms);
     # T-038: the building hazard (unported); T-213: her physical choice with
     # the RL unit in a building (absolute levels); T-451: the unmoved enemy's
     # end set; T-480: one decision whose replayed posture lacks rounds the set
     # did not store. The pool's water terms are ported (T-334 / T-351)
     "downtown": _pins({
-        "successProbability": (PIN(3, "T-521"), PIN(1, "T-520")),
-        "fallMod": (PIN(3, "T-521"), PIN(1, "T-520")),
-        "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(32, "T-038")),
-        "myAttackFiring": (PIN(1, "T-453"), PIN(18, "T-451")),
+        "successProbability": (PIN(3, "T-521"), MATCHES),
+        "fallMod": (PIN(3, "T-521"), MATCHES),
+        "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(33, "T-038", "T-521")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
         "myAttackPhysical": (PIN(24, "T-213"), MATCHES),
         "rlEnemyFire": (PIN(1, "T-453"), PIN(10, "T-451")),
-        "rlEnemyPhys": (MATCHES, PIN(38, "T-451")),
-        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(70, *_D_TOTAL)),
-        "braveryMod": (PIN(62, *_D_TOTAL, "T-521"), PIN(73, *_D_TOTAL, "T-520")),
+        "rlEnemyPhys": (MATCHES, PIN(40, "T-451")),
+        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(71, *_D_TOTAL, "T-521")),
+        "braveryMod": (PIN(62, *_D_TOTAL, "T-521"), PIN(74, *_D_TOTAL, "T-521")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(9, "T-038", "T-213"), PIN(21, "T-038", "T-451")),
+        "positionQuality": (PIN(9, "T-038", "T-213"), PIN(22, "T-038", "T-451")),
         "positionHoldMod": (PIN(2, "T-038", "T-213"), MATCHES),
-        "utility": (PIN(62, *_D_ALL), PIN(74, *_D_ALL)),
+        "utility": (PIN(62, *_D_ALL), PIN(75, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so T-333 shows on her long-range list (test_long_range_list_terms).
@@ -421,14 +445,14 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
 FILTER: dict[str, dict] = {
     "water": {"compared": 856, "not Engaged": 89, "fell (stored state is after her move)": 19,
               "her unit already moved": 16, "stale list": 10, "Java path not a sim candidate": 88},
-    "downtown": {"compared": 722, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
+    "downtown": {"compared": 723, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
                  "fell (stored state is after her move)": 15, "stale list": 14, "her unit already moved": 8,
-                 "no kept path a sim candidate": 1, "Java path not a sim candidate": 253},
+                 "Java path not a sim candidate": 15},
     "sprint": {"compared": 551, "not Engaged": 87, "stale list": 4, "her unit already moved": 4,
                "fell (stored state is after her move)": 3, "Java path not a sim candidate": 16},
 }
 # Java's pick among the sim's best keys (decisions that differ)
-CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(21, *_D_ALL),
+CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(18, *_D_ALL),
                              "sprint": PIN(2, "T-079", "T-451")}
 # The ranked set (validatePaths) against Java's: the candidate-path gaps of
 # water boards (T-334's forgiveness, which reaches the PSR tolerance, took
@@ -436,8 +460,8 @@ CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(21, *_D_A
 RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 811, "Java extra": 4, "sim extra": 36, "both": 5}),
     # the collapse check (T-338) is not separated here; T-454's routes (ported)
-    # took "same" from 453 to 666
-    "downtown": Counter({"same": 666, "both": 27, "Java extra": 11, "sim extra": 18}),
+    # took "same" from 453 to 666; T-520's seating compares one more decision
+    "downtown": Counter({"same": 666, "both": 24, "Java extra": 13, "sim extra": 20}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 
@@ -599,7 +623,7 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
         return "partial"
     if (opp.walk_mp, opp.run_mp, opp.jump_mp) != (d["java"]["wmp"], d["java"]["rmp"], d["java"]["jmp"]):
         return "MP not Java's"
-    if d["opp"]["elevation"] != lr.unit_elevation(b, opp.x, opp.y):
+    if _her_elevation(d, b) != lr.unit_elevation(b, opp.x, opp.y):
         return "her elevation"
     if (opp.x, opp.y, opp.facing, opp.prone) != (c["x"], c["y"], c["facing"], c["prone"]):
         return "search state not the observation's"
@@ -613,11 +637,11 @@ LONG_RANGE: dict[str, Counter] = {
     # T-450: Java's destinations are mostly a board edge or scattered hexes,
     # not the enemy's hex and ring; where they are, their order differs
     # ("dests") on 10 of 13. T-337: the one ground path that wades differs.
-    "water": Counter({"destinations not one hex and its ring": 87, "skipped: partial": 4,
-                      "skipped: her elevation": 2, "ground same": 8, "ground other": 1,
+    "water": Counter({"destinations not one hex and its ring": 89, "skipped: partial": 4,
+                      "ground same": 8, "ground other": 1,
                       "ground other, wades": 1, "jump same": 3, "dests": 10}),
-    "downtown": Counter({"destinations not one hex and its ring": 279, "skipped: partial": 5,
-                         "skipped: her elevation": 5, "skipped: search state not the observation's": 1,
+    "downtown": Counter({"destinations not one hex and its ring": 282, "skipped: partial": 5,
+                         "skipped: her elevation": 2, "skipped: search state not the observation's": 1,
                          "ground same": 87, "jump same": 6, "dests": 87}),
     "sprint": Counter({"destinations not one hex and its ring": 67, "skipped: partial": 1, "ground same": 21,
                        "jump same": 1, "dests": 21}),
@@ -638,6 +662,7 @@ def test_long_range_search(name):
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
+        _seat(d, opp, b)
         rec = {"d": d, "id": _ident(d), "b": b, "opp": opp, "rl": rl}
         skip = _long_range_skip(d, b, opp)
         if skip:
@@ -682,8 +707,8 @@ FACING5: dict[str, Counter] = {
                     "off without facing 5": 14}),
     "water": Counter({"unmoved": 365, "java ends with facing 5": 341, "flank kick on a kept path": 277,
                       "off without facing 5": 30, "flank kick off Java's": 3}),
-    "downtown": Counter({"unmoved": 494, "java ends with facing 5": 494, "flank kick on a kept path": 178,
-                         "off without facing 5": 11, "flank kick off Java's": 38}),
+    "downtown": Counter({"unmoved": 495, "java ends with facing 5": 495, "flank kick on a kept path": 177,
+                         "off without facing 5": 12, "flank kick off Java's": 40}),
     "sprint": Counter({"unmoved": 230, "java ends with facing 5": 224, "flank kick on a kept path": 180,
                        "off without facing 5": 22, "flank kick off Java's": 1}),
 }
@@ -758,9 +783,8 @@ _DOWN_T480 = {("Downtown", "Preta", 8, 37, 0): "T-480"}
 # pin is the whole check)
 ANY = (("*",), {})
 _DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-453"}
-# her success probability: a start in a building (T-520), routes beside the RL
-# unit inside a building (T-521)
-_DOWN_PSR = {("Downtown", "Locust", 3, 8, 0): "T-520", ("Downtown", "Locust", 0, 2, 0): "T-521",
+# her success probability: routes beside the RL unit inside a building (T-521)
+_DOWN_PSR = {("Downtown", "Locust", 0, 2, 0): "T-521",
              ("Downtown", "Locust", 4, 6, 0): "T-521", ("Downtown", "Locust", 5, 6, 0): "T-521"}
 CAUSES: dict[str, dict[str, tuple]] = {
     "water": {
@@ -852,6 +876,7 @@ def _long_range_paired(name: str):
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
+        _seat(d, opp, b)
         why = _long_range_skip(d, b, opp)
         dests = [tuple(h) for h in d["lr"]["calc"]["dests"]]
         if why or not dests:
@@ -908,19 +933,18 @@ _LR_D = {"aggressionMod": ("T-450", "T-480"), "combatPosture": ("T-480",), "rlCu
          "rlCloseProximity": ("T-450",), "myAttackFiring": ("T-450",), "rlEnemyPhys": ("T-450",),
          "rlMoveDiscount": ("T-450",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
-    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2048, "decisions": 88,
-                       "other paths": 2048, "no kept path in the sim's list": 9, "skipped: partial": 4,
-                       "skipped: her elevation": 2}),
+    "water": (Counter({"kept paths": 4094, "kept paths in the sim's list": 2049, "decisions": 89,
+                       "other paths": 2049, "no kept path in the sim's list": 10, "skipped: partial": 4}),
               _lr({("braveryMod", "other"): 1, ("closestEnemyDistance", "other"): 1, ("facingMod", "other"): 1,
                    ("fallMod", "other"): 22, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
                    ("successProbability", "other"): 22}, _LR_W)),
-    "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
-                          "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
-                          "skipped: partial": 5, "skipped: her elevation": 5,
+    "downtown": (Counter({"kept paths": 12428, "kept paths in the sim's list": 1948,
+                          "no kept path in the sim's list": 109, "decisions": 260, "other paths": 1948,
+                          "skipped: partial": 5, "skipped: her elevation": 2,
                           "skipped: search state not the observation's": 1}),
-                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 6, ("closeRangeIncentive", "other"): 8,
+                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 7, ("closeRangeIncentive", "other"): 8,
                       ("closestEnemyDistance", "other"): 9, ("combatPosture", "other"): 1,
-                      ("damageExpectedPath", "other"): 2, ("damageExpectedTotal", "other"): 6, ("fallMod", "other"): 16,
+                      ("damageExpectedPath", "other"): 3, ("damageExpectedTotal", "other"): 7, ("fallMod", "other"): 16,
                       ("myAttackFiring", "other"): 1, ("rlClosePremium", "other"): 2,
                       ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 8, ("rlEnemyPhys", "other"): 4,
                       ("rlMoveDiscount", "other"): 1, ("successProbability", "other"): 16}, _LR_D)),

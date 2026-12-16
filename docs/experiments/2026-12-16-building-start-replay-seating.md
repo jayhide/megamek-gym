@@ -1,10 +1,10 @@
 # Princess's building starts on Downtown: the replay seats her inside, Java searches from the roof (T-520)
 
-> **Bottom line** — *Princess building starts: replay seating, not a search rule (T-520)* · kind `validation` · verdict `in-progress`
+> **Bottom line** — *Princess building starts: replay seating, not a search rule (T-520)* · kind `validation` · verdict `measured`
 > **Q:** Why are 140 kept Java paths from building starts (and 98 jump paths) not sim candidates on Downtown, and is a Java search rule missing (T-520)?
-> **A:** Running.
+> **A:** No: Java searches from the roof, as the sim does; the set stores her after-move elevation. Re-seated test-side: candidate gap 253 -> 15 paths, success probability MATCHES, her pick 21 -> 18.
 
-Date: 2026-12-16 · Status: in-progress
+Date: 2026-12-16 · Status: concluded
 Git: megamek-gym branch `port-t520-building-start` (from `port-t454-psr` `6cceb37`), megamek `39282d3e55` (read);
 traces on the T-454 trace build (megamek branch `rl-t454-search-trace`)
 
@@ -45,6 +45,44 @@ against the prediction); the counts below are from the trace and MP analysis abo
 
 ## Results
 
+`tests/test_princess_rank_terms_terrain.py`, Downtown, before -> after (`_seat`; no sim code changed):
+
+| Pin | Before | After | Owners |
+|---|---|---|---|
+| Java kept path not a sim candidate (FILTER) | 253 paths, 1 decision with none | **15**, 0 | T-521 (7), T-522 (6), 2 no-building paths |
+| decisions compared | 722 | 723 (Locust s4 r9 enters) | |
+| successProbability / fallMod, unmoved | 1 (T-520) | **MATCHES** | |
+| her pick (CHOICE) | 21 | **18** | T-038, T-213, T-451, T-453, T-480, T-521 |
+| ranked set same / both / Java extra / sim extra | 666 / 27 / 11 / 18 | 666 / 24 / 13 / 20 | (unowned pin, as before) |
+| utility, unmoved | 74 | 75 | +Locust s4 r9 (T-521) |
+| braveryMod / damageExpectedTotal / damageExpectedPath, unmoved | 73 / 70 / 32 | 74 / 71 / 33 | +s4 r9 (T-521) |
+| rlEnemyPhys / myAttackFiring, unmoved | 38 / 18 | 40 / 19 | newly compared jump paths of Jenner s8 r9, UrbanMech s6 r31 (`d:ends differ`, T-451) |
+| positionQuality, unmoved | 21 | 22 | Locust s3 r8 staying on the roof (T-038) |
+
+Every rise is a decision or path that entered the comparison, none a path that was compared before. The 98 jump paths
+of the same decisions (T-054 in the T-454 breakdown) went with the 140. The long-range tables re-pinned the same way
+(water and Downtown: "her elevation" skips 2 -> 0 and 5 -> 2, one decision more compared on each, its residues on the
+existing owners). Prediction: met on FILTER and success probability; her pick 18 within "at most 21"; the term rises
+were predicted as "a few decisions", not counted.
+
+The caveat above: the scratch run had shown the FILTER count of 15 before the prediction was written.
+
+**C and Python.** `tests/test_pathfind_exhaustive.py::test_building_steps_every_start` (new, `-m exhaustive`): every
+Downtown start hex (ground, building, water) and BattleForce 2's bridge / water starts x 6 facings x the supported
+units' MP pairs x forward / backward, `java_bsteps` on, results and accepted paths identical, the compiled form
+answering every call. **RL list.** No file the RL unit's moves read changed (`movement.py`, `board.py`, `_pathfind.c`
+untouched; `princess_paths.py` docstring only), so `enumerate_moves` and the game hashes are unchanged by
+construction.
+
 ## Conclusion
 
+T-520 was not a missing Java rule: Princess's search from a roof is already Java's, pop for pop. The stored set gives
+her after-move elevation whenever the RL unit moves second; the replay now seats her on her start hex's surface. The
+recorder should store her own elevation (T-562). A genuine inside start (deployment into a building, with a rolled
+basement) is T-563.
+
 ## Next steps
+
+1. T-562: log her elevation in `[rl-paths-state]`, re-collect, drop `_seat`.
+2. T-521 (now 4 decisions) and T-522: one `[rl-search]` trace each; the traces of this entry's tooling apply as is.
+3. T-560 / T-561 before a hilly city board or an RL-list audit on Downtown.

@@ -140,6 +140,7 @@ climbs. Decision rule met: no other pin rose, compiled and pure forms agree, eve
 
 ## Next steps
 
-1. T-520: a building start (the largest remaining Downtown candidate gap, 140 paths): trace one with `RL_DEBUG_SEARCH`.
+1. T-520: a building start (the largest remaining Downtown candidate gap, 140 paths): done, a replay seating, not a
+   search rule ([building-start replay seating](2026-12-16-building-start-replay-seating.md)).
 2. T-521 / T-522: one `[rl-search]` trace each.
 3. Re-pin the long-range / sprint old-Java counts above when `port-small-terrain` lands.

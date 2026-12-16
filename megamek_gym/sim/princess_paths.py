@@ -118,9 +118,11 @@ def water_roll_piloting(unit: Unit) -> int:
 def _ground_start(board: Board, x: int, y: int) -> bool:
     """Whether a path from (x, y) starts at elevation 0 on plain ground -- no
     building, bridge or water -- so that Java's search takes its building steps
-    by the floor rule (``movement._building_step_table``, T-454). A start in
-    a building, on a bridge or in water keeps the board's own step rule
-    (T-520)."""
+    by the floor rule (``movement._building_step_table``, T-454). A start on
+    a roof, a bridge or in water keeps the board's own step rule: from a roof
+    that is Java's search pop for pop (``[rl-search]`` traces,
+    docs/experiments/2026-12-16-building-start-replay-seating.md); a unit
+    inside a building never reaches this search (``_inside_paths``)."""
     return (board._bldg_cf[x][y] <= 0 and board._bridge_cf[x][y] <= 0
             and board._depth[x][y] <= 0)
 
