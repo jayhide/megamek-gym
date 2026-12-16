@@ -443,6 +443,8 @@ class TestMeasurement:
         it: 143 and 119 games, one more each than stored)."""
         from tests.sim_validation.pre_merge import pre_merge_rules
         pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
+        from tests.sim_validation.pre_merge import pre_merge_longrange
+        pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
         from tools.analysis.princess_start_hexes import (
             JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())

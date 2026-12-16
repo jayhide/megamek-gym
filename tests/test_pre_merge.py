@@ -170,3 +170,85 @@ def test_switches_apply_and_undo():
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own
     finally:
         m.undo()
+
+
+@pytest.mark.parametrize("holder, name, key", [
+    ("RoundPaths", "search_hex", "NEW_SEARCH_HEX"),
+    ("lr", "first_use_paths", "NEW_FIRST_USE"),
+    ("_Search", "_wade", "NEW_WADE"),
+    ("_Search", "_note_illegal", "NEW_NOTE_ILLEGAL"),
+])
+def test_first_import_under_a_longrange_patch(monkeypatch, holder, name, key):
+    """The ``longrange`` switch (2026-12-16-port-longrange-destinations): a test's own replacement stays
+    in place, is never taken for the sim's rule, and ``merged_longrange``
+    puts the sim's back."""
+    from megamek_gym.sim import princess_longrange as lr
+    from megamek_gym.sim import princess_paths
+    obj = {"RoundPaths": princess_paths.RoundPaths, "lr": lr, "_Search": lr._Search}[holder]
+    own = obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)
+
+    def patched(*a, **k):
+        return "patched"
+    monkeypatch.setattr(obj, name, patched)
+    pm = _fresh_copy()
+    m = pytest.MonkeyPatch()
+    try:
+        pm.pre_merge_longrange(m)
+        assert getattr(obj, name) is patched
+    finally:
+        m.undo()
+    with pytest.raises(AssertionError, match=name):
+        getattr(pm, key)
+    monkeypatch.undo()
+    m = pytest.MonkeyPatch()
+    try:
+        pm.merged_longrange(m)
+        assert (obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)) is own
+    finally:
+        m.undo()
+
+
+def _switch_holder(name: str):
+    from megamek_gym.sim import princess_heatmap
+    return {"FriendlyHeatMap": princess_heatmap.FriendlyHeatMap, "princess": princess}[name]
+
+
+@pytest.mark.parametrize("holder, name, key, switch", [
+    ("FriendlyHeatMap", "hot_spot", "NEW_HOT_SPOT", "hot_spot"),
+    ("princess", "sprint_forfeits_attacks", "NEW_SPRINT_FORFEITS", "sprint_penalty"),
+    ("princess", "sprint_exposure_penalty", "NEW_SPRINT_PENALTY", "sprint_penalty"),
+])
+def test_first_import_under_a_small_terrain_patch(monkeypatch, holder, name, key, switch):
+    """The ``hot_spot`` / ``sprint_penalty`` switches
+    (2026-12-16-port-small-terrain-terms): applied, they replace the sim's
+    rule; a test's own replacement stays in place and is never taken for the
+    sim's rule; ``merged_*`` puts the sim's back."""
+    obj = _switch_holder(holder)
+    own = obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)
+    pm = _fresh_copy()
+    m = pytest.MonkeyPatch()
+    try:
+        getattr(pm, "pre_merge_" + switch)(m)
+        assert getattr(obj, name) is not own
+    finally:
+        m.undo()
+
+    def patched(*a, **k):
+        return "patched"
+    monkeypatch.setattr(obj, name, patched)
+    pm = _fresh_copy()
+    m = pytest.MonkeyPatch()
+    try:
+        getattr(pm, "pre_merge_" + switch)(m)
+        assert getattr(obj, name) is patched
+    finally:
+        m.undo()
+    with pytest.raises(AssertionError, match=name):
+        getattr(pm, key)
+    monkeypatch.undo()
+    m = pytest.MonkeyPatch()
+    try:
+        getattr(pm, "merged_" + switch)(m)
+        assert (obj.__dict__[name] if isinstance(obj, type) else getattr(obj, name)) is own
+    finally:
+        m.undo()

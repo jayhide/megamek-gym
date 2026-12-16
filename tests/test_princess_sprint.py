@@ -426,7 +426,7 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                 'long lists': 17,
                 'no destination': 5,
                 'rank exact': 105,
-                'search differs': 1,
+                # 'search differs': 1 before the leg-breach water rule (2026-12-16)
                 'skip: enumerator thread': 2,
                 'skip: partial': 1,
                 'sprint paths ranked exact': 106,
@@ -488,6 +488,10 @@ def _pre_merge_java_TestAgainstJava(monkeypatch):
     (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
     from tests.sim_validation.pre_merge import pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, unmoved=True)
+    from tests.sim_validation.pre_merge import pre_merge_longrange
+    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
+    from tests.sim_validation.pre_merge import pre_merge_sprint_penalty
+    pre_merge_sprint_penalty(monkeypatch)  # own damage, no exposure penalty (2026-12-16-port-small-terrain-terms)
 
 
 @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
@@ -547,6 +551,16 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
+        changed = [c for c in EXACT_CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
+    def test_the_merged_sprint_rule_differs(self, monkeypatch):
+        """Under the merged Java's sprint scoring (no own damage, the -250
+        exposure penalty) the pre-merge records no longer replay as pinned:
+        the ``sprint_penalty`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_sprint_penalty
+        merged_sprint_penalty(monkeypatch)
         changed = [c for c in EXACT_CELLS
                    if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
         assert changed
@@ -699,7 +713,7 @@ CONTROL: dict[str, int] = {"lists": 19}
 def _kicks():
     """The stored sprint paths next to the enemy, from the pre-merge Java:
     its kick-only terms (``pre_merge``'s ``physical`` rule, T-213, T-350;
-    the set is re-collected with the sprint set, T-333), so the
+    the set is re-collected with the sprint set, T-208), so the
     context is that rule's (``old_physical_context``)."""
     from tests.sim_validation import pre_merge as pm
     data = json.loads(gzip.decompress(KICKS.read_bytes()))
@@ -830,9 +844,18 @@ class TestRules:
             env.step(env.action_space.sample())
         assert seen and set(seen) == {allow}
 
-    def test_her_sprint_is_played_as_a_sprint(self):
-        """Seeded games with the option on: she sprints, and in a round she
-        sprinted she fires no weapon."""
+    def test_her_sprint_is_played_as_a_sprint(self, monkeypatch):
+        """Seeded games with the option on: a sprint she picks is played as a
+        sprint, and in a round she sprinted she fires no weapon. The merged
+        Java's Princess almost never picks one (1 of the sprint rank-term
+        set's 649 decisions: her sprints are long-range decorations, and a
+        sprint into weapon range pays -250 with no own damage), so the test
+        pays her sprint paths a bonus instead (the exposure penalty's
+        hook): wherever a sprint is on her list she picks it. A game that
+        ends in the movement phase logs its round without phase snapshots
+        (no firing phase): not counted."""
+        monkeypatch.setattr(princess, "sprint_exposure_penalty",
+                            lambda m, *a: -1000.0 if m.get("is_sprint") else 0.0)
         sprints = 0
         for seed in range(4):
             env = _game(True)
@@ -843,12 +866,15 @@ class TestRules:
                 _o, _r, term, trunc, _i = env.step(env.action_space.sample())
                 done = term or trunc
                 entry = env._game.round_log[-1]
-                her = next(u for u in entry["phase_snapshots"]["post_movement"] if u["owner"] == 1)
+                post = (entry.get("phase_snapshots") or {}).get("post_movement")
+                if post is None:
+                    continue
+                her = next(u for u in post if u["owner"] == 1)
                 if her["movement_type"] == "sprint":
                     sprints += 1
                     assert all(f["heat_generated"] == 0 and f["total_damage"] == 0
                                for f in entry["opp_firings"])
-        assert sprints > 0
+        assert sprints >= 4
 
     def test_she_does_not_sprint_without_the_option(self):
         for seed in range(2):

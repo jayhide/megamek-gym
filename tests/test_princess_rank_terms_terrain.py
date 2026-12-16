@@ -1,7 +1,7 @@
 """Princess's path score term by term against the new Java on water, building
-and sprint games, no JVM: the validation set for T-334 / T-351 (water), T-337
-(long-range wading), T-338 (buildings, heat-map hot spot), T-333 (sprint) and
-T-336 (facing-5 potential locations).
+and sprint games, no JVM: the validation set for T-334 / T-351 (water), the long-range
+search (wading, destinations, leg breach: ported), T-338 (buildings; the heat-map hot spot ported),
+T-333 (sprint: ported) and T-336 (facing-5 potential locations).
 
 The open-board module (``tests/test_princess_rank_terms.py``) holds the
 replay and its scheme; this one shares its helpers by import and adds three
@@ -92,6 +92,15 @@ def _replayed_postures(name: str) -> dict:
 
 def _defend(d: dict, name: str) -> bool:
     return _replayed_postures(name)[_ident(d)].posture == DEFEND
+
+
+# the long-range searches' fixtures: these and the open-board ones
+DEST_FIXTURES = {**FIXTURES, "open": base.FIXTURES["open"], "bf2": base.TERM_FIXTURES["bf2"][0]}
+
+
+@lru_cache(maxsize=None)
+def _dest_fixture(name: str):
+    return prt.load_fixture(DEST_FIXTURES[name])[1]
 
 
 def _sprint(d: dict) -> bool:
@@ -399,7 +408,7 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "utility": (PIN(108, *_D_ALL), PIN(211, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
-    # run MP), so T-333 shows on her long-range list (test_long_range_list_terms).
+    # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
     # T-079: Locust seed 5 round 2's divided line, as in the open set; T-451:
     # one unmoved end set
     "sprint": _pins({
@@ -526,27 +535,30 @@ def test_report(capsys):
 
 
 # ---------------------------------------------------------------------------
-# T-338: the heat map's hot spot; T-337: the long-range search; T-336: the
+# T-338: the heat map's hot spot; the long-range search; T-336: the
 # facing-5 potential locations
 # ---------------------------------------------------------------------------
 
 # Per fixture: decisions with a logged friendly heat map, ``same`` / ``other``
 # hot spot from the logged map, and ``tied`` (several entries at the top rating,
-# the only place the hot spot's distance bound acts)
+# the only place the hot spot's distance bound acts). Every one is Java's since
+# the bound is the distance (2026-12-16-port-small-terrain-terms; 5 / 5 / 1 tied
+# decisions differed under base's direction bound)
 HOT_SPOT: dict[str, Counter] = {
-    "water": Counter({"no map": 445, "same": 536, "other, tied": 5, "same, tied": 4}),
-    "downtown": Counter({"no map": 334, "same": 810, "other, tied": 5, "same, tied": 4}),
-    "sprint": Counter({"no map": 286, "same": 354, "other, tied": 1, "same, tied": 8}),
+    "water": Counter({"no map": 445, "same": 536, "same, tied": 9}),
+    "downtown": Counter({"no map": 334, "same": 810, "same, tied": 9}),
+    "sprint": Counter({"no map": 286, "same": 354, "same, tied": 9}),
 }
 
 
 @pytest.mark.parametrize("name", list(FIXTURES))
 def test_hot_spot(name):
     """``HeatMap.getHotSpot(her hex, true)`` from the map Java logged at the
-    decision (``test_princess_herding._map``): the sim's (base's bound, the
-    direction: ``princess_heatmap.py`` ``hot_spot``) against the anchor Java
-    logged. T-338: upstream starts the bound from the distance; they can
-    differ only where several entries share the top rating."""
+    decision (``test_princess_herding._map``): the sim's
+    (``princess_heatmap.FriendlyHeatMap.hot_spot``: upstream's bound, the
+    distance, HeatMap.java:391-400; base's was the direction) against the
+    anchor Java logged. They could differ only where several entries share
+    the top rating."""
     th = base._helpers()[1]
     n = Counter()
     for d in _fixture(name)[1]:
@@ -602,67 +614,184 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
     return None
 
 
-# Per fixture: the long-range searches compared (``test_princess_longrange._compare_search``
-# on the MoveToContact decisions), by outcome; ``wades``: Java's ground path
-# steps into water
+# Per fixture: the logged long-range searches by outcome. Each search runs
+# from the sim's own destinations (``_sim_destinations``; Java's where the
+# sim's cannot be rebuilt: "Java's dests") with the enemy where it stands
+# (``RoundPaths.search_hex``); ``wades``: Java's ground path steps into water.
+# Every search compared is exact (ported, 2026-12-16-port-small-terrain-terms: with a leg's armor gone the
+# ground search never steps into water, ``underwaterLegBreachCheck``,
+# DestructionAwareDestinationPathfinder.java:281-283, :359-367).
 LONG_RANGE: dict[str, Counter] = {
-    # T-450: Java's destinations are mostly a board edge or scattered hexes,
-    # not the enemy's hex and ring; where they are, their order differs
-    # ("dests") on 10 of 13. T-337: the one ground path that wades differs.
-    "water": Counter({"destinations not one hex and its ring": 87, "skipped: partial": 4,
-                      "skipped: her elevation": 2, "ground same": 8, "ground other": 1,
-                      "ground other, wades": 1, "jump same": 3, "dests": 10}),
-    "downtown": Counter({"destinations not one hex and its ring": 279, "skipped: partial": 5,
-                         "skipped: her elevation": 5, "skipped: search state not the observation's": 1,
-                         "ground same": 87, "jump same": 6, "dests": 87}),
-    "sprint": Counter({"destinations not one hex and its ring": 67, "skipped: partial": 1, "ground same": 21,
-                       "jump same": 1, "dests": 21}),
+    "water": Counter({"Java's dests": 13, "closest same": 98, "ground none": 1,
+                      "ground same": 97, "jump same": 21, "skipped: her elevation": 2, "skipped: partial": 4}),
+    "downtown": Counter({"Java's dests": 29, "closest same": 366, "ground none": 76, "ground same": 290,
+                         "jump same": 65, "skipped: her elevation": 5, "skipped: partial": 5,
+                         "skipped: search state not the observation's": 1}),
+    "sprint": Counter({"Java's dests": 3, "closest same": 88, "ground none": 19, "ground same": 69,
+                       "jump same": 10, "skipped: partial": 1}),
+    "open": Counter({"Java's dests": 80, "closest same": 81, "ground none": 3, "ground same": 78,
+                     "jump same": 16, "skipped: partial": 2}),
+    "bf2": Counter({"Java's dests": 33, "closest same": 34, "ground same": 34, "jump same": 19}),
 }
 
 
-@pytest.mark.parametrize("name", list(FIXTURES))
+@pytest.mark.parametrize("name", list(DEST_FIXTURES))
 def test_long_range_search(name):
-    """``updateLongRangePaths`` on her MoveToContact decisions: both
-    ``DestructionAwareDestinationPathfinder`` paths, step by step, with their
-    costs, against Java's. T-337: upstream charges every non-jump water step
-    max(0, run - walk) + (1 or 3), base (and the sim) only an illegal one; a
-    ground path that differs wades on at least one side."""
+    """``updateLongRangePaths`` on every logged search: both
+    ``DestructionAwareDestinationPathfinder`` paths (``find_path``), step by
+    step, with their costs and the closest destination, against Java's.
+    Upstream charges every non-jump water step max(0, run - walk) + (1 or
+    3) (ported, 2026-12-16-port-longrange-destinations); a ground path that
+    differs is counted apart when it wades on at least one side."""
     import tests.test_princess_longrange as lrt
+    from megamek_gym.sim import princess_longrange as lr
+    history = _end_phases(name)
     n = Counter()
-    for d in _fixture(name)[1]:
-        if d["java"]["behavior"] == "Engaged" or not d.get("lr") or not d["lr"].get("calc"):
+    for d in _dest_fixture(name):
+        c = (d.get("lr") or {}).get("calc")
+        if not c:
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
-        rec = {"d": d, "id": _ident(d), "b": b, "opp": opp, "rl": rl}
         skip = _long_range_skip(d, b, opp)
         if skip:
             n["skipped: " + skip] += 1
             continue
-        dests = [tuple(h) for h in d["lr"]["calc"]["dests"]]
-        if dests and lrt._enemy_hex(dests) is None:
-            # Java's destinations are not the enemy's hex and its ring (the
-            # sim's rule, princess_longrange.destinations)
-            n["destinations not one hex and its ring"] += 1
-            continue
-        got = lrt._compare_search(rec)
-        if got.pop("empty"):
+        why, dests = _sim_destinations(d, b, opp, rl, history)
+        if why:
+            dests = [tuple(h) for h in c["dests"]]
+            n["Java's dests"] += 1
+        if not dests:
             n["no destination"] += 1
             continue
-        c = d["lr"]["calc"]
-        for kind in ("ground", "jump"):
-            if c[kind] is None and kind == "jump":
+        dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+        closest = lr.closest_coords(dests, opp, b, dmg)
+        n["closest " + ("same" if closest == (tuple(c["closest"]) if c["closest"] else None) else "other")] += 1
+        for kind, jump in (("ground", False), ("jump", True)):
+            j = c[kind]
+            got = lr.find_path(opp, b, dests, (rl.x, rl.y), dmg, jump=jump, sprint=_sprint(d))
+            if j is None and got is None:
+                if not jump:
+                    n["ground none"] += 1
                 continue
-            ok = got[kind]
-            tag = f"{kind} {'same' if ok else 'other'}"
-            if kind == "ground" and c["ground"] is not None:
-                hexes = _walk(c["ground"]["path"][9], opp.x, opp.y, opp.facing, b)
+            same = j is not None and got is not None and (
+                (got.steps, got.mp, got.hexes, got.leveling_cost, got.additional_cost, got.elevation,
+                 [list(h) for h in got.to_level], list(got.destination))
+                == (j["path"][9].replace("<CLIMB_MODE_ON>", "")[1 if jump else 0:], j["path"][3],
+                    j["path"][4], j["leveling"], j["additional"], j["elevation"], j["to_level"], j["dest"]))
+            tag = f"{kind} {'same' if same else 'other'}"
+            if not jump and j is not None and not same:
+                hexes = _walk(j["path"][9], opp.x, opp.y, opp.facing, b)
                 if any(b._depth[x][y] > 0 for x, y in hexes):
                     tag += ", wades"
             n[tag] += 1
-        n["dests"] += not got["dests"]
-        n["closest"] += not got["closest"]
-    assert n == LONG_RANGE[name], dict(n)
+    assert n == LONG_RANGE[name], str(sorted(n.items()))
+
+
+# ---------------------------------------------------------------------------
+# Her long-range destinations (ported, 2026-12-16-port-longrange-destinations): every logged search, its destination
+# set against the sim's, element by element in Java's HashSet order
+# ---------------------------------------------------------------------------
+
+def _end_phases(name: str) -> dict:
+    """Per game, the RL unit at each end phase as Java's Princess tracked it
+    in her enemy heat map (``Princess.updateEnemyHeatMaps``,
+    Princess.java:6131): ``round -> (hex or None, walk MP, jump MP)``. The hex
+    is the end-phase log's (``hm_age``: every unit's position, logged with
+    her friendly map in the same ``endOfTurnProcessing``); the MP the next
+    round's decision record holds (nothing changes them between the end
+    phase and the next movement). A round without both is left out."""
+    hexes: dict = {}
+    mps: dict = {}
+    for d in _dest_fixture(name):
+        g = (d["board"], d["unit"], d["seed"], d.get("cell"))
+        rid = d["rl"]["id"]
+        for a in d.get("hm_age") or []:
+            pos = next(((u[1], u[2]) for u in a["units"] if u[0] == rid), None)
+            hexes.setdefault(g, {})[a["round"]] = pos
+        mps.setdefault(g, {}).setdefault(d["round"], (d["rl"]["mp_walk"], d["rl"]["mp_jump"]))
+    out = {}
+    for g, h in hexes.items():
+        m = mps.get(g, {})
+        out[g] = {r: (pos, *m[r + 1]) for r, pos in h.items() if r + 1 in m}
+    for g in mps:
+        out.setdefault(g, {})
+    return out
+
+
+def _hot_spots(d: dict, history: dict):
+    """``(why not, hot spots)``: her enemy heat map
+    (``princess_heatmap.EnemyHeatMap``) after the end phases before the
+    decision's round, from the game's ``_end_phases``; the weight as
+    ``Game._princess_end_phase`` gives it (the RL unit's base BV)."""
+    from megamek_gym.sim.princess_heatmap import EnemyHeatMap, move_weight
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    ends = history[(d["board"], d["unit"], d["seed"], d.get("cell"))]
+    bv = UNIT_TEMPLATES[d["rl"]["chassis"] + " " + d["rl"]["model"]].bv
+    hm = EnemyHeatMap()
+    for r in range(1, d["round"]):
+        if r not in ends:
+            return "no end-phase record", None
+        pos, walk, jump = ends[r]
+        hm.end_phase({"rl": None if pos is None else (pos, move_weight(bv, walk, jump))})
+    return None, hm.hot_spots()
+
+
+def _sim_destinations(d: dict, b, opp, rl, history: dict):
+    """The sim's destinations of the logged search: ``(why not, dests)``.
+    Under ``MoveToContact`` ``princess_longrange.contact_destinations``
+    (hot spots, else the far edge), else the enemy's hex and ring where it
+    stands at the search (``RoundPaths.search_hex``)."""
+    from megamek_gym.sim import princess_longrange as lr
+    if d["lr"]["calc"]["behavior"] != "MoveToContact":
+        return None, lr.destinations([(rl.x, rl.y)])
+    why, hs = _hot_spots(d, history)
+    if why:
+        return why, None
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+    return None, lr.contact_destinations(opp, b, hs, dmg)
+
+
+# Per fixture: the logged searches by outcome ("same": the sim's destination
+# list equals Java's, order included). A MoveToContact search needs the RL
+# unit at every end phase before it (the open-board sets carry no end-phase
+# log: their round-1 searches only, an empty map, so the far edge).
+_SKIP = "MoveToContact: skipped: no end-phase record"
+DESTINATIONS: dict[str, Counter] = {
+    "water": Counter({"Engaged: same": 1, "MoveToContact: same": 88, _SKIP: 15}),
+    "downtown": Counter({"MoveToContact: same": 348, _SKIP: 29}),
+    "sprint": Counter({"MoveToContact: same": 86, _SKIP: 3}),
+    "open": Counter({"MoveToContact: same": 1, _SKIP: 82}),
+    "bf2": Counter({"MoveToContact: same": 1, _SKIP: 33}),
+}
+
+
+@pytest.mark.parametrize("name", list(DEST_FIXTURES))
+def test_long_range_destinations(name):
+    """``updateLongRangePaths``'s destination set (PathEnumerator.java:
+    479-531) on every logged search: the tracker's behaviour at the paths'
+    first use (``getLongRangePathsFor``, :716-729, built lazily since the
+    upstream merge) picks the branch; under ``MoveToContact`` (her
+    ``rankPaths`` override, PathRanker.java:244-245, comes before the first
+    use) the enemy heat map's hot spots, without any the far edge's hexes
+    in her board cluster; else the enemy's hex and ring."""
+    import tests.test_princess_longrange as lrt
+    history = _end_phases(name)
+    n = Counter()
+    for d in _dest_fixture(name):
+        c = (d.get("lr") or {}).get("calc")
+        if not c:
+            continue
+        b = lrt._board_for(d)
+        opp, rl = lrt._units(d)
+        opp.x, opp.y, opp.facing = c["x"], c["y"], c["facing"]
+        why, dests = _sim_destinations(d, b, opp, rl, history)
+        if why:
+            n[f"{c['behavior']}: skipped: {why}"] += 1
+            continue
+        same = dests == [tuple(h) for h in c["dests"]]
+        n[f"{c['behavior']}: {'same' if same else 'other'}"] += 1
+    assert n == DESTINATIONS[name], dict(n)
 
 
 # T-336: the unmoved RL unit's potential end positions facing 5 (upstream's
@@ -803,7 +932,7 @@ NOT_RESIDUAL = ("utility",)
 def test_mismatches_only_where_their_cause_acts(name):
     """Every mismatching kept path of a pinned term carries one of the
     path classes its owner's rule reads (``path_class``: water entered or
-    stood in for T-334 / T-351, a sprint for T-333, a building for T-038 /
+    stood in for T-334 / T-351, a building for T-038 /
     T-338), or belongs to a decision named with its own to-do."""
     causes = CAUSES[name]
     seen = Counter()
@@ -825,7 +954,7 @@ def test_mismatches_only_where_their_cause_acts(name):
 
 # ---------------------------------------------------------------------------
 # Her long-range list (MoveToContact decisions): sprint paths are ranked only
-# there (her unit paths stay at run MP on both sides), so T-333 is read here
+# there (her unit paths stay at run MP on both sides), so the sprint terms are read here
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=None)
@@ -887,25 +1016,28 @@ def _lr(off: dict, owners: dict) -> dict:
     return {(f, k): (v, owners[f]) for (f, k), v in off.items()}
 
 
-# T-450: the list's other single-decision residuals (distance, closing, fire;
-# on Downtown her current distance, rlCurDist, and with it the DEFEND gate);
-# T-480: the replayed posture of one Downtown decision
-_LR_W = {"successProbability": ("T-471", "T-482"), "fallMod": ("T-471", "T-482"), "braveryMod": ("T-450",),
-         "closestEnemyDistance": ("T-450",), "facingMod": ("T-450",), "myAttackFiring": ("T-450",),
-         "rlMoveDiscount": ("T-450",)}
-_LR_D = {"aggressionMod": ("T-450", "T-480"), "combatPosture": ("T-480",), "rlCurDist": ("T-450",),
+# T-456: the list's other single-decision residuals (distance, closing, fire;
+# the list is built from Java's own destinations; on Downtown her current
+# distance, rlCurDist, and with it the DEFEND gate); T-480: the replayed
+# posture of one Downtown decision
+_LR_W = {"successProbability": ("T-471", "T-482"), "fallMod": ("T-471", "T-482"), "braveryMod": ("T-456",),
+         "closestEnemyDistance": ("T-456",), "facingMod": ("T-456",), "myAttackFiring": ("T-456",),
+         "rlMoveDiscount": ("T-456",)}
+_LR_D = {"aggressionMod": ("T-456", "T-480"), "combatPosture": ("T-480",), "rlCurDist": ("T-456",),
          "successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpectedPath": ("T-038",),
-         "damageExpectedTotal": ("T-038", "T-450"), "braveryMod": ("T-038", "T-450", "T-454"),
-         "closestEnemyDistance": ("T-450",), "closeRangeIncentive": ("T-450",), "rlClosePremium": ("T-450",),
-         "rlCloseProximity": ("T-450",), "myAttackFiring": ("T-450",), "rlEnemyPhys": ("T-450",),
-         "rlMoveDiscount": ("T-450",)}
+         "damageExpectedTotal": ("T-038", "T-456"), "braveryMod": ("T-038", "T-456", "T-454"),
+         "closestEnemyDistance": ("T-456",), "closeRangeIncentive": ("T-456",), "rlClosePremium": ("T-456",),
+         "rlCloseProximity": ("T-456",), "myAttackFiring": ("T-456",), "rlEnemyPhys": ("T-456",),
+         "rlMoveDiscount": ("T-456",)}
 LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
-    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2048, "decisions": 88,
-                       "other paths": 2048, "no kept path in the sim's list": 9, "skipped: partial": 4,
+    # wading cost ported: 59 more kept paths found, 8 fewer fall terms off; the
+    # leg-breach water rule (2026-12-16-port-small-terrain-terms): 4 more decisions' kept paths found
+    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2116, "decisions": 96,
+                       "other paths": 2116, "no kept path in the sim's list": 1, "skipped: partial": 4,
                        "skipped: her elevation": 2}),
               _lr({("braveryMod", "other"): 1, ("closestEnemyDistance", "other"): 1, ("facingMod", "other"): 1,
-                   ("fallMod", "other"): 22, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
-                   ("successProbability", "other"): 22}, _LR_W)),
+                   ("fallMod", "other"): 14, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
+                   ("successProbability", "other"): 14}, _LR_W)),
     "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
                           "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
                           "skipped: partial": 5, "skipped: her elevation": 5,
@@ -916,22 +1048,23 @@ LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
                       ("myAttackFiring", "other"): 1, ("rlClosePremium", "other"): 2,
                       ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 8, ("rlEnemyPhys", "other"): 4,
                       ("rlMoveDiscount", "other"): 1, ("successProbability", "other"): 16}, _LR_D)),
-    # T-333: the exposure penalty on 57 of the 60 decisions with a kept sprint
-    # path (Java -250, the sim none); a sprint's own damage is already 0 on
-    # both sides; nothing else off
+    # the exposure penalty (ported, 2026-12-16-port-small-terrain-terms: -250
+    # on 57 of the 60 decisions with a kept sprint path, 1,295 of 1,303 paths)
+    # and a sprint's own damage (0) are Java's; nothing off
     "sprint": (Counter({"kept paths": 3756, "kept paths in the sim's list": 2908, "decisions": 69,
                         "other paths": 1605, "sprint paths": 1303, "no kept path in the sim's list": 19,
                         "skipped: partial": 1}),
-               _lr({("sprintExposurePenalty", "sprint"): 57}, {"sprintExposurePenalty": ("T-333",)})),
+               _lr({}, {})),
 }
 
 
 @pytest.mark.parametrize("name", list(FIXTURES))
 def test_long_range_list_terms(name):
     """The terms of Java's kept paths on her long-range list, sprint paths
-    included (T-333: Java pays -250 on a sprint that ends within an enemy's
-    weapon range, ``calculateSprintExposurePenalty``, and counts no own
-    damage for it). Pins per (field, path kind) the decisions off."""
+    included (Java pays -250 on a sprint that ends within an enemy's weapon
+    range, ``calculateSprintExposurePenalty``, and counts no own damage for
+    it: ``princess.sprint_exposure_penalty``, ``sprint_forfeits_attacks``).
+    Pins per (field, path kind) the decisions off."""
     out, n = _long_range_paired(name)
     off = Counter()
     for d, paths in out:

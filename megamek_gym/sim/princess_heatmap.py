@@ -41,6 +41,7 @@ import math
 _MIN_DECAY = -1
 _ACTIVITY_DECAY = -200      # initFriendlyHeatMap: setActivityDecay(-200)
 _TRIM_THRESHOLD = 0.6       # setMapTrimThreshold(0.6)
+_ENEMY_TRIM_THRESHOLD = 0.5  # initEnemyHeatMaps: setMapTrimThreshold(0.5)
 _REMOVAL_WEIGHT = 0         # HeatMap default
 _MAX_ENTRIES = 100          # MAX_TRACKER_ENTRIES
 _HEX_SIDE = math.pi / 3.0
@@ -158,6 +159,42 @@ def java_double_sum(values) -> float:
     return s - c
 
 
+def _rating(activity: JavaCoordsMap, pos: tuple[int, int]) -> int:
+    """``HeatMap.getHotSpotRating`` (HeatMap.java:921-945) on *activity*: the
+    single entry's weight, else ``floor(sum w * (L - d) / L)`` over every
+    entry in iteration order (L: the farthest entry's distance)."""
+    items = activity.items()
+    if len(items) == 1:
+        return items[0][1]
+    px, py = pos
+    dists = [_hex_distance(px, py, x, y) for (x, y), _ in items]
+    longest = max(dists)
+    return math.floor(java_double_sum(
+        w * float(longest - d) / longest for (_, w), d in zip(items, dists)))
+
+
+def _age_and_trim(activity: JavaCoordsMap, active: set, threshold: float) -> None:
+    """``HeatMap.ageMaps`` on the activity map (HeatMap.java:516-535,
+    :637-667, :834-861): an entry above 0 that is not a tracked unit's last
+    known hex halves (floor), one that is loses 200 (activity decay -200,
+    floor 0); if the share of entries at 0 reaches *threshold* they all go;
+    at most 100 entries (the lowest weights go first)."""
+    for k, w in activity.items():
+        if w <= 0:
+            continue
+        if k not in active:
+            w = max(w // 2, 0)
+        else:
+            w = max(w + _ACTIVITY_DECAY, 0)
+        activity.put(k, w)
+    n = len(activity)
+    if n and sum(1 for _, w in activity.items() if w <= _REMOVAL_WEIGHT) / n >= threshold:
+        activity.remove_if(lambda w: w <= _REMOVAL_WEIGHT)
+    while len(activity) > _MAX_ENTRIES:
+        low = min(w for _, w in activity.items())
+        activity.remove_if(lambda w: w == low)  # noqa: B023 (called at once)
+
+
 class FriendlyHeatMap:
     """Java ``HeatMap`` as ``Princess.initFriendlyHeatMap`` sets it up (the
     parts that decide ``getHotSpot``)."""
@@ -193,42 +230,19 @@ class FriendlyHeatMap:
                 del self.last[k]
             else:
                 self.last[k] = positions[k]
-        active = set(self.last.values())
-        for k, w in self.activity.items():
-            if w <= 0:
-                continue
-            if k not in active:
-                w = max(w // 2, 0)
-            else:
-                w = max(w + _ACTIVITY_DECAY, 0)
-            self.activity.put(k, w)
-        self._trim()
-
-    def _trim(self) -> None:
-        a = self.activity
-        n = len(a)
-        if n and sum(1 for _, w in a.items() if w <= _REMOVAL_WEIGHT) / n >= _TRIM_THRESHOLD:
-            a.remove_if(lambda w: w <= _REMOVAL_WEIGHT)
-        while len(a) > _MAX_ENTRIES:
-            low = min(w for _, w in a.items())
-            a.remove_if(lambda w: w == low)  # noqa: B023 (called at once)
+        _age_and_trim(self.activity, set(self.last.values()), _TRIM_THRESHOLD)
 
     # --- reads -----------------------------------------------------------
 
     def rating(self, pos: tuple[int, int]) -> int:
         """``getHotSpotRating``: the single entry's weight, else
         ``floor(sum w * (L - d) / L)`` over every entry in iteration order."""
-        items = self.activity.items()
-        if len(items) == 1:
-            return items[0][1]
-        px, py = pos
-        dists = [_hex_distance(px, py, x, y) for (x, y), _ in items]
-        longest = max(dists)
-        return math.floor(java_double_sum(
-            w * float(longest - d) / longest for (_, w), d in zip(items, dists)))
+        return _rating(self.activity, pos)
 
     def hot_spot(self, test: tuple[int, int]) -> tuple[int, int] | None:
-        """``getHotSpot(test, true)`` (Princess.getFriendlyHotSpot)."""
+        """``getHotSpot(test, true)`` (Princess.getFriendlyHotSpot;
+        HeatMap.java:356-403): among the entries at the top rating, the
+        first in iteration order nearest *test*."""
         items = self.activity.items()
         if not items or all(w == 0 for _, w in items):
             return None
@@ -240,11 +254,70 @@ class FriendlyHeatMap:
         best = None
         tx, ty = test
         for (x, y) in ranked:
-            if shortest > _hex_distance(x, y, tx, ty):
+            rng = _hex_distance(x, y, tx, ty)
+            if rng < shortest:
                 best = (x, y)
-                # sic: Java sets the bound to the direction (HeatMap.java)
-                shortest = java_direction(x, y, tx, ty)
+                shortest = rng
         return best
+
+
+class EnemyHeatMap:
+    """Java ``HeatMap`` as ``Princess.initEnemyHeatMaps`` sets it up for the
+    enemy team (Princess.java:6102-6114: trim threshold 0.5, activity decay
+    -200, not the friendly team), the parts that decide ``getHotSpots``: her
+    long-range destinations under ``MoveToContact``
+    (``PathEnumerator.updateLongRangePaths``, PathEnumerator.java:508-521;
+    ``princess_longrange.contact_destinations``).
+
+    It changes once a round, in the end phase (``Princess.updateEnemyHeatMaps``,
+    Princess.java:6131-6145, from ``endOfTurnProcessing``):
+    ``updateTrackers(entities)`` adds each tracked enemy's weight
+    (``getTeamWeightAdjustment``) to the activity at its hex and makes the hex
+    its last known one (``processEntity``, HeatMap.java:561-597), then
+    ``ageMaps`` (``_age_and_trim``). The weight reads ``retrieveBV()``: the
+    enemy's client object is new since the round's morale check computed it,
+    so -1 and the initial BV (its base BV, ``move_weight(template BV, ...)``),
+    less 100 x max(jump MP, walk MP) as they are in the end phase (heat
+    included). Measured on the stored new-Java decisions
+    (``tests/test_princess_rank_terms_terrain.py::test_long_range_destinations``).
+    The movement maps do not feed ``getHotSpots`` and are not kept."""
+
+    __slots__ = ("activity", "last")
+
+    def __init__(self) -> None:
+        self.activity = JavaCoordsMap()
+        self.last: dict[object, tuple[int, int]] = {}
+
+    def copy(self) -> "EnemyHeatMap":
+        c = EnemyHeatMap()
+        c.activity = self.activity.copy()
+        c.last = dict(self.last)
+        return c
+
+    def end_phase(self, tracked: dict) -> None:
+        """One end phase: *tracked* maps each enemy's key to ``(hex,
+        weight)`` while it is tracked (on the board, not destroyed), or None
+        once it is out of the game (dropped from the last known positions,
+        ``trimLastKnownPositions``)."""
+        for k, v in tracked.items():
+            if v is None:
+                self.last.pop(k, None)
+                continue
+            pos, w = v
+            self.activity.put(pos, self.activity.get(pos, 0) + w)
+            self.last[k] = pos
+        _age_and_trim(self.activity, set(self.last.values()), _ENEMY_TRIM_THRESHOLD)
+
+    def hot_spots(self) -> list[tuple[int, int]] | None:
+        """``getHotSpots`` (HeatMap.java:310-330): None when every entry is 0,
+        else the entries above 0 by rating, highest first, entries of the
+        same rating in the map's order (a stable sort)."""
+        items = self.activity.items()
+        if all(w == 0 for _, w in items):
+            return None
+        pos = [k for k, w in items if w > 0]
+        r = {k: _rating(self.activity, k) for k in pos}
+        return sorted(pos, key=lambda k: -r[k])
 
 
 def move_weight(bv: int, walk_mp: int, any_jump_mp: int) -> int:

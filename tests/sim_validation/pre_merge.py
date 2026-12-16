@@ -435,3 +435,164 @@ def pre_merge_basement(m) -> None:
     ``monkeypatch`` *m*."""
     if _in_force("NEW_ROLL_BASEMENT"):
         m.setattr(game_movement.MovementPhaseMixin, "_roll_basement", _old_roll_basement)
+
+
+# ---------------------------------------------------------------------------
+# longrange (2026-12-16-port-longrange-destinations): Princess's long-range paths as the pre-merge Java
+# found them. Kept apart from the switches above (``pre_merge_longrange``):
+#
+# * built with her unit paths, around the enemy hex those were found around
+#   (``RoundPaths.calc_hex``), to the enemy's hex and ring whatever her
+#   behaviour (the merged Java builds them at their first use, with the enemy
+#   where it stands and, under MoveToContact, to her enemy heat map's hot
+#   spots or the far edge: ``RoundPaths.search_hex``,
+#   ``princess_longrange.first_use_paths``);
+# * a ground step into water costs 1 more only when the path is no legal
+#   move there (the merged Java: the forfeited running speed + 1 or 3 on every
+#   step, ``_Search._wade``).
+# ---------------------------------------------------------------------------
+
+from megamek_gym.sim import princess_longrange as _lr  # noqa: E402
+
+_OWN_SPEC.update({
+    "NEW_SEARCH_HEX": (princess_paths.RoundPaths, "search_hex", princess_paths.__name__,
+                       "RoundPaths.search_hex"),
+    "NEW_FIRST_USE": (_lr, "first_use_paths", _lr.__name__, "first_use_paths"),
+    "NEW_WADE": (_lr._Search, "_wade", _lr.__name__, "_Search._wade"),
+    "NEW_NOTE_ILLEGAL": (_lr._Search, "_note_illegal", _lr.__name__, "_Search._note_illegal"),
+})
+for _key in ("NEW_SEARCH_HEX", "NEW_FIRST_USE", "NEW_WADE", "NEW_NOTE_ILLEGAL"):
+    _in_force(_key)
+
+
+def old_first_use_paths(behavior, long_paths, contact_paths):
+    """Pre-merge: the paths found with her unit paths, the ring's."""
+    return long_paths()
+
+
+def old_note_illegal(self, n: dict) -> None:
+    """Pre-merge ``BulldozerMovePath.addStep``: an illegal ground step's
+    leveling cost, and 1 more for a water hex (a walker's)."""
+    x, y = n["x"], n["y"]
+    lev = _lr.leveling_cost(self.board, x, y, self.damage_at_1, self.run_mp)
+    if lev > _lr.CANNOT_LEVEL:
+        n["lev"] = {**n["lev"], (x, y): lev}
+        n["to_level"] = n["to_level"] + ((x, y),)
+        n["lev_total"] = sum(n["lev"].values())
+    if self.board._depth[x][y] > 0:
+        n["add"] = {**n["add"], (x, y): 1}
+        n["add_total"] = sum(n["add"].values())
+
+
+def _old_wade(self, n: dict, x: int, y: int) -> None:
+    """Pre-merge: no cost on a legal step."""
+
+
+def pre_merge_longrange(m) -> None:
+    """The pre-merge Java's long-range search with the ``monkeypatch`` *m*
+    (see the block above). A rule a test has already replaced stays."""
+    if _in_force("NEW_SEARCH_HEX"):
+        m.setattr(princess_paths.RoundPaths, "search_hex", princess_paths.RoundPaths.calc_hex)
+    if _in_force("NEW_FIRST_USE"):
+        m.setattr(_lr, "first_use_paths", old_first_use_paths)
+    if _in_force("NEW_WADE"):
+        m.setattr(_lr._Search, "_wade", _old_wade)
+    if _in_force("NEW_NOTE_ILLEGAL"):
+        m.setattr(_lr._Search, "_note_illegal", old_note_illegal)
+
+
+def merged_longrange(m) -> None:
+    """Undo ``pre_merge_longrange`` with the ``monkeypatch`` *m*: the old-record
+    tests' control that the ``longrange`` switch is load-bearing."""
+    m.setattr(princess_paths.RoundPaths, "search_hex", _own("NEW_SEARCH_HEX"))
+    m.setattr(_lr, "first_use_paths", _own("NEW_FIRST_USE"))
+    m.setattr(_lr._Search, "_wade", _own("NEW_WADE"))
+    m.setattr(_lr._Search, "_note_illegal", _own("NEW_NOTE_ILLEGAL"))
+
+
+# ---------------------------------------------------------------------------
+# hot_spot (2026-12-16-port-small-terrain-terms, T-338's hot-spot half): the
+# pre-merge ``HeatMap.getHotSpot`` set its bound to ``Coords.direction`` after
+# the first nearer top-rated entry (HeatMap.java:373-380 of the pre-merge
+# Java); the merged Java keeps the distance (:391-400). Her friendly
+# heat-map anchor on the old-Java herding records (``pre_merge_hot_spot``).
+# ---------------------------------------------------------------------------
+
+from megamek_gym.sim import princess_heatmap as _hm  # noqa: E402
+
+_OWN_SPEC["NEW_HOT_SPOT"] = (_hm.FriendlyHeatMap, "hot_spot", _hm.__name__, "FriendlyHeatMap.hot_spot")
+_in_force("NEW_HOT_SPOT")
+
+
+def old_hot_spot(self, test):
+    """Pre-merge ``getHotSpot(test, true)``: the bound after a nearer entry
+    is that entry's direction to *test*, not its distance."""
+    items = self.activity.items()
+    if not items or all(w == 0 for _, w in items):
+        return None
+    working = [k for k, w in items if w > 0]
+    ratings = [self.rating(k) for k in working]
+    top = max(ratings)
+    shortest, best = 2 ** 31 - 1, None
+    tx, ty = test
+    for (x, y), r in zip(working, ratings):
+        if r == top and shortest > _hm._hex_distance(x, y, tx, ty):
+            best = (x, y)
+            shortest = _hm.java_direction(x, y, tx, ty)
+    return best
+
+
+def pre_merge_hot_spot(m) -> None:
+    """The pre-merge hot spot with the ``monkeypatch`` *m*; a test's own
+    replacement stays."""
+    if _in_force("NEW_HOT_SPOT"):
+        m.setattr(_hm.FriendlyHeatMap, "hot_spot", old_hot_spot)
+
+
+def merged_hot_spot(m) -> None:
+    """Undo ``pre_merge_hot_spot``: the old-record tests' control."""
+    m.setattr(_hm.FriendlyHeatMap, "hot_spot", _own("NEW_HOT_SPOT"))
+
+
+# ---------------------------------------------------------------------------
+# sprint_penalty (2026-12-16-port-small-terrain-terms, T-333's port): the
+# pre-merge Java scored a sprint path's own damage against a moved enemy like
+# any other path's and had no ``calculateSprintExposurePenalty``
+# (``princess.sprint_forfeits_attacks`` / ``princess.sprint_exposure_penalty``;
+# the merged Java: BasicPathRanker.java:874-883, :1010-1056). Its unmoved
+# side (no movement discount) is the ``unmoved`` switch's.
+# ---------------------------------------------------------------------------
+
+_OWN_SPEC.update({
+    "NEW_SPRINT_FORFEITS": (princess, "sprint_forfeits_attacks", princess.__name__,
+                            "sprint_forfeits_attacks"),
+    "NEW_SPRINT_PENALTY": (princess, "sprint_exposure_penalty", princess.__name__,
+                           "sprint_exposure_penalty"),
+})
+for _key in ("NEW_SPRINT_FORFEITS", "NEW_SPRINT_PENALTY"):
+    _in_force(_key)
+
+
+def old_sprint_forfeits_attacks(move) -> bool:
+    """Pre-merge: a sprint's own damage counts."""
+    return False
+
+
+def old_sprint_exposure_penalty(move, enemy_obs, enemy_has_moved, enemy_area) -> float:
+    """Pre-merge: no sprint exposure penalty."""
+    return 0.0
+
+
+def pre_merge_sprint_penalty(m) -> None:
+    """The pre-merge sprint scoring with the ``monkeypatch`` *m*; a test's own
+    replacement stays."""
+    if _in_force("NEW_SPRINT_FORFEITS"):
+        m.setattr(princess, "sprint_forfeits_attacks", old_sprint_forfeits_attacks)
+    if _in_force("NEW_SPRINT_PENALTY"):
+        m.setattr(princess, "sprint_exposure_penalty", old_sprint_exposure_penalty)
+
+
+def merged_sprint_penalty(m) -> None:
+    """Undo ``pre_merge_sprint_penalty``: the old-record tests' control."""
+    m.setattr(princess, "sprint_forfeits_attacks", _own("NEW_SPRINT_FORFEITS"))
+    m.setattr(princess, "sprint_exposure_penalty", _own("NEW_SPRINT_PENALTY"))

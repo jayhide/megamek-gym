@@ -485,28 +485,34 @@ COVERAGE = {
 # Java's legality filter, Entity.calcElevation + isElevationValid; alone:
 # BattleForce 2 88 -> 99 decisions with every rank exact): with all four
 # BattleForce 2 105 -> 116, 38 more end states compared, 117 more exact;
-# Downtown unchanged. The 14 still not Java's all have her unit lying in depth-1
-# water: BattleForce 2 13 (pondleg 10 and bridgeleg 1 with a destroyed leg:
-# MoveToContact against NoPathToDestination, her long-range search, not in
-# this dump; pond Hunchback seed 6 round 3: Engaged in Java), Downtown 1
-# (deepleg Trebuchet seed 2 round 4, a destroyed leg). "end state listed more often in Java's list": the
-# hazard values agree, Java's long-range list holds an end state more times
-# than the sim's (BattleForce 2 north Locust seed 4 round 14: (1,12) with its
-# clipped path twice, the sim's list once; the decorations of BattleForce 2
-# are counted by cause in test_princess_longrange)
+# Downtown unchanged. Since 2026-12-16 her long-range ground search never
+# steps into water with a leg's armor gone (``underwaterLegBreachCheck``,
+# 2026-12-16-port-small-terrain-terms): 10 pondleg decisions (a destroyed
+# leg: MoveToContact against NoPathToDestination before) are compared, all
+# exact, and the north Locust seed 4 round 14 long-range list (once "end
+# state listed more often in Java's list") is exact: BattleForce 2 125 -> 136
+# decisions with every rank exact. The 4 still not Java's all have her unit
+# lying in depth-1 water: BattleForce 2 3 (pondleg Hunchback seed 1 round 3
+# and bridgeleg Locust seed 0 round 5, a destroyed leg: Java MoveToContact,
+# the sim NoPathToDestination, her long-range search, not in this dump; pond
+# Hunchback seed 6 round 3: Engaged in Java, MoveToContact in the sim; the two
+# one-legged ones are TODO.md T-500),
+# Downtown 1 (deepleg Trebuchet seed 2 round 4, a destroyed leg: Engaged in
+# Java, NoPathToDestination in the sim).
 SIM_DECISIONS = {
-    "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
+    "BattleForce": {"decisions": 147, "compared, unit paths": 101, "compared, long-range list": 40,
                     # 117 / 20,617 / 20,526 before the success-probability cache was
                     # filled in validation (a path the collapse rule drops seeds
                     # nothing) and a bridge-wrapped jump onto the deck rolled for
-                    # the water (princess_paths._climb_off_landings), 2026-12-15
-                    "decisions with every rank exact": 125,
-                    "end states with a hazard": 2405,
-                    "end states with a hazard: rank exact": 2403,
-                    "end states without a hazard": 20650,
-                    "end states without a hazard: rank exact": 20586,
-                    "end state listed more often in Java's list": 1,
-                    "not compared: behaviour is not Java's": 13,
+                    # the water (princess_paths._climb_off_landings), 2026-12-15;
+                    # 125 / 2,405 / 2,403 / 20,650 / 20,586 before the leg-breach
+                    # water rule (2026-12-16)
+                    "decisions with every rank exact": 136,
+                    "end states with a hazard": 2487,
+                    "end states with a hazard: rank exact": 2485,
+                    "end states without a hazard": 20696,
+                    "end states without a hazard: rank exact": 20634,
+                    "not compared: behaviour is not Java's": 3,
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
     "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
@@ -526,6 +532,8 @@ def _pre_merge_java_TestAgainstJava(monkeypatch):
     (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
     from tests.sim_validation.pre_merge import pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, unmoved=True)
+    from tests.sim_validation.pre_merge import pre_merge_longrange
+    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
 
 
 @pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")

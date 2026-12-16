@@ -6,10 +6,13 @@ list (``PathRanker.rankPaths``, PathRanker.java:156-168, :271-273):
 ``Princess.getMovePathsAndSetNecessaryTargets(mover, true)``
 (Princess.java:2929-3029). This module builds that list.
 
-* ``PathEnumerator.updateLongRangePaths`` (PathEnumerator.java:381-446), run
-  whenever her unit paths are found (``recalculateMovesForWorker``, :329):
-  the destinations are every targetable enemy's hex and its six neighbours
-  (a crippled enemy is left out, :418-420), and
+* ``PathEnumerator.updateLongRangePaths`` (PathEnumerator.java:460-560),
+  run at the paths' first use after her unit paths are found
+  (``getLongRangePathsFor``, :716-729; ``first_use_paths``), on the game as
+  it is then: while she is ``Engaged`` (no valid unit path) the destinations
+  are every targetable enemy's hex and its six neighbours (a crippled enemy
+  is left out, :526-528), under ``MoveToContact`` her enemy heat map's hot
+  spots or the far board edge (``contact_destinations``), and
   ``DestructionAwareDestinationPathfinder.findPathToCoords`` searches one
   ground path and one jump path to them (``find_path``): an A* over hexes
   (one path kept per hex) ordered by MP + leveling cost + additional cost +
@@ -19,7 +22,9 @@ list (``PathRanker.rankPaths``, PathRanker.java:156-168, :271-273):
   bridge), not by the move's own legality. The path runs on past her MP; a
   building hex stepped on by a step that is not a legal move (beyond her run
   MP, in practice) costs ``round(CF / damage at range 1) * run MP`` more
-  ("leveling": she would shoot it down, ``BulldozerMovePath``).
+  ("leveling": she would shoot it down, ``BulldozerMovePath``), and a water
+  hex a ground step ends in the running speed it forfeits + 1 or 3
+  (``MovePathTerrainCost``).
 * ``getMovePathsAndSetNecessaryTargets``: the paths sorted by MP + leveling
   + additional cost, then hexes; each clipped to its legal prefix
   (``MovePath.clipToPossible``), followed by its decorations
@@ -117,6 +122,66 @@ def destinations(enemies: list[tuple[int, int]]) -> list[tuple[int, int]]:
         for d in (5, 0, 1, 2, 3, 4):
             s.put(translated(ex, ey, d), 0)
     return s.keys()
+
+
+def _hash_set(hexes) -> list[tuple[int, int]]:
+    """A ``HashSet<Coords>`` filled with *hexes* in this order: its iteration
+    order (``JavaCoordsMap``)."""
+    s = JavaCoordsMap()
+    for h in hexes:
+        s.put(tuple(h), 0)
+    return s.keys()
+
+
+def opposite_edge(unit: Unit, board: Board) -> str:
+    """``BoardUtilities.determineOppositeEdge`` (BoardUtilities.java:1975-1988)
+    for a unit deployed on a given hex (the harness's fixed coordinates set
+    ``Board.START_ANY``, which has no opposite: the sim always deploys so):
+    the edge opposite the closest one (``getClosestEdge``, :1949-1966; the
+    vertical edge on a tie), "N", "S", "E" or "W"."""
+    west, east = unit.x, board.width - unit.x
+    north, south = unit.y, board.height - unit.y
+    if min(west, east) < min(north, south):
+        closest = "W" if west < east else "E"
+    else:
+        closest = "N" if north < south else "S"
+    return {"W": "E", "E": "W", "N": "S", "S": "N"}[closest]
+
+
+def edge_destinations(unit: Unit, board: Board, damage_at_1: float) -> list[tuple[int, int]]:
+    """``BoardClusterTracker.getDestinationCoords(mover, opposite edge, true)``
+    (BoardClusterTracker.java:129-168): the hexes of the far edge
+    (``opposite_edge``) in her board cluster with terrain reduction
+    (``board_clusters``, destruction aware), else in the one over bridges;
+    ``getIntersectingHexes`` (:436-488) fills a ``HashSet`` column by column."""
+    edge = opposite_edge(unit, board)
+    w, h = board.width, board.height
+    xs = range(w - 1, w) if edge == "E" else range(0, 1) if edge == "W" else range(w)
+    ys = range(0, 1) if edge == "N" else range(h - 1, h) if edge == "S" else range(h)
+    for bridge_top in (False, True):
+        cluster = board_clusters(unit, board, damage_at_1, True, bridge_top).get((unit.x, unit.y))
+        hexes = [(x, y) for x in xs for y in ys if cluster is not None and (x, y) in cluster]
+        if hexes:
+            return _hash_set(hexes)
+    return []
+
+
+def contact_destinations(unit: Unit, board: Board, hot_spots, damage_at_1: float) -> list[tuple[int, int]]:
+    """The destination set of ``updateLongRangePaths`` while her behaviour is
+    ``MoveToContact`` (PathEnumerator.java:508-521): her enemy heat map's hot
+    spots (``princess_heatmap.EnemyHeatMap.hot_spots``, added in their order
+    to a ``HashSet``; no waypoint in the harness), or, with none, the far
+    board edge (``edge_destinations``).
+
+    Since the upstream merge the long-range paths are built at their first
+    use (``PathEnumerator.getLongRangePathsFor``, :716-729; the recalculation
+    only marks them pending, :311-312, :407-408), and the first use of a
+    ``MoveToContact`` decision comes after ``PathRanker.rankPaths`` set that
+    behaviour (PathRanker.java:244-246); before, they were found with her
+    unit paths, while she was ``Engaged`` (``destinations``)."""
+    if hot_spots:
+        return _hash_set(hot_spots)
+    return edge_destinations(unit, board, damage_at_1)
 
 
 def _on_board(board: Board, x: int, y: int) -> bool:
@@ -244,6 +309,10 @@ class _Search:
         self.dest_floor = b._elev[cx][cy] - b._depth[cx][cy]
         self.dest_bldg = b._bldg_elev[cx][cy]
         self.dest_bridge = b._bridge_elev[cx][cy] if b._bridge_cf[cx][cy] > 0 else 0
+        # CachedEntityState.getNumBreachedLegs (CachedEntityState.java:194-211):
+        # a biped's legs with no front armor left (destroyed included)
+        from megamek_gym.sim.unit import Location
+        self.leg_breached = any(unit.armor[loc][0] <= 0 for loc in (Location.LL, Location.RL))
 
     # -- AStarComparator (DestructionAwareDestinationPathfinder.java:355-398)
     def key(self, n: dict) -> tuple:
@@ -287,18 +356,27 @@ class _Search:
         return first_forward and self.walk_mp > 0 and not self.unit.prone
 
     def _note_illegal(self, n: dict) -> None:
-        """``BulldozerMovePath.addStep`` (:109-138) after a step that leaves
-        the path not a legal move: the hex's leveling cost, and 1 more for a
-        water hex (a walker's)."""
+        """``MovePathTerrainCost.forFinalStep`` (MovePathTerrainCost.java:
+        62-91) after a ground step that leaves the path not a legal move: the
+        hex's leveling cost (``coordLevelingCosts.put``, a map;
+        ``coordsToLevel.add``, a list)."""
         x, y = n["x"], n["y"]
         lev = leveling_cost(self.board, x, y, self.damage_at_1, self.run_mp)
         if lev > CANNOT_LEVEL:
-            # coordLevelingCosts.put (a map), coordsToLevel.add (a list)
             n["lev"] = {**n["lev"], (x, y): lev}
             n["to_level"] = n["to_level"] + ((x, y),)
             n["lev_total"] = sum(n["lev"].values())
-        if self.board._depth[x][y] > 0:
-            n["add"] = {**n["add"], (x, y): 1}
+
+    def _wade(self, n: dict, x: int, y: int) -> None:
+        """``MovePathTerrainCost.wadingCost`` (:93-117) for a ground step that
+        ends in (*x*, *y*), legal or not, turns and the path's first step
+        (``CLIMB_MODE_ON``, on her own hex) included: water of depth 1 or
+        more costs a walker the running speed it forfeits, max(0, run MP -
+        walk MP), plus 1 (depth 1) or 3 (deeper); ``additionalCosts.put``, a
+        map. (The pre-merge Java put 1 on an illegal step only.)"""
+        depth = self.board._depth[x][y]
+        if depth > 0:
+            n["add"] = {**n["add"], (x, y): max(0, self.run_mp - self.walk_mp) + (3 if depth >= 2 else 1)}
             n["add_total"] = sum(n["add"].values())
 
     def start(self) -> dict | None:
@@ -314,6 +392,8 @@ class _Search:
                 return None
             self._jump_water(n, u.x, u.y)       # addStep(START_JUMP) on the start hex
             return n
+        # addStep(CLIMB_MODE_ON): the step's hex is her own
+        self._wade(n, u.x, u.y)
         if u.prone:
             # GET_UP: 2 MP, 1 for a unit with 1 run MP (MoveStep GetUpStep);
             # "if we can't even get up, no need to do anything else"
@@ -347,6 +427,7 @@ class _Search:
                 # a turn in the enemy's hex is no legal end (stacking)
                 if not (legal and not in_enemy_hex):
                     self._note_illegal(n)
+                self._wade(n, x, y)
             steps += t
             step_mp += (mp,)
             step_legal += (legal,)
@@ -401,11 +482,12 @@ class _Search:
             return n
         if not legal:
             self._note_illegal(n)
+        self._wade(n, nx, ny)
         n["mli"] = (change, weak)
         return n
 
     def _jump_water(self, n: dict, x: int, y: int) -> None:
-        """``BulldozerMovePath.addStep`` (:140-158) for a jumping path: a hex
+        """``MovePathTerrainCost.jumpIntoWaterCost`` (:119-153) for a jumping path: a hex
         of water that is not a bridge hex costs the jump MP it would take
         away next turn — all of it deeper than 1, all but the torso jets' in
         depth 1."""
@@ -414,7 +496,8 @@ class _Search:
             return
         depth = b._depth[x][y]
         if depth == 1:
-            extra = self.jump_mp - self.torso_jets
+            # clamped at 0 (MovePathTerrainCost.jumpIntoWaterCost, :141-153)
+            extra = max(0, self.jump_mp - self.torso_jets)
         elif depth > 1:
             extra = self.jump_mp
         else:
@@ -475,6 +558,11 @@ class _Search:
                     if accept and abs(change) > self.jump_mp and not self._share_cluster(ch):
                         continue        # irreversibleJumpDown into another cluster
                 else:
+                    # underwaterLegBreachCheck (DestructionAwareDestinationPathfinder
+                    # .java:281-283, :359-367): with a leg's armor gone a ground
+                    # path never steps into water (any depth, bridge hexes too)
+                    if self.leg_breached and self.board._depth[ch["x"]][ch["y"]] > 0:
+                        continue
                     accept = (not weak) or needs_leveling     # mli.isLegal() || canLevel
                 ck = self.key(ch)
                 xy = (ch["x"], ch["y"])
@@ -1361,6 +1449,18 @@ MOVE_TO_CONTACT = "MoveToContact"
 NO_PATH = "NoPathToDestination"
 
 
+def first_use_paths(behavior: str, long_paths, contact_paths) -> list:
+    """Her long-range paths as their first use finds them
+    (``PathEnumerator.getLongRangePathsFor``, PathEnumerator.java:716-729:
+    built lazily, with the behaviour the tracker holds then): under
+    ``MoveToContact`` *contact_paths()* (hot spots or the far edge,
+    ``contact_destinations``) when given, else *long_paths()* (the enemy's
+    hex and ring)."""
+    if contact_paths is not None and behavior == MOVE_TO_CONTACT:
+        return contact_paths()
+    return long_paths()
+
+
 class Choice(NamedTuple):
     """One ``PathRanker.rankPaths`` call, the recursion included. *paths*: the
     list she picks from, *keys*: their order keys (``princess._order_keys``),
@@ -1380,7 +1480,7 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
                 sees_target=None,
                 calc_enemy_xy: tuple[int, int] | None = None,
                 others: dict | None = None, enemy_occupant=None,
-                sprint: bool = False) -> Choice:
+                sprint: bool = False, contact_paths=None) -> Choice:
     """The list Princess picks her move from (``PathRanker.rankPaths``,
     PathRanker.java:100-185, with ``validatePaths``, :187-276).
 
@@ -1405,7 +1505,13 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
     *enemy_occupant*: the enemy on *enemy_xy* as
     ``movement.stacking_occupant`` gives it (``decorate``); *sprint*: the
     TacOps sprinting option is on (``long_range_list``; *long_paths()* found
-    with it).
+    with it); *contact_paths()*: her long-range paths when they are first
+    used under ``MoveToContact`` (``RoundPaths.contact_paths``: the hot spots
+    or the far edge, ``contact_destinations``). The paths are built at their
+    first use and kept: a list first built while she is ``Engaged`` (no valid
+    unit path) is the ring's (*long_paths()*) for the rest of the call. None:
+    *long_paths()* in both cases (the pre-merge Java, which found them with
+    her unit paths).
     """
     from megamek_gym.sim.princess_paths import validate_paths
     state = {"behavior": ENGAGED, "lr": None}
@@ -1416,7 +1522,9 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
         # (the dicts are shared: neither validation nor ranking edits them)
         lr = state["lr"]
         if lr is None:
-            lr = long_range_list(unit, board, long_paths(), unit_paths, enemy_xy, sees_target,
+            lr = long_range_list(unit, board,
+                                 first_use_paths(state["behavior"], long_paths, contact_paths),
+                                 unit_paths, enemy_xy, sees_target,
                                  calc_enemy_xy, enemy_occupant, sprint)
         state["lr"] = lr
         if lr.result == "nopath":
