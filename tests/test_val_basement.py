@@ -61,12 +61,13 @@ def basement_rolls(request, megamek_dir, base_port):
 
 
 def _sim_basement(roll: int) -> tuple[str, int]:
-    """The sim's basement type for a 2d6 of *roll* on a fresh Downtown board."""
+    """The sim's basement type for a 2d6 of *roll* on a fresh Downtown board
+    (a snapshot: the cached board ``corpus.board_for`` returns is shared)."""
     from megamek_gym.sim.board import BASEMENT_NAMES, BASEMENT_UNKNOWN
     from megamek_gym.sim.game_movement import MovementPhaseMixin
     from megamek_gym.sim.replay_rng import ReplayRng
     from tests.sim_validation import corpus as C
-    board = C.board_for(DOWNTOWN)
+    board = C.board_for(DOWNTOWN).snapshot()
     x, y = HEX
     board._bldg_basement[x][y] = BASEMENT_UNKNOWN
     a = min(6, roll - 1)
@@ -110,3 +111,17 @@ class TestBasementRoll:
         off = sorted(ev[0]["value"] for ev in basement_rolls.values()
                      if _pre_merge_name(ev[0]["value"]) != ev[0]["detail"])
         assert off == [9], off
+
+
+class TestSharedBoard:
+    def test_sim_basement_leaves_the_shared_board_alone(self):
+        """``_sim_basement`` rolls on a copy: the cached Downtown board
+        (``corpus.board_for``, shared by every test in the process) keeps the
+        hex's basement as it was, for every class of the table."""
+        from tests.sim_validation import corpus as C
+        shared = C.board_for(DOWNTOWN)
+        x, y = HEX
+        before = [col[:] for col in shared._bldg_basement]
+        for roll in range(2, 13):
+            _sim_basement(roll)
+            assert shared._bldg_basement == before, (roll, shared._bldg_basement[x][y])
