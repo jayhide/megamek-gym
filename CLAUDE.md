@@ -82,9 +82,9 @@ for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megame
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
 |-------|------|
-| Unit (default) | ~6–9 min: 3,676 tests, 553 s at the default `-n 6`, load ~12 (2026-12-15, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
-| Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-15, idle machine: 76 s) |
-| Validation (`-m validation`) | ~10 min: 274 tests at 4 JVMs, pytest process peak 7.0 GB RSS (2026-12-15, idle: 595 s; 19 min under load) |
+| Unit (default) | ~6–9 min: 4,377 tests, 503 s at the default `-n 6` (2026-12-16, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
+| Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-16: 87 s) |
+| Validation (`-m validation`) | ~12 min: 356 tests at 4 JVMs, 713 s (2026-12-16; 274 tests: peak 7.0 GB RSS) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
 
 **Markers:**
