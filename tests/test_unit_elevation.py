@@ -350,6 +350,13 @@ class TestEveryPositionSetter:
     def test_bridge_collapse_under_the_mover(self):
         g = _game(rl=TREB, rl_start=(6, 3))
         u = g.rl_unit
+        # The opponent wins seed 1's initiative and Princess walks onto the
+        # deck in reset's first movement; two meks on one deck is a stacking
+        # violation Java never builds (Compute.java:703-712, TODO.md T-540).
+        # Scripted: she stands back on her start hex, off the bridge.
+        opp = g.opp_units[0]
+        E.place(opp, g.board, 11, 9)
+        assert (opp.x, opp.y) == (11, 9) != BRIDGE
         g.board._bridge_cf[BRIDGE[0]][BRIDGE[1]] = 40    # a 50-ton mek
         u.facing = next(d for d in range(6) if g.board.neighbor_table[6][3][d] == BRIDGE)
         move = {"dest_x": BRIDGE[0], "dest_y": BRIDGE[1], "facing": u.facing, "mp_used": 1,
