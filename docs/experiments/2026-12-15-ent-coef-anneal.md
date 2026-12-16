@@ -1,11 +1,12 @@
 # Entropy-coefficient anneal: does lowering `ent_coef` over the run help the greedy policy?
 
-> **Bottom line** — *Entropy-coefficient anneal (D-015)* · kind `experiment` · verdict `prepared`
+> **Bottom line** — *Entropy-coefficient anneal (D-015)* · kind `experiment` · verdict `confirmed`
 > **Q:** Does lowering `ent_coef` over training (0.05 → 0.005) beat a constant-0.05 control trained in the same file on greedy eval?
-> **A:** Prepared, not dispatched: 18 runs + 36 chained evals (3 cells × constant / linear / late anneal × 2 seeds), ~81 lane-h, ~12.4 h wall on 8 lanes; decision rule committed before any run.
+> **A:** Linear anneal confirmed: pooled +3.1 win / +6.2 W − L, 6 of 6 seed pairs positive (Jenner Desert +4.8, Woodland +3.3, Trebuchet +1.2); late anneal rejected (+0.5). Recipe candidate for the user.
 
-Date: 2026-12-15 · Status: **running** (dispatched 2026-12-15 16:49 UTC on master `45d7dae`, `runs/queue__20261215_164918`; queue file `configs/queue_ent_anneal_1215.yaml`, inbox name
-`99zc-ent-anneal.yaml`; not dispatched: the box runs the known-reply breadth queue)
+Date: 2026-12-15 · Status: **concluded 2026-12-16 — `lin` confirmed (recipe candidate for the user), `late` rejected**
+(box, dispatched 2026-12-15 16:49 UTC on master `45d7dae`, `runs/queue__20261215_164918`, queue file
+`configs/queue_ent_anneal_1215.yaml`, inbox `99zc-ent-anneal.yaml`; drained 2026-12-16 06:06 UTC)
 Git: megamek-gym `d4ba66f` (the keys, tests, configs) + this commit (entry, queue file). megamek unchanged (no Java).
 Deploy = master at dispatch time, which carries the former `retrain-batch` (terminal-step reward, destroyed-location
 armor): **compare only arms of this file**, never the `sb1202` scoreboard cells.
@@ -147,10 +148,72 @@ too) and `docker compose restart queue`, then the runbook's atomic drop of `conf
 
 ## Runs
 
-Not dispatched.
+All 18 runs `completed` (616 / 616 updates, git `45d7dae`, clean) and all 36 evals written (2 × 1000 greedy games each,
+eval seeds 1 and 2); nothing crashed or is missing. Queue wall 13.3 h (16:49 → 06:06 UTC); 92.9 training lane-h (Jenner
+Woodland 6.4–6.7 h, Jenner Desert 4.9–6.2 h, Trebuchet Desert 4.3–4.6 h; the last two Trebuchet runs 2.0–2.2 h on an
+emptying box), above the ~78 estimated. Run dirs `runs/cnn-mir-<cell>-<arm>-ea1215__<9401|9402>__*`.
+
+**Sim note:** these runs trained and were evaluated on sim `45d7dae`, i.e. against the Princess before the upstream
+port batch merged on master at `66c6f3b` (posture, hold credit, long-range targets, fewer kicks and sprints). Every
+number here is against that old Princess; the checkpoints are not re-evaluated on the new sim (a frozen policy against
+a changed opponent measures staleness, `SUMMARY.md`), and the comparison is same-file, same-sim throughout.
 
 ## Results
 
+Greedy win % / W − L / draws = mean of the two 1000-game evals; entropy = mean of the last 20 updates
+(`run.json` `scalar_summary`). Δ = arm − `const`, same cell and seed.
+
+| Cell | Seed | `const` win / W−L / draw / ent | `lin` win / W−L / draw / ent | `late` win / W−L / draw / ent | Δwin `lin` / `late` | ΔW−L `lin` / `late` |
+|---|---|---|---|---|---|---|
+| Jenner Desert | 9401 | 61.80 / 25.15 / 1.55 / 4.10 | 63.50 / 29.20 / 2.20 / 2.31 | 63.30 / 29.05 / 2.45 / 2.67 | +1.70 / +1.50 | +4.05 / +3.90 |
+| Jenner Desert | 9402 | 62.85 / 27.60 / 1.90 / 4.03 | 70.80 / 44.50 / 2.90 / 1.39 | 61.85 / 25.95 / 2.25 / 2.68 | +7.95 / −1.00 | +16.90 / −1.65 |
+| Jenner Woodland | 9401 | 76.70 / 55.70 / 2.30 / 2.09 | 80.10 / 62.50 / 2.30 / 0.65 | 77.25 / 56.55 / 2.05 / 0.49 | +3.40 / +0.55 | +6.80 / +0.85 |
+| Jenner Woodland | 9402 | 75.75 / 53.70 / 2.20 / 2.03 | 78.95 / 59.60 / 1.70 / 0.58 | 77.35 / 56.65 / 1.95 / 0.55 | +3.20 / +1.60 | +5.90 / +2.95 |
+| Trebuchet Desert | 9401 | 75.70 / 58.05 / 6.65 / 1.57 | 75.75 / 58.45 / 6.95 / 0.49 | 76.15 / 59.20 / 6.90 / 0.71 | +0.05 / +0.45 | +0.40 / +1.15 |
+| Trebuchet Desert | 9402 | 74.70 / 55.45 / 6.05 / 1.62 | 76.95 / 58.85 / 4.95 / 0.51 | 74.55 / 55.40 / 6.30 / 0.77 | +2.25 / −0.15 | +3.40 / −0.05 |
+
+Per cell (mean of two seed pairs): `lin` Jenner Desert +4.82 / +10.48, Jenner Woodland +3.30 / +6.35, Trebuchet Desert
++1.15 / +1.90; `late` +0.25 / +1.13, +1.07 / +1.90, +0.15 / +0.55 (Δwin / ΔW − L).
+
+The rule, step by step:
+
+1. **Validity.** Every cell is valid for both arms: the anneal run's final entropy is 0.85–2.63 nats below its
+   same-seed control on all twelve pairs (smallest: `late` Trebuchet −0.85 / −0.86).
+2. **Pool (three valid cells, six seed pairs).** `lin`: pooled Δwin **+3.09**, ΔW − L **+6.24**, 6 of 6 pairs
+   positive (the smallest is Trebuchet 9401, +0.05). `late`: Δwin **+0.49**, ΔW − L +1.19, 4 of 6 positive.
+3. **Harm check.** No cell or seed pair at Δwin ≤ −2 (worst `late` Jenner Desert 9402, −1.00). No draw share rises by
+   5 points (largest +1.00).
+
+- **`lin`: confirmed** (+3.09 ≥ +2.5, +6.24 ≥ +4, every pair positive, harm check holds): a recipe candidate,
+  brought to the user.
+- **`late`: rejected** (+0.49 ≤ +1.0), not harmful.
+- Only one arm confirmed, so the tie-break does not apply. Two shots at the bar without correction (as committed):
+  the confirmation is a candidate, not a settled result.
+
+**Against the prediction.** Predicted `lin` +1, `late` +1.5 (both inconclusive), Jenner Desert the cell to move. Wrong
+in direction for the arms: the linear schedule, which was the riskier one for exploration, is the one that gains, and
+holding 0.05 for the first half gives back almost all of it. Right about Jenner Desert (the largest cell gain) and the
+entropy (both arms ≥ 0.5 nats below control everywhere, Jenner Desert under 3). The feared draw rise did not happen.
+
+**Robustness of the `lin` reading.** One pair carries much of the pool: Jenner Desert 9402 (+7.95 / +16.9) also has the
+lowest final entropy of any Jenner Desert run (1.39 vs 2.31 on 9401). Without it the five other pairs pool to +2.12
+win / +4.11 W − L, still all positive but under the +2.5 bar. Jenner Woodland is the cleanest evidence (+3.4 / +3.2,
+seed-consistent); Trebuchet Desert, the cell already lowest in entropy, gains least.
+
 ## Conclusion
 
+A linear `ent_coef` anneal from 0.05 to 0.005 over the 3M run improves the greedy policy on all three cells and both
+seeds, by about 3 win points / 6 W − L pooled, more on the Jenner (highest entropy) than the Trebuchet. The gain needs the
+noise taken out over the whole run, not only the second half. Adopting it (`ent_coef_end: 0.005`) is a recipe change:
+the user's decision. It was measured against the pre-`66c6f3b` Princess, on three cells; the Jenner Desert outlier seed
+makes the pooled size the least certain part.
+
 ## Next steps
+
+- **Recipe decision (user):** adopt `ent_coef_end: 0.005` (linear from the start) in the next retrain. Recommend yes,
+  as a column of that retrain against its constant-coefficient twin on a few cells rather than across the board, so it
+  is re-measured on the new Princess at no extra file.
+- **D-029** (Candidate): does `lin` hold on the new Princess and beyond the Jenner / Trebuchet? Cheapest arm: `const` vs
+  `lin` on three not-yet-measured, low-draw cells (e.g. Preta, Hunchback Woodland, Locust Woodland) × 2 seeds on
+  current master, ~70 lane-h; worth running only if the user does not fold the key into the retrain directly.
+- Not followed up: `late` (rejected), lower end values or a longer anneal (no evidence the end value matters yet).

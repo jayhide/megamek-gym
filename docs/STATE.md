@@ -6,12 +6,12 @@ Last updated: 2026-12-16.
 
 ## Box
 
-- Running `99zc-ent-anneal.yaml` (`runs/queue__20261215_164918`, D-015: constant / linear / late entropy anneal on Jenner Desert, Jenner Woodland, Trebuchet Desert, 2 seeds; 18 runs + 36 evals, ~81 lane-h, 12-14 h, dispatched 2026-12-15 16:49 UTC; [entry](experiments/2026-12-15-ent-coef-anneal.md)) on master `45d7dae`. Close-out per the entry when the inbox line `-> done/` appears. No watcher is running (stopped by Claude Code for memory; restart only on the user's word): check `box_status.py --brief` by hand. The breadth queue `99zb` drained 2026-12-15 and is closed out (branch "broad", [entry](experiments/2026-12-09-known-reply-breadth.md)).
+- Idle since 2026-12-16 06:06 UTC, still on master `45d7dae` (not deployed since; deploy between queues only). `99zc-ent-anneal.yaml` (D-015, `runs/queue__20261215_164918`) is done and closed out: 18 runs + 36 evals all succeeded; linear anneal confirmed (+3.1 win / +6.2 W − L pooled, 6 of 6 seed pairs), late anneal rejected; against the pre-`66c6f3b` Princess ([entry](experiments/2026-12-15-ent-coef-anneal.md)). No watcher is running: check `box_status.py --brief` by hand.
 - **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box candidate is not chosen: after D-015, pick from DIRECTIONS.md *Ready*.
+- Nothing for the box. DIRECTIONS.md *Ready* is empty; the next box file is not chosen.
 
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume (about 1 h, 6 processes) only on the user's word: `./dispatch.sh resume.txt` in the session scratchpad's `d009/`; [entry](experiments/2026-12-15-powered-firing-search.md). The box watcher is not running either: check `box_status.py --brief` by hand.
 
@@ -47,3 +47,4 @@ Last updated: 2026-12-16.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
 14. Observation LOS / cover on divided lines (T-023): fire now follows Java (one side's woods and cover together); the observation and Cover reward keep the old rule. Following Java changes 46 of 73,712 Woodland pairs, 102 of 295,392 Grasslands, 4 BattleForce 2, 3 Downtown ([entry](experiments/2026-12-16-jumped-target-tohit.md)). Recommend: yes, at the batch retrain.
+15. Linear entropy anneal (`ent_coef_end: 0.005`) in the recipe: +3.1 win / +6.2 W − L on 3 cells, every seed pair positive, old Princess ([entry](experiments/2026-12-15-ent-coef-anneal.md)). Recommend: yes, at the batch retrain, with a constant twin on a few cells (D-029).
