@@ -184,12 +184,15 @@ class TestPrediction:
         sprinted, Desert Mountain 2 seeds 120-127; 6 of 35 before her facing
         bias read the overflowed armor's -3, 2026-12-15, T-227: new
         trajectories; 5 of 39 on seeds 120-125 before her closing incentive,
-        T-214, 2026-12-16, which left 1 of 31 there: two seeds added).
+        T-214, 2026-12-16, which left 1 of 31 there: two seeds added; 1 of
+        42 since the 2026-12-16 upstream-port integration, new trajectories:
+        she sprints rarely now, 1 of 120 compared rounds on seeds 120-144,
+        so no seed is added).
         Against the sim's Princess, as above."""
         stats: dict = {}
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
             DESERT, seeds=range(120, 128), stats=stats, allow_sprint=True)
-        assert (n, stats.get("sprint", 0)) == (37, 3)
+        assert (n, stats.get("sprint", 0)) == (42, 1)
         assert misses == [] and hex_ok == face_ok == n
         assert second_n > 0 and second_ok == second_n
 

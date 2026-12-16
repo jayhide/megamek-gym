@@ -353,10 +353,11 @@ def test_finish_round_is_step_tail(runner):
 def test_search_arm_seeded_and_counts(runner):
     s1 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
     s2 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
-    # seeds 39 and 45: RL physical decisions (40, 46, 47 until Princess's
-    # closing incentive changed the games, T-214)
-    a = mv.run(runner, "search", 8, 39, s1)
-    assert a == mv.run(runner, "search", 8, 39, s2)
+    # seeds 37, 40 and 42: RL physical decisions (39 and 45 until the 2026-12-16
+    # upstream-port integration; 40, 46, 47 until Princess's closing incentive
+    # changed the games, T-214)
+    a = mv.run(runner, "search", 8, 37, s1)
+    assert a == mv.run(runner, "search", 8, 37, s2)
     assert sum(len(g["search"]) for g in a) >= 3
     for g in a:
         for d in g["search"]:
@@ -372,7 +373,8 @@ def test_search_picks(runner, monkeypatch):
     none = mv.PhysicalSearch(runner)
     monkeypatch.setattr(none, "values", lambda g, f, cands: [1.0] + [0.0] * (len(cands) - 1))
     seen = 0
-    # seed 45 has RL physical decisions (40, 46 and 47 until T-214's closing
+    # seeds 40 and 42 have RL physical decisions (45 until the 2026-12-16
+    # upstream-port integration; 40, 46 and 47 until T-214's closing
     # incentive; 30-39 until t001-arm-armor changed the games)
     for seed in range(40, 50):
         r = mv.run(runner, "rlphys", 1, seed)[0]
@@ -403,7 +405,9 @@ def test_alike_limbs_share_one_rollout_set(runner, monkeypatch):
     full = mv.PhysicalSearch(runner, rollouts=3, max_rollout_rounds=3)
     dedup = mv.PhysicalSearch(runner, rollouts=3, max_rollout_rounds=3)
     monkeypatch.setattr(mv, "option_signature", lambda o: id(o) if o is not None else 0)
-    a = mv.run(runner, "search", 5, 0, full)      # seeds 0 and 2 (36 until the fire-control port)
+    # seeds 6 and 8 (0 and 2 until the 2026-12-16 upstream-port integration,
+    # 36 until the fire-control port)
+    a = mv.run(runner, "search", 5, 6, full)
     monkeypatch.undo()
     real = dedup.values
 
@@ -411,7 +415,7 @@ def test_alike_limbs_share_one_rollout_set(runner, monkeypatch):
         calls.append(len(cands))
         return real(g, f, cands)
     monkeypatch.setattr(dedup, "values", spy)
-    b = mv.run(runner, "search", 5, 0, dedup)
+    b = mv.run(runner, "search", 5, 6, dedup)
     da = [d for g in a for d in g["search"]]
     db = [d for g in b for d in g["search"]]
     assert da and [(d["values"], d["pick"]) for d in da] == [(d["values"], d["pick"]) for d in db]

@@ -766,7 +766,10 @@ class TestOracleHex:
         # water change, new trajectories)
         # 318 with Princess's closing incentive (T-214, 2026-12-16: her moves
         # change in every game, new trajectories)
-        assert n_first == 318, n_first
+        # 423 with the 2026-12-16 upstream-port integration (Princess's
+        # rank terms, fire control and building / water rules ported to the
+        # new Java, the divided-line fire rule: new trajectories)
+        assert n_first == 423, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -800,7 +803,9 @@ class TestOracleHex:
         # 2026-12-16, new trajectories): 307 valid, 17 with a fall
         # Princess's closing incentive (T-214, 2026-12-16, new trajectories):
         # 316 valid, 27 with a fall
-        assert (n_valid, n_fell) == (316, 27) and n_clean + n_fell == n_valid
+        # the 2026-12-16 upstream-port integration (new trajectories): 421
+        # valid, 19 with a fall, 392 of the 402 without one hit
+        assert (n_valid, n_fell) == (421, 19) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

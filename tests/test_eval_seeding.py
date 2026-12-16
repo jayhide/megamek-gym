@@ -150,15 +150,18 @@ def test_episode_k_does_not_depend_on_earlier_episodes(records, ckpt):
 # greedy game and the first sampled one have an explosion, so they (and the
 # sampled games after it, one stream) are new trajectories. Re-recorded with
 # Princess's closing incentive (T-214, 2026-12-16): her moves changed in every game.
+# Re-recorded with the 2026-12-16 upstream-port integration (Princess's ported rules,
+# her first-of-list tie rule, the divided-line fire rule): eval.py's stream seeding is
+# unchanged, every game is a new trajectory.
 STREAM_PIN = {
-    "stream": [{"return": -1.7199, "length": 4, "result": "DRAW"},
-               {"return": -0.0321, "length": 4, "result": "DRAW"},
-               {"return": -0.375, "length": 4, "result": "DRAW"},
-               {"return": -0.05, "length": 4, "result": "DRAW"}],
-    "stream_sampled": [{"return": -4.725, "length": 4, "result": "DRAW"},
-                       {"return": -0.9115, "length": 4, "result": "DRAW"},
-                       {"return": -3.825, "length": 4, "result": "DRAW"},
-                       {"return": 1.7, "length": 4, "result": "DRAW"}],
+    "stream": [{"return": -0.475, "length": 4, "result": "DRAW"},
+               {"return": -1.325, "length": 4, "result": "DRAW"},
+               {"return": -0.2141, "length": 4, "result": "DRAW"},
+               {"return": -0.5212, "length": 4, "result": "DRAW"}],
+    "stream_sampled": [{"return": -0.65, "length": 4, "result": "DRAW"},
+                       {"return": -0.6365, "length": 4, "result": "DRAW"},
+                       {"return": -0.525, "length": 4, "result": "DRAW"},
+                       {"return": -0.0071, "length": 4, "result": "DRAW"}],
 }
 
 

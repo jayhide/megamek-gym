@@ -609,7 +609,12 @@ def test_princess_mode_is_the_patched_rlphys_game(monkeypatch, pair):
     ``rlphys`` arm: every observation, the round log (physical results, rolls, falls,
     snapshots), the outcome and the dice stream's end state, on seeded closing games;
     the RL unit's declaration is the phase's rule choice."""
-    seeds = range(12)
+    seeds = list(range(12))
+    if pair == ("UrbanMech UM-R60", "Hunchback HBK-4G"):
+        # seeds 46, 107 and 175: the UrbanMech's kicks (range(12) alone had them until
+        # the 2026-12-16 upstream-port integration; since then the Hunchback is rarely
+        # adjacent on a level the UrbanMech can kick, 8 kicks in seeds 0-509)
+        seeds += [46, 107, 175]
     new = Game(rl_unit_name=pair[0], opponent_unit_names=pair[1], max_rounds=12,
                rl_physical="princess")
     got, attacks = [], 0

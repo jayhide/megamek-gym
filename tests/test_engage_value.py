@@ -302,7 +302,9 @@ def test_skip_unstalled_copies_exactly_the_games_it_would_play(desert_ckpt):
     """Desert: a hybrid / latch game whose baseline game never reached a standoff is the baseline
     game; --skip-unstalled copies it, and the copy equals the replayed game."""
     arms = ["policy", "hybrid", "latch:2"]
-    kw = dict(games_per_start=8, seed_base=2000, stall_rounds=1)
+    # seeds 2016-2023: 2020 and 2023 never stall (seed base 2000 until the 2026-12-16
+    # upstream-port integration, where every game of 2000-2007 stalled)
+    kw = dict(games_per_start=8, seed_base=2016, stall_rounds=1)
     cfg, played = ev.run(str(desert_ckpt), arms, None, **kw)
     _, skipped = ev.run(str(desert_ckpt), arms, None, skip_unstalled=True, **kw)
     assert cfg.board == DESERT and len(played) == len(skipped) == 3 * 8

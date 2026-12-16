@@ -268,8 +268,9 @@ CELLS = [
     pytest.param(dict(unit=TBT, board=WOODLAND, rounds=40), range(0, 14), id="treb-woodland"),
     pytest.param(dict(unit=PRETA, board=DESERT, rounds=40), range(0, 10), id="preta-desert"),
     # seeds 0-19 since the merged fire control (2026-12-16-port-fire-control):
-    # seed 19 is the first whose capped ending pays cover
-    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 20), id="hbk-woodland-cap3"),
+    # seed 19 is the first whose capped ending pays cover; seeds 0-40 since the
+    # 2026-12-16 upstream-port integration (seed 40 the first)
+    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 41), id="hbk-woodland-cap3"),
 ]
 
 
@@ -324,12 +325,15 @@ JENNER = "Jenner JR7-D"
 # T-301): seeds 0-1000
 # rescanned, 624 is the first heat ending. Rescanned (seeds 0-1000, the first
 # of each kind) with Princess's closing incentive (T-214, 2026-12-16): her
-# moves changed, so did every game.
+# moves changed, so did every game. Rescanned again (the first of each kind)
+# since the 2026-12-16 upstream-port integration: seeds 0-1000 for the
+# UrbanMech and the Jenner; the Hunchback has no heat ending in 0-1000, 3330 is
+# the first in 0-4000.
 LATE_ENDINGS = [
-    pytest.param(URBIE, 34, "right_punch", id="urbie-right-punch-34"),
-    pytest.param(HBK, 186, "heat", id="hbk-heat-186"),
-    pytest.param(JENNER, 50, "heat", id="jenner-heat-50"),
-    pytest.param(URBIE, 53, "heat", id="urbie-heat-53"),
+    pytest.param(URBIE, 83, "right_punch", id="urbie-right-punch-83"),
+    pytest.param(HBK, 3330, "heat", id="hbk-heat-3330"),
+    pytest.param(JENNER, 144, "heat", id="jenner-heat-144"),
+    pytest.param(URBIE, 74, "heat", id="urbie-heat-74"),
 ]
 
 
