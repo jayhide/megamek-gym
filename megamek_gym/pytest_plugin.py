@@ -52,30 +52,31 @@ def selected_suites(markexpr):
         return {w for i, w in enumerate(words)
                 if w in SUITE_MARKERS and (i == 0 or words[i - 1] != "not")}
 
+    def matcher(true, seen):
+        def match(name, /, **_kw):
+            seen.add(name)
+            return name in true
+        return match
+
     # The names the expression reads, found by evaluating it (short-circuiting
     # hides a name only until an assignment reaches it).
-    names, seen_all = [], False
-    while not seen_all and len(names) <= _MAX_IDENTS:
-        seen_all = True
+    names, grown = [], True
+    while grown and len(names) <= _MAX_IDENTS:
+        grown = False
         for bits in range(1 << len(names)):
-            true = {n for k, n in enumerate(names) if bits >> k & 1}
-            new = []
-
-            def match(name, /, **_kw):
-                if name not in names and name not in new:
-                    new.append(name)
-                return name in true
-            expr.evaluate(match)
+            seen = set()
+            expr.evaluate(matcher({n for k, n in enumerate(names) if bits >> k & 1}, seen))
+            new = sorted(seen - set(names))
             if new:
                 names.extend(new)
-                seen_all = False
+                grown = True
                 break
     names = names[:_MAX_IDENTS]
     out = set()
     for bits in range(1 << len(names)):
         true = {n for k, n in enumerate(names) if bits >> k & 1}
         suites = true & set(SUITE_MARKERS)
-        if suites - out and expr.evaluate(lambda name, /, **_kw: name in true):
+        if suites - out and expr.evaluate(matcher(true, set())):
             out |= suites
     return out
 
