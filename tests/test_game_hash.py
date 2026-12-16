@@ -107,7 +107,9 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: integ-1216b, megamek_gym last changed in 9fabf33 -- the upstream-port batch
+#: integ-1216b, megamek_gym last changed in 9fabf33; hbk_woodland_rlphys and
+#: preta_desert_rlphys_random re-recorded alone on integ-followups at the same
+#: sim, their new fixed starts (T-580), every other game IDENTICAL -- the upstream-port batch
 #: (Princess's rank terms, long-range destinations, building steps, the
 #: divided-line fire rule: docs/experiments/2026-12-16-upstream-port-integration.md);
 #: 320 / 320 and 88 / 88 games changed against b71d206, compiled and pure
@@ -231,7 +233,9 @@ def test_t386_stand_up_walk_game_plays_through(reference):
     on the tie-break port's trajectories its RL unit failed a get-up, stood on
     the retry and walked onto the opponent's hex, and the next decision had no
     legal action (T-386; ``tests/test_get_up_roll.py``
-    ``TestRetryWalkAvoidsOpponents``). The game plays to its end."""
+    ``TestRetryWalkAvoidsOpponents``). The game plays to its end. (The cell
+    starts at fixed hexes since T-580: seed 1007 is another game now; the
+    get-up case itself is pinned in test_get_up_roll.)"""
     env = gh.make_env("preta_desert_rlphys_random", Path(_MEGAMEK[0]))
     try:
         assert gh.play_game(env, 1007, None, False) > 0

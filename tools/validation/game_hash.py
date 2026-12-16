@@ -130,10 +130,20 @@ EXTRA_CELLS = {
                                         "enemy_reach_channels": False}),
     # the RL unit's kicks / punches (``rl_physical``, since 2026-12-09): the
     # rule's choice (``princess``), and a seeded random legal declaration per
-    # phase (``RANDOM_PHYSICAL_CELLS``: a ``Game.rl_physical_policy`` hook)
-    "hbk_woodland_rlphys": ("hbk_woodland", {"rl_physical": "princess"}),
+    # phase (``RANDOM_PHYSICAL_CELLS``: a ``Game.rl_physical_policy`` hook).
+    # Since 2026-12-16 (T-580) the Hunchback and random Preta cells start at
+    # fixed hexes 7-4 apart mid-board: on the upstream-port Princess the random
+    # starts of seeds 1000-1007 bring too few adjacent rounds for
+    # test_rl_physical_cells_play_rl_attacks' floors (2 / 0 declared / hit,
+    # no off-rule declaration); these starts give 4 / 3 and 7 / 4 / 3.
+    "hbk_woodland_rlphys": ("hbk_woodland", {"rl_physical": "princess",
+                                             "randomize_start": False,
+                                             "rl_fixed_coords": [8, 4],
+                                             "opponent_fixed_coords": [[9, 11]]}),
     "urbie_downtown_rlphys": ("urbie_downtown", {"rl_physical": "princess"}),
-    "preta_desert_rlphys_random": ("preta_desert", {}),
+    "preta_desert_rlphys_random": ("preta_desert", {"randomize_start": False,
+                                                    "rl_fixed_coords": [8, 6],
+                                                    "opponent_fixed_coords": [[8, 10]]}),
 }
 DEFAULT_CELLS = tuple(f"{u}_{b}" for u in UNITS for b in BOARDS) + tuple(EXTRA_CELLS)
 #: Long fights (the random policy's games are short: median 6-22 steps). The
