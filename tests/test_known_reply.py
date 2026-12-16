@@ -705,3 +705,45 @@ def test_breadth_queue_configs(recwarn):
     assert set(seen) == {(c, a, s) for c in _BREADTH_CELLS for a in arm_keys for s in ("s1", "s2")}
     assert [c for c, a, _ in seen[:6]] == ["jenner_desert"] * 2 + ["hbk_grass"] * 2 + ["preta_hb"] * 2
     assert all(a == "kzero" for _, a, _ in seen[:6])
+
+
+_NP_CELLS = ("locust_woodland", "preta_woodland", "treb_desert", "hbk_desert")
+
+
+def test_new_princess_queue_configs():
+    """configs/queue_known_reply_np_1216.yaml (D-028, 2026-12-16-known-reply-new-princess.md): every entry's config
+    loads without a warning and differs from its cell's sb1202 config only by exp_name and, for kzero, the two
+    known-reply keys (as MegaMekConfig too); every cell x arm x seed once, the two long cells' kzero first, evals
+    chained on seeds 1, 2; no Downtown cell, no annealed entropy (the recipe as it stands)."""
+    import warnings
+    q = yaml.safe_load((ROOT / "configs" / "queue_known_reply_np_1216.yaml").read_text())
+    arm_keys = {"reach": {}, "kzero": {"known_reply_channels": True, "known_reply_fill": "zero"}}
+    seen = []
+    for r in q["runs"]:
+        path = ROOT / r["config"]
+        assert path.parent.name == "known_reply_np_1216"
+        cell, arm, s = path.stem.rsplit("_", 2)
+        base_path = ROOT / "configs" / "open_board_retrain_1202" / f"{cell}{'' if s == 's1' else '_s9402'}.yaml"
+        y = yaml.safe_load(path.read_text())
+        base = yaml.safe_load(base_path.read_text())
+        delta = {k: v for k, v in y.items() if base.get(k, "<absent>") != v}
+        assert delta.pop("exp_name") == f"cnn-mir-{cell.replace('_', '-')}-{arm}-kn1216"
+        assert delta == arm_keys[arm], (path, delta)
+        assert not set(base) - set(y)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cfg = MegaMekConfig.load(path)
+        ref = MegaMekConfig.load(base_path)
+        for k, v in arm_keys[arm].items():
+            setattr(ref, k, v)
+        ref.exp_name = cfg.exp_name
+        assert dataclasses.asdict(cfg) == dataclasses.asdict(ref), path
+        assert cfg.total_timesteps == 3_000_000 and cfg.max_game_rounds == 40 and cfg.enemy_reach_channels
+        assert not cfg.predicted_reply_channels and not cfg.princess_reply_channels
+        assert cfg.ent_coef_end is None and "Downtown" not in cfg.board
+        assert cfg.seed == (9401 if s == "s1" else 9402)
+        assert r["evals"]["seeds"] == [1, 2] and "after" not in r
+        seen.append((cell, arm, s))
+    assert len(seen) == len(set(seen)) == 16
+    assert set(seen) == {(c, a, s) for c in _NP_CELLS for a in arm_keys for s in ("s1", "s2")}
+    assert [(c, a) for c, a, _ in seen[:4]] == [("locust_woodland", "kzero")] * 2 + [("preta_woodland", "kzero")] * 2

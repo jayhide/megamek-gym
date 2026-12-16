@@ -1,0 +1,57 @@
+# Known reply on the new Princess (D-028; docs/experiments/2026-12-16-known-reply-new-princess.md). Inbox name 99ze-known-reply-np.yaml.
+# Configs: configs/known_reply_np_1216/ = the cell's sb1202 config (open_board_retrain_1202/<cell>[_s9402].yaml) with
+# exp_name cnn-mir-<cell>-<arm>-kn1216 and, for kzero, known_reply_channels: true + known_reply_fill: zero
+# (tests/test_known_reply.py::test_new_princess_queue_configs). Arms reach (same-file control) and kzero x 4 cells
+# (Locust Woodland, Preta Woodland, Trebuchet Desert new; Hunchback Desert the anchor) x seeds 9401 / 9402 = 16 runs.
+# Evals: 2 x 1000 deterministic greedy episodes per run (eval seeds 1, 2), own config, chained.
+# 16 training entries + 32 chained evals = 48 commands, longest first. Estimate: ~93 training lane-h + ~4 eval
+# lane-h, ~13.5 h wall on 8 lanes (entry 'Cost').
+runs:
+- name: kn-locust-woodland-kzero-s1
+  config: configs/known_reply_np_1216/locust_woodland_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | locust woodland known reply, zero fill | seed 9401'}
+- name: kn-locust-woodland-kzero-s2
+  config: configs/known_reply_np_1216/locust_woodland_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | locust woodland known reply, zero fill | seed 9402'}
+- name: kn-preta-woodland-kzero-s1
+  config: configs/known_reply_np_1216/preta_woodland_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | preta woodland known reply, zero fill | seed 9401'}
+- name: kn-preta-woodland-kzero-s2
+  config: configs/known_reply_np_1216/preta_woodland_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | preta woodland known reply, zero fill | seed 9402'}
+- name: kn-locust-woodland-reach-s1
+  config: configs/known_reply_np_1216/locust_woodland_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | locust woodland reach only (control) | seed 9401'}
+- name: kn-locust-woodland-reach-s2
+  config: configs/known_reply_np_1216/locust_woodland_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | locust woodland reach only (control) | seed 9402'}
+- name: kn-preta-woodland-reach-s1
+  config: configs/known_reply_np_1216/preta_woodland_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | preta woodland reach only (control) | seed 9401'}
+- name: kn-preta-woodland-reach-s2
+  config: configs/known_reply_np_1216/preta_woodland_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | preta woodland reach only (control) | seed 9402'}
+- name: kn-treb-desert-kzero-s1
+  config: configs/known_reply_np_1216/treb_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | treb desert known reply, zero fill | seed 9401'}
+- name: kn-treb-desert-kzero-s2
+  config: configs/known_reply_np_1216/treb_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | treb desert known reply, zero fill | seed 9402'}
+- name: kn-hbk-desert-kzero-s1
+  config: configs/known_reply_np_1216/hbk_desert_kzero_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | hbk desert known reply, zero fill | seed 9401'}
+- name: kn-hbk-desert-kzero-s2
+  config: configs/known_reply_np_1216/hbk_desert_kzero_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | hbk desert known reply, zero fill | seed 9402'}
+- name: kn-treb-desert-reach-s1
+  config: configs/known_reply_np_1216/treb_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | treb desert reach only (control) | seed 9401'}
+- name: kn-treb-desert-reach-s2
+  config: configs/known_reply_np_1216/treb_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | treb desert reach only (control) | seed 9402'}
+- name: kn-hbk-desert-reach-s1
+  config: configs/known_reply_np_1216/hbk_desert_reach_s1.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | hbk desert reach only (control) | seed 9401'}
+- name: kn-hbk-desert-reach-s2
+  config: configs/known_reply_np_1216/hbk_desert_reach_s2.yaml
+  evals: {seeds: [1, 2], label: 'known reply new Princess 2026-12 | hbk desert reach only (control) | seed 9402'}
