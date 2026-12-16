@@ -850,6 +850,9 @@ class TestRules:
                 _o, _r, term, trunc, _i = env.step(env.action_space.sample())
                 done = term or trunc
                 entry = env._game.round_log[-1]
+                if "post_movement" not in entry["phase_snapshots"]:
+                    # the game ended in the movement phase: no firing to check
+                    continue
                 her = next(u for u in entry["phase_snapshots"]["post_movement"] if u["owner"] == 1)
                 if her["movement_type"] == "sprint":
                     sprints += 1
@@ -867,8 +870,9 @@ class TestRules:
                 _o, _r, term, trunc, _i = env.step(env.action_space.sample())
                 done = term or trunc
                 entry = env._game.round_log[-1]
+                # a game that ended in the movement phase has no snapshot after it
                 assert all(u["movement_type"] != "sprint"
-                           for u in entry["phase_snapshots"]["post_movement"])
+                           for u in entry["phase_snapshots"].get("post_movement", []))
 
 
 # ---------------------------------------------------------------------------
