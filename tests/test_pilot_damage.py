@@ -682,7 +682,7 @@ class TestUnconsciousMek:
         assert compute_to_hit(opp, u, w, game.board, game.los_table) == tn - 4
 
     def test_number_below_two_is_kept_and_a_two_hits(self):
-        """T-431: Java carries and reports the to-hit sum unclamped (0, -2 for
+        """Java carries and reports the to-hit sum unclamped (0, -2 for
         a running attacker next to a prone immobile mek; ``TargetRoll.getValue``,
         TargetRoll.java:103-105, no floor in ComputeToHit) and the dice are still
         rolled: ``bMissed = roll < toHit`` (WeaponHandler.java:1036), so a 2

@@ -102,8 +102,9 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
                 if name.endswith("_blown_off"):
                     # the sim's blow-off (firing.py's critical 12 on a limb):
                     # the location is lost with its mounts missing, so its
-                    # sinks keep dissipating (T-430; before, the replay lost it
-                    # below as destroyed by damage, sinks and all)
+                    # sinks keep dissipating (tohit-floor-and-missing-sinks
+                    # entry; the replay used to lose it below as destroyed by
+                    # damage, sinks and all)
                     gone = Location(LOC_NAMES.index(name[:-len("_blown_off")]))
                     if not unit.loc_destroyed[gone]:
                         unit.loc_destroyed[gone] = True

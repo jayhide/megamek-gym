@@ -55,7 +55,7 @@ class TestCritStateStepByStep:
 
 
     def test_blown_off_limb_keeps_its_sinks(self, trebuchet_blown_off_trace):
-        """T-430: a limb blown off by a critical 12 keeps its heat sinks in the
+        """A limb blown off by a critical 12 keeps its heat sinks in the
         heat capacity (``Entity.destroyLocation(loc, true)`` marks its mounts
         missing, Entity.java:13931-13962; ``Mek.getHeatCapacity`` skips only
         destroyed / breached / switched-off sinks, Mek.java:2386, and

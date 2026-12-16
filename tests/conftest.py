@@ -935,7 +935,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
          "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0, 0]})
     # The same duel at seed 10: in round 5 a critical 12 blows off the right leg
     # (its two sinks missing, still dissipating) and the right torso is destroyed
-    # (two sinks lost): Java 4 destroyed / capacity 14 (T-430, seed-repins entry).
+    # (two sinks lost): Java 4 destroyed / capacity 14 (tohit-floor-and-missing-sinks entry).
     tasks["trebuchet_blown_off_trace"] = lambda: _victim_duel(
         base_port + 66, TBT, 10,
         {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
@@ -1216,8 +1216,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # pilot_ko_rl_trace: the RL Trebuchet's pilot unconscious with 2 hits next to
     # the real Princess; the RL side neither moves nor fires. Princess keeps her
     # weapons, so she shoots (aimed shots at the immobile unit) and kicks. On the
-    # new Java (2026-12-16) seed 1 meets the floors and its to-hit numbers below
-    # 2 show T-431 (docs/TODO.md); so did seed 3 in one of three runs.
+    # new Java (2026-12-16) seed 1 meets the floors; its to-hit numbers below 2
+    # (Java's, unclamped) are the sim's since the tohit-floor-and-missing-sinks entry.
     tasks["pilot_ko_rl_trace"] = _covered("pilot_ko_rl_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 120, max_rounds=6,
         rl_unit=TBT, opponent_unit=TBT,

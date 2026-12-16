@@ -214,11 +214,12 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     if getattr(attacker, 'spotting', False):
         tn += 1
 
-    # No floor (T-431): Java's ToHitData carries the sum as it is
-    # (TargetRoll.getValue, TargetRoll.java:103-105) and reports it (0, -2);
-    # the dice are still rolled and a roll >= the number hits
-    # (WeaponHandler.java:1036), so anything below 3 always hits, and
-    # Princess's odds are Compute.oddsAbove(n <= 2) = 100 (Compute.java:426-428).
+    # No floor (docs/experiments/2026-12-16-tohit-floor-and-missing-sinks.md):
+    # Java's ToHitData carries the sum as it is (TargetRoll.getValue,
+    # TargetRoll.java:103-105) and reports it (0, -2); the dice are still
+    # rolled and a roll >= the number hits (WeaponHandler.java:1036), so
+    # anything below 3 always hits, and Princess's odds are
+    # Compute.oddsAbove(n <= 2) = 100 (Compute.java:426-428).
     return tn
 
 
