@@ -139,6 +139,80 @@ def test_find_path_memo_matches_search_per_enemy_hex(name):
         env.close()
 
 
+def _downtown(opp: str):
+    cfg = MegaMekConfig(backend="sim", board=DOWNTOWN, rl_unit="Trebuchet TBT-5S",
+                        opponent_unit=[opp], max_bv_ratio=0)
+    cfg.megamek_dir = "../megamek"
+    env = MegaMekSimEnv(config=cfg)
+    env.reset(seed=1)
+    return env
+
+
+def test_find_path_memo_searches_again_on_a_building_hex():
+    """The enemy on a building hex the enemy-free path enters: its leveling
+    cost changes the search (patching the step legality would be wrong), so
+    the memo searches again and returns the plain search's path."""
+    import copy
+    from megamek_gym.sim import princess_longrange as lr
+    env = _downtown("Locust LCT-1V")
+    try:
+        board = env._game.board
+        u = copy.deepcopy(env._game.opp_unit)
+        u.x, u.y, u.facing = 1, 6, 0
+        u.elevation_at = None
+        dests, dmg, e = [(7, 13), (6, 13), (7, 14), (6, 14), (5, 13), (6, 15), (5, 14)], 10.0, (2, 6)
+        memo: dict = {}
+        want = lr.find_path(u, board, dests, e, dmg)
+        got = lr.find_path(u, board, dests, e, dmg, memo=memo)
+        assert got == want
+        _closest, free, _touched = memo[(tuple(dests), dmg, False)]
+        # the branch taken: a hex to level, on the enemy-free path
+        assert lr.leveling_cost(board, e[0], e[1], dmg, u.run_mp) > lr.CANNOT_LEVEL
+        assert e in free.path
+        patched = lr._judged(u, board, lr._with_enemy(free, u, board, e), False, e, None)
+        assert patched != want
+        assert (want.steps, patched.steps) == ("RRFFRFLFFFFRFFF", "RFFRFFFRFFFLFRFFF")
+    finally:
+        env.close()
+
+
+def test_find_path_memo_building_hexes_on_path_random_starts():
+    """Random starts and destinations on Downtown: with the enemy on each
+    building hex of the enemy-free path, memo == plain search."""
+    import copy
+    import random
+    from megamek_gym.sim import princess_longrange as lr
+    rnd = random.Random(7)
+    checked = 0
+    for name in ("Locust LCT-1V", "Hunchback HBK-4G"):
+        env = _downtown(name)
+        try:
+            board, base = env._game.board, env._game.opp_unit
+            for _ in range(60):
+                u = copy.deepcopy(base)
+                u.x, u.y, u.facing = rnd.randrange(board.width), rnd.randrange(board.height), rnd.randrange(6)
+                u.elevation_at = None
+                dests = lr.destinations([(rnd.randrange(board.width), rnd.randrange(board.height))])
+                dmg = rnd.choice([5.0, 10.0, 20.0, 40.0])
+                memo: dict = {}
+                try:
+                    lr.find_path(u, board, dests, None, dmg, memo=memo)
+                except Exception:       # a random start the rules do not allow
+                    continue
+                lp = memo[(tuple(dests), dmg, False)][1]
+                if lp is None:
+                    continue
+                for e in set(lp.path):
+                    if board._bldg_cf[e[0]][e[1]] <= 0 or e == (u.x, u.y):
+                        continue
+                    assert lr.find_path(u, board, dests, e, dmg, memo=memo) == \
+                        lr.find_path(u, board, dests, e, dmg), (name, (u.x, u.y, u.facing), dests, dmg, e)
+                    checked += 1
+        finally:
+            env.close()
+    assert checked >= 20
+
+
 if __name__ == "__main__":
     if "--record" not in sys.argv:
         sys.exit("usage: test_reply_equivalence.py --record")
