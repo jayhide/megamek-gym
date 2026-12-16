@@ -1,9 +1,11 @@
 """TacOps sprinting against Java's games and dice (no JVM).
 
 tests/data/sprint_states.json.gz (built by tools/validation/sprint_states.py
-from dual-bot Java games with the ``tacops_sprint`` option on, megamek branch
-``rl-sprint``) holds every sprint the scripted units made and every round in
-which one sprinted. Compared here:
+from dual-bot Java games with the ``tacops_sprint`` option on; re-collected
+2026-12-16 on the merged upstream Java, megamek ``6463b6e96d``, entry
+docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md) holds every
+sprint the scripted units made and every round in which one sprinted.
+``KNOWN_MOVES``: the moves the sim does not replay exactly (none). Compared here:
 
 * ``TestSprintMoves``: each sprint replayed through ``Game._execute_move`` on
   Java's path and dice: the piloting rolls the move makes (getting up,
@@ -33,11 +35,13 @@ from pathlib import Path
 import pytest
 
 from megamek_gym.pytest_plugin import megamek_dir_for
+from megamek_gym.sim import firing
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.heat import apply_heat
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.unit import LOC_NAMES, Location, Unit
+from tests.sim_validation.fire_exchange import java_blows_limb_off
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
 from tests.test_skid import _JavaDice, _split
 from tests.test_skid_unit import _java_crits
@@ -62,20 +66,33 @@ def java_sprints(request):
 
 def _dice(rec):
     """The dice of *rec*'s move in Java's order (``seq``): piloting rolls (and
-    the fall's direction die after a failed one), hit locations, critical
-    rolls (the slots they destroyed: ``_java_crits``), pilot rolls, the
-    basement roll of a building hex a skid enters (``building_events``)."""
+    the fall's direction die after a failed one), hit locations (a 1d6 for the
+    kick / punch tables of a fall into a basement), critical rolls (the slots
+    they destroyed: ``_java_crits``), pilot rolls, the basement roll of a
+    building hex a skid enters and the direction die of a fall into that
+    basement (``building_events``; read off ``basement_fall``'s facings, 6 =
+    no turn, before that fall's other dice: ``test_skid_unit._dice``)."""
     events = [(p["seq"], "psr", p) for p in rec["psrs"]]
     events += [(h["seq"], "hit", h) for h in rec["hit_locations"]]
     events += [(c["seq"], "crew", c) for c in rec["crew_rolls"]]
     events += [(c["seq"], "crit", c) for c in rec["crits"]]
-    events += [(e["seq"], "basement", e) for e in rec.get("building_events", ())
-               if e["kind"] == "basement_roll"]
+    events += [(e["seq"], "bldg", e) for e in rec.get("building_events", ())]
     out = []
+    last_bldg = 0
     for _seq, kind, e in sorted(events, key=lambda t: t[0]):
+        if kind == "bldg":
+            if e["kind"] == "basement_roll":
+                out += _split(e["value"])
+            elif e["kind"] == "basement_fall":
+                out.insert(last_bldg, (e["value2"] - e["value"]) % 6 or 6)
+            last_bldg = len(out)
+            continue
         if kind == "crew" and e["roll"] < 0:
             continue                    # an automatic roll: no dice
-        out += _split(e["value"] if kind == "basement" else e["roll"])
+        if kind == "hit" and e["table"] in ("kick", "punch"):
+            out.append(e["roll"])       # 1d6 tables
+            continue
+        out += _split(e["roll"])
         if kind == "psr" and not e["passed"]:
             out.append(("fall", e["fall_facing"]))
     return out
@@ -108,10 +125,14 @@ def _up_to(rec, seq):
 
 def _crit_record(rec):
     """*rec* in the shape ``test_skid_unit._java_crits`` reads: every critical
-    roll of the move is the moving unit's."""
+    roll of the move is the moving unit's. A 12 on a limb (Java's
+    ``<loc>_blown_off``, written whether or not the limb goes) is no slot:
+    left out here, its outcome compared by ``replay``."""
     eid = rec["before"]["id"]
     return {"before": rec["before"], "other": rec["other"],
-            "roll_log": {"crits": [dict(c, entity_id=eid) for c in rec["crits"]]}}
+            "roll_log": {"crits": [dict(c, entity_id=eid, crits_applied=[
+                n for n in c["crits_applied"] if not n.endswith("_blown_off")])
+                for c in rec["crits"]]}}
 
 
 def replay(rec, megamek_dir, rng=None, errors=None):
@@ -159,15 +180,35 @@ def replay(rec, megamek_dir, rng=None, errors=None):
     move = dict(rec["move"], path=tuple(map(tuple, rec["move"]["path"])), is_sprint=True)
     game.rng = rng = _JavaDice(_dice(rec), me) if rng is None else rng
     errors = [] if errors is None else errors
-    with _java_crits(_crit_record(rec), errors) as left:
-        try:
-            info = game._execute_move(me, [move], 0, (other["x"], other["y"]))
-        except IndexError:
-            if not isinstance(rng, _JavaDice):
-                raise
-            info = None                 # Java's dice used up: the move went on in Java's next turn
+    # a 12 on a limb: the sim's outcome against Java's rule
+    # (``fire_exchange.java_blows_limb_off``, on the unit at the roll)
+    twelves = [c["location"] for c in rec["crits"]
+               for n in c["crits_applied"] if n.endswith("_blown_off")]
+    blows = []
+    limb_blows_off = firing.limb_blows_off
+
+    def spy_blows(target, loc):
+        got = limb_blows_off(target, loc)
+        if target is me:
+            blows.append((LOC_NAMES[loc], got, java_blows_limb_off(target, loc)))
+        return got
+    firing.limb_blows_off = spy_blows
+    try:
+        with _java_crits(_crit_record(rec), errors) as left:
+            try:
+                info = game._execute_move(me, [move], 0, (other["x"], other["y"]))
+            except IndexError:
+                if not isinstance(rng, _JavaDice):
+                    raise
+                info = None                 # Java's dice used up: the move went on in Java's next turn
+    finally:
+        firing.limb_blows_off = limb_blows_off
     errors += [f"Java's criticals {list(q)} not applied in the sim"
                for q in left.values() if q]
+    if [b[0] for b in blows] != twelves[:len(blows)] or (info is not None and len(blows) != len(twelves)):
+        errors.append(f"12s on a limb: sim {blows}, Java {twelves}")
+    errors += [f"{loc}: the sim blows the limb off {got}, Java's rule {java}"
+               for loc, got, java in blows if got != java]
     return me, info, getattr(rng, "remaining", 0), targets
 
 
@@ -194,6 +235,13 @@ def _state_diffs(me, after, mp=True):
 
 _JAVA_MOVED = _JAVA_MOVED_TO_PYTHON
 
+# Sprints the sim does not replay as Java did, each with its owner
+# (docs/TODO.md). None: Downtown:Locust:3:6 (a fall into a basement in the
+# middle of a sprint's skid, no roll of its own) avoids pilot damage on Java's
+# ``getBasePilotingRoll()``, which reads the pre-move ``moved`` (no +2
+# "Sprinting": target 5; ``Unit.java_moved``)
+KNOWN_MOVES: dict[str, str] = {}
+
 
 def _not_replayed(r) -> str | None:
     """Why a sprint is left out of the replay (counted by the tests)."""
@@ -212,11 +260,11 @@ class TestSprintMoves:
     def test_fixture(self, java_sprints):
         _, data = java_sprints
         moves = data["moves"]
-        assert len(moves) == 367
-        assert sum(bool(r["psrs"]) for r in moves) == 135
+        assert len(moves) == 411
+        assert sum(bool(r["psrs"]) for r in moves) == 149
         assert Counter(p["trigger"] for r in moves for p in r["psrs"]) == {
-            "running & turning on pavement": 130, "getting up": 44}
-        assert sum(r["before"]["prone"] for r in moves) == 50
+            "running & turning on pavement": 152, "getting up": 45}
+        assert sum(r["before"]["prone"] for r in moves) == 45
         assert {r["unit"].split()[0] for r in moves} == {
             "Locust", "Jenner", "Trebuchet", "Preta", "Hunchback", "UrbanMech"}
 
@@ -242,12 +290,12 @@ class TestSprintMoves:
                     if s.get("is_sprint")}
             if (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"]) not in sims:
                 missing.append(r["id"])
-        # City (Downtown): the sim's search keeps another 8-hex path to the end
-        # state (Java's 9-hex path, success 0.300352 in both, is never accepted
-        # by the sim's one-path-per-node search): the path-identity class of the
-        # paved boards (docs/sim-status.md "Sprint")
-        assert missing == ["Downtown:Locust:0:10"], missing
-        assert dict(n) == {"compared": 339, "skipped": 28}, dict(n)
+        # (the old-Java set's one exception, a 9-hex Downtown path the sim's
+        # one-path-per-node search never accepts -- the path-identity class of
+        # the paved boards, docs/sim-status.md "Sprint" -- is not among the
+        # merged Java's sprints)
+        assert missing == [], missing
+        assert dict(n) == {"compared": 382, "skipped": 29}, dict(n)
 
     def test_moves_replayed_on_javas_dice(self, java_sprints):
         """Every sprint the sim can play as Java did, on Java's path and dice:
@@ -302,16 +350,17 @@ class TestSprintMoves:
                 bad.append((r["id"], diffs))
                 continue
             n[kind] += 1
-        assert not bad, bad[:10]
+        assert sorted(b[0] for b in bad) == sorted(KNOWN_MOVES), bad[:10]
+        assert all(b[1] == "criticals / dice ran out" and b[2] == [] for b in bad), bad
         assert dict(n) == {
-            "exact: move": 157, "exact: round": 127, "exact: firing phase": 16,
-            "exact: rolls": 27,
-            "with a critical roll": 2,
+            "exact: move": 186, "exact: round": 154, "exact: firing phase": 8,
+            "exact: rolls": 20,
+            "with a critical roll": 8,
             "skipped: critical with its dice inside its record": 1,
-            "skipped: alone (the other unit gone)": 6,
-            "skipped: unconscious pilot (the sim gives such a unit no move)": 6,
+            "skipped: alone (the other unit gone)": 4,
+            "skipped: unconscious pilot (the sim gives such a unit no move)": 9,
             "skipped: Java's further turn after a fall (the sim: one decision per round)": 16,
-            "skipped: followed by a further turn (the sim keeps trying in the same move)": 11,
+            "skipped: followed by a further turn (the sim keeps trying in the same move)": 13,
         }, dict(n)
 
     def test_moves_up_to_the_end_of_javas_record(self, java_sprints):
@@ -346,9 +395,9 @@ class TestSprintMoves:
             n["piloting rolls"] += len(java_targets)
         assert not bad, bad[:10]
         assert dict(n) == {
-            "followed by a further turn (the sim keeps trying in the same move)": 11,
+            "followed by a further turn (the sim keeps trying in the same move)": 13,
             "Java's further turn after a fall (the sim: one decision per round)": 16,
-            "critical cut": 1, "with a critical roll": 6, "piloting rolls": 34,
+            "critical cut": 1, "with a critical roll": 3, "piloting rolls": 35,
         }, dict(n)
 
     def test_targets_carry_plus_two(self, java_sprints):
@@ -375,7 +424,7 @@ class TestSprintMoves:
                 assert targets[0] == r["psrs"][0]["target_number"] - 2, r["id"]
         finally:
             Unit.base_piloting_target = orig
-        assert len(rolled) == 105
+        assert len(rolled) == 109
 
     def test_heat_of_the_move(self, java_sprints):
         """Java's heat-phase buildup of the unit that sprinted against the
@@ -394,6 +443,9 @@ class TestSprintMoves:
             if r["heat"]["weapons_fired"]:
                 n["fired: not compared"] += 1
                 continue
+            if r["id"] in KNOWN_MOVES:
+                n["not replayed: " + KNOWN_MOVES[r["id"]]] += 1
+                continue
             me, _i, _d, _t = replay(r, megamek_dir)
             me.heat = 0
             me.engine_hits = 0
@@ -403,8 +455,8 @@ class TestSprintMoves:
             n[(r["heat"]["moved"], r["heat"]["buildup"])] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            ("MOVE_SPRINT", 3): 277, ("MOVE_SPRINT", 4): 13, ("MOVE_SKID", 2): 16,
-            ("MOVE_SKID", 3): 2, ("MOVE_RUN", 3): 1, "fired: not compared": 8,
+            ("MOVE_SPRINT", 3): 330, ("MOVE_SPRINT", 4): 5, ("MOVE_SKID", 2): 24,
+            ("MOVE_SKID", 3): 1, "fired: not compared": 3,
         }, dict(n)
 
 
@@ -426,7 +478,7 @@ class TestSprintRounds:
                 n["shots by others"] += 1
             for pa in rnd["physical_attacks"]:
                 assert pa["attacker_id"] not in sprinted, rnd["id"]
-        assert dict(n) == {"sprinted units": 55, "shots by others": 47}, dict(n)
+        assert dict(n) == {"sprinted units": 51, "shots by others": 18}, dict(n)
 
     def test_fire_reports_match(self, java_sprints):
         """Every weapon of both units in every round with a sprint: Java's
@@ -472,9 +524,9 @@ class TestSprintRounds:
                                     w.python_tn, w.java_desc))
         assert not bad, bad[:10]
         assert dict(n) == {
-            "weapons": 861, "at a sprinted target": 128, "sprinted attacker": 388,
-            "left out: unconscious attacker": 7, "left out: prone, other arm": 2,
-            "skipped: missing unit dict in observation": 2,
+            "weapons": 933, "at a sprinted target": 123, "sprinted attacker": 443,
+            "left out: unconscious attacker": 5,
+            "skipped: missing unit dict in observation": 4,
         }, dict(n)
 
     def test_reconstruct_reads_sprint(self):
@@ -585,13 +637,14 @@ class TestSprintMelee:
                 rl.movement_type = "sprint"
         assert not bad, bad
         assert dict(n) == {
-            ("MOVE_SPRINT", "kick"): 37, ("MOVE_SPRINT", "punch"): 22,
-            ("MOVE_RUN", "kick"): 12, ("MOVE_RUN", "punch"): 9,
-            ("MOVE_WALK", "kick"): 16, ("MOVE_WALK", "punch"): 11, ("MOVE_NONE", "kick"): 9,
-            "left out: the RL unit moved first (her move is in no observation)": 188,
-            "left out: Java's further turn after a fall": 19,
-            "left out: the RL unit's pilot is unconscious (the sim: no move)": 14,
-            "left out: the RL unit fell in its move": 5,
+            ("MOVE_SPRINT", "kick"): 40, ("MOVE_SPRINT", "punch"): 29,
+            ("MOVE_RUN", "kick"): 16, ("MOVE_RUN", "punch"): 6,
+            ("MOVE_WALK", "kick"): 19, ("MOVE_WALK", "punch"): 23, ("MOVE_NONE", "kick"): 5,
+            ("MOVE_NONE", "punch"): 2,
+            "left out: the RL unit moved first (her move is in no observation)": 165,
+            "left out: Java's further turn after a fall": 28,
+            "left out: the RL unit's pilot is unconscious (the sim: no move)": 3,
+            "left out: the RL unit fell in its move": 8,
         }, dict(n)
 
     def test_princess_guess_of_a_sprinted_enemys_kick(self, java_sprints):
@@ -602,10 +655,10 @@ class TestSprintMelee:
         against ``princess_physical.my_kick_tn`` / ``their_kick_tn`` -- an
         enemy that sprinted cannot kick (Compute.getAttackerMovementModifier:
         AUTOMATIC_FAIL "attacker sprinted", Compute.java:2822-2825; the sim:
-        no guess). Java's Princess ranks no sprint path of her own here (her
-        sprints are decorations of her long-range list, PathDecorator.java:
-        132, not ported), so her ``TH_TAR_SPRINT`` (FireControl.java:384-387)
-        is not pinned by these games."""
+        no guess). The merged Java's Princess ranks sprint paths of her own
+        next to the RL unit too (72 paths): no kick of hers, and her guess of
+        the enemy's kick at her with ``TH_TAR_SPRINT`` (FireControl.java:
+        384-387), exact as well."""
         from megamek_gym.sim import princess_physical as pp
         from tests.test_princess_physical import _move, _tn, obs_pair
         from tools.validation.princess_physical_states import PATH_FIELDS
@@ -624,18 +677,19 @@ class TestSprintMelee:
                     if (r["x"], r["y"]) == tuple(st["en"]) or (r["prone"] and r["mp"] > 0):
                         n["paths left out (enemy hex / prone turn)"] += 1
                         continue
-                    assert r["mt"] != "MOVE_SPRINT"
                     m = _move(r)
                     sim = (pp.my_kick_tn(m, me, ctx, board), pp.their_kick_tn(m, me, ctx, board))
                     java = (_tn(r["my_tn"]), _tn(r["their_tn"]))
                     n["paths"] += 1
                     n["paths: enemy sprinted"] += st["emoved"] == "MOVE_SPRINT"
+                    n["paths: her sprint"] += r["mt"] == "MOVE_SPRINT"
                     if sim != java:
                         bad.append((g["unit"], g["seed"], st["round"], r, sim, java))
         assert not bad, bad[:5]
         assert dict(n) == {
-            "decisions: enemy MOVE_SPRINT": 91, "decisions: enemy MOVE_RUN": 55,
-            "decisions: enemy MOVE_WALK": 35, "decisions: enemy MOVE_NONE": 36,
-            "paths": 15090, "paths: enemy sprinted": 6377,
-            "paths left out (enemy hex / prone turn)": 40,
+            "decisions: enemy MOVE_SPRINT": 85, "decisions: enemy MOVE_RUN": 49,
+            "decisions: enemy MOVE_WALK": 47, "decisions: enemy MOVE_NONE": 14,
+            "decisions: enemy MOVE_JUMP": 1,
+            "paths": 13245, "paths: enemy sprinted": 5931, "paths: her sprint": 72,
+            "paths left out (enemy hex / prone turn)": 20,
         }, dict(n)

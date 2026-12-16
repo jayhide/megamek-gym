@@ -95,12 +95,14 @@ def _physical_games() -> dict:
 
 
 def _physical() -> dict[str, list[str]]:
-    """Errors per stored physical game (Princess direction)."""
+    """Errors per stored physical game (Princess direction), without the
+    games' pinned ones (``test_physical_replay_games.KNOWN``)."""
     from megamek_gym.sim.board import BOARD
+    from tests.test_physical_replay_games import _new_errors
     out = {}
     for tag, rec in _physical_games().items():
-        out[tag] = physical_exchange.validate_physical_trace(
-            physical_exchange.trace_from_record(rec), BOARD).errors
+        out[tag] = _new_errors(physical_exchange.validate_physical_trace(
+            physical_exchange.trace_from_record(rec), BOARD).errors, tag)
     return out
 
 
@@ -136,16 +138,17 @@ SETS = {"physical": _physical, "fire": _fire, "breach": _breach}
 
 # compared live locations with Java's -3, front / rear, per set
 LIVE_OVERSHOOT = {
-    "physical": {"front": 322, "rear": 41},     # 315 before the exploded units were compared
-    "fire": {"front": 3, "rear": 13},
+    # physical and fire: the sets re-collected 2026-12-16 on the merged Java
+    "physical": {"front": 1095, "rear": 214},
+    "fire": {"front": 27, "rear": 24},
     "breach": {"front": 1550, "rear": 111},
 }
 
 # what each mutation makes fail, per set: the number of games / duels /
 # episodes and moves with an error (breach: 13 + 13 and 6 + 7)
 CAUGHT = {
-    ("physical", "exact"): 26, ("physical", "rear_side"): 9,
-    ("fire", "exact"): 4, ("fire", "rear_side"): 2,
+    ("physical", "exact"): 67, ("physical", "rear_side"): 53,
+    ("fire", "exact"): 7, ("fire", "rear_side"): 6,
     ("breach", "exact"): 26, ("breach", "rear_side"): 13,
 }
 

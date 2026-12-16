@@ -14,8 +14,9 @@ Two checks, both exact:
    the megamek source tree (CI checks out boards only).
 
 2. Stored Java records. Every missile attack in the stored roll logs
-   (``tests/data``) whose ``cluster_hits`` is set must be a value the sim's table
-   gives for that rack at some roll, with the AMS modifier when the target carries
+   (``tests/data``; at least one per rack size a supported unit carries) whose
+   ``cluster_hits`` is set must be a value the sim's table gives for that rack at
+   some roll, with the AMS modifier when the target carries
    AMS. Java's roll log does not carry the cluster roll (MissileWeaponHandler.java
    ``recordWeaponAttack(..., -1, hits)``: ``Compute.missilesHit`` rolls internally),
    so no record pins a (rack, roll) cell; a record that ever does carry one is
@@ -40,7 +41,8 @@ from megamek_gym.sim.unit import CLUSTER_HITS, UNIT_TEMPLATES, cluster_hits
 DATA = Path(__file__).parent / "data"
 COMPUTE_JAVA = Path("megamek") / "src" / "megamek" / "common" / "compute" / "Compute.java"
 # Stored Java records with missile attacks (roll_log.weapon_attacks entries).
-RECORD_FILES = ("building_fire_states", "building_same_attack_states", "sprint_states")
+RECORD_FILES = ("building_fire_states", "building_same_attack_states", "sprint_states",
+                "cluster_states")
 AMS_MOD = -4   # MissileWeaponHandler.getAMSHitsMod, one standard AMS
 
 # Rack sizes the sim can be asked about: every cluster weapon of a template, every
@@ -168,9 +170,16 @@ def _missile_records():
 class TestJavaRecords:
     def test_records_are_table_values(self):
         recs = _missile_records()
-        # 45 missile attacks (42 SRM 6, 3 SRM 4) in the fixtures when written;
-        # a regenerated fixture changes the count: re-read the coverage.
-        assert len(recs) == 45, len(recs)
+        # 56 missile attacks: 51 SRM 6 (35 building fire, 10 building attack,
+        # 6 sprint) and 5 SRM 4 (cluster_states, tools/validation/
+        # cluster_states.py), all on the merged Java (megamek 6463b6e96d); a
+        # regenerated fixture changes the count: re-read the coverage.
+        assert len(recs) == 56, len(recs)
+        # at least one record per rack size a supported unit carries
+        carried = {w.cluster_size for t in UNIT_TEMPLATES.values()
+                   for w in t.weapons if w.is_cluster}
+        per_rack = {rack: sum(r[2] == rack for r in recs) for rack in sorted(carried)}
+        assert all(n >= 1 for n in per_rack.values()), per_rack
         bad = []
         for name, weapon, rack, has_ams, roll, hits in recs:
             mods = (0, AMS_MOD) if has_ams else (0,)
