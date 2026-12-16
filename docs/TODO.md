@@ -250,7 +250,6 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-285** The hit-table boundary replay turns the target by script even when its pilot is unconscious and Java left it standing (`boundary_hill_right` / `boundary_edge_right` at the new dice, round 15): a fixture failure that reads as a rules difference. *Next:* Skip or model the knocked-out rounds in `fire_exchange` when re-pinning (T-280). [2026-12-16](experiments/2026-12-16-upstream-sync.md)
 
 - **T-292** `JavaProcess` sets `PR_SET_PDEATHSIG`, which fires when the starting *thread* exits, not the process: a JVM started from a short-lived thread gets SIGTERM. *Next:* check which pools start JVMs from worker threads that end before the JVM is done; a test with a thread-started fake `java`; S. (found by the phase 1 agent, 2026-12-15)
-- **T-294** `test_validate_caches_los.py::test_princess_ranked_after_the_rl_move[rl_prone / her_prone]` fails by chance (seen twice on 2026-12-15, new Java): the unseeded Java game can end in round 1 before a round where the RL unit moves first. *Next:* seed the game or play until such a round, bounded; S.
 
 ### Java bridge
 

@@ -30,6 +30,14 @@ and line of sight (``princess.java_table_los``, ``LosTable.los_at``):
 Nothing about Princess's decisions is checked: the game goes on (every observation
 arrives) and the Java log has no cache mismatch.
 
+The game needs a round in which the RL unit moves first, and Princess fires (the
+RL side does not), so a game can end before one (T-294: twice on 2026-12-15, ended
+in round 1). Each scenario plays seeded games on the fixed sequence ``SEEDS`` until
+one has such a round, bounded, and fails with each seed's result when none does
+(the pattern of ``tests/sim_validation/coverage.py``; a seed fixes the dice, not
+necessarily Princess's tie-breaks). Every game played is checked for a cache
+mismatch and a timeout.
+
 Usage:
     poetry run pytest -m integration --megamek-dir ../megamek -k validate_caches_los -v
 """
@@ -46,6 +54,7 @@ DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
 TBT = "Trebuchet TBT-5S"
 ROUNDS = 6
 STEP_TIMEOUT_S = 60
+SEEDS = (1, 2, 3, 4, 5)       # rng_seed per attempt, in order, until a round moved first
 
 # name: (board, RL start, Princess start, seat RL?, seat Princess?)
 # A seat spec is the inject_state placement made before every RL turn.
@@ -89,7 +98,7 @@ def _play(sock, reader, rl_seat, her_seat) -> dict:
             return {"round": obs["round"], "rl_first": rl_first, "ended": False}
 
 
-def _run(megamek_dir, port, scenario) -> dict:
+def _run(megamek_dir, port, scenario, seed) -> dict:
     from megamek_gym.java_process import JavaProcess
 
     board, rl_hex, her_hex, rl_seat, her_seat = SCENARIOS[scenario]
@@ -97,7 +106,7 @@ def _run(megamek_dir, port, scenario) -> dict:
         megamek_dir=str(megamek_dir), rl_unit=TBT, opponent_unit=TBT, board=board, port=port,
         timeout_minutes=5, max_rotating_round_saves=0, firing_strategy="none",
         max_game_rounds=ROUNDS + 4, rl_fixed_coords=rl_hex, opponent_fixed_coords=her_hex,
-        validate_caches=True,
+        validate_caches=True, rng_seed=seed,
     )
     log_path = java.megamek_dir / f"rl_java_{port}.log"
     java.start()
@@ -126,7 +135,23 @@ def _run(megamek_dir, port, scenario) -> dict:
                 pass
         java.stop()
     log = log_path.read_text(errors="replace") if log_path.exists() else ""
-    return {"result": result, "error": error, "log": log, "log_path": log_path}
+    return {"seed": seed, "result": result, "error": error, "log": log, "log_path": log_path}
+
+
+def _moved_first(game) -> bool:
+    return game["result"] is not None and game["result"]["rl_first"] >= 1
+
+
+def _until_moved_first(megamek_dir, port, scenario) -> list[dict]:
+    """Seeded games in `SEEDS` order until one has a round the RL unit moved first
+    (or a game times out: that is the failure to report); every game played."""
+    played = []
+    for seed in SEEDS:
+        g = _run(megamek_dir, port, scenario, seed)
+        played.append(g)
+        if g["error"] is not None or _moved_first(g):
+            break
+    return played
 
 
 @pytest.fixture(scope="module")
@@ -136,7 +161,7 @@ def games(request, megamek_dir, base_port):
     from megamek_gym.pytest_plugin import jvm_pool_workers
     names = list(SCENARIOS)
     with ThreadPoolExecutor(max_workers=jvm_pool_workers(request.config, len(names))) as pool:
-        futures = {n: pool.submit(_run, megamek_dir, base_port + 62 + i, n)
+        futures = {n: pool.submit(_until_moved_first, megamek_dir, base_port + 62 + i, n)
                    for i, n in enumerate(names)}
         return {n: f.result() for n, f in futures.items()}
 
@@ -146,17 +171,20 @@ def games(request, megamek_dir, base_port):
 class TestValidateCachesLos:
     def test_no_cache_mismatch(self, games, scenario):
         """The validator raises nothing on a line of sight outside the table's promise."""
-        g = games[scenario]
-        mismatches = [ln for ln in g["log"].splitlines() if "cache mismatch" in ln]
-        assert not mismatches, f"{g['log_path']}: {mismatches[:3]}"
+        for g in games[scenario]:
+            mismatches = [ln for ln in g["log"].splitlines() if "cache mismatch" in ln]
+            assert not mismatches, f"seed {g['seed']}, {g['log_path']}: {mismatches[:3]}"
 
     def test_game_goes_on(self, games, scenario):
         """Princess moves in every round: no observation times out."""
-        g = games[scenario]
-        assert g["error"] is None, f"no observation within {STEP_TIMEOUT_S} s ({g['log_path']})"
+        for g in games[scenario]:
+            assert g["error"] is None, \
+                f"seed {g['seed']}: no observation within {STEP_TIMEOUT_S} s ({g['log_path']})"
 
     def test_princess_ranked_after_the_rl_move(self, games, scenario):
         """The setup bites: in some round the RL unit moved first, so she ranked her
         paths against a moved enemy (the estimate that reads the LOS cache)."""
-        g = games[scenario]
-        assert g["result"] is not None and g["result"]["rl_first"] >= 1
+        played = games[scenario]
+        assert _moved_first(played[-1]), \
+            "no seed gave a round the RL unit moved first: " + \
+            "; ".join(f"seed {g['seed']}: {g['result']}" for g in played)
