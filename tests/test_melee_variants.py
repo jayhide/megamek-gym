@@ -353,11 +353,12 @@ def test_finish_round_is_step_tail(runner):
 def test_search_arm_seeded_and_counts(runner):
     s1 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
     s2 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
-    # seeds 37, 40 and 42: RL physical decisions (39 and 45 until the 2026-12-16
-    # upstream-port integration; 40, 46, 47 until Princess's closing incentive
-    # changed the games, T-214)
-    a = mv.run(runner, "search", 8, 37, s1)
-    assert a == mv.run(runner, "search", 8, 37, s2)
+    # seeds 37, 40, 42, 52, 54, 55, 56: RL physical decisions, 7 against the
+    # floor of 3 (8 games and 3 decisions until integ-followups added margin;
+    # 39 and 45 until the 2026-12-16 upstream-port integration; 40, 46, 47
+    # until Princess's closing incentive changed the games, T-214)
+    a = mv.run(runner, "search", 20, 37, s1)
+    assert a == mv.run(runner, "search", 20, 37, s2)
     assert sum(len(g["search"]) for g in a) >= 3
     for g in a:
         for d in g["search"]:

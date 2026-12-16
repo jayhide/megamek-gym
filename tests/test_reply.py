@@ -186,13 +186,14 @@ class TestPrediction:
         trajectories; 5 of 39 on seeds 120-125 before her closing incentive,
         T-214, 2026-12-16, which left 1 of 31 there: two seeds added; 1 of
         42 since the 2026-12-16 upstream-port integration, new trajectories:
-        she sprints rarely now, 1 of 120 compared rounds on seeds 120-144,
-        so no seed is added).
+        she sprints rarely now, 1 of 120 compared rounds on seeds 120-144;
+        seeds 137 and 145 added, 3 of 54, found by appending seeds to the
+        stream: the hex draw runs on across seeds).
         Against the sim's Princess, as above."""
         stats: dict = {}
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
-            DESERT, seeds=range(120, 128), stats=stats, allow_sprint=True)
-        assert (n, stats.get("sprint", 0)) == (42, 1)
+            DESERT, seeds=[*range(120, 128), 137, 145], stats=stats, allow_sprint=True)
+        assert (n, stats.get("sprint", 0)) == (54, 3)
         assert misses == [] and hex_ok == face_ok == n
         assert second_n > 0 and second_ok == second_n
 

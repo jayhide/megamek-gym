@@ -72,13 +72,13 @@ Owners of the Downtown residue: T-038 (building hazard), T-213, T-451, T-453, T-
 | `test_terminal_reward` late endings: urbie punch / hbk heat / jenner heat / urbie heat | new seed | 34 / 186 / 50 / 53 -> 83 / 3330 / 144 / 74 |
 | `test_damage_timing` terminal pending | new seed | 37, 74 -> 60, 183 (same pending sets) |
 | `test_no_contact_cost` recomputation `[los]`, `[los_range]` | new seed | range(1, 9) -> range(1, 12) |
-| `test_melee_variants` search-arm counts / alike limbs | new seed | seed_base 39 -> 37 / 0 -> 6 |
+| `test_melee_variants` search-arm counts / alike limbs | new seed | seed_base 39 -> 37 / 0 -> 6; integ-followups: search arm 8 -> 20 games, 3 -> 7 decisions (floor 3) |
 | `test_rl_physical` princess mode `[pair2]` | new seed | range(12) -> range(12) + [46, 107, 175] |
 | `test_engage_value` skip unstalled | new seed | seed_base 2000 -> 2016 |
 | `test_outcome_parity` legged Princess | new seed | 257 (leg r7 of 9) -> 281 (leg r19 of 41) |
 | `test_eval_seeding` stream scheme | new exact value | 8 episode returns (derived streams unchanged) |
 | `test_pred_reply` oracle-hex block | new exact value | 318 -> 423; (316, 27) -> (421, 19) |
-| `test_reply` sprinting reply | new exact value | (37, 3) -> (42, 1), 42 / 42 exact |
+| `test_reply` sprinting reply | new exact value | (37, 3) -> (42, 1), 42 / 42 exact; integ-followups: seeds 137, 145 added, (54, 3), all exact |
 | `test_game_hash` `test_rl_physical_cells_play_rl_attacks` (2) | other cells | T-580 (integ-followups): on the long RL-physical cells, seeds 1000-1007: Hunchback 8 / 3, random Preta 21 / 11 / 8 off-rule |
 
 Observed on the way: the new Princess is rarely adjacent to a closing UrbanMech on level ground (Hunchback games,
