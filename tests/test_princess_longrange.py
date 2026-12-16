@@ -2,21 +2,24 @@
 (``sim/princess_longrange.py``) against the real Princess.
 
 The fixture (``tests/data/princess_longrange_states.json.gz``, written by
-``tools/validation/princess_path_states.py --compact --no-heatmap`` from
-Java games played with the long-range dump of megamek branch ``rl-mtc-dump``)
+``tools/validation/princess_path_states.py --compact`` from upstream Princess
+games, megamek ``3954a1b63b``, four boards x six mirrors, five games a cell)
 holds, per real-Princess move decision: the units, her unit-path list and the
-set she ranked, the herding anchor and her armor total as Java logged them at
-the decision, and the ``lr`` record — the last long-range path search of
-the round (destinations in Java's set order, the closest one, the ground and
-the jump path with their costs, the board's building damage), every
-``rankPaths`` pass, and the list ``getMovePathsAndSetNecessaryTargets``
-built (per long-range path: the clipped path, its decorations, the similar
-unit paths).
+set she ranked, the herding anchor, her armor total as Java logged it at the
+decision, the end-phase records her enemy heat map is rebuilt from, her
+posture inputs, and the ``lr`` record -- her long-range path search where she
+built it (upstream builds it at its first use, under ``MoveToContact``:
+destinations in Java's set order, the closest one, the ground and the jump
+path with their costs, the board's building damage), every ``rankPaths``
+pass, and the list ``getMovePathsAndSetNecessaryTargets`` built (per
+long-range path: the clipped path, its decorations, the similar unit paths).
 
-``TestAgainstJava`` pins every stage on it, both ways (the sim has nothing
-Java lacks and the reverse): exact on the boards without buildings; on
-BattleForce 2 and City (Downtown) the exceptions are counted by cause. Every
-filter that leaves decisions out has its count and reason in ``SKIPS``.
+``TestAgainstJava`` pins every stage on it, both ways: exceptions are listed
+per decision with their TODO owner (``LIVE_*``); every filter that leaves
+decisions out has its count and reason in ``LIVE_SKIPS``. ``_decide`` /
+``_compare_decision`` replay a decision on Java's logged long-range
+destinations (tests/test_princess_sprint.py's set, which stores no end-phase
+records); ``_live_decide`` this file's, on her rebuilt hot spots.
 ``TestRules`` needs no fixture.
 """
 from __future__ import annotations
@@ -50,37 +53,6 @@ BATTLEFORCE = "Map Set 6/16x17 BattleForce 2"
 DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
 SHORT = {WOODLAND: "Woodland", DESERT: "Desert", BATTLEFORCE: "BattleForce", DOWNTOWN: "Downtown"}
 OPEN = ("Woodland", "Desert")
-
-# Why a stored decision is not compared (checked in this order), with the
-# number of the fixture's 1,199 decisions each reason takes:
-SKIPS = {
-    # her unit had spent MP: Java's second movement turn of a round after a
-    # failed get-up, which the sim plays inside the first (docs/sim-status.md
-    # "Observation timing vs initiative")
-    "partial": 18,
-    # no long-range search of this round was logged before the decision
-    # though her unit has walk MP: her lists are an earlier state's (the path
-    # enumerator runs on its own thread; docs/sim-status.md "Princess's
-    # candidate paths", item 4)
-    "enumerator thread": 11,
-    # her unit is not at the elevation a unit has in that hex in the sim:
-    # inside a building or its basement (it fell or skidded in; City
-    # (Downtown))
-    "her elevation": 10,
-}
-# Compared, and counted apart (``rec["note"]``):
-NOTES = {
-    # no search logged because there is none: ``updateLongRangePaths`` returns
-    # at once for a unit without walk MP (PathEnumerator.java:385)
-    "no walk MP": 1,
-    # the RL unit is inside a building or its basement (City (Downtown), 166)
-    # or under the bridge (BattleForce 2, 4); her own state is the sim's
-    "rl elevation": 170,
-    # a jump jet hit the observation does not carry: the sim's unit is given
-    # Java's jump MP (``test_princess_herding._match_jets``)
-    "jets": 8,
-}
-
 
 @lru_cache(maxsize=1)
 def _fixture():
@@ -160,34 +132,6 @@ def _ident(d: dict) -> tuple:
     return (SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
 
-def _skip(d: dict, b, opp, rl) -> str | None:
-    c = d["lr"]["calc"]
-    if d["opp"]["mp_used"] > 0:
-        return "partial"
-    if c is None:
-        return None if opp.walk_mp == 0 else "enumerator thread"
-    # the search before her decision ran with the tracker cleared (asserted,
-    # not a filter; the one search that did not is a "partial" decision)
-    assert c["behavior"] == "Engaged"
-    assert (opp.walk_mp, opp.run_mp, opp.jump_mp) == (d["java"]["wmp"], d["java"]["rmp"], d["java"]["jmp"])
-    if d["opp"]["elevation"] != lr.unit_elevation(b, opp.x, opp.y):
-        return "her elevation"
-    # the search's start state is the observation's (asserted, not a filter)
-    assert (opp.x, opp.y, opp.facing, opp.prone) == (c["x"], c["y"], c["facing"], c["prone"])
-    return None
-
-
-def _note(d: dict, b, opp, rl) -> str | None:
-    """A compared decision's class of ``NOTES``, if any."""
-    if d["lr"]["calc"] is None:
-        return "no walk MP"
-    if d["rl"]["elevation"] != lr.unit_elevation(b, rl.x, rl.y):
-        return "rl elevation"
-    if opp._jets_matched:
-        return "jets"
-    return None
-
-
 def _enemy_hex(dests: list) -> tuple | None:
     """The enemy hex of a destination set: the one next to all the others."""
     hs = [tuple(h) for h in dests]
@@ -225,35 +169,13 @@ def _unpacked(v: int) -> tuple:
     return (u["x"], u["y"], u["facing"], u["mp"], u["hexes"], int(u["legal"]))
 
 
-@lru_cache(maxsize=None)
-def _cell(board: str, unit: str) -> list[dict]:
-    """Every decision of a board x unit cell with what the sim makes of it."""
-    _meta, decs = _fixture()
-    out = []
-    for d in decs:
-        if SHORT[d["board"]] != board or d["unit"].split()[0] != unit:
-            continue
-        b = _board_for(d)
-        opp, rl = _units(d)
-        rec = {"d": d, "id": _ident(d), "b": b, "opp": opp, "rl": rl,
-               "skip": _skip(d, b, opp, rl)}
-        rec["note"] = None if rec["skip"] else _note(d, b, opp, rl)
-        out.append(rec)
-    return out
-
-
 def _cells() -> list[tuple[str, str]]:
     _meta, decs = _fixture()
     return sorted({(SHORT[d["board"]], d["unit"].split()[0]) for d in decs})
 
 
-CELLS = [("BattleForce", "Jenner"), ("BattleForce", "Preta"), ("BattleForce", "Trebuchet"),
-         ("Desert", "Jenner"), ("Desert", "Locust"), ("Desert", "Trebuchet"),
-         ("Desert", "UrbanMech"),
-         ("Downtown", "Hunchback"), ("Downtown", "Jenner"), ("Downtown", "Locust"),
-         ("Downtown", "Preta"), ("Downtown", "Trebuchet"), ("Downtown", "UrbanMech"),
-         ("Woodland", "Hunchback"), ("Woodland", "Jenner"), ("Woodland", "Locust"),
-         ("Woodland", "Preta"), ("Woodland", "Trebuchet"), ("Woodland", "UrbanMech")]
+CELLS = [(b, u) for b in ("BattleForce", "Desert", "Downtown", "Woodland")
+         for u in ("Hunchback", "Jenner", "Locust", "Preta", "Trebuchet", "UrbanMech")]
 
 
 def _sprint(rec: dict) -> bool:
@@ -374,8 +296,18 @@ def _los(d: dict, board) -> LosTable:
 
 
 def _decide(rec: dict, anchor: bool = False):
-    """``Game._opponent_moves`` on a stored decision: (the sim's ``Choice``,
-    do the sim's unit paths equal Java's legal ones)."""
+    """``Game._opponent_moves`` on a stored decision with Java's logged
+    long-range destinations: (the sim's ``Choice``, do the sim's unit paths
+    equal Java's legal ones, her observation). Her long-range paths built at
+    their first use, around the enemy's hex now (``RoundPaths.search_hex``),
+    under ``MoveToContact`` to the destinations Java logged (``lr.calc``'s;
+    her enemy heat map is not stored in the sprint set), her paths scored
+    under the combat posture Java resolved for the decision (``posture``;
+    its resolution is pinned by tests/test_princess_rank_terms.py /
+    test_princess_posture.py). ``_live_decide`` differs in: hot spots rebuilt
+    from the game's end phases instead of the logged destinations, the RL
+    unit as a building occupant, both views at their hexes' elevation
+    (``obs_with_elevation``), and line of sight also on ``bstate``'s rubble."""
     d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
     rl_xy = (rl.x, rl.y)
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -393,19 +325,27 @@ def _decide(rec: dict, anchor: bool = False):
     los = _los(d, b)
     hexes = b.to_obs_hexes()
     dmg = princess._sum_weapon_damage(opp_obs, 1)
-
     # anchor: the herding anchor Java logged (else none: the term is the same
     # for every path of an end hex and does not decide the list she ranks)
     fc = tuple(d["anchor"]) if anchor and d.get("anchor") else None
+    defend = d.get("posture") == "DEFEND"
+    calc = d["lr"]["calc"]
+    dests = [tuple(h) for h in calc["dests"]] if calc else []
 
     def keys_fn(moves):
         return princess._order_keys(moves, opp_obs, rl_obs, b, hexes, los, as_moved, fc,
-                                    reach, ends)
+                                    reach, ends, defend)
+
+    def contact_paths():
+        at = paths.search_hex(rl_xy)
+        return paths._found(("contact", at, dmg, tuple(dests)), at, None,
+                            lambda: dests, dmg)
 
     choice = lr.ranked_list(opp, b, cands, rl_xy,
                             lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled()),
-                            keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy),
-                            others={rl_xy: rl.template.tonnage}, sprint=_sprint(rec))
+                            keys_fn, dmg, calc_enemy_xy=paths.search_hex(rl_xy),
+                            others={rl_xy: rl.template.tonnage}, sprint=_sprint(rec),
+                            contact_paths=contact_paths)
     return choice, same_units, opp_obs
 
 
@@ -414,10 +354,11 @@ def _java_ranked(d: dict, rl) -> set[int]:
     return {v for v in ranked if (v & 31, v >> 5 & 31) != (rl.x, rl.y)}
 
 
-def _compare_decision(rec: dict) -> str:
-    """One decision end to end: ``ok``, or what differs."""
+def _compare_decision(rec: dict, decide=None) -> str:
+    """One decision end to end: ``ok``, or what differs. *decide*: the
+    replay (default ``_decide``; this file's fixture: ``_live_decide``)."""
     d = rec["d"]
-    choice, same_units, opp_obs = _decide(rec)
+    choice, same_units, opp_obs = (decide or _decide)(rec)
     if not same_units:
         return "unit paths"
     java_list = d["lr"]["list"]
@@ -432,18 +373,257 @@ def _compare_decision(rec: dict) -> str:
     return "set: unit paths ranked"
 
 
-def _long_range_cases() -> tuple[dict, dict, list]:
+# ---------------------------------------------------------------------------
+# The upstream Princess's decisions (this file's fixture). ``_decide`` above
+# replays a decision on Java's logged long-range destinations
+# (tests/test_princess_sprint.py's set). Upstream builds her
+# long-range paths at their first use (``getLongRangePathsFor``), so a
+# decision's ``calc`` is that search, under ``MoveToContact`` to her enemy heat
+# map's hot spots or the far edge; ``None`` when she never needed them.
+# ---------------------------------------------------------------------------
+
+@lru_cache(maxsize=1)
+def _history() -> dict:
+    """Per game the RL unit at each end phase (her enemy heat map's input:
+    ``test_princess_rank_terms_terrain.end_phases_of``)."""
+    from tests.test_princess_rank_terms_terrain import end_phases_of
+    return end_phases_of(_fixture()[1])
+
+
+@lru_cache(maxsize=1)
+def _postures() -> dict:
+    """Per decision her combat posture resolver after it (each game replayed
+    on the posture inputs Java logged: ``test_princess_rank_terms.replay_postures``)."""
+    from tests.test_princess_rank_terms import replay_postures
+    return replay_postures(_fixture()[1], _ident, lambda d: (d["board"], d["unit"], d["seed"]))
+
+
+def _defend(d: dict) -> bool:
+    from megamek_gym.sim.princess_posture import DEFEND
+    return _postures()[_ident(d)].posture == DEFEND
+
+
+def _live_board(d: dict):
+    """The board as Java's Princess saw it at the decision: the logged
+    search's building CF (``_board_for``), else the round's observed
+    building state (``bstate``)."""
+    if d["lr"]["calc"] is not None or not d.get("bstate"):
+        return _board_for(d)
+    st = d["bstate"]
+    return _board_for({"board": d["board"], "lr": {"calc": {"cf": st["cf"], "rubble": st["rubble"]}}})
+
+
+def _live_los(d: dict, board) -> LosTable:
+    st = d["lr"]["calc"] or d.get("bstate") or {"rubble": []}
+    return _los({"board": d["board"], "lr": {"calc": {"rubble": st["rubble"]}}}, board)
+
+
+def _live_skip(d: dict, b, opp, rl) -> str | None:
+    """Why a decision is not compared (``LIVE_SKIPS``), in this order."""
+    if d["opp"]["mp_used"] > 0:
+        return "partial"
+    if (opp.walk_mp, opp.run_mp, opp.jump_mp) != (d["java"]["wmp"], d["java"]["rmp"], d["java"]["jmp"]):
+        return "MP not Java's"
+    c = d["lr"]["calc"]
+    if c is not None:
+        if opp.elevation != lr.unit_elevation(b, opp.x, opp.y):
+            return "her elevation"
+        if (opp.x, opp.y, opp.facing, opp.prone) != (c["x"], c["y"], c["facing"], c["prone"]):
+            return "search state not the observation's"
+    if _hot(d)[0]:
+        return "no end-phase record"
+    return None
+
+
+def _hot(d: dict):
+    """``(why not, her enemy heat map's hot spots)`` before the decision."""
+    from tests.test_princess_rank_terms_terrain import _hot_spots
+    return _hot_spots(d, _history())
+
+
+def _live_note(d: dict, b, opp, rl) -> str | None:
+    if rl.elevation != lr.unit_elevation(b, rl.x, rl.y):
+        return "rl elevation"
+    if opp._jets_matched:
+        return "jets"
+    return None
+
+
+@lru_cache(maxsize=None)
+def _live_cell(board: str, unit: str) -> list[dict]:
+    """Every decision of a board x unit cell with what the sim makes of it:
+    the units seated as the live game holds them
+    (``test_princess_rank_terms_terrain._seat``)."""
+    from tests.test_princess_rank_terms_terrain import _seat
+    _meta, decs = _fixture()
+    out = []
+    for d in decs:
+        if SHORT[d["board"]] != board or d["unit"].split()[0] != unit:
+            continue
+        b = _live_board(d)
+        opp, rl = _units(d)
+        _seat(d, opp, rl, b)
+        rec = {"d": d, "id": _ident(d), "b": b, "opp": opp, "rl": rl,
+               "skip": _live_skip(d, b, opp, rl)}
+        rec["note"] = None if rec["skip"] else _live_note(d, b, opp, rl)
+        out.append(rec)
+    return out
+
+
+def _live_search(rec: dict) -> dict:
+    """The stages of her logged search: the destination set from the sim's
+    own inputs (``test_princess_rank_terms_terrain._sim_destinations``: hot
+    spots, the far edge, or the enemy's hex and ring), the closest
+    destination and both ``DestructionAwareDestinationPathfinder`` paths
+    on Java's destinations, the enemy where it stands."""
+    from tests.test_princess_rank_terms_terrain import _sim_destinations
+    d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
+    c = d["lr"]["calc"]
+    jd = [tuple(h) for h in c["dests"]]
+    why, dests = _sim_destinations(d, b, opp, rl, _history())
+    out = {"dests": not why and dests == jd}
+    if not jd:
+        return out
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+    out["closest"] = lr.closest_coords(jd, opp, b, dmg) == (tuple(c["closest"]) if c["closest"] else None)
+    for kind, jump in (("ground", False), ("jump", True)):
+        j = c[kind]
+        got = lr.find_path(opp, b, jd, (rl.x, rl.y), dmg, jump=jump, sprint=_sprint(rec))
+        if j is None or got is None:
+            out[kind] = (j is None) and (got is None)
+            continue
+        steps = j["path"][9].replace("<CLIMB_MODE_ON>", "")
+        steps = steps[1:] if jump else steps
+        out[kind] = ((got.steps, got.mp, got.hexes, got.leveling_cost, got.additional_cost,
+                      got.elevation, [list(h) for h in got.to_level], list(got.destination))
+                     == (steps, j["path"][3], j["path"][4], j["leveling"], j["additional"],
+                         j["elevation"], j["to_level"], j["dest"]))
+    return out
+
+
+def _live_long_paths(rec: dict) -> list:
+    """Her long-range paths on Java's destinations (the list stage apart
+    from the destination stage)."""
+    c, opp = rec["d"]["lr"]["calc"], rec["opp"]
+    jd = [tuple(h) for h in c["dests"]]
+    if not jd:
+        return []
+    dmg = princess._sum_weapon_damage(princess_view(opp), 1)
+    rl_xy = (rec["rl"].x, rec["rl"].y)
+    return [p for p in (lr.find_path(opp, rec["b"], jd, rl_xy, dmg, jump=j, sprint=_sprint(rec))
+                        for j in (False, True)) if p is not None]
+
+
+def _live_list(rec: dict, units: bool = True):
+    """``getMovePathsAndSetNecessaryTargets`` on her long-range paths
+    (*units*: Java's own unit list as the input of the similar paths)."""
+    d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
+    junit = [{"dest_x": u["x"], "dest_y": u["y"], "facing": u["facing"], "mp_used": u["mp"],
+              "hexes_moved": u["hexes"], **({} if u["legal"] else {"illegal": True})}
+             for u in (ps.unpack_path(v) for v in d["paths"])] if units else []
+    longs = _live_long_paths(rec)
+    rl_xy = (rl.x, rl.y)
+    return longs, lr.long_range_list(opp, b, longs, junit, rl_xy, None, rl_xy, sprint=_sprint(rec))
+
+
+def _live_compare_list(rec: dict) -> dict:
+    """``_compare_list`` on the upstream records: sorted order, clipped
+    paths, decorations (multisets of end state, MP, hexes moved, legality)
+    and similar unit paths."""
+    li = rec["d"]["lr"]["list"]
+    longs, res = _live_list(rec)
+    out = {"order": [g.jumping for g in lr.sort_long_paths(longs)]
+           == [bool(s["path"][6]) for s in li["sorted"]],
+           "pruned": True, "deco": True, "similar": True}
+    if not out["order"] or len(res.groups) != len(li["groups"]):
+        out.update(pruned=False, deco=False, similar=False)
+        return out
+    for (_lp, pruned, deco, similar), jg in zip(res.groups, li["groups"]):
+        jp = jg["pruned"]
+        steps = jp[9].replace("<CLIMB_MODE_ON>", "").lstrip("J")
+        if (steps, _jkey(jp), bool(jp[6])) != (pruned["steps"], _skey(pruned), bool(pruned.get("is_jump"))):
+            out["pruned"] = False
+        if Counter(_unpacked(v) for v in jg["deco"]) != Counter(_skey(m) for m in deco):
+            out["deco"] = False
+        if Counter(_unpacked(v) for v in jg["similar"]) != Counter(_skey(m) for m in similar):
+            out["similar"] = False
+    return out
+
+
+def _live_deco_terrain(rec: dict) -> tuple:
+    """``_deco_diff_terrain`` on the upstream records."""
+    b = rec["b"]
+    _longs, res = _live_list(rec, units=False)
+    kinds = set()
+    for (_lp, _pruned, deco, _similar), jg in zip(res.groups, rec["d"]["lr"]["list"]["groups"]):
+        j, s = Counter(_unpacked(v) for v in jg["deco"]), Counter(_skey(m) for m in deco)
+        for x, y, *_rest in list((j - s).keys()) + list((s - j).keys()):
+            kinds.add("bridge" if b._bridge_cf[x][y] > 0 else "building" if b._bldg_cf[x][y] > 0
+                      else "water" if b._depth[x][y] > 0 else "open")
+    return tuple(sorted(kinds))
+
+
+def _live_decide(rec: dict, anchor: bool = False):
+    """``Game._opponent_moves`` on a stored decision: (the sim's ``Choice``,
+    do the sim's unit paths equal Java's legal ones, her view). Her
+    long-range paths at their first use: ``RoundPaths.contact_paths`` to the
+    hot spots of her enemy heat map rebuilt from the game's end phases
+    (``_hot``), or ``long_paths`` when no unit path is valid; her posture
+    the replayed one (``_defend``)."""
+    from megamek_gym.sim.movement import stacking_occupant
+    from megamek_gym.sim.princess_physical import obs_with_elevation
+    d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
+    rl_xy = (rl.x, rl.y)
+    occ = stacking_occupant(rl, b) if b.has_any_building else None
+    was = tuple(d["rl_was"]) if d["rl_moved"] else None
+    base_xy = was if was is not None else rl_xy
+    paths = pp.RoundPaths(opp, b, base_xy, occ if base_xy == rl_xy else None, sprint=_sprint(rec))
+    cands = paths.after_enemy_move(rl_xy, occ)
+    opp_obs, rl_obs = obs_with_elevation(opp, b), obs_with_elevation(rl, b)
+    legal = {v for v in d["paths"] if v >> 28 & 1 and (v & 31, v >> 5 & 31) != rl_xy}
+    same_units = {ps.sim_path_key(m, opp, opp_obs) for m in cands} == legal
+    as_moved = d["rl_moved"] or d["rl_immobile"]
+    ends, reach = None, set()
+    if not as_moved:
+        ends = {(m["dest_x"], m["dest_y"], m["facing"])
+                for m in pp.candidate_paths(rl, b, [opp], sprint=_sprint(rec))}
+        reach = {(x, y) for x, y, _f in ends}
+    los = _live_los(d, b)
+    hexes = b.to_obs_hexes()
+    dmg = princess._sum_weapon_damage(opp_obs, 1)
+    fc = tuple(d["anchor"]) if anchor and d.get("anchor") else None
+    defend = _defend(d)
+
+    def keys_fn(moves):
+        return princess._order_keys(moves, opp_obs, rl_obs, b, hexes, los, as_moved, fc,
+                                    reach, ends, defend)
+
+    _why, hs = _hot(d)
+    choice = lr.ranked_list(opp, b, cands, rl_xy,
+                            lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled(), occ),
+                            keys_fn, dmg, calc_enemy_xy=paths.search_hex(rl_xy),
+                            others={rl_xy: rl.template.tonnage}, enemy_occupant=occ,
+                            sprint=_sprint(rec),
+                            contact_paths=lambda: paths.contact_paths(rl_xy, dmg, hs, occ))
+    return choice, same_units, opp_obs
+
+
+def _live_compare(rec: dict) -> str:
+    """One decision end to end: ``ok``, or what differs."""
+    return _compare_decision(rec, _live_decide)
+
+
+def _live_long_range_cases() -> tuple[dict, list]:
     """``test_ranks_and_pick_of_the_long_range_list``'s comparison: the
-    counts, the decisions not exact with their cause, and the compared ones
-    whose stored ranks are not the sim's (``"ranks"``) or whose Java pick is
-    not first (``"pick"``)."""
-    n, known, bad = Counter(), {}, []
+    counts, and the compared decisions whose stored ranks are not the sim's
+    (``"ranks"``) or whose Java pick is not first (``"pick"``)."""
+    n, bad = Counter(), []
     for board, unit in CELLS:
-        for rec in _cell(board, unit):
+        for rec in _live_cell(board, unit):
             if rec["skip"]:
                 continue
             d, opp = rec["d"], rec["opp"]
-            choice, same, obs = _decide(rec, anchor=True)
+            choice, same, obs = _live_decide(rec, anchor=True)
             if (not same or choice.behavior != d["java"]["behavior"]
                     or choice.long_range is None or choice.long_range.result != "long"):
                 continue
@@ -455,14 +635,12 @@ def _long_range_cases() -> tuple[dict, dict, list]:
             for v, rank, dmg in d["top"]:
                 java.setdefault(v, Counter())[(rank, dmg)] += 1
             if not all(v in sim for v in java):
-                # the ranked sets differ (test_behaviour_and_ranked_set)
                 n["a stored path is not in the sim's list"] += 1
-                if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
-                    known[rec["id"]] = "ranks"
                 continue
-            if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
-                                        for a in d["opp"]["armor"]):
-                known[rec["id"]] = "stored units later than the decision"
+            logged = d.get("armor_logged")
+            if logged is not None and logged != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
+                                                    for a in d["opp"]["armor"]):
+                n["stored units later than the decision"] += 1
                 continue
             if any(cnt - sim[v] for v, cnt in java.items()):
                 bad.append((rec["id"], "ranks"))
@@ -475,449 +653,328 @@ def _long_range_cases() -> tuple[dict, dict, list]:
             if d["java"]["best"] not in first:
                 bad.append((rec["id"], "pick"))
             n["no valid unit path"] += choice.no_valid
-    return dict(n), known, bad
+    return dict(n), bad
 
 
-@pytest.fixture
-def _pre_merge_closing(monkeypatch):
-    """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214) and the unmoved-enemy
-    discounts (T-332;
-    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
-    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
-    from tests.sim_validation.pre_merge import pre_merge_longrange
-    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
-
-
-@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
-    def test_the_merged_closing_rule_differs(self, monkeypatch):
-        """Under the merged Java's closing incentive and square-up (T-214)
-        the pre-merge records no longer replay as pinned: the ``closing``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_closing
-        merged_closing(monkeypatch)
-        n, _known, bad = _long_range_cases()
-        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["closing"]
-
-    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
-        """Under the merged Java's unmoved-enemy discounts (T-332)
-        the pre-merge records no longer replay as pinned: the ``unmoved``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_unmoved
-        merged_unmoved(monkeypatch)
-        n, _known, bad = _long_range_cases()
-        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["unmoved"]
-
-    def test_the_merged_physical_rule_differs(self, monkeypatch):
-        """Under the merged Java's physical path terms (T-213: best of kick /
-        punches / club, the priced threat, no gate) the pre-merge records no
-        longer replay as pinned: the ``physical`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_physical
-        merged_physical(monkeypatch)
-        n, _known, bad = _long_range_cases()
-        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["physical"]
-
-    def test_the_merged_longrange_rule_differs(self, monkeypatch):
-        """Under the merged Java's long-range search (built at first
-        use, MoveToContact to her hot spots or the far edge; wading
-        cost on every step) the pre-merge records no longer replay as pinned:
-        the ``longrange`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_longrange
-        merged_longrange(monkeypatch)
-        n, _known, bad = _long_range_cases()
-        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["longrange"]
-
     def test_fixture_and_skips(self):
         """The fixture's shape, and every decision left out of the
-        comparisons, by reason."""
+        comparisons, by reason (``LIVE_SKIPS``) or counted apart
+        (``LIVE_NOTES``)."""
         meta, decs = _fixture()
-        assert meta["megamek_git"] == "4496dba65f" and len(decs) == 1199
+        assert meta["megamek_git"] == "3954a1b63b" and len(decs) == 1510
         assert sorted(_cells()) == CELLS
         skips, notes = Counter(), Counter()
         for board, unit in CELLS:
-            skips.update(r["skip"] for r in _cell(board, unit) if r["skip"])
-            notes.update(r["note"] for r in _cell(board, unit) if r["note"])
-        assert dict(skips) == SKIPS and dict(notes) == NOTES
-        assert len(decs) - sum(SKIPS.values()) == 1160          # compared
-        # her behaviour at the search that precedes her decision: the tracker
-        # is cleared when the movement phase begins (Princess.java:3129), so
-        # it is Engaged again whatever she did last round. The exceptions
-        # (the enumerator thread's race with that clearing) are in SKIPS.
-        beh = Counter(d["lr"]["calc"]["behavior"] for d in decs if d["lr"]["calc"])
-        assert beh == Counter({"Engaged": 1182, "NoPathToDestination": 1})
+            skips.update(r["skip"] for r in _live_cell(board, unit) if r["skip"])
+            notes.update(r["note"] for r in _live_cell(board, unit) if r["note"])
+        assert dict(skips) == LIVE_SKIPS and dict(notes) == LIVE_NOTES
+        # her long-range search is built at its first use: logged only where
+        # she needed it, always under MoveToContact (to her hot spots or the
+        # far edge)
+        beh = Counter((d["lr"]["calc"] or {}).get("behavior") for d in decs)
+        assert beh == Counter({None: 1285, "MoveToContact": 225})
 
     @pytest.mark.parametrize("board,unit", CELLS)
     def test_long_range_search(self, board, unit):
-        """``PathEnumerator.updateLongRangePaths``: the destination set in
+        """``PathEnumerator.updateLongRangePaths`` where Java logged it: the
+        destination set from the sim's own inputs (her enemy heat map's hot
+        spots, rebuilt from the game's end phases, else the far edge) in
         Java's order, the closest destination, and both
-        ``DestructionAwareDestinationPathfinder`` paths — every step, MP,
-        hexes, leveling and additional cost, final elevation, the hexes to
-        level, the destination steered to — exact on every compared decision
-        of every board; no destination exactly when the RL unit is crippled. The
-        one decision of a unit without walk MP has no search on either side."""
+        ``DestructionAwareDestinationPathfinder`` paths on Java's
+        destinations — every step, MP, hexes, leveling and additional cost,
+        final elevation, the hexes to level, the destination steered to —
+        exact on every compared decision of every board.
+        ``LIVE_SEARCHED[cell]``: (searches compared, with a jump path)."""
         n = Counter()
-        for rec in _cell(board, unit):
-            if rec["skip"]:
+        for rec in _live_cell(board, unit):
+            c = rec["d"]["lr"]["calc"]
+            if rec["skip"] or c is None:
                 continue
-            if rec["note"] == "no walk MP":
-                # no search for a unit without walk MP (PathEnumerator.java:385):
-                # Java logged none and had no long-range path to give
-                rl = rec["rl"]
-                paths = pp.RoundPaths(rec["opp"], rec["b"], (rl.x, rl.y))
-                assert paths.long_paths((rl.x, rl.y), 3.0, rl.is_crippled()) == []
-                assert rec["d"]["lr"]["list"]["result"] == "nopath"
-                n["no walk MP"] += 1
-                continue
-            got = _compare_search(rec)
-            if got.pop("empty"):
-                assert got == {"crippled": True, "no_paths": True}, rec["id"]
-                n["crippled"] += 1
-                continue
+            got = _live_search(rec)
             assert all(got.values()), (rec["id"], got)
-            assert not rec["rl"].is_crippled(), rec["id"]
             n["searched"] += 1
-            n["jump path"] += rec["d"]["lr"]["calc"]["jump"] is not None
-        assert (n["searched"], n["crippled"], n["jump path"]) == SEARCHED[(board, unit)]
-        assert n["no walk MP"] == ((board, unit) == ("Downtown", "UrbanMech"))
+            n["jump path"] += c["jump"] is not None
+        assert (n["searched"], n["jump path"]) == LIVE_SEARCHED[(board, unit)]
 
     @pytest.mark.parametrize("board,unit", CELLS)
     def test_long_range_list(self, board, unit):
         """``Princess.getMovePathsAndSetNecessaryTargets`` where Java returned
         the long-range list: sorted order, clipped paths and similar unit
-        paths exact on every board; the decorations exact on the boards
-        without buildings or water, and on the others in all but the counted
-        decisions (``LIST[cell]`` = lists compared, lists with a decoration
-        multiset that differs; ``DECO_TERRAIN``: per such list the terrain of
-        the end hexes only one side holds). Three causes, by board:
-
-        * BattleForce 2 Jenner (11 lists): the bridge hex (2,6) — paths the
-          sim holds as legal are illegal in Java's list (the bridge gap of
-          her unit-path search, docs/sim-status.md); in seed 4 round 8 also
-          one path each on an open and a water hex beyond it. Verified by
-          the end hexes.
-        * BattleForce 2 Preta (2 lists, seed 2 rounds 7 and 16): depth-1
-          water hexes, the paths illegal on both sides (they differ in MP /
-          hexes moved / number). Neither bridge nor building; cause
-          unverified.
-        * City (Downtown) (10 lists): building hexes — Java's decoration
-          search steps into and across buildings where the sim's does not
-          (``MoveStep.isMovementPossible`` reads a building hex as its ground
-          level for a unit that began the move on the ground,
-          MoveStep.java:3172-3178; the same gap as her unit paths'). Verified
-          on Downtown Preta seed 13 round 10 of the full collection by
-          reading the paths, unverified for the others."""
+        paths exact everywhere; the decorations exact but on the lists of
+        ``LIVE_DECO_TERRAIN`` (per list the terrain of the end hexes only one
+        side holds, with the owning TODO line). ``LIVE_LIST[cell]``: (lists
+        compared, of them with a differing decoration multiset)."""
         n = Counter()
         differs = {}
-        for rec in _cell(board, unit):
+        for rec in _live_cell(board, unit):
             li = rec["d"]["lr"]["list"]
-            if rec["skip"] or li is None or li["result"] != "long":
+            if rec["skip"] or rec["d"]["lr"]["calc"] is None or li is None or li["result"] != "long":
                 continue
-            got = _compare_list(rec)
+            got = _live_compare_list(rec)
             assert got["order"] and got["pruned"] and got["similar"], (rec["id"], got)
             n["lists"] += 1
             n["deco differs"] += not got["deco"]
             if not got["deco"]:
-                differs[rec["id"][2:4]] = _deco_diff_terrain(rec)
-        assert (n["lists"], n["deco differs"]) == LIST[(board, unit)]
-        assert differs == DECO_TERRAIN.get((board, unit), {})
-        if board in OPEN:
-            assert n["deco differs"] == 0
+                differs[rec["id"][2:4]] = _live_deco_terrain(rec)
+        assert (n["lists"], n["deco differs"]) == LIVE_LIST[(board, unit)]
+        assert differs == {k: v[0] for k, v in LIVE_DECO_TERRAIN.get((board, unit), {}).items()}
 
     @pytest.mark.parametrize("board,unit", CELLS)
     def test_behaviour_and_ranked_set(self, board, unit):
         """``PathRanker.rankPaths`` end to end, as ``Game._opponent_moves``
-        runs it: on every compared decision whose unit paths are Java's (the
-        candidate-path fixture's subject, ``test_princess_candidates.py``),
-        her behaviour after the decision (``Engaged`` / ``MoveToContact`` /
-        ``NoPathToDestination``) and the set of paths she ranked, both ways.
-        ``DECISIONS[cell]``: the outcome counts. On the open boards
-        everything is ``ok`` but the decisions listed in ``KNOWN``."""
+        runs it (her long-range paths at their first use, her replayed
+        posture): on every compared decision whose unit paths are Java's (the
+        candidate-path fixture's subject, ``test_princess_candidates.py``;
+        "unit paths" here), her behaviour after the decision and the set of
+        paths she ranked, both ways. ``LIVE_DECISIONS[cell]``: the outcome
+        counts; every other outcome than ``ok`` / ``unit paths`` is in
+        ``LIVE_KNOWN`` with its owner."""
         got = Counter()
         bad = []
-        for rec in _cell(board, unit):
+        for rec in _live_cell(board, unit):
             if rec["skip"]:
                 continue
-            res = _compare_decision(rec)
+            res = _live_compare(rec)
             got[res] += 1
             if res not in ("ok", "unit paths"):
                 bad.append((rec["id"], res))
-        assert dict(got) == DECISIONS[(board, unit)], (got, bad)
-        if board in OPEN:
-            assert sorted(bad) == sorted((k, v[0]) for k, v in KNOWN.items()
-                                         if k[0] == board and k[1] == unit)
+        assert dict(got) == LIVE_DECISIONS[(board, unit)], (got, bad)
+        assert sorted(bad) == sorted((k, v[0]) for k, v in LIVE_KNOWN.items()
+                                     if k[0] == board and k[1] == unit)
 
     def test_rl_unit_off_the_sims_elevation(self):
         """The decisions in which the RL unit's stored elevation is not the
-        one a unit has in that hex in the sim (``NOTES["rl elevation"]``;
-        left out of every comparison until 2026-11-29), by the RL hex's
-        terrain: inside a Downtown building or its basement 159, a depth-1
-        water hex with elevation 0 6, an open hex below its level 5. Her own
-        state is the sim's, and the port's stages hold on them: the search on
-        all 170, the long-range list (order, clipped path, similar paths and
-        decorations) on all 79, her behaviour on all 170 (since her moved-enemy
-        line of sight reads both units as they stand,
-        ``princess.los_as_they_stand``; ``RL_ELEVATION_BEHAVIOR``: none
-        differ)."""
-        n, terrain, differs = Counter(), Counter(), {}
+        one a unit has in that hex in the sim (``LIVE_NOTES["rl
+        elevation"]``): all inside a Downtown building. Her own state is the
+        sim's, and the port's stages hold on them: the search on all 37, the
+        long-range list on all 13, behaviour and ranked set on all 94 whose
+        unit paths are Java's."""
+        n, terrain = Counter(), Counter()
         for board, unit in CELLS:
-            for rec in _cell(board, unit):
+            for rec in _live_cell(board, unit):
                 if rec["note"] != "rl elevation":
                     continue
                 d, b, rl = rec["d"], rec["b"], rec["rl"]
                 terrain["building" if b._bldg_cf[rl.x][rl.y] > 0 else
                         "water" if b._depth[rl.x][rl.y] > 0 else "open"] += 1
-                got = _compare_search(rec)
-                got.pop("empty")
-                assert all(got.values()), (rec["id"], got)
-                n["search"] += 1
-                li = d["lr"]["list"]
-                if li is not None and li["result"] == "long":
-                    assert all(_compare_list(rec).values()), rec["id"]
-                    n["list"] += 1
-                choice, _same, _obs = _decide(rec)
-                if choice.behavior != d["java"]["behavior"]:
-                    differs[rec["id"]] = (d["java"]["behavior"], choice.behavior)
-        assert dict(n) == {"search": 170, "list": 79}
-        assert dict(terrain) == {"building": 159, "water": 6, "open": 5}
-        assert differs == RL_ELEVATION_BEHAVIOR
+                if d["lr"]["calc"] is not None:
+                    assert all(_live_search(rec).values()), rec["id"]
+                    n["search"] += 1
+                    li = d["lr"]["list"]
+                    if li is not None and li["result"] == "long":
+                        assert all(_live_compare_list(rec).values()), rec["id"]
+                        n["list"] += 1
+                n[_live_compare(rec)] += 1
+        assert dict(n) == {"search": 37, "list": 13, "ok": 94, "unit paths": 6}
+        assert dict(terrain) == {"building": 100}
 
     def test_ranks_and_pick_of_the_long_range_list(self):
         """Her score and pick when she ranks the long-range list
-        (``MoveToContact``, or no valid unit path), with the herding anchor
-        Java logged at the decision (the fixture's ``anchor``): on every
-        compared decision whose unit paths and behaviour are Java's and whose
-        stored first ranked paths (20) are all in the sim's list, the rank and
-        the expected damage of each stored path are the sim's bit for bit (an
-        end state listed several times: Java's values among the sim's
-        entries of that state, as multisets), and Java's pick is first under
-        the sim's whole order (rank, hexes moved, expected damage) up to a
-        full tie (identity hash in the Java these decisions come from). ``RANKS``: the counts; ``RANKS_KNOWN``: the
-        decisions that are not exact, with cause."""
-        n, known, bad = _long_range_cases()
-        assert bad == [(k, v[0]) for k, v in RANKS_BAD.items()]
-        assert n == RANKS
-        assert known == {k: v[0] for k, v in RANKS_KNOWN.items()}
-        # Downtown Trebuchet seed 2 round 5: Java's record holds the leveling
-        # target, and every stored path with expected damage ends next to it
-        rec = next(r for r in _cell("Downtown", "Trebuchet") if r["id"][2:4] == (2, 5))
-        level = tuple(rec["d"]["lr"]["list"]["level"][:2])
-        assert level == (10, 16)
-        ends = {(v & 31, v >> 5 & 31) for v, _rank, dmg in rec["d"]["top"] if dmg > 0}
-        assert ends and all(rec["b"].hex_distance(*h, *level) == 1 for h in ends)
-        assert not any(k[2] > 0 for k in _decide(rec, anchor=True)[0].keys)
+        (``MoveToContact``), with the herding anchor Java logged at the
+        decision: on every compared decision whose unit paths and behaviour
+        are Java's and whose stored first ranked paths (20) are all in the
+        sim's list, the rank and the expected damage of each stored path are
+        the sim's bit for bit (an end state listed several times: as
+        multisets), and Java's pick is first under the sim's whole order.
+        ``LIVE_RANKS``: the counts; ``LIVE_RANKS_BAD``: the decisions that
+        are not exact, with owner."""
+        n, bad = _live_long_range_cases()
+        assert bad == [(k, v[0]) for k, v in LIVE_RANKS_BAD.items()]
+        assert n == LIVE_RANKS
 
     def test_switch_is_javas(self):
         """The trigger itself (PathRanker.java:156-168) on Java's own record
         of each ``rankPaths`` pass: she switches exactly when the first pass
         found no expected damage, she can do damage at range 1 and she was
-        engaged; and the sim finds the same on every decision where it holds
-        her unit paths (counted in ``test_behaviour_and_ranked_set``)."""
+        engaged; and her damage at range 1 is the sim's on her first decision
+        of a round but on ``SWITCH_DAMAGE_OFF``."""
         _meta, decs = _fixture()
-        n = Counter()
+        n, off = Counter(), {}
         for d in decs:
             passes = d["lr"]["passes"]
-            if not passes:
-                continue
             _n_in, _n_valid, damage, behavior, damage_at_1 = passes[0]
             switched = len(passes) > 1
             assert switched == (not damage and damage_at_1 > 0 and behavior == "Engaged"), _ident(d)
-            # FireControl.getMaxDamageAtRange(mover, 1, false, false): the sim's,
-            # on her first decision of a round (the stored units are the
-            # round's observation; a later turn of hers can follow more damage)
             if d["k"] == 0 and d["opp"]["mp_used"] == 0:
                 opp, _rl = _units(d)
-                assert princess._sum_weapon_damage(princess_view(opp), 1) == damage_at_1, _ident(d)
+                sim = princess._sum_weapon_damage(princess_view(opp), 1)
+                if sim != damage_at_1:
+                    off[_ident(d)] = (damage_at_1, sim)
                 n["damage at range 1 compared"] += 1
             n["switched" if switched else "stayed"] += 1
             n["no valid path"] += d["lr"]["novalid"] > 0
             n["no damage at range 1"] += damage_at_1 == 0
-        assert dict(n) == {'stayed': 931, 'no valid path': 8, 'no damage at range 1': 22, 'damage at range 1 compared': 1181, 'switched': 268}
+        assert dict(n) == {"stayed": 1278, "switched": 232, "no valid path": 4,
+                           "no damage at range 1": 47, "damage at range 1 compared": 1492}
+        assert off == {k: v[0] for k, v in SWITCH_DAMAGE_OFF.items()}
 
 
-# (decisions searched, with a crippled RL unit, with a jump path) per cell
-SEARCHED: dict = {('BattleForce', 'Jenner'): (60, 36, 59),
- ('BattleForce', 'Preta'): (43, 5, 0),
- ('BattleForce', 'Trebuchet'): (21, 3, 0),
- ('Desert', 'Jenner'): (37, 4, 35),
- ('Desert', 'Locust'): (68, 24, 0),
- ('Desert', 'Trebuchet'): (45, 2, 0),
- ('Desert', 'UrbanMech'): (50, 9, 44),
- ('Downtown', 'Hunchback'): (54, 3, 0),
- ('Downtown', 'Jenner'): (32, 10, 29),
- ('Downtown', 'Locust'): (41, 1, 0),
- ('Downtown', 'Preta'): (138, 8, 0),
- ('Downtown', 'Trebuchet'): (141, 1, 0),
- ('Downtown', 'UrbanMech'): (35, 15, 35),
- ('Woodland', 'Hunchback'): (26, 2, 0),
- ('Woodland', 'Jenner'): (29, 3, 28),
- ('Woodland', 'Locust'): (35, 7, 0),
- ('Woodland', 'Preta'): (36, 9, 0),
- ('Woodland', 'Trebuchet'): (34, 2, 0),
- ('Woodland', 'UrbanMech'): (43, 47, 43)}
-# (long-range lists compared, of them with a differing decoration multiset) per cell
-LIST: dict = {('BattleForce', 'Jenner'): (17, 11),
- ('BattleForce', 'Preta'): (13, 0),   # (13, 2) until the deck-to-water rule (2026-12-01)
+# Upstream Princess (megamek 3954a1b63b): why a decision is not compared, in
+# order: her unit had spent MP (a second movement turn after a failed get-up,
+# which the sim plays inside the first); her elevation is not a unit's in that
+# hex in the sim; the logged search's start state is not the observation's;
+# no end-phase record of the round before (her hot spots cannot be rebuilt).
+LIVE_SKIPS = {"partial": 18, "her elevation": 1, "search state not the observation's": 1,
+              "no end-phase record": 60}
+# Compared, and counted apart: the RL unit inside a Downtown building; a jump
+# jet hit the observation does not carry (Java's jump MP given to the sim's unit)
+LIVE_NOTES = {"rl elevation": 100, "jets": 51}
+LIVE_SEARCHED: dict = {('BattleForce', 'Hunchback'): (0, 0),
+ ('BattleForce', 'Jenner'): (5, 3),
+ ('BattleForce', 'Locust'): (9, 0),
+ ('BattleForce', 'Preta'): (5, 0),
  ('BattleForce', 'Trebuchet'): (3, 0),
- ('Desert', 'Jenner'): (3, 0),
- ('Desert', 'Locust'): (8, 0),
- ('Desert', 'Trebuchet'): (6, 0),
- ('Desert', 'UrbanMech'): (5, 0),
- ('Downtown', 'Hunchback'): (9, 0),
- ('Downtown', 'Jenner'): (3, 3),
- ('Downtown', 'Locust'): (10, 5),
- ('Downtown', 'Preta'): (67, 2),
- ('Downtown', 'Trebuchet'): (70, 0),
- ('Downtown', 'UrbanMech'): (1, 0),
+ ('BattleForce', 'UrbanMech'): (6, 6),
+ ('Desert', 'Hunchback'): (1, 0),
+ ('Desert', 'Jenner'): (8, 6),
+ ('Desert', 'Locust'): (15, 0),
+ ('Desert', 'Preta'): (0, 0),
+ ('Desert', 'Trebuchet'): (0, 0),
+ ('Desert', 'UrbanMech'): (7, 7),
+ ('Downtown', 'Hunchback'): (15, 0),
+ ('Downtown', 'Jenner'): (5, 4),
+ ('Downtown', 'Locust'): (15, 0),
+ ('Downtown', 'Preta'): (49, 0),
+ ('Downtown', 'Trebuchet'): (41, 0),
+ ('Downtown', 'UrbanMech'): (3, 3),
  ('Woodland', 'Hunchback'): (2, 0),
- ('Woodland', 'Jenner'): (2, 0),
- ('Woodland', 'Locust'): (4, 0),
- ('Woodland', 'Preta'): (6, 0),
- ('Woodland', 'Trebuchet'): (4, 0),
+ ('Woodland', 'Jenner'): (1, 1),
+ ('Woodland', 'Locust'): (7, 0),
+ ('Woodland', 'Preta'): (7, 0),
+ ('Woodland', 'Trebuchet'): (3, 0),
  ('Woodland', 'UrbanMech'): (0, 0)}
+LIVE_LIST: dict = {('BattleForce', 'Hunchback'): (0, 0),
+ ('BattleForce', 'Jenner'): (5, 0),
+ ('BattleForce', 'Locust'): (9, 0),
+ ('BattleForce', 'Preta'): (5, 1),
+ ('BattleForce', 'Trebuchet'): (3, 0),
+ ('BattleForce', 'UrbanMech'): (6, 0),
+ ('Desert', 'Hunchback'): (1, 0),
+ ('Desert', 'Jenner'): (8, 1),
+ ('Desert', 'Locust'): (15, 0),
+ ('Desert', 'Preta'): (0, 0),
+ ('Desert', 'Trebuchet'): (0, 0),
+ ('Desert', 'UrbanMech'): (7, 0),
+ ('Downtown', 'Hunchback'): (4, 1),
+ ('Downtown', 'Jenner'): (5, 3),
+ ('Downtown', 'Locust'): (15, 2),
+ ('Downtown', 'Preta'): (25, 0),
+ ('Downtown', 'Trebuchet'): (41, 1),
+ ('Downtown', 'UrbanMech'): (3, 0),
+ ('Woodland', 'Hunchback'): (2, 0),
+ ('Woodland', 'Jenner'): (1, 0),
+ ('Woodland', 'Locust'): (7, 0),
+ ('Woodland', 'Preta'): (7, 0),
+ ('Woodland', 'Trebuchet'): (3, 0),
+ ('Woodland', 'UrbanMech'): (0, 0)}
+LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
+ ('BattleForce', 'Jenner'): {'ok': 36, 'unit paths': 44},
+ ('BattleForce', 'Locust'): {'ok': 37,
+                             'set: long-range list': 2,
+                             'set: unit paths ranked': 1,
+                             'unit paths': 2},
+ ('BattleForce', 'Preta'): {'ok': 34, 'unit paths': 10},
+ ('BattleForce', 'Trebuchet'): {'ok': 33, 'unit paths': 3},
+ ('BattleForce', 'UrbanMech'): {'ok': 58, 'unit paths': 1},
+ ('Desert', 'Hunchback'): {'ok': 35, 'unit paths': 3},
+ ('Desert', 'Jenner'): {'ok': 43, 'set: long-range list': 1, 'unit paths': 8},
+ ('Desert', 'Locust'): {'ok': 107},
+ ('Desert', 'Preta'): {'ok': 83},
+ ('Desert', 'Trebuchet'): {'ok': 38},
+ ('Desert', 'UrbanMech'): {'ok': 79},
+ ('Downtown', 'Hunchback'): {'ok': 80, 'unit paths': 1},
+ ('Downtown', 'Jenner'): {'ok': 33, 'set: long-range list': 2, 'unit paths': 1},
+ ('Downtown', 'Locust'): {'behavior': 5,
+                          'ok': 46,
+                          'set: long-range list': 4,
+                          'set: unit paths ranked': 14,
+                          'unit paths': 7},
+ ('Downtown', 'Preta'): {'ok': 126, 'unit paths': 1},
+ ('Downtown', 'Trebuchet'): {'behavior': 1, 'ok': 94, 'set: long-range list': 2, 'unit paths': 2},
+ ('Downtown', 'UrbanMech'): {'ok': 45, 'set: unit paths ranked': 2, 'unit paths': 1},
+ ('Woodland', 'Hunchback'): {'ok': 31, 'unit paths': 1},
+ ('Woodland', 'Jenner'): {'ok': 32, 'unit paths': 1},
+ ('Woodland', 'Locust'): {'ok': 54, 'unit paths': 1},
+ ('Woodland', 'Preta'): {'ok': 62, 'unit paths': 1},
+ ('Woodland', 'Trebuchet'): {'ok': 26},
+ ('Woodland', 'UrbanMech'): {'ok': 71}}
 # Per cell, (seed, round) of each list with a differing decoration multiset ->
-# the terrain of the end hexes of the decorations only one side holds.
-# Until 2026-12-01 Jenner (4, 8) also held 'water' and Preta (2, 7) / (2, 16)
-# 'water' only: decorations stepping off the deck into the water, which Java's
-# PathDecorator search (LongestPathFinder + MovePathLegalityFilter) never makes
-# (movement._deck_water_steps, princess_longrange._decoration_search).
-DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
-                             (4, 10): ('bridge',),
-                             (4, 12): ('bridge',),
-                             (4, 16): ('bridge',),
-                             (4, 18): ('bridge',),
-                             (4, 20): ('bridge',),
-                             (4, 23): ('bridge',),
-                             (4, 26): ('bridge',),
-                             (4, 28): ('bridge',),
-                             (4, 33): ('bridge',),
-                             (4, 38): ('bridge',)},
- ('Downtown', 'Jenner'): {(0, 4): ('building',), (2, 4): ('building',), (4, 3): ('building',)},
- ('Downtown', 'Locust'): {(0, 4): ('building',),
-                          (0, 5): ('building', 'open'),
-                          (3, 5): ('building',),
-                          (4, 4): ('building',),
-                          (4, 5): ('building',)},
- ('Downtown', 'Preta'): {(1, 5): ('building',), (1, 6): ('building',)}}
-# Outcome counts of the end-to-end comparison per cell. "unit paths": the sim's
-# unit paths are not Java's legal ones (the candidate-path gaps of
-# docs/sim-status.md: bridge hex, buildings, the enumerator thread); not
-# compared further. "ok": behaviour and ranked set equal. The others, all on
-# the boards with buildings or water but one:
-# - "set: leveling target in sight": Java ranked her unit paths because a
-#   clipped path ends in sight of the building it wants leveled (verified:
-#   Java's own record of the test); the sim has no such test.
-# - "set: long-range list" / "set: unit paths ranked": the ranked sets differ
-#   with equal unit paths. Cause unverified; candidates are the decoration
-#   search at buildings (test_long_range_list) and the cache seeding of
-#   docs/sim-status.md. (Until the collapse rule counted every step and every
-#   unit in the building, ``princess_paths.will_building_collapse``, six more
-#   decisions were here or under "behavior": Downtown Locust seed 0 rounds 7-9
-#   and one more, UrbanMech seed 1 rounds 8 and 11 — her own weight on the
-#   roof she stands on.) With the RL unit inside a building (compared since
-#   2026-11-29, ``NOTES``): 17 more, Downtown Preta 14 and Trebuchet 3, cause
-#   unverified.
-# - "behavior": none since 2026-11-30 (BattleForce 2 Preta seed 2 round 8 was
-#   one until her moved-enemy line of sight read the RL unit as it lies:
-#   ``RL_ELEVATION_BEHAVIOR``).
-# BattleForce 2 Preta: 'unit paths' 5 and 'set: unit paths ranked' 2 until
-# 2026-12-01; with the deck-to-water rule (movement._deck_water_steps) three
-# more decisions have Java's unit paths, their ranked sets still differ; the
-# five match since the success-probability cache is filled in validatePaths
-# order (a walk the collapse rule drops at the 50-ton Preta's bridge seeds
-# nothing, 2026-12-15).
-
-# Downtown since her search takes Java's building steps (T-454,
-# 2026-12-16-port-success-probability): Hunchback ok 44 -> 54, Jenner 'set:
-# unit paths ranked' 2 -> 0, Locust ok 4 -> 5, Preta ok 18 -> 96 (long-range
-# list 12 -> 0, ranked 10 -> 1), UrbanMech unchanged; Trebuchet ok 102 -> 116
-# but 'set: unit paths ranked' 3 -> 11 (seed 4 rounds 18-36, newly compared:
-# TODO.md T-571).
-DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
- ('BattleForce', 'Preta'): {'ok': 44,
-                            'set: long-range list': 2,
-                            'unit paths': 2},
- ('BattleForce', 'Trebuchet'): {'ok': 22, 'unit paths': 2},
- ('Desert', 'Jenner'): {'ok': 34, 'unit paths': 7},
- ('Desert', 'Locust'): {'ok': 90, 'unit paths': 2},
- ('Desert', 'Trebuchet'): {'ok': 47},
- ('Desert', 'UrbanMech'): {'ok': 59},
- ('Downtown', 'Hunchback'): {'ok': 54, 'unit paths': 3},
- ('Downtown', 'Jenner'): {'ok': 2, 'unit paths': 40},
- ('Downtown', 'Locust'): {'ok': 5, 'unit paths': 37},
- ('Downtown', 'Preta'): {'ok': 96,
-                         'set: unit paths ranked': 1,
-                         'unit paths': 49},
- ('Downtown', 'Trebuchet'): {'ok': 116,
-                             'set: long-range list': 1,
-                             'set: unit paths ranked': 11,
-                             'unit paths': 14},
- ('Downtown', 'UrbanMech'): {'ok': 11, 'unit paths': 40},
- ('Woodland', 'Hunchback'): {'ok': 28},
- ('Woodland', 'Jenner'): {'ok': 32},
- ('Woodland', 'Locust'): {'ok': 42},
- ('Woodland', 'Preta'): {'ok': 45},
- ('Woodland', 'Trebuchet'): {'ok': 36},
- ('Woodland', 'UrbanMech'): {'ok': 88, 'unit paths': 2}}
-# RL unit off the sim's elevation: (Java's behaviour, the sim's). None since
-# 2026-11-30. The two there were (BattleForce 2 Preta seed 2 round 8, Downtown
-# Locust seed 0 round 1: MoveToContact in Java, Engaged in the sim) had the RL
-# unit lying in a depth-1 water hex: Java's moved-enemy line of sight
-# (``BasicPathRanker.getCachedLos``) draws it as it lies, submerged, so no
-# ranked path has expected damage and she switches; the sim read the standing
-# table. Fixed by ``princess.los_as_they_stand`` (docs/experiments/
-# 2026-11-30-princess-los-state.md).
-RL_ELEVATION_BEHAVIOR: dict = {}
-# test_ranks_and_pick_of_the_long_range_list
-# 147 decisions rank the long-range list with Java's unit paths and behaviour:
-# 136 exact (2,594 stored paths; 2 of them lists ranked unvalidated, where a
-# clipped path's terms read the path as listed), her pick first in all 136; in
-# 10 a stored path is not in the sim's list; 1 has stored units that postdate
-# the decision.
-# (146 / 135 / 2,574 until 2026-11-30: the decision whose behaviour became Java's
-# with her line of sight at the units' current state is compared since, exact.)
-# Since her search takes Java's building steps (T-454): 175 decisions, 172
-# exact (3,299 stored paths), 1 with a stored path not in the sim's list, and
-# one whose stored ranks are not the sim's (``RANKS_BAD``).
-RANKS: dict = {"decisions": 175, "exact": 172, "stored paths": 3299, "no valid unit path": 2,
-               "a stored path is not in the sim's list": 1}
-# Compared decisions whose stored ranks are not the sim's: (what, owner).
-# Downtown Trebuchet seed 4 round 8: compared since T-454's port (its unit
-# paths became Java's), ranks off (TODO.md T-571)
-RANKS_BAD: dict = {("Downtown", "Trebuchet", 4, 8, 0): ("ranks", "T-571")}
-# Under each merged rule alone (the old-record controls): the compared
-# decisions still exact, and the ones whose stored ranks are no longer the
-# sim's / whose pick is not first: the rank term the switch owns
-LONG_RANGE_MERGED = {"closing": (34, Counter({"ranks": 139})), "unmoved": (158, Counter({"ranks": 15})),
-                     "physical": (171, Counter({"ranks": 2})), "longrange": (159, Counter({"pick": 2, "ranks": 2}))}
-RANKS_KNOWN: dict = {
-    # Java's record of the list holds a leveling target, (10,16), and the
-    # stored paths that end next to it have expected damage 4.17 / 18.34 where
-    # the sim's have none: ``calcDamageToStrategicTargets``
-    # (BasicPathRanker.java:1334-1374: her best firing plan and kick against
-    # the additional target), not ported (the sim's Princess has no building
-    # target). Verified on the record (the test); 14 of Java's 25 ranked
-    # paths are not in the sim's list either.
-    ("Downtown", "Trebuchet", 2, 5, 0): ("ranks", "leveling target scored: verified"),
-    # prone with a gyro hit: Java ranks the facings of an end hex equal where
-    # the sim's are 50 / 100 apart. The stored units are the round's
-    # observation, taken after her get-up failed: her armor total logged at
-    # the decision is 84, the stored units' 79 (a 50 t unit's fall), and
-    # Java's ranks are the sim's with the armor bias of the facing term at +1
-    # (left side stronger) where the stored armor gives -1 (left 21, right
-    # 24) — the 5 points fell on a left location. Not a port difference.
-    ("Woodland", "Trebuchet", 4, 3, 0): ("stored units later than the decision",
-                                         "verified: logged armor 84 vs stored 79"),
+# (the terrain of the end hexes only one side holds, owner)
+LIVE_DECO_TERRAIN: dict = {
+    ("BattleForce", "Preta"): {(4, 4): (("bridge",), "T-601")},
+    ("Desert", "Jenner"): {(1, 8): (("open",), "T-604")},
+    ("Downtown", "Hunchback"): {(2, 12): (("building",), "T-522")},
+    ("Downtown", "Jenner"): {(1, 5): (("building",), "T-522"), (3, 7): (("building",), "T-522"),
+                             (3, 8): (("building",), "T-522")},
+    ("Downtown", "Locust"): {(1, 4): (("building",), "T-522"), (3, 15): (("building",), "T-522")},
+    ("Downtown", "Trebuchet"): {(4, 5): (("building",), "T-522")},
 }
-# open-board decisions that are not "ok": (what differs, cause). None: the one
-# of the first port (Desert Mountain 2, Locust, seed 2, round 17: an
-# unvalidated list in which three paths have expected damage against the
-# unmoved RL unit at their end as listed and none at their clipped end) was the
-# port scoring the unmoved-enemy estimate at the clipped end
-# (``TestRules.test_clipped_path_is_scored_where_java_reads_the_path_as_listed``).
-KNOWN: dict = {}
+# The end-to-end outcomes other than ok / unit paths, with owner: the Locust
+# on BattleForce 2's bridge (T-601); Downtown ranked sets with equal unit
+# paths (T-338), the RL unit at (0, 5) beside the 2-level building (T-521),
+# the unmoved RL unit's end positions (T-451); open-board residuals (T-604);
+# reached since Princess's roof turns and weak-roof jumps are Java's
+# (2026-12-16-port-roof-steps): the Locust mirror's seed 2, a building that
+# fell (T-009), the UrbanMech on the roof at (2, 7) whose paths Java ranks and
+# the sim's collapse rule drops (T-642), the Jenner's decorated lists (T-522).
+LIVE_KNOWN: dict = {
+    ("BattleForce", "Locust", 0, 5, 0): ("set: long-range list", "T-601"),
+    ("BattleForce", "Locust", 0, 6, 0): ("set: unit paths ranked", "T-601"),
+    ("BattleForce", "Locust", 3, 3, 0): ("set: long-range list", "T-604"),
+    ("Desert", "Jenner", 3, 16, 0): ("set: long-range list", "T-604"),
+    ("Downtown", "Jenner", 1, 5, 0): ("set: long-range list", "T-522"),
+    ("Downtown", "Jenner", 3, 7, 0): ("set: long-range list", "T-522"),
+    ("Downtown", "Locust", 0, 12, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 9, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 10, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 12, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 15, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 16, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 17, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 19, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 20, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 21, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "Locust", 2, 22, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 23, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 24, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 26, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 28, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 29, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 30, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "Locust", 2, 31, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 32, 0): ("set: long-range list", "T-009"),
+    ("Downtown", "Locust", 3, 8, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 4, 7, 0): ("set: unit paths ranked", "T-521"),
+    ("Downtown", "Locust", 4, 8, 0): ("set: long-range list", "T-521"),
+    ("Downtown", "Locust", 4, 9, 0): ("behavior", "T-521"),
+    ("Downtown", "Trebuchet", 2, 12, 0): ("behavior", "T-451"),
+    ("Downtown", "Trebuchet", 2, 17, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "Trebuchet", 2, 26, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "UrbanMech", 3, 13, 0): ("set: unit paths ranked", "T-642"),
+    ("Downtown", "UrbanMech", 3, 14, 0): ("set: unit paths ranked", "T-642"),
+}
+# test_ranks_and_pick_of_the_long_range_list
+LIVE_RANKS: dict = {"decisions": 164, "exact": 152, "stored paths": 2931, "no valid unit path": 0,
+                    "stored units later than the decision": 2,
+                    "a stored path is not in the sim's list": 5}
+# BattleForce 2 Locust seed 3 round 3: a sim-only long-range path is first
+# (LIVE_KNOWN); Downtown Preta seed 0 round 8: expected damage off
+# (test_princess_unmoved FOUR_BOARD_OFF); the Locust mirror's seed 2 (a
+# building fell, T-009) and seed 3 (rounds 9 / 10: paths onto the roof
+# (13, 14) 0.67 off, T-038's building hazard; round 16: a stored end state
+# listed more often than in the sim's list, T-650)
+LIVE_RANKS_BAD: dict = {("BattleForce", "Locust", 3, 3, 0): ("pick", "T-604"),
+                        ("Downtown", "Locust", 2, 11, 0): ("ranks", "T-009"),
+                        ("Downtown", "Locust", 3, 9, 0): ("ranks", "T-038"),
+                        ("Downtown", "Locust", 3, 10, 0): ("ranks", "T-038"),
+                        ("Downtown", "Locust", 3, 16, 0): ("ranks", "T-650"),
+                        ("Downtown", "Preta", 0, 8, 0): ("ranks", "T-451")}
+# Her damage at range 1 off the sim's (Java's, the sim's): a replay artifact,
+# the stored weapons are the after-move observation's (RL unit moving second:
+# a weapon destroyed after her decision; TODO.md T-605)
+SWITCH_DAMAGE_OFF: dict = {("Downtown", "Jenner", 0, 9, 0): ((14.0, 9.0), "T-605"),
+                           ("Downtown", "UrbanMech", 3, 4, 0): ((13.0, 10.0), "T-605")}
 
 
 class TestRules:

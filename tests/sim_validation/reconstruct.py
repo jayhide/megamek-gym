@@ -247,6 +247,57 @@ def seat_as_live(unit: Unit, board) -> None:
         settle(unit, board)
 
 
+def seat_at_decision(d: dict, opp: Unit, rl: Unit, board) -> None:
+    """The units' elevations at a stored Princess decision (the path-state and
+    rank-term sets), one rule for every replay of them. Each unit is seated as
+    the live game holds it in its hex (``seat_as_live``: where a move puts it
+    -- the roof, the deck, the bottom of the water -- unless the record has it
+    inside a building). Her stored elevation can be the wrong moment (T-520,
+    T-562): the stored units are the RL client's observation of the round with
+    her hex, facing and prone state replaced by her own state line
+    (``princess_path_states.attach_states``); the observation is the RL unit's
+    movement turn, so when the RL unit moves after her (``rl_moved`` false) it
+    shows her after her move, its elevation her end hex's (a ground hex's 0 on
+    a roof, a roof's height on the ground). Her search ran from her start hex
+    as a move leaves her there (``[rl-search]`` traces: from the roof, pop for
+    pop the board's step rule): there she is seated on its surface
+    (``elevation.hex_elevation``), whatever the stale record says."""
+    from megamek_gym.sim.elevation import hex_elevation
+    seat_as_live(opp, board)
+    seat_as_live(rl, board)
+    if not d["rl_moved"]:
+        opp.place(opp.x, opp.y, hex_elevation(board, opp.x, opp.y))
+
+
+def board_at_decision(d: dict, b0, collapse_fallen: bool = False):
+    """``(board, why)``: the sim board as Java's Princess saw it at a stored
+    decision (``bstate``: the building / bridge CF the observation of the
+    round reports where it differs from the game's start, and the hexes whose
+    building fell), or ``(None, why)`` when it is not rebuilt. A fallen
+    building is rebuilt only with *collapse_fallen* (``Board.collapse_building``
+    on each rubble hex, as the live game leaves it): the board's line-of-sight
+    table stays the board file's, so only a replay that reads no line of sight
+    (her path enumeration and ``validate_paths``) may ask for it."""
+    st = d.get("bstate")
+    if not st or (not st["cf"] and not st["rubble"]):
+        return b0, None
+    fallen = [(x, y) for x, y in st["rubble"] if b0._bldg_cf[x][y] > 0 or b0._bridge_cf[x][y] > 0]
+    if fallen and not collapse_fallen:
+        return None, "a building fell (line-of-sight table not rebuilt)"
+    b = b0.snapshot()
+    for x, y in fallen:
+        if b._bldg_cf[x][y] > 0:
+            b.collapse_building(x, y)
+        else:
+            b.collapse_bridge(x, y)
+    for x, y, cf in st["cf"]:
+        if b._bldg_cf[x][y] > 0:
+            b._bldg_cf[x][y] = cf
+        elif b._bridge_cf[x][y] > 0:
+            b._bridge_cf[x][y] = cf
+    return b, None
+
+
 def arms_lost_with_torso(unit: Unit, java_unit_dict: dict) -> None:
     """An arm lost with its side torso is blown off (Java
     ``Entity.destroyLocation``'s dependent location, Entity.java:13970-13973:

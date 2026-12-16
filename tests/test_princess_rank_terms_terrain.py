@@ -45,7 +45,6 @@ import princess_rank_terms as prt  # noqa: E402
 import tests.test_princess_rank_terms as base  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
-from megamek_gym.sim.elevation import hex_elevation  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
 from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
@@ -113,41 +112,17 @@ def _board_at(d: dict, b0):
     decision (the building CF the observation of the round reports, where
     it differs from the game's start), or why it cannot be rebuilt: a
     building that fell (rubble where the board file has a building: the
-    replay's line-of-sight table is the board file's)."""
-    st = d.get("bstate")
-    if not st or (not st["cf"] and not st["rubble"]):
-        return b0, None
-    if any(b0._bldg_cf[x][y] > 0 or b0._bridge_cf[x][y] > 0 for x, y in st["rubble"]):
-        return None, "a building fell (line-of-sight table not rebuilt)"
-    b = b0.snapshot()
-    for x, y, cf in st["cf"]:
-        if b._bldg_cf[x][y] > 0:
-            b._bldg_cf[x][y] = cf
-        elif b._bridge_cf[x][y] > 0:
-            b._bridge_cf[x][y] = cf
-    return b, None
+    replay's line-of-sight table is the board file's).
+    ``reconstruct.board_at_decision``, shared with the candidates replay."""
+    from tests.sim_validation.reconstruct import board_at_decision
+    return board_at_decision(d, b0)
 
 
 def _seat(d: dict, opp, rl, b) -> None:
     """The units' elevations at her decision, one rule for every replay of
-    this module. Each unit is seated as the live game holds it in its hex
-    (``reconstruct.seat_as_live``: where a move puts it -- the roof, the deck,
-    the bottom of the water -- unless the record has it inside a building).
-    Her stored elevation can be the wrong moment (T-520, T-562): the stored
-    units are the RL client's observation of the round with her hex, facing
-    and prone state replaced by her own state line
-    (``princess_path_states.attach_states``); the observation is the RL unit's
-    movement turn, so when the RL unit moves after her (``rl_moved`` false)
-    it shows her after her move, its elevation her end hex's (a ground hex's
-    0 on a roof, a roof's height on the ground). Her search ran from her start
-    hex as a move leaves her there (``[rl-search]`` traces: from the roof, pop
-    for pop the board's step rule): there she is seated on its surface
-    (``elevation.hex_elevation``), whatever the stale record says."""
-    from tests.sim_validation.reconstruct import seat_as_live
-    seat_as_live(opp, b)
-    seat_as_live(rl, b)
-    if not d["rl_moved"]:
-        opp.place(opp.x, opp.y, hex_elevation(b, opp.x, opp.y))
+    this module and of the candidates set: ``reconstruct.seat_at_decision``."""
+    from tests.sim_validation.reconstruct import seat_at_decision
+    seat_at_decision(d, opp, rl, b)
 
 
 def _replay(d: dict):
@@ -400,15 +375,15 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "fallMod": (PIN(3, "T-453", "T-481"), MATCHES),
         "myAttackFiring": (MATCHES, PIN(2, "T-451")),
         "rlEnemyFire": (MATCHES, PIN(2, "T-451")),
-        "rlEnemyPhys": (PIN(4, "T-452"), PIN(4, "T-410", "T-451")),
-        "damageExpectedTotal": (PIN(4, "T-452"), PIN(4, "T-410", "T-451")),
-        "braveryMod": (PIN(7, "T-452", "T-453", "T-481"), PIN(4, "T-410", "T-451")),
+        "rlEnemyPhys": (PIN(4, "T-452"), PIN(3, "T-410", "T-451")),
+        "damageExpectedTotal": (PIN(4, "T-452"), PIN(3, "T-410", "T-451")),
+        "braveryMod": (PIN(7, "T-452", "T-453", "T-481"), PIN(3, "T-410", "T-451")),
         "closestEnemyDistance": (PIN(1, "T-453"), MATCHES),
         "closeRangeIncentive": (PIN(1, "T-453"), MATCHES),
         "rlCloseProximity": (PIN(1, "T-453"), MATCHES),
         "rlMoveDiscount": (PIN(1, "T-453"), MATCHES),
         "positionQuality": (PIN(1, "T-452"), PIN(1, "T-451")),
-        "utility": (PIN(7, "T-452", "T-453", "T-481"), PIN(4, "T-410", "T-451")),
+        "utility": (PIN(7, "T-452", "T-453", "T-481"), PIN(3, "T-410", "T-451")),
     }),
     # Downtown. Her search's building steps are Java's (T-454 ported:
     # docs/experiments/2026-12-16-port-success-probability.md); her start on a
@@ -426,17 +401,17 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "successProbability": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
         "fallMod": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
         "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(33, "T-038", "T-521")),
-        "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(13, "T-451")),
         "myAttackPhysical": (PIN(13, "T-213"), MATCHES),
-        "rlEnemyFire": (PIN(1, "T-453"), PIN(10, "T-451")),
-        "rlEnemyPhys": (PIN(3, "T-541"), PIN(40, "T-451")),
-        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(71, *_D_TOTAL, "T-521")),
-        "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(74, *_D_TOTAL, "T-521")),
+        "rlEnemyFire": (PIN(1, "T-453"), PIN(9, "T-451")),
+        "rlEnemyPhys": (PIN(3, "T-541"), PIN(16, "T-451")),
+        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(49, *_D_TOTAL, "T-521")),
+        "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(52, *_D_TOTAL, "T-521")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(22, "T-038", "T-451")),
+        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(17, "T-038", "T-451")),
         "positionHoldMod": (PIN(1, "T-038", "T-213"), MATCHES),
-        "utility": (PIN(50, *_D_ALL), PIN(78, *_D_ALL)),
+        "utility": (PIN(50, *_D_ALL), PIN(56, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
@@ -460,12 +435,12 @@ FILTER: dict[str, dict] = {
               "her unit already moved": 16, "stale list": 10, "Java path not a sim candidate": 88},
     "downtown": {"compared": 723, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
                  "fell (stored state is after her move)": 15, "stale list": 14, "her unit already moved": 8,
-                 "Java path not a sim candidate": 15},
+                 "Java path not a sim candidate": 7},
     "sprint": {"compared": 551, "not Engaged": 87, "stale list": 4, "her unit already moved": 4,
                "fell (stored state is after her move)": 3, "Java path not a sim candidate": 16},
 }
 # Java's pick among the sim's best keys (decisions that differ)
-CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(19, *_D_ALL),
+CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(16, *_D_ALL),
                              "sprint": PIN(2, "T-079", "T-451")}
 # The ranked set (validatePaths) against Java's: the candidate-path gaps of
 # water boards (T-334's forgiveness, which reaches the PSR tolerance, took
@@ -474,8 +449,9 @@ RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 811, "Java extra": 4, "sim extra": 36, "both": 5}),
     # the collapse check (T-338) is not separated here; T-454's routes (ported)
     # took "same" from 453 to 666 (T-570: Locust s8 r35 "sim extra"); T-520's
-    # seating compares one more decision
-    "downtown": Counter({"same": 666, "both": 23, "Java extra": 13, "sim extra": 21}),
+    # seating compares one more decision; her backward pass's roof turns and
+    # her jumps onto weak roofs (T-640 / T-641) took it to 697
+    "downtown": Counter({"same": 697, "both": 10, "Java extra": 12, "sim extra": 4}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 
@@ -735,9 +711,15 @@ def _end_phases(name: str) -> dict:
     her friendly map in the same ``endOfTurnProcessing``); the MP the next
     round's decision record holds (nothing changes them between the end
     phase and the next movement). A round without both is left out."""
+    return end_phases_of(_dest_fixture(name))
+
+
+def end_phases_of(decisions) -> dict:
+    """``_end_phases`` over *decisions* (``test_princess_longrange``'s
+    fixture too)."""
     hexes: dict = {}
     mps: dict = {}
-    for d in _dest_fixture(name):
+    for d in decisions:
         g = (d["board"], d["unit"], d["seed"], d.get("cell"))
         rid = d["rl"]["id"]
         for a in d.get("hm_age") or []:
@@ -839,10 +821,10 @@ FACING5: dict[str, Counter] = {
                      "off without facing 5": 24}),
     "bf2": Counter({"unmoved": 100, "java ends with facing 5": 94, "flank kick on a kept path": 67,
                     "off without facing 5": 14}),
-    "water": Counter({"unmoved": 365, "java ends with facing 5": 341, "flank kick on a kept path": 277,
-                      "off without facing 5": 30, "flank kick off Java's": 3}),
-    "downtown": Counter({"unmoved": 495, "java ends with facing 5": 495, "flank kick on a kept path": 177,
-                         "off without facing 5": 12, "flank kick off Java's": 40}),
+    "water": Counter({"unmoved": 365, "java ends with facing 5": 341, "flank kick on a kept path": 278,
+                      "off without facing 5": 30, "flank kick off Java's": 2}),
+    "downtown": Counter({"unmoved": 495, "java ends with facing 5": 495, "flank kick on a kept path": 201,
+                         "off without facing 5": 12, "flank kick off Java's": 16}),
     "sprint": Counter({"unmoved": 230, "java ends with facing 5": 224, "flank kick on a kept path": 180,
                        "off without facing 5": 22, "flank kick off Java's": 1}),
 }
@@ -1093,11 +1075,11 @@ LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
                           "no kept path in the sim's list": 109, "decisions": 260, "other paths": 1948,
                           "skipped: partial": 5, "skipped: her elevation": 2,
                           "skipped: search state not the observation's": 1}),
-                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 7, ("closeRangeIncentive", "other"): 8,
+                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 4, ("closeRangeIncentive", "other"): 8,
                       ("closestEnemyDistance", "other"): 9, ("combatPosture", "other"): 1,
-                      ("damageExpectedPath", "other"): 3, ("damageExpectedTotal", "other"): 7, ("fallMod", "other"): 16,
+                      ("damageExpectedPath", "other"): 3, ("damageExpectedTotal", "other"): 4, ("fallMod", "other"): 16,
                       ("myAttackFiring", "other"): 1, ("rlClosePremium", "other"): 2,
-                      ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 8, ("rlEnemyPhys", "other"): 4,
+                      ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 8, ("rlEnemyPhys", "other"): 1,
                       ("rlMoveDiscount", "other"): 1, ("successProbability", "other"): 16}, _LR_D)),
     # the exposure penalty (ported, 2026-12-16-port-small-terrain-terms: -250
     # on 57 of the 60 decisions with a kept sprint path, 1,295 of 1,303 paths)

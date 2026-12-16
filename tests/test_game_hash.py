@@ -107,7 +107,12 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
-#: integ-1216b, megamek_gym last changed in 9fabf33 -- the upstream-port batch
+#: t640-roof-steps, megamek_gym last changed in bda6138 -- Princess's backward
+#: pass takes no turn on a roof it backed onto and her jumps keep weak roofs,
+#: T-640 / T-641, docs/experiments/2026-12-16-port-roof-steps.md; 76 / 320 and
+#: 33 / 88 games changed against 9fabf33, all Downtown cells and the three
+#: Jenner BattleForce 2 cells (her jumps onto the bridge), compiled and pure
+#: Python identical; before, integ-1216b, megamek_gym last changed in 9fabf33 -- the upstream-port batch
 #: (Princess's rank terms, long-range destinations, building steps, the
 #: divided-line fire rule: docs/experiments/2026-12-16-upstream-port-integration.md);
 #: 320 / 320 and 88 / 88 games changed against b71d206, compiled and pure
@@ -123,7 +128,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "9fabf33"
+REFERENCE_SIM = "bda6138"
 
 
 def test_reference_covers_the_cells(reference):

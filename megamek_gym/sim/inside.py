@@ -751,17 +751,19 @@ def jump_search(unit, board: Board, stand_cost: int = 0) -> dict:
     return best
 
 
-def jump_moves(unit, board: Board, enemy_xy=None, stand_cost: int = 0, occupant=None) -> list[dict]:
+def jump_moves(unit, board: Board, enemy_xy=None, stand_cost: int = 0, occupant=None,
+               collapse_margin: bool = True) -> list[dict]:
     """Jumps of a mek inside a building: the legal paths of ``jump_search``
     that leave the start hex (a jump of no distance is no legal end,
     ``MoveStep.isLegalEndPos``), with the landing checks of
-    ``movement._enumerate_jump_moves`` (stacking, the collapse margin, the
-    landing piloting rolls) applied to each landing hex."""
+    ``movement._enumerate_jump_moves`` (stacking, the collapse margin unless
+    *collapse_margin* is off -- Princess's list, T-641 --, the landing
+    piloting rolls) applied to each landing hex."""
     from megamek_gym.sim.movement import _enumerate_jump_moves
     nodes = jump_search(unit, board, stand_cost)
     ok = {(m["dest_x"], m["dest_y"]): m for m in _enumerate_jump_moves(
         unit, board, enemy_xy=enemy_xy, stand_cost=stand_cost, occupant=occupant,
-        start_alt=10 ** 6) if m["facing"] == 0}
+        start_alt=10 ** 6, collapse_margin=collapse_margin) if m["facing"] == 0}
     out = []
     for (x, y, f), (mp, hm, illegal) in sorted(nodes.items()):
         if illegal or hm == 0 or (x, y) not in ok:

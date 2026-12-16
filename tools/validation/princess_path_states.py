@@ -30,10 +30,8 @@ the JVMs it starts): per move decision ``Princess.rlPathsDump`` logs
   (inject_state fields of her unit: ``weapons_destroyed`` — indices in Java's
   weapon order —, ``destroy_locations``), ``--cell NAME``, ``--keep-logs DIR``
   (each game's Java log and raw observations). ``--compact RAW...
-  --no-heatmap`` builds ``tests/data/princess_sprint_states.json.gz`` and
-  ``--sprint-kicks RAW:LOGDIR...`` (logs kept under
-  ``MEGAMEK_RL_DEBUG=paths,physk``) ``tests/data/princess_sprint_kicks.json.gz``,
-  the fixtures of ``tests/test_princess_sprint.py``.
+  --no-heatmap`` builds ``tests/data/princess_sprint_states.json.gz``, the
+  fixture of ``tests/test_princess_sprint.py``.
 
 A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
@@ -70,7 +68,7 @@ also carries ``eweap``, its weapons' readiness as she saw them
 usage:
   python tools/validation/princess_path_states.py --megamek-dir D \\
       --units "Jenner JR7-D" "Preta C-PRT-O Invictus" --games 10 \\
-      --out tests/data/princess_path_states.json.gz [--port 52000 --lanes 6 --append]
+      --out tests/data/princess_path_states.json.gz [--lanes 6 --append]
       [--board B --rl-start X Y --opp-start X Y --max-rounds N]
 
 ``--opp-start`` pins Princess's start hex (e.g. Downtown's depth-2 (7, 8) for
@@ -635,12 +633,12 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
                    top=[[pack_path(p), p[10], p[11]] for p in r["ranked"][:TOP_RANKED]])
         for k in HEATMAP_KEYS if heatmap else ():
             if k in r:
-                rec[k] = r[k][:TOP_RANKED] if k == "herd" else r[k]
-        if not heatmap and "hm" in r:
+                rec[k] = _herd(r)[:TOP_RANKED] if k == "herd" else r[k]
+        if (not heatmap or "lr" in r) and "hm" in r:
             # the herding anchor Java logged at her decision (the map behind
             # it is the herding fixture's subject), for the ranks
             rec["anchor"] = r["hm"]["anchor"]
-        if not heatmap and r.get("hm_bv"):
+        if (not heatmap or "lr" in r) and r.get("hm_bv"):
             # her armor total as logged for her Battle Value at this round's
             # decision: the stored units are the round's observation, which
             # can postdate the decision (a failed get-up's fall damage)
@@ -650,11 +648,33 @@ def compact(rows: list[dict], megamek_dir: str | None, games_per_cell: int | Non
                 rec["armor_logged"] = logged[-1]
         if "lr" in r:
             rec["lr"] = compact_long_range(r)
+        if r.get("posture") is not None:
+            # her combat posture's inputs as her resolver read them
+            # (``[rl-rank-posture]``, princess_rank_terms collections;
+            # tests/test_princess_rank_terms.py ``replay_postures``)
+            rec["posture"] = r["posture"]
+        if r.get("bstate") is not None:
+            # the building / bridge CF Java's board held at the decision where
+            # it changed since the start (princess_rank_terms collections)
+            rec["bstate"] = r["bstate"]
         if slim:
             for k in ("paths", "valid", "other"):
                 del rec[k]
         out.append(rec)
     return out
+
+
+def _herd(r: dict) -> list[float]:
+    """The herding term per ranked path. Upstream renamed the score
+    ``herdingMod`` to ``mutualSupportMod`` (BasicPathRanker.java:2177-2190),
+    so the ``[rl-paths-herd]`` dump logs NaN for every path; a collection
+    with the rank-term dump (``princess_rank_terms.py``: ``fields`` /
+    ``terms`` per ranked path) has it under its new name."""
+    herd = r["herd"]
+    if all(h != h for h in herd) and "mutualSupportMod" in (r.get("fields") or ()):
+        i = r["fields"].index("mutualSupportMod")
+        return [t[i] for t in r["terms"]]
+    return herd
 
 
 def compact_long_range(r: dict) -> dict:
@@ -684,41 +704,6 @@ def compact_long_range(r: dict) -> dict:
                                    "similar": _delta(sorted(pack_path(p) for p in g["similar"]))}
                                   for g in li["pruned"]]}
     return out
-
-
-def sprint_kicks(pairs: list[str], megamek_dir: str | None) -> dict:
-    """The sprint-kick fixture (tests/test_princess_sprint.py) from collections
-    made with ``--tacops-sprint --keep-logs`` under ``MEGAMEK_RL_DEBUG=paths,physk``:
-    per decision against a moved enemy (``rl.debug.physk``'s ``[rl-phys-state]``)
-    every ``MOVE_SPRINT`` path that ends within one hex of the enemy, with Java's
-    own-kick and enemy-kick to-hit numbers and values (``[rl-phys-path]``), in
-    ``princess_physical_states.PATH_FIELDS``. *pairs*: ``RAW:LOGDIR`` (the
-    collected file names the board and the cell)."""
-    from megamek_gym.config import MegaMekConfig
-    from megamek_gym.sim.env import MegaMekSimEnv
-    from tools.validation import princess_physical_states as phs
-    decisions = []
-    for pair in pairs:
-        raw_path, log_dir = pair.split(":", 1)
-        raw = json.loads(gzip.decompress(Path(raw_path).read_bytes()))
-        board = raw["decisions"][0]["board"]
-        cell = Path(raw_path).name.split(".")[0]
-        kw = {"megamek_dir": megamek_dir} if megamek_dir else {}
-        b = MegaMekSimEnv._load_board(MegaMekConfig(board=board, backend="sim", **kw))
-        for log in sorted(Path(log_dir).glob("*.log")):
-            for d in phs.parse_log(log):
-                st = d["state"]
-                if not st["moved"]:
-                    continue
-                ex, ey = st["en"]
-                rows = sorted({tuple(p) for p in d["paths"]
-                               if p[4] == "MOVE_SPRINT" and b.hex_distance(p[0], p[1], ex, ey) <= 1})
-                if rows:
-                    decisions.append({"cell": cell, "board": board, "game": log.stem,
-                                      "state": st, "paths": [list(p) for p in rows]})
-    return {"meta": {"source": "tools/validation/princess_path_states.py --sprint-kicks",
-                     "path_fields": list(phs.PATH_FIELDS)},
-            "decisions": decisions}
 
 
 def _delta(xs: list[int]) -> list[int]:
@@ -767,10 +752,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--megamek-dir")
     ap.add_argument("--compact", metavar="RAW", nargs="+",
-                    help="build the compact fixture --out from collected files (no games)")
-    ap.add_argument("--sprint-kicks", metavar="RAW:LOGDIR", nargs="+",
-                    help="build the sprint-kick fixture --out from collections kept with "
-                         "--keep-logs (no games)")
+                    help="build the compact fixture --out from collected files (no games); "
+                         "RAW@N adds N to the file's seeds")
     ap.add_argument("--games-per-cell", type=int, default=None,
                     help="with --compact: keep seeds below this number")
     ap.add_argument("--megamek-git", default=None,
@@ -787,7 +770,8 @@ def main(argv=None) -> int:
     ap.add_argument("--games", type=int, default=10)
     ap.add_argument("--seed0", type=int, default=0)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--port", type=int, default=52000)
+    ap.add_argument("--port", type=int, default=None,
+                    help="first port (default: a block leased from the workstation's registry, else 52000)")
     ap.add_argument("--lanes", type=int, default=4)
     ap.add_argument("--append", action="store_true")
     ap.add_argument("--board", default=op.DEFAULT_BOARD)
@@ -808,17 +792,15 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-logs", default=None, metavar="DIR",
                     help="keep each game's Java log and raw observations in DIR")
     args = ap.parse_args(argv)
-    if args.sprint_kicks:
-        data = sprint_kicks(args.sprint_kicks, args.megamek_dir)
-        Path(args.out).write_bytes(gzip.compress(
-            json.dumps(data, separators=(",", ":")).encode(), mtime=0))
-        print(f"{len(data['decisions'])} decisions, "
-              f"{sum(len(d['paths']) for d in data['decisions'])} sprint paths -> {args.out}")
-        return 0
     if args.compact:
         rows, meta = [], {}
         for f in args.compact:
+            # FILE@N: the file's seeds shifted by N (two collections of the
+            # same seeds, kept apart as games)
+            f, _, shift = f.partition("@")
             raw = json.loads(gzip.decompress(Path(f).read_bytes()))
+            for r in raw["decisions"] if shift else ():
+                r["seed"] += int(shift)
             if raw["meta"].get("tacops_sprint"):
                 # sprint collections: several cells of one unit and seed range
                 for r in raw["decisions"]:
@@ -830,7 +812,9 @@ def main(argv=None) -> int:
                        heatmap=not args.no_heatmap)
         recs.sort(key=lambda r: (r["board"], r["unit"], r["seed"], r["round"], r["k"]))
         meta = dict(meta, move_types=list(MOVE_TYPES), top_ranked=TOP_RANKED,
-                    compact_of=[Path(f).name for f in args.compact])
+                    compact_of=[Path(f).name if "@" not in f else
+                                f"{Path(f.partition('@')[0]).name}@{f.partition('@')[2]}"
+                                for f in args.compact])
         if args.megamek_git:
             meta["megamek_git"] = args.megamek_git
         Path(args.out).write_bytes(gzip.compress(
@@ -841,6 +825,9 @@ def main(argv=None) -> int:
     if not args.megamek_dir:
         ap.error("--megamek-dir is required to collect")
     enable_dump()
+    if args.port is None:
+        from megamek_gym import workstation
+        args.port = workstation.lease_port_blocks() or 52000
     seeds = list(range(args.seed0, args.seed0 + args.games))
     with ThreadPoolExecutor(args.lanes) as ex:
         # one unit at a time, its seeds over the lanes (ports are per lane)

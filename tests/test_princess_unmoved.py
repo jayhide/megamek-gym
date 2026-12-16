@@ -17,17 +17,15 @@ unit had not moved:
 
 * (``tests/test_princess_physical.py::test_enemy_potential_end_positions``:
   the area's input, the RL unit's potential end positions, is Java's set);
-* ``tests/data/princess_herding_states.json.gz`` (``rl.debug.paths``, Woodland
-  six mirrors + Desert Mountain 2): the first 20 ranked paths with Java's rank
-  and expected damage (her own fire estimate), and the heat map that gives the
-  herding anchor -- every stored path's expected damage and rank exact (the
-  facing term on Java's ``Coords.direction`` and front-armor bias since
-  2026-11-28), and her pick first under the sim's order;
-* ``tests/data/princess_path_states.json.gz`` (``rl.debug.paths``, four boards
-  incl. BattleForce 2 and City (Downtown)): every stored path's expected
-  damage, exact (since the no-jump-from-depth-2-water rule,
-  ``movement.jump_mp_with_terrain``, also for the RL unit in Downtown's
-  depth-2 water hex (7, 8)).
+* ``tests/data/princess_herding_states.json.gz`` (``rl.debug.paths``, upstream
+  Princess, Woodland and Desert Mountain 2, six mirrors each): the first 20
+  ranked paths with Java's rank and expected damage (her own fire estimate),
+  and the heat map that gives the herding anchor -- every stored path's
+  expected damage and rank exact but one decision (T-390), under her replayed
+  combat posture, and her pick first under the sim's order;
+* ``tests/data/princess_path_states.json.gz`` (``rl.debug.paths``, upstream
+  Princess, four boards incl. BattleForce 2 and City (Downtown)): every
+  stored path's expected damage, exact but on 11 Downtown decisions (T-451).
 
 ``TestRules`` needs no fixture.
 """
@@ -50,68 +48,60 @@ from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim.princess_area import (  # noqa: E402
     ConvexBoardArea, HexLine, closest_range, in_my_los, java_distance, translated,
 )
-from megamek_gym.sim import princess_paths as pp  # noqa: E402
 from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
 
-# The stored unmoved decisions of the herding fixture (see
-# test_ranks_on_the_herding_fixture): every stored path's expected damage and
-# rank exact. Until the facing term was ported (2026-11-28) 143 of them were off
-# by a multiple of 50 (the facing term: the board's rounded bearing instead of
-# Java's Coords.direction, rear armor in the side bias); a test-side port of
-# Java's direction made 137 exact, the other six were the last bit of Math.atan
-# (fdlibm, firing.java_atan; verified on OpenJDK 17)
-# 821 since 2026-11-29: the 16 decisions of a unit that has lost jump jets are
-# scored too (jets matched to Java's jump MP before her paths are found,
-# _sim_lists; 805 before, those 16 dropped as "MP not Java's")
-HERDING_UNMOVED = {"exact": 821}
-# What _herding_cases keeps of the fixture's 2,212 decisions: the 1,066 with
+# The stored unmoved decisions of the herding fixture (new Java, 2026-12-16;
+# see test_ranks_on_the_herding_fixture): every stored path's expected damage
+# and rank exact in 784 of the 785 kept, the units as the rank-term replay
+# rebuilds them, under her replayed posture (DEFEND in 402). (Old Java's
+# fixture, pre-merge rules: 821 of 821.) The one off, HERDING_UNMOVED_OFF:
+# Desert Jenner seed 102 (``39282d3e55``'s seed 2) round 4, a jump to (5, 0):
+# the RL Jenner's flank kick on her (``rlEnemyPhys``) 1.75 where Java's is 0,
+# the rest of the path's terms Java's: the sim's potential end positions of an
+# unmoved RL Jenner on Desert Mountain 2 hold jump landings Java's lack (TODO.md
+# T-390; that collection logged no end set to check it on).
+HERDING_UNMOVED = {"exact": 784}
+HERDING_UNMOVED_OFF = {("Desert", "Jenner", 102, 4, 0): "T-390"}
+# What _herding_cases keeps of the fixture's 1,864 decisions: the 949 with
 # the RL unit unmoved and mobile, less those it cannot score, by reason -- not
 # Engaged (this test ranks her validated unit paths; her long-range list:
 # tests/test_princess_longrange.py), her unit already moved this turn, a stale
 # list, test_princess_herding._skip (fell); none for a missing heat map, none
 # for her MP (jets matched first), and no decision is dropped for a stored
 # ranked path missing from the sim's validated candidates
-HERDING_FILTER = {"kept": 821, "RL moved or immobile": 1146, "not Engaged": 211,
-                  "her unit already moved": 5, "stale list": 16,
-                  "fell (stored state is after her move)": 13}
+HERDING_FILTER = {"kept": 785, "RL moved or immobile": 915, "not Engaged": 141,
+                  "her unit already moved": 5, "stale list": 7,
+                  "fell (stored state is after her move)": 11, "of them: DEFEND": 402}
 # Java's pick first under the sim's order (rank, hexes moved, expected
-# damage) in every kept decision; in 56 of them the best rank's tie is longer
-# than the 20 stored paths, and Java's pick still has the sim's best key. With
-# the facing term off (until 2026-11-28): 566 pick first, 54 ties, 42 with a
-# sim path above Java's stored ranks (the facing term, all of them)
-CHOICE = {"pick first": 821, "of them: tie longer than the stored paths": 56}
-# Under each merged rule alone (the old-record controls): the decisions whose
-# stored ranks stop being Java's (the rank term the switch owns), and the
-# rest; no pick that is not first
-_TIE = "of them: tie longer than the stored paths"
-CHOICE_MERGED = {
-    "closing": ({"a stored rank not Java's": 797, "pick first": 24, _TIE: 2}, 0),
-    "unmoved": ({"a stored rank not Java's": 717, "sim path above Java's stored ranks": 15,
-                 "pick first": 89, _TIE: 18}, 0),
-    "hot_spot": ({"a stored rank not Java's": 6, "pick first": 815, _TIE: 56}, 0),
-    "hold": ({"a stored rank not Java's": 48, "sim path above Java's stored ranks": 2,
-              "pick first": 771, _TIE: 55}, 0),
-}
+# damage) in every kept decision whose stored ranks are all Java's but one, in
+# which a sim path ranks above Java's stored ranks (Desert Jenner seed 1 round
+# 7: the RL Jenner's sim-only jump landings, T-390, test_princess_rank_terms
+# ``ENEMY_ENDS_OFF``; HERDING_UNMOVED counts it exact: its stored paths are)
+CHOICE = {"pick first": 783, "a stored rank not Java's": 1, "sim path above Java's stored ranks": 1}
 # Expected damage of every stored path, path fixture, unmoved decisions
-# What test_expected_damage_on_four_boards compares of the path fixture's 727
-# decisions: 379 unmoved decisions (7,313 stored paths; 376 / 7,253 until
-# 2026-11-29, when the 3 Desert Mountain 2 decisions of a unit that has lost
-# jump jets were dropped as "MP not Java's": jets are matched first now,
-# _sim_lists); dropped: the RL unit moved or immobile, her unit already moved
-# / a stale list, and in 35 MoveToContact decisions the 197 stored long-range
-# paths that are not among her unit paths (this test scores the unit-path
-# list; her long-range list: tests/test_princess_longrange.py; one decision
-# keeps none)
-FOUR_BOARD_FILTER = {"stored paths compared": 7313, "RL moved or immobile": 336,
-                     "her unit moved / stale list": 11,
-                     "stored MoveToContact paths not sim candidates": 197,
-                     "no stored path a sim candidate": 1}
-# Downtown 47: 25 + the 22 decisions with the RL UrbanMech in the depth-2
-# (7, 8), a class of their own ("Downtown depth-2 water", exact only with its
-# jump MP removed by hand) until the no-jump-from-depth-2-water rule merged
-# test_scoring_memos_change_nothing: decisions and ranked paths compared
-SCORING_MEMO_SAMPLE = {"unmoved": 33, "moved": 26, "paths": 17739}
-EXPECTED_DAMAGE = {"Woodland": 188, "Desert": 121, "BattleForce": 23, "Downtown": 47}
+# What test_expected_damage_on_four_boards compares of the path fixture's
+# 1,408 decisions: 686 unmoved decisions (13,227 stored paths); dropped: the
+# RL unit moved or immobile, her unit already moved / a stale list, her MP
+# not Java's (jets: ``_sim_lists`` matches them), and the stored paths that are
+# not among her unit paths: in MoveToContact decisions her long-range paths
+# (this test scores the unit-path list; her long-range list:
+# tests/test_princess_longrange.py), in 4 others the candidate gaps of
+# test_princess_candidates (T-602, Downtown's remaining); two
+# decisions keep none. (The shared replay wakes her crew: 3 Woodland
+# decisions stored with ``crew_unconscious`` are scored.)
+FOUR_BOARD_FILTER = {"stored paths compared": 13227, "RL moved or immobile": 700,
+                     "her unit moved / stale list": 20,
+                     "stored paths not sim candidates": 223,
+                     "of them: not MoveToContact (decisions)": 4,
+                     "no stored path a sim candidate": 2}
+# Exact per board; Downtown off on 10 decisions (FOUR_BOARD_OFF): the unmoved
+# RL unit's potential end positions off Java's in Downtown (TODO.md T-451),
+# which move her fire estimate's range to its area
+EXPECTED_DAMAGE = {"Woodland": 234, "Desert": 246, "BattleForce": 91, "Downtown": 105}
+FOUR_BOARD_OFF = {("Downtown", "Hunchback", 0, r, 0) for r in (15, 17, 20, 22, 24, 25, 26)} | {
+    ("Downtown", "Hunchback", 2, 25, 0), ("Downtown", "Preta", 0, 8, 0),
+    ("Downtown", "Trebuchet", 2, 12, 0)}
+SCORING_MEMO_SAMPLE = {"unmoved": 65, "moved": 52, "paths": 27908}
 
 
 def _herding():
@@ -174,21 +164,13 @@ def _choice_cases(cases) -> tuple[dict, list]:
 
 
 def _sim_lists(d: dict, seat: bool = False):
-    """``tests.test_princess_candidates._sim_lists`` with the stored units'
-    jump jets matched to Java's jump MP first (``_match_jets``: the
-    reconstruction carries no jet damage), so a decision of a unit that has
-    lost jets is scored on Java's MP instead of being dropped. *seat*: the
-    units at the elevation the live game holds them at (``tc._units``)."""
-    th, tc = _herding(), _cands()
-    g = tc._game(d["unit"], d["board"])
-    opp, rl = tc._units(d, g.board if seat else None)
-    th._match_jets(rl, d["rl"])
-    th._match_jets(opp, d["opp"])
-    was = tuple(d["rl_was"]) if d["rl_moved"] else None
-    cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
-    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
-                               others={(rl.x, rl.y): rl.template.tonnage}) or cands
-    return opp, rl, cands, ranked
+    """``tests.test_princess_candidates._sim_lists`` (the shared path-state
+    replay) with the stored units' jump jets matched to Java's jump MP first
+    (``_match_jets``: the reconstruction carries no jet damage), so a decision
+    of a unit that has lost jets is scored on Java's MP instead of being
+    dropped. *seat*: the units seated as the live game holds them
+    (``reconstruct.seat_at_decision``)."""
+    return _cands()._sim_lists(d, seat=seat, jets=True)
 
 
 def _enemy_ends(rl, opp, board) -> set[tuple[int, int, int]]:
@@ -196,10 +178,11 @@ def _enemy_ends(rl, opp, board) -> set[tuple[int, int, int]]:
     return {(m["dest_x"], m["dest_y"], m["facing"]) for m in candidate_paths(rl, board, [opp])}
 
 
-def _keys(d, opp, rl, ranked, g, anchor, ends):
+def _keys(d, opp, rl, ranked, g, anchor, ends, defend=False):
     obs = princess_view(opp)
     keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
-                                g.los_table, False, anchor, {(x, y) for x, y, _ in ends}, ends)
+                                g.los_table, False, anchor, {(x, y) for x, y, _ in ends}, ends,
+                                defend=defend)
     return [ps.sim_path_key(m, opp, obs) for m in ranked], keys
 
 
@@ -210,6 +193,8 @@ def _herding_filtered():
     jets matched first, ``_sim_lists``), every
     stored ranked path among the sim's validated candidates; and the count of
     what is dropped, by reason (``HERDING_FILTER``)."""
+    import tests.test_princess_rank_terms as rt
+    from megamek_gym.sim.princess_posture import DEFEND
     th, tc = _herding(), _cands()
     out, drop = [], Counter()
     for d in th._fixture()["decisions"]:
@@ -231,18 +216,21 @@ def _herding_filtered():
         if th._skip(d):
             drop["fell (stored state is after her move)"] += 1
             continue
-        opp, rl, _cands_, ranked = _sim_lists(d)
+        # the units as the rank-term replay rebuilds them (seated as the live
+        # game holds them; ``_as_in_the_sim``; arms blown off with their torso)
+        opp, rl, _cands_, ranked = rt._rebuilt(d)
         if tc._mp(opp) != tc._java_mp(d):
             drop["MP not Java's"] += 1
             continue
-        _as_in_the_sim(d, opp, rl)
         obs = princess_view(opp)
         if not all(t[0] in {ps.sim_path_key(m, opp, obs) for m in ranked} for t in d["top"]):
             drop["stored path not a sim candidate"] += 1
             continue
         g = tc._game(d["unit"], d["board"])
         anchor = th._map(d["hm"]).hot_spot((opp.x, opp.y))
-        packed, keys = _keys(d, opp, rl, ranked, g, anchor, _enemy_ends(rl, opp, g.board))
+        defend = th._postures()[th._ident(d)].posture == DEFEND      # her replayed posture
+        drop["of them: DEFEND"] += defend
+        packed, keys = _keys(d, opp, rl, ranked, g, anchor, _enemy_ends(rl, opp, g.board), defend)
         out.append((d, opp, rl, ranked, packed, keys))
     drop["kept"] = len(out)
     return out, drop
@@ -252,29 +240,7 @@ def _herding_cases():
     return _herding_filtered()[0]
 
 
-@pytest.fixture
-def _pre_merge_closing(monkeypatch):
-    """Pre-merge Java records (T-208): Princess ranked them without the
-    closing incentive and its square-up facing (T-214) and the unmoved-enemy
-    discounts (T-332;
-    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
-    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_hot_spot, pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
-    pre_merge_hot_spot(monkeypatch)     # the direction bound (2026-12-16-port-small-terrain-terms)
-
-
-@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
-    def test_the_merged_hot_spot_rule_differs(self, monkeypatch):
-        """Under the merged Java's hot spot (the distance bound) the
-        pre-merge records' anchors move: the ``hot_spot`` switch is
-        load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hot_spot
-        merged_hot_spot(monkeypatch)
-        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
-        assert (n, len(bad)) == CHOICE_MERGED["hot_spot"]
-
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
         expected damage (her fire estimate: arc test on the area, range to its
@@ -283,46 +249,21 @@ class TestAgainstJava:
         front-armor bias)."""
         th = _herding()
         n, units = Counter(), Counter()
+        off = set()
         for d, opp, rl, ranked, packed, keys in _herding_cases():
             kk = dict(zip(packed, keys))
-            for v, rank, dmg in d["top"]:
-                assert kk[v][2] == dmg, (th._ident(d), v, kk[v], rank, dmg)
-                assert kk[v][0] == rank, (th._ident(d), v, kk[v], rank, dmg)
+            if any(kk[v][2] != dmg or kk[v][0] != rank for v, rank, dmg in d["top"]):
+                off.add(th._ident(d))
+                continue
             n["exact"] += 1
             units[th._ident(d)[:2]] += 1
         assert n == HERDING_UNMOVED
-        assert len(units) == 9          # six Woodland mirrors, three Desert Mountain 2 units
+        assert off == set(HERDING_UNMOVED_OFF)
+        assert len(units) == 12         # six mirrors on each board
 
     def test_herding_filter(self):
         """What the decision filter of the tests above drops, by reason."""
         assert _herding_filtered()[1] == HERDING_FILTER
-
-    def test_the_merged_closing_rule_differs(self, monkeypatch):
-        """Under the merged Java's closing incentive and square-up (T-214)
-        the pre-merge records no longer replay as pinned: the ``closing``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_closing
-        merged_closing(monkeypatch)
-        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
-        assert (n, len(bad)) == CHOICE_MERGED["closing"]
-
-    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
-        """Under the merged Java's unmoved-enemy discounts (T-332)
-        the pre-merge records no longer replay as pinned: the ``unmoved``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_unmoved
-        merged_unmoved(monkeypatch)
-        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
-        assert (n, len(bad)) == CHOICE_MERGED["unmoved"]
-
-    def test_the_merged_hold_rule_differs(self, monkeypatch):
-        """Under the merged Java's position-hold credit (T-331: a zero-hex
-        path in contact earns its exchange) the pre-merge records no longer
-        replay as pinned: the ``hold`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hold
-        merged_hold(monkeypatch)
-        n, bad = _choice_cases(_herding_filtered.__wrapped__()[0])
-        assert (n, len(bad)) == CHOICE_MERGED["hold"]
 
     def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
@@ -331,18 +272,15 @@ class TestAgainstJava:
         assert bad == []
         assert n == CHOICE
 
-    def test_scoring_memos_change_nothing(self, monkeypatch):
+    def test_scoring_memos_change_nothing(self):
         """``_order_keys``' per-decision memos (armor bias, weapon damage by
         range, the area's range and line-of-fire by hex, one score per
         distinct end state) against ``score_move_parts`` without them
         (``cache=None``, area and physical context built per call): every
         ranked path of every 12th decision of the path fixture, the RL unit
-        moved and unmoved, four boards -- the same floats. Under the merged
-        rank (the closing incentive's memos included, T-214; the unmoved
-        discounts' per-board cover labels, T-332)."""
-        from tests.sim_validation.pre_merge import merged_closing, merged_unmoved
-        merged_closing(monkeypatch)
-        merged_unmoved(monkeypatch)
+        moved and unmoved, four boards -- the same floats (the closing
+        incentive's memos included, T-214; the unmoved discounts' per-board
+        cover labels, T-332)."""
         tc = _cands()
         _meta, decs = tc._fixture()
         n = Counter()
@@ -371,14 +309,13 @@ class TestAgainstJava:
     def test_expected_damage_on_four_boards(self):
         """Her own fire estimate on every stored ranked path of the path
         fixture's unmoved decisions (no herding input), BattleForce 2 and
-        City (Downtown) included. On Downtown the RL UrbanMech stands in the
-        depth-2 water hex (7, 8) in 22 decisions: Java gives a submerged mek
-        no jump MP for movement, so its area is that hex alone; the sim does
-        the same (``movement.jump_mp_with_terrain``), so those decisions are
-        exact with the unit as it stands."""
+        City (Downtown) included. (A submerged RL unit has no jump MP for
+        movement in Java, so its area is its hex alone; the sim does the same,
+        ``movement.jump_mp_with_terrain``: pinned on the old Java's RL UrbanMech
+        in Downtown's depth-2 (7, 8); this fixture has no such decision.)"""
         tc = _cands()
         _meta, decs = tc._fixture()
-        n, drop = Counter(), Counter()
+        n, drop, off = Counter(), Counter(), set()
         for d in decs:
             if d["rl_moved"] or d["rl_immobile"]:
                 drop["RL moved or immobile"] += 1
@@ -396,10 +333,10 @@ class TestAgainstJava:
             packed = {ps.sim_path_key(m, opp, obs) for m in ranked}
             top = [t for t in d["top"] if t[0] in packed]
             if len(top) < len(d["top"]):
-                # MoveToContact's long-range paths (not unit paths): every
-                # such decision is one
-                assert d["java"]["behavior"] == "MoveToContact", tc._ident(d)
-                drop["stored MoveToContact paths not sim candidates"] += len(d["top"]) - len(top)
+                # MoveToContact's long-range paths (not unit paths), or a
+                # candidate gap (test_princess_candidates)
+                drop["stored paths not sim candidates"] += len(d["top"]) - len(top)
+                drop["of them: not MoveToContact (decisions)"] += d["java"]["behavior"] != "MoveToContact"
             drop["stored paths compared"] += len(top)
             if not top:
                 drop["no stored path a sim candidate"] += 1
@@ -410,10 +347,12 @@ class TestAgainstJava:
                 kk = dict(zip(p, keys))
                 return all(kk[v][2] == dmg for v, _r, dmg in top)
 
-            board = tc._SHORT[d["board"]]
-            assert exact(), tc._ident(d)
-            n[board] += 1
+            if not exact():
+                off.add(tc._ident(d))
+                continue
+            n[tc._SHORT[d["board"]]] += 1
         assert n == EXPECTED_DAMAGE
+        assert off == FOUR_BOARD_OFF
         assert drop == FOUR_BOARD_FILTER, drop
 
 

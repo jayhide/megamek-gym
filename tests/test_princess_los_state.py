@@ -36,19 +36,13 @@ _REAL = P.los_as_they_stand
 _REAL_TABLE = P.java_table_los
 
 
-def _expected_damage(variant: str | None = None, physical: bool = True) -> Counter:
+def _expected_damage(variant: str | None = None) -> Counter:
     """Per stored ranked path of every compared decision with the RL unit
     moved: Java's expected damage against the sim's, by state class (both
     units standing on dry ground, or a unit prone / in water). *variant*: a
-    rule changed on purpose (the controls). The records are the pre-merge
-    Java's: her kick estimate as it scored it (``pre_merge``'s ``physical``
-    switch, T-213 / T-350; *physical* False: the merged terms)."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
+    rule changed on purpose (the controls)."""
     n = Counter()
     with pytest.MonkeyPatch.context() as mp:
-        pre_merge_rules(mp, cover=False, jump_water=False, closing=False, physical=physical)
-        from tests.sim_validation.pre_merge import pre_merge_longrange
-        pre_merge_longrange(mp)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
         if variant is not None:
             mp.setattr(P, "los_as_they_stand", _VARIANTS[variant])
         for d in T._fixture()[1]:
@@ -58,7 +52,7 @@ def _expected_damage(variant: str | None = None, physical: bool = True) -> Count
             if skip:
                 n["not compared"] += 1
                 continue
-            b = T._board(d["board"])
+            b = T._board_at(d)
             rl_obs = T._units(d)[1].to_obs_dict()
             lying = (P.current_rel_height(obs, b), P.current_rel_height(rl_obs, b)) != (1, 1) or any(
                 b.water_depth(u["x"], u["y"]) for u in (obs, rl_obs))
@@ -96,59 +90,32 @@ _VARIANTS = {
         t, b, ax, ay, ar, tx, ty, 1, ah, 1),
 }
 
-# Stored ranked paths of the compared moved-enemy decisions (hazard fixture),
-# Java's expected damage against the sim's. The 4 off: BattleForce 2 pondarm
-# Jenner seed 2 round 8 (both units in the pond, Java 12.292 = sim 12.88 -
-# 0.588): off under every variant of the line of sight -- another term (not
-# traced). Before the port (the sim's standing table) 2,541 paths were off
-# (131 of them with both units on dry ground: paths ending in Downtown's
-# depth-2 hex, Java's floor table) and 42 decisions were not compared (their
-# behaviour not Java's); with the surface table in place of Java's floor table
-# 185 (the 131 among them). Measured on branch princess-los-state's base
-# (eb14930); on batch-1201, with the hazard fixture harness's RL jump jets
-# matched to Java's (60a74d5) and her prone-start water roll (dc910b4), 16
-# more prone / in-water paths are exact (12,531 -> 12,547) and the controls
-# report 6 / 6 / 4 more paths off: the same 4 off. With the deck-to-water
-# rule (rl-list-legal, movement._deck_water_steps) 37 more paths of units on
-# dry ground are compared (decisions whose unit paths became Java's), all exact.
-# With the buildings line merged (buildings-on-batch, 2026-12-01) her line of
-# sight reads each unit's own elevation (``current_rel_height``): a mek on a
-# roof is drawn on it (Java's heights; before, on the hex surface), so 375
-# paths of decisions with a unit on a Downtown roof moved from the first class
-# to the second (rel != 1), all still exact (21,613 / 12,547 before).
-# The 4 paths off are exact since 2026-12-07: the other term was the
-# harness's -- ``reconstruct_unit`` did not give a rebuilt unit its leg
-# actuator hits one by one, which her kick guesses read (the RL Jenner's
-# damaged leg); every control reports those 4 paths no longer. 29 more paths
-# compared since the success-probability cache is filled in validatePaths
-# order (2026-12-15: paths a dropped walk's roll had pushed under her fall
-# tolerance are ranked), all exact. 5 more decisions compared since her
-# long-range ground search never steps into water with a leg's armor gone
-# (2026-12-16-port-small-terrain-terms; 117 more paths), all exact. More paths
-# compared since her search takes Java's building steps (T-454,
-# 2026-12-16-port-success-probability: the decisions whose unit paths became
-# Java's; 187 / 39 more), all exact.
+# Stored ranked paths of the compared moved-enemy decisions (hazard fixture,
+# megamek 6463b6e96d; scored under the posture Java logged), Java's expected
+# damage against the sim's. On the old-Java set (pre-merge rules): 21,454 /
+# 13,082 exact, none off, 2 not compared. Off: 8 paths of 3 Preta decisions
+# whose ranks are off too (test_princess_hazard.RANK_OFF: T-623), each under
+# every variant of the line of sight -- another term (not traced).
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21454,
-    "a unit prone, in water or above its hex: exact": 13082,
-    "not compared": 2,
+    "both standing on dry ground: exact": 23092,
+    "a unit prone, in water or above its hex: exact": 19942,
+    "a unit prone, in water or above its hex: off": 8,
+    "not compared": 4,
+    ("off", ("deeparm", "Preta", 1, 20, 0)): 1,
+    ("off", ("deeprt", "Preta", 3, 11, 0)): 1,
+    ("off", ("pondlt", "Preta", 1, 3, 0)): 6,
 }
 
 
-# Stored paths off under the merged Java's physical terms (the old-record
-# control, ``test_the_merged_physical_rule_differs``)
-MERGED_PHYSICAL_OFF = {"both standing on dry ground: off": 462,
-                       "a unit prone, in water or above its hex: off": 437}
-# Stored paths off (both classes) under each control
+# Stored paths off (both classes) under each control (the 8 above among
+# them; old-Java set: 2,546 / 181 / 236 / 500 / 2,013 / 376)
 CONTROLS = {
-    "the sim's standing table only": 2546,
-    "the sim's surface table for Java's": 181,
-    # 185 before the buildings line: the variant now draws a unit on a roof at
-    # its roof (no floor table to gate it), 55 more paths off
-    "no table, the current state only": 236,
-    "attacker and target heights swapped": 500,
-    "the attacker standing": 2013,
-    "the target standing": 376,
+    "the sim's standing table only": 2494,
+    "the sim's surface table for Java's": 83,
+    "no table, the current state only": 125,
+    "attacker and target heights swapped": 944,
+    "the attacker standing": 1657,
+    "the target standing": 649,
 }
 
 
@@ -156,18 +123,10 @@ class TestAgainstJava:
     def test_expected_damage_of_the_stored_paths(self):
         assert dict(_expected_damage()) == EXPECTED_DAMAGE
 
-    def test_the_merged_physical_rule_differs(self):
-        """Under the merged Java's physical path terms (T-213) the pre-merge
-        records no longer replay as pinned: the ``physical`` switch is
-        load-bearing."""
-        got = _expected_damage(physical=False)
-        off = {k: v for k, v in got.items() if isinstance(k, str) and k.endswith(": off")}
-        assert off == MERGED_PHYSICAL_OFF
-
     @pytest.mark.parametrize("variant", sorted(_VARIANTS))
     def test_control(self, variant):
         """Each rule changed is reported: stored paths off (``CONTROLS``;
-        the port: 4)."""
+        the port: 8)."""
         got = _expected_damage(variant)
         off = sum(v for k, v in got.items() if isinstance(k, str) and k.endswith(": off"))
         assert off == CONTROLS[variant]

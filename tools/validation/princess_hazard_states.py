@@ -24,7 +24,10 @@ destroyed before the first move (``inject_state`` ``destroy_locations``, the
 only armor state the bridge can give a unit the RL client does not own).
 
 ``collect`` writes the raw decisions (every ranked path with its steps);
-``build`` writes the fixture of ``tests/test_princess_hazard.py``: per
+``build`` writes the fixture of ``tests/test_princess_hazard.py`` from
+these raw files or from ``princess_range_cache.py collect``'s (the same
+games with the cached ranges, compact records; one collection then serves
+both fixtures): per
 scenario and unit up to ``--per-cell`` decisions in which a ranked path has a
 water hazard, spread over the state classes seen (bare locations, prone,
 behaviour, hazard values), and up to ``--zero-per-cell`` decisions in which
@@ -34,7 +37,7 @@ must stay 0 there).
 usage:
   python tools/validation/princess_hazard_states.py collect --megamek-dir D \\
       --scenario pond=bf2:8,10:4,13 --units "Jenner JR7-D" --games 6 \\
-      --out raw.json.gz [--port 58000 --lanes 4 --append]
+      --out raw.json.gz [--lanes 4 --append]
   python tools/validation/princess_hazard_states.py build raw.json.gz ... \\
       --out tests/data/princess_hazard_states.json.gz
 """
@@ -43,6 +46,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import re
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -57,6 +61,10 @@ import princess_path_states as ps  # noqa: E402
 BOARDS = {"bf2": "Map Set 6/16x17 BattleForce 2", "downtown": "Map Set 6/16x17 City (Downtown)",
           "woodland": "Map Set 6/16x17 Woodland"}
 HAZARD_TAG = "[rl-paths-hazard] "
+# upstream's combat posture resolved for her board at the decision
+# (``BasicPathRanker.rlRankTermsDump``, logged with the paths dump): ATTACK,
+# DEFEND or "-" (none resolved); the replay scores her paths under it
+_POSTURE = re.compile(r"\[rl-rank-posture\] round=\d+ id=\d+ posture=(\S+)")
 
 
 def parse_scenario(spec: str) -> dict:
@@ -76,7 +84,7 @@ def parse_hazard_lines(log_path: Path) -> list[dict | None]:
     cur = None
     for line in open(log_path, errors="replace"):
         if ps._STATE.search(line):
-            cur = {"in": False, "ranked": False, "hz": None}
+            cur = {"in": False, "ranked": False, "hz": None, "posture": None}
             out.append(cur)
             continue
         if cur is None:
@@ -85,6 +93,9 @@ def parse_hazard_lines(log_path: Path) -> list[dict | None]:
             cur["in"] = True
         elif "[rl-paths-ranked] " in line:
             cur["ranked"] = True
+        elif "[rl-rank-posture] " in line:
+            m = _POSTURE.search(line)
+            cur["posture"] = None if m.group(1) == "-" else m.group(1)
         else:
             i = line.find(HAZARD_TAG)
             if i >= 0:
@@ -94,6 +105,9 @@ def parse_hazard_lines(log_path: Path) -> list[dict | None]:
                              "path_prone": f[2].split("=")[1] == "1",
                              "same_entity": f[3].split("=")[1] == "1",
                              "hazard": [float(v) for v in (f[4] if len(f) > 4 else "").split(";") if v]}
+    for c in out:
+        if c["hz"] is not None:
+            c["hz"]["posture"] = c["posture"]
     return [c["hz"] for c in out if c["in"] and c["ranked"]]
 
 
@@ -161,7 +175,7 @@ def _lane(args, scn: dict, unit: str, i: int, seeds: list[int]) -> list[dict]:
                     raise RuntimeError("hazard values and ranked paths differ in number")
                 r.update(seed=s, unit=unit, board=scn["board"], scenario=scn["name"],
                          armor=h["armor"], elev=h["elev"], path_prone=h["path_prone"],
-                         same_entity=h["same_entity"], hazard=h["hazard"])
+                         same_entity=h["same_entity"], hazard=h["hazard"], posture=h["posture"])
                 kept.append(r)
             n_hz = sum(1 for r in kept if any(r["hazard"]))
             print(f"{scn['name']} {unit} seed {s}: {len(kept)} decisions, {n_hz} with a hazard "
@@ -173,6 +187,9 @@ def _lane(args, scn: dict, unit: str, i: int, seeds: list[int]) -> list[dict]:
 
 def cmd_collect(args) -> int:
     ps.enable_dump()
+    if args.port is None:
+        from megamek_gym import workstation
+        args.port = workstation.lease_port_blocks() or 58000
     scenarios = [parse_scenario(s) for s in args.scenario]
     seeds = list(range(args.seed0, args.seed0 + args.games))
     rows = []
@@ -208,7 +225,8 @@ def compact_decision(r: dict) -> dict:
     herding anchor, and every ranked path as ``[packed record
     (princess_path_states.pack_path), steps, rank, expected damage, hazard]``."""
     rec = {k: r[k] for k in ("scenario", "unit", "seed", "round", "k", "board", "rl_moved",
-                             "rl_immobile", "rl_was", "armor", "elev", "path_prone", "same_entity")}
+                             "rl_immobile", "rl_was", "armor", "elev", "path_prone", "same_entity",
+                             "posture")}
     for side in ("opp", "rl"):
         u = dict(r[side])
         if "crit_state" in u:
@@ -224,11 +242,55 @@ def compact_decision(r: dict) -> dict:
     return rec
 
 
+_BOARDS: dict = {}
+
+
+def _board(name: str):
+    if name not in _BOARDS:
+        import warnings
+        from megamek_gym.config import MegaMekConfig
+        from megamek_gym.sim.env import MegaMekSimEnv
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _BOARDS[name] = MegaMekSimEnv._load_board(MegaMekConfig(board=name, backend="sim"))
+    return _BOARDS[name]
+
+
+def _steps_hexes(steps: str, x: int, y: int, facing: int, board) -> tuple[list, bool]:
+    """The hexes of a path's steps walked from her state, and whether it
+    jumps (the walk of ``tests/test_princess_hazard._java_steps``)."""
+    hexes, jump = [], False
+    for t in re.findall(r"<[^>]*>|.", steps):
+        if t == "L":
+            facing = (facing + 5) % 6
+        elif t == "R":
+            facing = (facing + 1) % 6
+        elif t in "FB":
+            x, y = board.neighbor_table[x][y][facing if t == "F" else (facing + 3) % 6]
+            if x < 0:
+                return hexes, jump
+        elif t == "J":
+            jump = True
+        hexes.append((x, y))
+    return hexes, jump
+
+
 def water_hazard(r: dict) -> bool:
-    """Has a ranked path of the decision a water hazard? The water term is a
-    multiple of 50; the building term (current CF / 10 x the odds of a failed
-    roll per step) is not."""
-    return any(h >= 50 and float(h).is_integer() and int(h) % 50 == 0 for h in r["hazard"])
+    """Has a ranked path of the decision a water hazard: a hazard on a path
+    with no step in a building hex (the building term, ``calcBuildingHazard``,
+    scores those; a jump reads its landing hex only)? Upstream's water term
+    is not always a multiple of 50: a fall-contingent breach weighs its 50 by
+    the water-entry fall probability (T-334)."""
+    board = _board(r["board"])
+    o = r["opp"]
+    compact = "paths_in" not in r
+    for p, h in zip(r["ranked"], r["hazard"]):
+        if h <= 0:
+            continue
+        hexes, jump = _steps_hexes(p[1] if compact else p[9], o["x"], o["y"], o["facing"], board)
+        if jump or not any(board.has_building(*xy) for xy in hexes):
+            return True
+    return False
 
 
 def state_class(r: dict) -> tuple:
@@ -246,6 +308,14 @@ def cmd_build(args) -> int:
         rows += raw["decisions"]
         scenarios += [s for s in raw["meta"]["scenarios"] if s not in scenarios]
         gits.add(raw["meta"]["megamek_git"])
+    if args.exclude:
+        rows = [r for r in rows if r["scenario"] not in args.exclude]
+        scenarios = [s for s in scenarios if s["name"] not in args.exclude]
+    for r in rows:
+        if "hazard" not in r:
+            # a compact record (``princess_range_cache.py collect``: the
+            # same games with the cached ranges): the hazard per ranked path
+            r["hazard"] = [p[4] for p in r["ranked"]]
     rows.sort(key=lambda r: (r["scenario"], r["unit"], r["seed"], r["round"], r["k"]))
     n = {"decisions": len(rows), "with a water hazard": 0, "with a water hazard (kept)": 0,
          "bare, no hazard (kept)": 0}
@@ -276,7 +346,8 @@ def cmd_build(args) -> int:
         keep += z
         n["bare, no hazard (kept)"] += len(z)
     keep.sort(key=lambda r: (r["scenario"], r["unit"], r["seed"], r["round"], r["k"]))
-    out = [compact_decision(r) for r in keep]
+    out = [compact_decision(r) if "paths_in" in r
+           else {k: v for k, v in r.items() if k not in ("hazard", "ranges")} for r in keep]
     meta = {"source": "tools/validation/princess_hazard_states.py", "scenarios": scenarios,
             "megamek_git": sorted(gits), "collected": n, "per_cell": args.per_cell,
             "zero_per_cell": args.zero_per_cell, "move_types": list(ps.MOVE_TYPES),
@@ -304,7 +375,8 @@ def main(argv=None) -> int:
     c.add_argument("--games", type=int, default=4)
     c.add_argument("--seed0", type=int, default=0)
     c.add_argument("--out", required=True)
-    c.add_argument("--port", type=int, default=58000)
+    c.add_argument("--port", type=int, default=None,
+                   help="first port (default: a block leased from the workstation's registry, else 58000)")
     c.add_argument("--lanes", type=int, default=4)
     c.add_argument("--max-rounds", type=int, default=op.DEFAULT_MAX_ROUNDS)
     c.add_argument("--append", action="store_true")
@@ -315,6 +387,8 @@ def main(argv=None) -> int:
     b.add_argument("--per-cell", type=int, default=6,
                    help="decisions with a water hazard kept per scenario and unit")
     b.add_argument("--zero-per-cell", type=int, default=1)
+    b.add_argument("--exclude", nargs="+", default=[], metavar="SCENARIO",
+                   help="scenarios left out (e.g. a board without water of a shared collection)")
     b.set_defaults(fn=cmd_build)
     args = ap.parse_args(argv)
     return args.fn(args)
