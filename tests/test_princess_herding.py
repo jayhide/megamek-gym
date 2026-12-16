@@ -227,12 +227,22 @@ def _pre_merge_closing(monkeypatch):
     closing incentive and its square-up facing (T-214;
     ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
     merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
+    from tests.sim_validation.pre_merge import pre_merge_hot_spot, pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+    pre_merge_hot_spot(monkeypatch)     # the direction bound (2026-12-16-port-small-terrain-terms)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_hot_spot_rule_differs(self, monkeypatch):
+        """Under the merged Java's hot spot (the distance bound) the
+        pre-merge anchors no longer replay: the ``hot_spot`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hot_spot
+        merged_hot_spot(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_ratings_and_anchor()
+
     def test_the_merged_closing_rule_differs(self, monkeypatch):
         """Under the merged Java's closing incentive and square-up (T-214)
         the pre-merge records no longer replay as pinned: the ``closing``
@@ -583,16 +593,21 @@ class TestRules:
         hm2.end_phase({0: (5, 5)})
         assert hm2.activity.items() == [] and hm2.hot_spot((5, 5)) is None
 
-    def test_hot_spot_bound_is_a_direction(self):
-        """Java's loop sets its bound to ``direction``, not distance: a later
-        top-rated position replaces the first only if nearer than that
-        direction number."""
+    def test_hot_spot_bound_is_the_distance(self):
+        """The merged Java's loop keeps the nearest top-rated entry
+        (HeatMap.java:391-400): from (8, 2) the tied (10, 2), two hexes off.
+        The pre-merge loop set its bound to the first entry's direction
+        (``pre_merge.old_hot_spot``: (2, 2)'s direction to (8, 2) is 2, and
+        (10, 2) is not nearer than 2)."""
+        from tests.sim_validation.pre_merge import old_hot_spot
         hm = FriendlyHeatMap()
         for k in [(2, 2), (10, 2)]:
             hm.activity.put(k, 100)
+        assert hm.activity.keys() == [(2, 2), (10, 2)]
         assert [hm.rating(k) for k in hm.activity.keys()] == [100, 100]
-        first = hm.activity.keys()[0]
-        assert hm.hot_spot((6, 2)) == first or java_direction(*first, 6, 2) > 4
+        assert java_direction(2, 2, 8, 2) == 2
+        assert hm.hot_spot((8, 2)) == (10, 2)
+        assert old_hot_spot(hm, (8, 2)) == (2, 2)
 
     def test_battle_value_pristine(self):
         for name, t in UNIT_TEMPLATES.items():

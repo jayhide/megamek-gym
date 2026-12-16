@@ -1,6 +1,7 @@
 """Princess's path score term by term against the new Java on water, building
 and sprint games, no JVM: the validation set for T-334 / T-351 (water), the long-range
-search (wading, destinations: ported), T-338 (buildings, heat-map hot spot), T-333 (sprint) and
+search (wading, destinations, leg breach: ported), T-338 (buildings; the heat-map hot spot ported),
+T-333 (sprint) and
 T-336 (facing-5 potential locations).
 
 The open-board module (``tests/test_princess_rank_terms.py``) holds the
@@ -507,21 +508,24 @@ def test_report(capsys):
 
 # Per fixture: decisions with a logged friendly heat map, ``same`` / ``other``
 # hot spot from the logged map, and ``tied`` (several entries at the top rating,
-# the only place the hot spot's distance bound acts)
+# the only place the hot spot's distance bound acts). Every one is Java's since
+# the bound is the distance (2026-12-16-port-small-terrain-terms; 5 / 5 / 1 tied
+# decisions differed under base's direction bound)
 HOT_SPOT: dict[str, Counter] = {
-    "water": Counter({"no map": 445, "same": 536, "other, tied": 5, "same, tied": 4}),
-    "downtown": Counter({"no map": 334, "same": 810, "other, tied": 5, "same, tied": 4}),
-    "sprint": Counter({"no map": 286, "same": 354, "other, tied": 1, "same, tied": 8}),
+    "water": Counter({"no map": 445, "same": 536, "same, tied": 9}),
+    "downtown": Counter({"no map": 334, "same": 810, "same, tied": 9}),
+    "sprint": Counter({"no map": 286, "same": 354, "same, tied": 9}),
 }
 
 
 @pytest.mark.parametrize("name", list(FIXTURES))
 def test_hot_spot(name):
     """``HeatMap.getHotSpot(her hex, true)`` from the map Java logged at the
-    decision (``test_princess_herding._map``): the sim's (base's bound, the
-    direction: ``princess_heatmap.py`` ``hot_spot``) against the anchor Java
-    logged. T-338: upstream starts the bound from the distance; they can
-    differ only where several entries share the top rating."""
+    decision (``test_princess_herding._map``): the sim's
+    (``princess_heatmap.FriendlyHeatMap.hot_spot``: upstream's bound, the
+    distance, HeatMap.java:391-400; base's was the direction) against the
+    anchor Java logged. They could differ only where several entries share
+    the top rating."""
     th = base._helpers()[1]
     n = Counter()
     for d in _fixture(name)[1]:

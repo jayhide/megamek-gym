@@ -222,12 +222,22 @@ def _pre_merge_closing(monkeypatch):
     discounts (T-332;
     ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
     merged rule's difference: ``test_the_merged_closing_rule_differs``."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
+    from tests.sim_validation.pre_merge import pre_merge_hot_spot, pre_merge_rules
     pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+    pre_merge_hot_spot(monkeypatch)     # the direction bound (2026-12-16-port-small-terrain-terms)
 
 
 @pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_hot_spot_rule_differs(self, monkeypatch):
+        """Under the merged Java's hot spot (the distance bound) the
+        pre-merge records' anchors move: the ``hot_spot`` switch is
+        load-bearing."""
+        from tests.sim_validation.pre_merge import merged_hot_spot
+        merged_hot_spot(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_choice(_herding_filtered.__wrapped__()[0])
+
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
         expected damage (her fire estimate: arc test on the area, range to its

@@ -389,3 +389,47 @@ def merged_longrange(m) -> None:
     m.setattr(_lr, "first_use_paths", _own("NEW_FIRST_USE"))
     m.setattr(_lr._Search, "_wade", _own("NEW_WADE"))
     m.setattr(_lr._Search, "_note_illegal", _own("NEW_NOTE_ILLEGAL"))
+
+
+# ---------------------------------------------------------------------------
+# hot_spot (2026-12-16-port-small-terrain-terms, T-338's hot-spot half): the
+# pre-merge ``HeatMap.getHotSpot`` set its bound to ``Coords.direction`` after
+# the first nearer top-rated entry (HeatMap.java:373-380 of the pre-merge
+# Java); the merged Java keeps the distance (:391-400). Her friendly
+# heat-map anchor on the old-Java herding records (``pre_merge_hot_spot``).
+# ---------------------------------------------------------------------------
+
+from megamek_gym.sim import princess_heatmap as _hm  # noqa: E402
+
+_OWN_SPEC["NEW_HOT_SPOT"] = (_hm.FriendlyHeatMap, "hot_spot", _hm.__name__, "FriendlyHeatMap.hot_spot")
+_in_force("NEW_HOT_SPOT")
+
+
+def old_hot_spot(self, test):
+    """Pre-merge ``getHotSpot(test, true)``: the bound after a nearer entry
+    is that entry's direction to *test*, not its distance."""
+    items = self.activity.items()
+    if not items or all(w == 0 for _, w in items):
+        return None
+    working = [k for k, w in items if w > 0]
+    ratings = [self.rating(k) for k in working]
+    top = max(ratings)
+    shortest, best = 2 ** 31 - 1, None
+    tx, ty = test
+    for (x, y), r in zip(working, ratings):
+        if r == top and shortest > _hm._hex_distance(x, y, tx, ty):
+            best = (x, y)
+            shortest = _hm.java_direction(x, y, tx, ty)
+    return best
+
+
+def pre_merge_hot_spot(m) -> None:
+    """The pre-merge hot spot with the ``monkeypatch`` *m*; a test's own
+    replacement stays."""
+    if _in_force("NEW_HOT_SPOT"):
+        m.setattr(_hm.FriendlyHeatMap, "hot_spot", old_hot_spot)
+
+
+def merged_hot_spot(m) -> None:
+    """Undo ``pre_merge_hot_spot``: the old-record tests' control."""
+    m.setattr(_hm.FriendlyHeatMap, "hot_spot", _own("NEW_HOT_SPOT"))

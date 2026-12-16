@@ -240,7 +240,9 @@ class FriendlyHeatMap:
         return _rating(self.activity, pos)
 
     def hot_spot(self, test: tuple[int, int]) -> tuple[int, int] | None:
-        """``getHotSpot(test, true)`` (Princess.getFriendlyHotSpot)."""
+        """``getHotSpot(test, true)`` (Princess.getFriendlyHotSpot;
+        HeatMap.java:356-403): among the entries at the top rating, the
+        first in iteration order nearest *test*."""
         items = self.activity.items()
         if not items or all(w == 0 for _, w in items):
             return None
@@ -252,10 +254,10 @@ class FriendlyHeatMap:
         best = None
         tx, ty = test
         for (x, y) in ranked:
-            if shortest > _hex_distance(x, y, tx, ty):
+            rng = _hex_distance(x, y, tx, ty)
+            if rng < shortest:
                 best = (x, y)
-                # sic: Java sets the bound to the direction (HeatMap.java)
-                shortest = java_direction(x, y, tx, ty)
+                shortest = rng
         return best
 
 
