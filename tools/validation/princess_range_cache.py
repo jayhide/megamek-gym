@@ -32,7 +32,7 @@ for those with a cached value that is not the live one.
 usage:
   python tools/validation/princess_range_cache.py collect --megamek-dir D \\
       --scenario bridge=bf2:6,6:2,7 --units "Trebuchet TBT-5S" --games 10 \\
-      --out raw.json.gz [--port 33999 --lanes 5]
+      --out raw.json.gz [--lanes 4]
   python tools/validation/princess_range_cache.py compare raw.json.gz ... [--flagged] [--as-collected]
   python tools/validation/princess_range_cache.py build raw.json.gz ... \\
       --out tests/data/princess_readiness_states.json.gz
@@ -133,7 +133,7 @@ def _lane(args, scn: dict, unit: str, i: int, seeds: list[int]) -> list[dict]:
                     raise RuntimeError(f"range record of round {g['round']} on a round {r['round']} decision")
                 r.update(seed=s, unit=unit, board=scn["board"], scenario=scn["name"],
                          armor=h["armor"], elev=h["elev"], path_prone=h["path_prone"],
-                         same_entity=h["same_entity"], hazard=h["hazard"])
+                         same_entity=h["same_entity"], hazard=h["hazard"], posture=h["posture"])
                 rec = hs.compact_decision(r)
                 rec["ranges"] = g
                 kept.append(rec)
@@ -149,6 +149,9 @@ def _lane(args, scn: dict, unit: str, i: int, seeds: list[int]) -> list[dict]:
 def cmd_collect(args) -> int:
     names = [n for n in os.environ.get("MEGAMEK_RL_DEBUG", "").split(",") if n]
     os.environ["MEGAMEK_RL_DEBUG"] = ",".join(names + [n for n in ("paths", "physk") if n not in names])
+    if args.port is None:
+        from megamek_gym import workstation
+        args.port = workstation.lease_port_blocks() or 33999
     scenarios = [hs.parse_scenario(s) for s in args.scenario]
     seeds = list(range(args.seed0, args.seed0 + args.games))
     rows = []
@@ -403,7 +406,8 @@ def main(argv=None) -> int:
     c.add_argument("--games", type=int, default=4)
     c.add_argument("--seed0", type=int, default=0)
     c.add_argument("--out", required=True)
-    c.add_argument("--port", type=int, default=33999)
+    c.add_argument("--port", type=int, default=None,
+                   help="first port (default: a block leased from the workstation's registry, else 33999)")
     c.add_argument("--lanes", type=int, default=4)
     c.add_argument("--max-rounds", type=int, default=op.DEFAULT_MAX_ROUNDS)
     c.set_defaults(fn=cmd_collect)

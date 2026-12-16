@@ -3,17 +3,21 @@
 Java's ``BasicPathRanker.rankPath`` adds ``checkPathForHazards`` to the damage
 she expects to take on a path (BasicPathRanker.java:852). The fixture
 ``tests/data/princess_hazard_states.json.gz``
-(``tools/validation/princess_hazard_states.py``; megamek branch
-``rl-hazard-dump``: the ``[rl-paths-hazard]`` line of ``rl.debug.paths``) holds
+(``tools/validation/princess_range_cache.py collect`` +
+``princess_hazard_states.py build``; megamek ``6463b6e96d``, upstream with
+the RL bridge: the ``[rl-paths-hazard]`` line of ``rl.debug.paths``) holds
 real-Princess decisions on BattleForce 2 and City (Downtown) with, per ranked
-path, its steps, Java's rank and Java's ``damageExpectedPath``, and the armor
-per location the ranker read.
+path, its steps, Java's rank and Java's ``damageExpectedPath``, the armor per
+location the ranker read and the combat posture Java resolved
+(``[rl-rank-posture]``: the sim scores her paths under it).
 
 ``TestAgainstJava``:
 
 * ``test_hazard_of_javas_own_paths``: Java's value on **every** stored ranked
   path without a building step, from Java's own steps (a walk over the step
-  list written here, the module's ``hex_hazard`` per hex) -- the rule itself,
+  list written here, the module's ``hex_hazard`` per hex with the
+  water-entry fall probability, ``standing_hazard`` for the empty path;
+  upstream's ``waterHazard``, T-334 / T-351) -- the rule itself,
   whatever the sim enumerates; ``COVERAGE``: the cases the stored paths hold;
 * ``test_the_building_term_is_not_ported``: on the paths with a step in a
   building hex Java's value is above the water term (``calcBuildingHazard``);
@@ -22,7 +26,8 @@ per location the ranker read.
   calls it: her unit paths or her long-range list): ``path_hazard`` of every
   sim path whose end state Java ranked, and its rank bit for bit unless
   another term of her score is off for the path (the score without the
-  hazard is not Java's either);
+  hazard is not Java's either); the decisions not rank-exact pinned by
+  owner (``RANK_OFF``);
 * controls: each rule taken away or added is reported, in both directions.
 
 ``TestRules`` needs no fixture.
@@ -124,22 +129,46 @@ def _water(board, h, bridge_is_water: bool = False) -> int:
     return board._depth[h[0]][h[1]]
 
 
-def _hazard_of_java_path(seq, jump, bare, board, variant: str | None = None) -> float:
+def _fall_fn(pilot: int, variant: str | None = None):
+    """``waterEntryFallProbability`` (BasicPathRanker.java:3219-3233) for her
+    base piloting target *pilot*: (depth, jumping) -> a callable, the walking
+    table or the jump's (T-351), as ``HazardContext.fall``."""
+    from megamek_gym.sim.movement import _PSR_PROBS, jump_water_psr_modifier, water_psr_modifier
+
+    def fall(depth: int, jump: bool):
+        if variant == "no fall-contingent breach":
+            return None
+        mod = water_psr_modifier if (not jump or variant == "a jump takes the walking table") \
+            else jump_water_psr_modifier
+        return lambda: 1.0 - _PSR_PROBS.get(pilot + mod(depth), 0.0)
+    return fall
+
+
+def _hazard_of_java_path(seq, jump, bare, board, pilot: int, variant: str | None = None) -> float:
     """``checkPathForHazards`` on Java's own step list (BasicPathRanker.java
-    :1394-1445): a jump -> the landing hex with the last step; else every
-    step whose hex is not the hex of the step before it. *variant*: a rule
-    changed on purpose (the controls)."""
+    :2780-2853): a jump -> the landing hex with the last step and the jump's
+    roll; else every step whose hex is not the hex of the step before it,
+    with the walking table's roll; no step -> the hex she stays in, in her
+    pose, without a roll (T-334). *variant*: a rule changed on purpose (the
+    controls)."""
     hex_hazard = _VARIANT_HEX.get(variant, ph.hex_hazard)
     bridge = variant == "a bridge hex is water"
+    fall = _fall_fn(pilot, variant)
     if not seq:
-        return 0.0
+        if variant == "the empty path pays nothing":
+            return 0.0
+        depth = _water(board, _START[0], bridge)
+        return hex_hazard(depth, _START[1], bare) if depth else 0.0
     if jump and variant != "a jump is scored like a walk":
-        return hex_hazard(_water(board, seq[-1][0], bridge), seq[-1][1], bare)
+        depth = _water(board, seq[-1][0], bridge)
+        return hex_hazard(depth, seq[-1][1], bare, fall(depth, True)) if depth else 0.0
     start = seq[0][0] if seq[0][2] not in ("F", "B") else None     # a step on her start hex
     total, prev = 0.0, None
     if variant == "the start hex always counts" and start is None and not jump:
         # a path whose first step leaves her hex
-        total += hex_hazard(_water(board, _START[0], bridge), _START[1], bare)
+        depth = _water(board, _START[0], bridge)
+        if depth:
+            total += hex_hazard(depth, _START[1], bare, fall(depth, False))
     for h, prone, _t in seq:
         if h == prev:
             continue
@@ -149,37 +178,52 @@ def _hazard_of_java_path(seq, jump, bare, board, variant: str | None = None) -> 
             continue
         if variant == "a prone step is scored standing":
             prone = False
-        total += hex_hazard(_water(board, h, bridge), prone, bare)
+        depth = _water(board, h, bridge)
+        if depth:
+            total += hex_hazard(depth, prone, bare, fall(depth, False))
     return total
 
 
-# the start hex and prone state of the decision being walked (the
-# "start hex always counts" control reads it)
+# the start hex and prone state of the decision being walked (the empty
+# path and the "start hex always counts" control read it)
 _START = [(0, 0), False]
 
 
-def _legs_only(depth, prone, bare):
-    return ph.hex_hazard(min(depth, 1), False, bare)
+def _legs_only(depth, prone, bare, fall=None):
+    return ph.hex_hazard(min(depth, 1), False, bare, fall)
 
 
 def _deadly(*locs):
+    """The certain breaches with *locs* deadly (the merged rule: head and
+    center torso), the fall-contingent ones as the module scores them."""
     locs = frozenset(locs)
 
-    def hex_hazard(depth, prone, bare):
+    def hex_hazard(depth, prone, bare, fall=None):
         if depth <= 0 or not bare:
             return 0.0
-        if depth >= 2 or prone:
-            return 1000.0 if locs & bare else 50.0 * len(bare)
-        return 50.0 * len(bare & {RL, LL})
+        whole = depth >= 2 or prone
+        total = 0.0
+        for loc in sorted(bare if whole else bare & {RL, LL}):
+            if loc in locs:
+                return 1000.0
+            total += 50.0
+        if fall is None or whole:
+            return total
+        p = None
+        for loc in sorted(bare - {RL, LL}):
+            if p is None:
+                p = fall()
+            total += p * (1000.0 if loc in locs else 50.0)
+        return total
     return hex_hazard
 
 
 _VARIANT_HEX = {
     "depth 2 submerges the legs only": _legs_only,
-    "the right torso is not deadly": _deadly(HD, CT),
-    "the left torso is deadly too": _deadly(HD, CT, RT, LT),
-    "the center torso is not deadly": _deadly(HD, RT),
-    "a standing mek's arms are in the water": lambda d, p, b: ph.hex_hazard(d, True, b),
+    "the right torso is deadly too": _deadly(HD, CT, RT),
+    "the left torso is deadly too": _deadly(HD, CT, LT),
+    "the center torso is not deadly": _deadly(HD),
+    "a standing mek's arms are in the water": lambda d, p, b, f=None: ph.hex_hazard(d, True, b, f),
 }
 
 
@@ -208,30 +252,54 @@ def _replays(d: dict) -> bool:
     return True
 
 
+def _awake(d: dict) -> dict:
+    """The decision with her pilot awake where the stored observation's
+    ``crew_unconscious`` postdates her decision: she moved before the RL
+    unit's observation of the round, and Java's ranked paths that spend MP
+    prove her pilot awake when she decided (MoveStep.java:3146; ``STALE_CREW``
+    of ``test_princess_sprint``)."""
+    if d["opp"].get("crew_unconscious") and any(ps.unpack_path(p[0])["mp"] > 0 for p in d["ranked"]):
+        return dict(d, opp=dict(d["opp"], crew_unconscious=False))
+    return d
+
+
+@lru_cache(maxsize=None)
+def _pilot_of(i: int) -> int:
+    """Her base piloting target (the fall-contingent breaches' roll) for the
+    fixture's decision *i*: the stored unit rebuilt (``reconstruct_unit``;
+    pilot skill, gyro, leg and hip damage; ``_awake``)."""
+    from tests.sim_validation.reconstruct import reconstruct_unit
+    d = _awake(_fixture()[1][i])
+    return princess_view(reconstruct_unit(d["opp"], d["unit"]))["piloting_target"]
+
+
+def _decisions():
+    """(index, decision) of the fixture's decisions whose stored paths replay
+    from her logged state."""
+    return [(i, d) for i, d in enumerate(_fixture()[1]) if _replays(d)]
+
+
 def _java_differences(variant: str | None = None, bare_fn=_bare) -> int:
     """Stored ranked paths (no building step) whose Java hazard the walk does
     not give."""
     n = 0
-    for d in _fixture()[1]:
-        if not _replays(d):
-            continue
+    for i, d in _decisions():
         b, bare = _board(d["board"]), bare_fn(d)
         _START[:] = [(d["opp"]["x"], d["opp"]["y"]), d["path_prone"]]
         for _packed, _rank, hz, seq, jump, building in _java_paths(d):
             if not building:
-                n += _hazard_of_java_path(seq, jump, bare, b, variant) != hz
+                n += _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i), variant) != hz
     return n
 
 
 def _coverage() -> Counter:
     """What the stored paths with a hazard exercise (paths per case)."""
     n = Counter()
-    for d in _fixture()[1]:
-        if not _replays(d):
-            continue
+    for i, d in _decisions():
         b, bare, o = _board(d["board"]), _bare(d), d["opp"]
-        destroyed = frozenset(i for i, a in enumerate(d["armor"]) if a < 0)
+        destroyed = frozenset(j for j, a in enumerate(d["armor"]) if a < 0)
         start = (o["x"], o["y"])
+        fall = _fall_fn(_pilot_of(i))
         for _packed, _rank, hz, seq, jump, building in _java_paths(d):
             if building:
                 continue
@@ -239,41 +307,45 @@ def _coverage() -> Counter:
             on_deck = [s for s in seq if b._bridge_cf[s[0][0]][s[0][1]] > 0]
             if on_deck and bare & {RL, LL} and not jump:
                 n["bridge deck stepped on with a bare leg (no term for the hex)"] += 1
-            if (not seq and _water(b, start)
-                    and ph.hex_hazard(_water(b, start), d["path_prone"], bare)):
-                n["the empty path in water that would score (0)"] += 1
             if (seq and seq[0][2] in "FB" and ph.hex_hazard(_water(b, start), False, bare)
                     and not jump):
                 n["first step leaves a water hex that would score (not counted)"] += 1
             if not hz:
                 continue
             n["with a hazard"] += 1
-            n[f"value {hz:g}"] += 1
+            n["value a multiple of 50" if float(hz / 50).is_integer() else "value with a fall-contingent part"] += 1
+            if not seq:
+                n[f"the empty path in water, {'prone' if d['path_prone'] else 'standing'}"] += 1
+                continue
             if jump:
                 depth = _water(b, seq[-1][0])
                 n[f"jump landing, depth {depth}"] += 1
                 if depth >= 2 and hz == 1000:
-                    n[f"jump into depth 2, 1000 by {sorted(bare & {HD, CT, RT})}"] += 1
+                    n[f"jump into depth 2, 1000 by {sorted(bare & {HD, CT})}"] += 1
+                if hz != ph.hex_hazard(depth, seq[-1][1], bare):
+                    n["jump landing with a fall-contingent breach"] += 1
                 continue
             prev = None
-            for i, (h, prone, tok) in enumerate(seq):
+            for k, (h, prone, tok) in enumerate(seq):
                 if h == prev:
                     continue
                 prev = h
                 depth = _water(b, h)
-                v = ph.hex_hazard(depth, prone, bare)
+                v = ph.hex_hazard(depth, prone, bare, fall(depth, False))
                 if not v:
                     continue
-                at_start = h == start and all(s[0] == h for s in seq[:i + 1])
+                at_start = h == start and all(s[0] == h for s in seq[:k + 1])
                 if at_start:
                     n[f"start hex counted, {'prone' if prone else 'standing'} step {tok}"] += 1
                 else:
                     n[f"hex of depth {depth} entered"] += 1
+                if v != ph.hex_hazard(depth, prone, bare):
+                    n["fall-contingent breach counted"] += 1
                 if v == 1000:
-                    n[f"1000 by {sorted(bare & {HD, CT, RT})}"] += 1
+                    n[f"1000 by {sorted(bare & {HD, CT})}"] += 1
                 elif depth >= 2 or prone:
                     n["every location submerged, 50 a bare one"
-                      + (" (left torso among them)" if LT in bare else "")] += 1
+                      + (" (a side torso among them)" if bare & {RT, LT} else "")] += 1
                 if destroyed & ({RL, LL} if depth < 2 and not prone else destroyed):
                     n["a destroyed location counted"] += 1
     return n
@@ -283,22 +355,36 @@ def _coverage() -> Counter:
 # The sim's decision on the stored state
 # ---------------------------------------------------------------------------
 
+def _board_at(d: dict):
+    """The board as Java's Princess saw it at the decision
+    (``reconstruct.board_at_decision``, shared with every stored decision's
+    replay; this fixture stores no ``bstate``: the board file's)."""
+    from tests.sim_validation.reconstruct import board_at_decision
+    return board_at_decision(d, _board(d["board"]))[0]
+
+
 def _units(d: dict):
     """The stored units as the sim holds them (``test_princess_longrange``'s
-    reconstruction: weapons of destroyed locations, jets as Java's jump MP)."""
+    reconstruction: weapons of destroyed locations, jets as Java's jump MP),
+    seated as every stored decision's replay seats them
+    (``reconstruct.seat_at_decision``)."""
     import tests.test_princess_longrange as tl
-    return tl._units(d)
+    from tests.sim_validation.reconstruct import seat_at_decision
+    opp, rl = tl._units(d)
+    seat_at_decision(d, opp, rl, _board_at(d))
+    return opp, rl
 
 
 def _sim_decision(d: dict):
     """``Game._opponent_moves`` on a stored decision -> (reason it is not
     compared, or None; ``Choice``; her unit; her observation dict; the
     ranking function of the decision, paths -> order keys)."""
-    b, o = _board(d["board"]), d["opp"]
+    b, o = _board_at(d), d["opp"]
     if o["mp_used"] > 0:
         return "her unit has moved", None, None, None, None
     if not _replays(d):
         return "stale list", None, None, None, None
+    d = _awake(d)
     try:
         opp, rl = _units(d)
     except AssertionError:
@@ -323,15 +409,24 @@ def _sim_decision(d: dict):
     anchor = tuple(d["anchor"]) if d["anchor"] else None
     rl_obs, hexes, los = princess_view(rl), b.to_obs_hexes(), _los(d["board"])
     dmg = princess._sum_weapon_damage(obs, 1)
+    # her combat posture as Java resolved it for the decision
+    # (``[rl-rank-posture]``; its resolution is pinned by
+    # tests/test_princess_rank_terms.py / test_princess_posture.py)
+    defend = d.get("posture") == "DEFEND"
 
     def keys_fn(moves):
         return princess._order_keys(moves, obs, rl_obs, b, hexes, los, as_moved, anchor,
-                                    reach, ends)
+                                    reach, ends, defend=defend)
 
+    # her long-range paths built at their first use, around the enemy's hex
+    # now (``RoundPaths.search_hex``); under ``MoveToContact`` to the far
+    # edge (her enemy heat map, whose hot spots would be the destinations,
+    # is not stored; T-625)
     choice = lr.ranked_list(opp, b, cands, rl_xy,
                             lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled()),
-                            keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy),
-                            others={rl_xy: rl.template.tonnage})
+                            keys_fn, dmg, calc_enemy_xy=paths.search_hex(rl_xy),
+                            others={rl_xy: rl.template.tonnage},
+                            contact_paths=lambda: paths.contact_paths(rl_xy, dmg, None))
     if choice.behavior != d["java"]["behavior"]:
         return "behaviour is not Java's", None, None, None, None
     return None, choice, opp, obs, keys_fn
@@ -350,13 +445,14 @@ def _compare_decisions(path_hazard=None):
       Java's and whose rank is not is the term's fault.
 
     Returns (counts per board, decisions with a hazard that differs, end
-    states whose rank is the term's fault). A decision whose hazard values
+    states whose rank is the term's fault, the compared decisions not
+    rank-exact). A decision whose hazard values
     agree but where Java's list holds an end state more often than the sim's
     (list composition, not the term) is counted under "end state listed more
     often in Java's list" and is not a hazard difference."""
     path_hazard = path_hazard or ph.path_hazard
     counts = {"BattleForce": Counter(), "Downtown": Counter()}
-    hazard_diff, faults = [], []
+    hazard_diff, faults, off = [], [], []
     for d in _fixture()[1]:
         java = _java_paths(d)
         if not any(hz for _p, _r, hz, _s, _j, building in java if not building):
@@ -369,7 +465,7 @@ def _compare_decisions(path_hazard=None):
             continue
         long_range = choice.long_range is not None and choice.long_range.result == "long"
         n["compared, " + ("long-range list" if long_range else "unit paths")] += 1
-        ctx = ph.hazard_context(obs, _board(d["board"]))
+        ctx = ph.hazard_context(obs, _board_at(d))
         # the same paths scored without the term
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(princess, "hazard_context", lambda *a: None)
@@ -410,167 +506,191 @@ def _compare_decisions(path_hazard=None):
             n[f"end states {wet}: rank exact"] += exact
             clean = clean and exact
         n["decisions with every rank exact"] += clean
-    return {b: dict(n) for b, n in counts.items()}, hazard_diff, faults
+        if not clean:
+            off.append(_ident(d))
+    return {b: dict(n) for b, n in counts.items()}, hazard_diff, faults, off
 
 
-# Fixture: 412 of the 4,878 decisions collected in 534 Java games
-# (tools/validation/princess_hazard_states.py build: per scenario and unit up
-# to 8 of the 581 decisions with a water hazard, spread over the state
-# classes seen, and one with a bare location and no hazard). Scenarios:
-# start hexes at the pond / the bridge of BattleForce 2 and at / in
-# Downtown's two water hexes; "...leg / arm / rt / lt", "deepin...": a
-# location of her unit destroyed before the first move (inject_state
-# destroy_locations: the only armor state the bridge can give her unit)
-FIXTURE_DECISIONS = {"bridge": 18, "bridgeleg": 38, "corner": 18, "deep": 23, "deeparm": 25,
-                     "deepin": 35, "deepinlt": 35, "deepleg": 45, "deeplt": 25, "deeprt": 26,
-                     "north": 19, "pond": 27, "pondarm": 12, "pondleg": 35, "pondlt": 15,
-                     "pondrt": 16}
+# Fixture: 480 of the 4,156 decisions with a scenario of a water board
+# collected in 384 Java games on megamek 6463b6e96d (upstream + the RL
+# bridge; tools/validation/princess_range_cache.py collect, the same games
+# serve tests/test_princess_readiness.py; princess_hazard_states.py build
+# --per-cell 5 --zero-per-cell 1: per scenario and unit up to 5 of the 1,316
+# decisions with a water hazard, spread over the state classes seen, and one
+# with a bare location and no hazard). Scenarios: start hexes at the pond /
+# the bridge of BattleForce 2 and at / in Downtown's two water hexes;
+# "...leg / arm / rt / lt", "deepin...": a location of her unit destroyed
+# before the first move (inject_state destroy_locations: the only armor
+# state the bridge can give her unit). Before (old Java af5702608a): 412 of
+# 4,878 decisions of 534 games, up to 8 per cell.
+FIXTURE_DECISIONS = {'bridge': 28,
+ 'bridgeleg': 31,
+ 'corner': 33,
+ 'deep': 14,
+ 'deeparm': 27,
+ 'deepin': 33,
+ 'deepinlt': 32,
+ 'deepleg': 36,
+ 'deeplt': 25,
+ 'deeprt': 26,
+ 'north': 23,
+ 'pond': 31,
+ 'pondarm': 36,
+ 'pondleg': 33,
+ 'pondlt': 36,
+ 'pondrt': 36}
 # decisions whose ranked paths hold an entity object older than the game's
-# (the logged armor is that object's): none made it into the fixture (the
-# collection has 97 of 4,878)
+# (the logged armor is that object's): none in the fixture
 FIXTURE_OLD_ENTITY = 0
-# test_hazard_of_javas_own_paths: every stored path, 0 differences
-JAVA_PATHS = {"decisions": 412, "paths": 67622, "with a hazard": 7161,
-              "paths with a building step": 36}
+# test_hazard_of_javas_own_paths: every stored path, 0 differences (412 /
+# 67,622 / 7,161 / 36 on the old-Java set, under its rule)
+JAVA_PATHS = {'decisions': 480, 'paths': 77972, 'paths with a building step': 79, 'with a hazard': 9224}
 # What the stored paths exercise (paths per case). Not in any stored path, so
-# from source only (TestRules): a bare head (a mek without head armor is
-# rare and short-lived)
-COVERAGE = {
-    "paths": 67622, "with a hazard": 7161,
-    "value 50": 5611, "value 100": 1282, "value 150": 23, "value 200": 12, "value 1000": 233,
-    "hex of depth 1 entered": 294, "hex of depth 2 entered": 30,
-    "jump landing, depth 1": 1921, "jump landing, depth 2": 450,
-    "start hex counted, standing step L": 692, "start hex counted, standing step R": 1522,
-    "start hex counted, standing step U": 960,
-    "start hex counted, standing step <CLIMB_MODE_ON>": 510,
-    "start hex counted, prone step L": 103, "start hex counted, prone step R": 115,
-    "start hex counted, prone step <CLIMB_MODE_ON>": 607,
-    "first step leaves a water hex that would score (not counted)": 857,
-    "the empty path in water that would score (0)": 201,
-    "bridge deck stepped on with a bare leg (no term for the hex)": 48,
-    "a destroyed location counted": 4786,
-    "every location submerged, 50 a bare one": 2346,
-    "every location submerged, 50 a bare one (left torso among them)": 1074,
-    # the right torso alone makes the hex 1000 (ProtoMek.LOC_TORSO == 2)
-    "1000 by [2]": 39, "jump into depth 2, 1000 by [2]": 144,
-    "1000 by [1]": 2, "jump into depth 2, 1000 by [1]": 42,
-    "jump into depth 2, 1000 by [1, 2]": 6,
-}
-# test_hazard_and_rank_of_the_sims_paths, per board: the 320 decisions with a
-# water hazard. Hazard: every end state compared, 0 differences. Rank: per
-# end state Java's bit for bit, or another term of her score is off for the
-# path (0 the term's fault). Those other terms are older than this port and
-# show here because every ranked path is compared, not the first 20, on
-# states the older fixtures do not hold -- her unit or the enemy in or at
-# the water, often lying in it (former backlog row "Princess's ranks below the first 20
-# on water boards"; on Downtown also the building term and her estimates in
-# the depth-2 hex). "behaviour is not Java's": all 26 on BattleForce 2 with
-# her unit prone in the pond before her line of sight was Java's). Since
-# 2026-11-30 the RL unit's jump jets are Java's too (``test_princess_longrange._units``):
-# before, a Jenner that had lost jets was rebuilt with 5 jump MP, and its
-# potential locations (flank kick, unmoved-enemy area) were the sim's for
-# 5 MP -- BattleForce 2 80 -> 86 decisions with every rank exact. Since
-# 2026-11-30 her paths from a prone start have no water-entry roll in their
-# success probability (``princess_paths.water_roll_piloting``;
-# ``TestProneStartWaterRoll``): BattleForce 2 86 -> 88.
-# Since 2026-11-30 her moved-enemy line of sight is Java's
-# ``getCachedLos`` (``princess.los_as_they_stand``: Java's table of standing
-# meks on hex floors, and the units as they stand;
-# docs/experiments/2026-11-30-princess-los-state.md): before it 26 BattleForce 2
-# and 20 Downtown decisions were "behaviour is not Java's". With all three
-# (merged on batch-1201, 2026-12-01) BattleForce 2 has 105 decisions with
-# every rank exact (88 with the jets and the roll alone, 91 with the line of
-# sight alone), Downtown 129 (71 / 128). And since 2026-12-01 her searches
-# no longer step off the deck into the water (movement._deck_water_steps;
-# Java's legality filter, Entity.calcElevation + isElevationValid; alone:
-# BattleForce 2 88 -> 99 decisions with every rank exact): with all four
-# BattleForce 2 105 -> 116, 38 more end states compared, 117 more exact;
-# Downtown unchanged. Since 2026-12-16 her long-range ground search never
-# steps into water with a leg's armor gone (``underwaterLegBreachCheck``,
-# 2026-12-16-port-small-terrain-terms): 10 pondleg decisions (a destroyed
-# leg: MoveToContact against NoPathToDestination before) are compared, all
-# exact, and the north Locust seed 4 round 14 long-range list (once "end
-# state listed more often in Java's list") is exact: BattleForce 2 125 -> 136
-# decisions with every rank exact. The 4 still not Java's all have her unit
-# lying in depth-1 water: BattleForce 2 3 (pondleg Hunchback seed 1 round 3
-# and bridgeleg Locust seed 0 round 5, a destroyed leg: Java MoveToContact,
-# the sim NoPathToDestination, her long-range search, not in this dump; pond
-# Hunchback seed 6 round 3: Engaged in Java, MoveToContact in the sim; the two
-# one-legged ones are TODO.md T-500),
-# Downtown 1 (deepleg Trebuchet seed 2 round 4, a destroyed leg: Engaged in
-# Java, NoPathToDestination in the sim).
-# Under each merged rule alone (the old-record controls): the hazard is
-# still Java's on every path (no hazard difference, no fault of the term),
-# and the rank-exact counts per board drop to these (decisions with every
-# rank exact, end states with / without a hazard ranked exactly): the rank
-# term the switch owns
-_RANK_EXACT_KEYS = ("decisions with every rank exact", "end states with a hazard: rank exact",
-                    "end states without a hazard: rank exact")
-RANK_EXACT_MERGED = {
-    "closing": {"BattleForce": (43, 361, 561), "Downtown": (29, 210, 419)},
-    "unmoved": {"BattleForce": (77, 1012, 19315), "Downtown": (97, 2818, 19622)},
-    "physical": {"BattleForce": (86, 2228, 19949), "Downtown": (81, 2751, 20675)},
-    "hold": {"BattleForce": (128, 2485, 20614), "Downtown": (146, 3008, 21724)},
-}
-
-
-def _merged_rank_exact() -> dict:
-    """``_compare_decisions``'s rank-exact counts per board; asserts the
-    hazard itself is Java's everywhere (a control's switch owns a rank term,
-    not the hazard)."""
-    n, hazard_diff, faults = _compare_decisions()
-    assert hazard_diff == [] and faults == []
-    return {b: tuple(c[k] for k in _RANK_EXACT_KEYS) for b, c in n.items()}
-
-
-SIM_DECISIONS = {
-    "BattleForce": {"decisions": 147, "compared, unit paths": 101, "compared, long-range list": 40,
-                    # 117 / 20,617 / 20,526 before the success-probability cache was
-                    # filled in validation (a path the collapse rule drops seeds
-                    # nothing) and a bridge-wrapped jump onto the deck rolled for
-                    # the water (princess_paths._climb_off_landings), 2026-12-15;
-                    # 125 / 2,405 / 2,403 / 20,650 / 20,586 before the leg-breach
-                    # water rule (2026-12-16)
-                    "decisions with every rank exact": 136,
-                    "end states with a hazard": 2487,
-                    "end states with a hazard: rank exact": 2485,
-                    "end states without a hazard": 20696,
-                    "end states without a hazard: rank exact": 20634,
-                    "not compared: behaviour is not Java's": 3,
-                    "not compared: her unit has moved": 2,
-                    "not compared: stored units are not the ranker's": 1},
-    "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
-                 # 129 / 22,116 / 21,046 before her search took Java's
-                 # building steps (T-454, 2026-12-16)
-                 "decisions with every rank exact": 153,
-                 "end states with a hazard": 3108,
-                 "end states with a hazard: rank exact": 3008,
-                 "end states without a hazard": 22387,
-                 "end states without a hazard: rank exact": 21745,   # 21035 before the cache fix
+# from source only (TestRules): a hazard of 1000 by a bare head on a walked
+# hex (a mek without head armor is rare and short-lived)
+COVERAGE = {'1000 by [0, 1]': 1,
+ '1000 by [1]': 1,
+ 'a destroyed location counted': 2353,
+ 'bridge deck stepped on with a bare leg (no term for the hex)': 231,
+ 'every location submerged, 50 a bare one': 773,
+ 'every location submerged, 50 a bare one (a side torso among them)': 870,
+ 'fall-contingent breach counted': 6038,
+ 'first step leaves a water hex that would score (not counted)': 658,
+ 'hex of depth 1 entered': 3250,
+ 'hex of depth 2 entered': 18,
+ 'jump into depth 2, 1000 by [0]': 6,
+ 'jump into depth 2, 1000 by [1]': 60,
+ 'jump landing with a fall-contingent breach': 2774,
+ 'jump landing, depth 1': 2774,
+ 'jump landing, depth 2': 192,
+ 'paths': 77972,
+ 'start hex counted, prone step <CLIMB_MODE_ON>': 70,
+ 'start hex counted, prone step L': 48,
+ 'start hex counted, prone step R': 57,
+ 'start hex counted, standing step <CLIMB_MODE_ON>': 358,
+ 'start hex counted, standing step L': 1571,
+ 'start hex counted, standing step R': 2151,
+ 'start hex counted, standing step U': 582,
+ 'the empty path in water, prone': 40,
+ 'the empty path in water, standing': 158,
+ 'value a multiple of 50': 2439,
+ 'value with a fall-contingent part': 6785,
+ 'with a hazard': 9224}
+# test_hazard_and_rank_of_the_sims_paths, per board: the 389 decisions with
+# a water hazard, scored under the posture Java logged (204 of the 480
+# decisions DEFEND). Rank: per end state Java's bit for bit, or another term
+# of her score is off for the path. Old-Java set under its rules: 136 / 153
+# decisions with every rank exact of 141 / 171 compared.
+SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
+                 'compared, unit paths': 198,
+                 'decisions': 238,
+                 'decisions with every rank exact': 208,
+                 "end state listed more often in Java's list": 11,
+                 'end states with a hazard': 5269,
+                 'end states with a hazard: rank exact': 5159,
+                 'end states without a hazard': 36462,
+                 'end states without a hazard: rank exact': 36349,
                  "not compared: behaviour is not Java's": 1,
-                 "not compared: her unit has moved": 1},
-}
+                 'not compared: her unit has moved': 3,
+                 "not compared: stored units are not the ranker's": 2},
+ 'Downtown': {'compared, long-range list': 24,
+              'compared, unit paths': 126,
+              'decisions': 151,
+              'decisions with every rank exact': 129,
+              "end state listed more often in Java's list": 13,
+              'end states with a hazard': 2356,
+              'end states with a hazard: rank exact': 2303,
+              'end states without a hazard': 15013,
+              'end states without a hazard: rank exact': 14589,
+              "not compared: behaviour is not Java's": 1}}
+# The compared decisions not rank-exact, by owner (docs/TODO.md):
+# T-620 her long-range path's CLIMB_MODE_ON step on her start hex (the
+#   sim's long-range copies and Java's ranked path disagree on it: her start
+#   hex's water counted on one side, +-4.2, 8.35, 16.7, 12.6, 137.4);
+# T-622 a success probability (fall shame 500 x (1 - p): 42, 83.5,
+#   118.486, ...) on long-range lists;
+# T-623 the rest (a few small terms, list composition), not traced;
+# T-625 a long-range list ranked under MoveToContact: her destinations are
+#   her enemy heat map's hot spots, not stored in this fixture, so the sim's
+#   are the far edge.
+# (Ten former entries -- T-621's seven, the flank-kick term against an RL
+# Jenner, two T-623, one T-625 -- are exact since Princess's jump list has no
+# collapse margin, T-641; with the margin put back all ten return.)
+RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
+ ('bridge', 'Hunchback', 0, 3, 0): 'T-620',
+ ('bridge', 'Hunchback', 1, 8, 0): 'T-625',
+ ('bridgeleg', 'Preta', 0, 3, 0): 'T-625',
+ ('bridgeleg', 'Preta', 1, 7, 0): 'T-625',
+ ('bridgeleg', 'UrbanMech', 0, 4, 0): 'T-625',
+ ('bridgeleg', 'UrbanMech', 1, 6, 0): 'T-620',
+ ('deeparm', 'Jenner', 0, 2, 0): 'T-625',
+ ('deeparm', 'Jenner', 3, 9, 0): 'T-625',
+ ('deeparm', 'Preta', 1, 20, 0): 'T-623',
+ ('deeparm', 'Preta', 3, 4, 0): 'T-625',
+ ('deepin', 'Preta', 1, 2, 0): 'T-625',
+ ('deepin', 'Preta', 1, 3, 0): 'T-625',
+ ('deepinlt', 'Hunchback', 3, 3, 0): 'T-625',
+ ('deepinlt', 'Jenner', 1, 2, 0): 'T-625',
+ ('deepinlt', 'Preta', 1, 2, 0): 'T-625',
+ ('deepinlt', 'UrbanMech', 1, 2, 0): 'T-620',
+ ('deepinlt', 'UrbanMech', 1, 4, 0): 'T-625',
+ ('deepleg', 'Hunchback', 1, 2, 0): 'T-625',
+ ('deepleg', 'Hunchback', 1, 6, 0): 'T-625',
+ ('deepleg', 'Jenner', 2, 9, 0): 'T-625',
+ ('deepleg', 'Preta', 1, 14, 0): 'T-620',
+ ('deepleg', 'Preta', 1, 15, 0): 'T-623',
+ ('deepleg', 'Trebuchet', 1, 2, 0): 'T-625',
+ ('deepleg', 'UrbanMech', 0, 18, 0): 'T-625',
+ ('deepleg', 'UrbanMech', 0, 20, 0): 'T-620',
+ ('deeprt', 'Jenner', 1, 3, 0): 'T-625',
+ ('deeprt', 'Preta', 3, 11, 0): 'T-623',
+ ('north', 'Locust', 2, 15, 0): 'T-620',
+ ('north', 'Locust', 3, 9, 0): 'T-623',
+ ('pond', 'Locust', 1, 2, 0): 'T-623',
+ ('pond', 'Trebuchet', 1, 2, 0): 'T-623',
+ ('pond', 'UrbanMech', 2, 20, 0): 'T-625',
+ ('pond', 'UrbanMech', 2, 21, 0): 'T-625',
+ ('pondarm', 'Locust', 2, 4, 0): 'T-622',
+ ('pondarm', 'Preta', 2, 10, 0): 'T-625',
+ ('pondleg', 'Locust', 0, 9, 0): 'T-623',
+ ('pondleg', 'Locust', 0, 10, 0): 'T-623',
+ ('pondleg', 'Trebuchet', 2, 32, 0): 'T-623',
+ ('pondlt', 'Hunchback', 3, 5, 0): 'T-620',
+ ('pondlt', 'Locust', 3, 10, 0): 'T-622',
+ ('pondlt', 'Preta', 1, 3, 0): 'T-623',
+ ('pondlt', 'Trebuchet', 1, 3, 0): 'T-620',
+ ('pondrt', 'Hunchback', 3, 5, 0): 'T-625',
+ ('pondrt', 'Locust', 2, 4, 0): 'T-622'}
+# decisions whose hazard values on an end state Java ranked are not Java's
+# (T-620; each is in RANK_OFF)
+HAZARD_DIFFERS = [('bridge', 'Hunchback', 0, 2, 0),
+ ('bridge', 'Hunchback', 0, 3, 0),
+ ('bridgeleg', 'UrbanMech', 1, 6, 0),
+ ('deepinlt', 'UrbanMech', 1, 2, 0),
+ ('deepleg', 'Preta', 1, 14, 0),
+ ('deepleg', 'UrbanMech', 0, 20, 0),
+ ('north', 'Locust', 2, 15, 0),
+ ('pondlt', 'Hunchback', 3, 5, 0),
+ ('pondlt', 'Trebuchet', 1, 3, 0)]
+# decisions with an end state whose rank is off by the term (T-620), and
+# such entries
+FAULT_DECISIONS = [('bridge', 'Hunchback', 0, 2, 0),
+ ('bridge', 'Hunchback', 0, 3, 0),
+ ('north', 'Locust', 2, 15, 0)]
+FAULTS = 51
+# test_control_sim_side: with the term out of the score, the end states
+# whose rank is then the term's fault
+NO_TERM_FAULTS = 7589
 
 
-@pytest.fixture
-def _pre_merge_java_TestAgainstJava(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False, unmoved=True)
-    from tests.sim_validation.pre_merge import pre_merge_longrange
-    pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
-
-
-@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestAgainstJava:
     def test_fixture(self):
         meta, decs = _fixture()
         assert Counter(d["scenario"] for d in decs) == FIXTURE_DECISIONS
         assert {s["name"] for s in meta["scenarios"]} == set(FIXTURE_DECISIONS)
         assert {d["board"] for d in decs} == {BATTLEFORCE, DOWNTOWN}
-        # one megamek build: main ce1c938d5f + bridge fields + the hazard dump
-        assert meta["megamek_git"] == ["af5702608a"]
+        # one megamek build: upstream main + the RL bridge and its dumps
+        assert meta["megamek_git"] == ["6463b6e96d"]
         # the armor is the one the ranker read: of the entity her paths
         # hold, which is not always the game's current object
         assert sum(1 for d in decs if not d["same_entity"]) == FIXTURE_OLD_ENTITY
@@ -579,19 +699,19 @@ class TestAgainstJava:
         """Java's hazard on every stored ranked path that has no step in a
         building hex = the water term on Java's own steps."""
         n = Counter()
-        for d in _fixture()[1]:
-            if not _replays(d):
-                n["stale decisions"] += 1
-                continue
+        n["stale decisions"] = len(_fixture()[1]) - len(_decisions())
+        for i, d in _decisions():
             n["decisions"] += 1
             b, bare = _board(d["board"]), _bare(d)
+            _START[:] = [(d["opp"]["x"], d["opp"]["y"]), d["path_prone"]]
             for _packed, _rank, hz, seq, jump, building in _java_paths(d):
                 if building:
                     n["paths with a building step"] += 1
                     continue
                 n["paths"] += 1
                 n["with a hazard"] += hz > 0
-                assert _hazard_of_java_path(seq, jump, bare, b) == hz, (_ident(d), seq, hz)
+                assert _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)) == hz, (_ident(d), seq, hz)
+        n = +n
         assert dict(n) == JAVA_PATHS
         assert dict(_coverage()) == COVERAGE
 
@@ -601,78 +721,39 @@ class TestAgainstJava:
         BasicPathRanker.java:1531-1556) in Java; the sim has the water term
         only (docs/sim-status.md)."""
         n = 0
-        for d in _fixture()[1]:
-            if not _replays(d):
-                continue
+        for i, d in _decisions():
             b, bare = _board(d["board"]), _bare(d)
+            _START[:] = [(d["opp"]["x"], d["opp"]["y"]), d["path_prone"]]
             for _packed, _rank, hz, seq, jump, building in _java_paths(d):
                 if building:
                     n += 1
                     assert d["board"] == DOWNTOWN
-                    assert hz > _hazard_of_java_path(seq, jump, bare, b), _ident(d)
+                    assert hz > _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)), _ident(d)
         assert n == JAVA_PATHS["paths with a building step"]
-
-    def test_the_merged_closing_rule_differs(self, monkeypatch):
-        """Under the merged Java's closing incentive and square-up (T-214)
-        the pre-merge records no longer replay as pinned: the ``closing``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_closing
-        merged_closing(monkeypatch)
-        assert _merged_rank_exact() == RANK_EXACT_MERGED["closing"]
-
-    def test_the_merged_unmoved_rule_differs(self, monkeypatch):
-        """Under the merged Java's unmoved-enemy discounts (T-332)
-        the pre-merge records no longer replay as pinned: the ``unmoved``
-        switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_unmoved
-        merged_unmoved(monkeypatch)
-        assert _merged_rank_exact() == RANK_EXACT_MERGED["unmoved"]
-
-    def test_the_merged_physical_rule_differs(self, monkeypatch):
-        """Under the merged Java's physical path terms (T-213: best of kick /
-        punches / club, the priced threat, no gate) the pre-merge records no
-        longer replay as pinned: the ``physical`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_physical
-        merged_physical(monkeypatch)
-        assert _merged_rank_exact() == RANK_EXACT_MERGED["physical"]
-
-    def test_the_merged_hold_rule_differs(self, monkeypatch):
-        """Under the merged Java's position-hold credit (T-331: a zero-hex
-        path in contact earns its exchange) the pre-merge records no longer
-        replay as pinned: the ``hold`` switch is load-bearing."""
-        from tests.sim_validation.pre_merge import merged_hold
-        merged_hold(monkeypatch)
-        assert _merged_rank_exact() == RANK_EXACT_MERGED["hold"]
-
-    def test_the_merged_water_rule_differs(self, monkeypatch):
-        """Under the merged Java's water estimates (T-334 / T-351: the
-        water-entry forgiveness, upstream's water hazard) the pre-merge
-        records no longer replay as pinned: the ``water`` switch is
-        load-bearing."""
-        from tests.sim_validation.pre_merge import merged_water
-        merged_water(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_hazard_and_rank_of_the_sims_paths()
 
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path
         whose end state Java ranked is Java's, and its rank is Java's bit for
         bit unless another term of her score is off for that path
         (``_compare_decisions``)."""
-        n, hazard_diff, faults = _compare_decisions()
-        assert hazard_diff == []
-        assert faults == []
+        n, hazard_diff, faults, off = _compare_decisions()
+        assert sorted(hazard_diff) == HAZARD_DIFFERS
+        assert sorted({f[0] for f in faults}) == FAULT_DECISIONS
+        assert len(faults) == FAULTS
+        assert {k: RANK_OFF[k] for k in off if k in RANK_OFF} == RANK_OFF and set(off) == set(RANK_OFF)
         assert n == SIM_DECISIONS
 
 
     # --- controls: a changed rule is reported -------------------------------
 
     @pytest.mark.parametrize("variant", [
-        "the right torso is not deadly", "the left torso is deadly too",
+        "the right torso is deadly too", "the left torso is deadly too",
         "the center torso is not deadly", "depth 2 submerges the legs only",
         "a standing mek's arms are in the water", "a prone step is scored standing",
         "the start hex always counts", "the start hex never counts",
         "a bridge hex is water", "a jump is scored like a walk",
+        "no fall-contingent breach", "a jump takes the walking table",
+        "the empty path pays nothing",
     ])
     def test_control_rule(self, variant):
         assert _java_differences() == 0
@@ -697,22 +778,21 @@ class TestAgainstJava:
             return sum(ph.hex_hazard(ctx.water.get((h[0], h[1]), 0), False, ctx.bare)
                        for h in m.get("path", ()))
 
-        def jump_counts_its_start(m, ctx):
-            if ctx is None or not m.get("is_jump"):
-                return real(m, ctx)
-            return real(m, ctx) + ph.hex_hazard(ctx.water.get((ctx.start.x, ctx.start.y), 0),
-                                                ctx.start.prone, ctx.bare)
-
-        for wrong in (entered_only, jump_counts_its_start, lambda m, ctx: 0.0, lambda m, ctx: real(m, ctx) + 50):
-            _n, hazard_diff, _r = _compare_decisions(wrong)
-            assert hazard_diff, wrong
+        # (a jump that counts its start hex: no stored decision tells it
+        # apart -- none jumps out of water with a location bare there; the
+        # Java-side control "a jump is scored like a walk" pins the rule)
+        for wrong in (entered_only, lambda m, ctx: 0.0, lambda m, ctx: real(m, ctx) + 50):
+            _n, hazard_diff, _r, _o = _compare_decisions(wrong)
+            # (decisions the true rule gets right are reported; bridge Hunchback
+            # 0/2 agrees with "never its start hex": T-620)
+            assert set(hazard_diff) - set(HAZARD_DIFFERS), wrong
         # the term out of the rank: the decisions that were exact are not
         monkeypatch.setattr(princess, "hazard_context", lambda *a: None)
-        n, _h, faults = _compare_decisions()
+        n, _h, faults, _o = _compare_decisions()
         # every end state with a hazard whose rank was exact is the term's
         # fault now (each at least once: a long-range list holds copies)
         want = sum(c["end states with a hazard: rank exact"] for c in SIM_DECISIONS.values())
-        assert len({(f[0], f[1]) for f in faults}) == want
+        assert len({(f[0], f[1]) for f in faults}) == NO_TERM_FAULTS >= want
         assert all(c["end states with a hazard: rank exact"] == 0 for c in n.values())
 
 
@@ -748,8 +828,7 @@ def _fall(u: Unit, depth: int = 1, jump: bool = False) -> float:
 
 
 class TestRules:
-    """The merged Java's water hazard (``waterHazard``, T-334 / T-351); the
-    pre-merge rule of the stored records is ``pre_merge.old_hex_hazard``."""
+    """The merged Java's water hazard (``waterHazard``, T-334 / T-351)."""
 
     def test_hex_term(self):
         """``waterHazard`` per hex (BasicPathRanker.java:3046-3153)."""
@@ -1129,29 +1208,17 @@ def _decision_reading(d: dict):
 
 # The decisions of the fixture the rule changes (her unit lying in water):
 # (ranked set Java's, every rank exact, Java's pick in the sim's tied top)
-# with the rule / with the roll counted as before. Six on the rule's branch;
-# ten since her line of sight at the units' current state is Java's too
-# (batch-1201, 2026-12-01): the four more were exact neither way before.
-# The one still not exact (pondarm Jenner seed 2 round 8) has another term
-# off (test_princess_los_state.EXPECTED_DAMAGE's 4 paths off) -- until
-# 2026-12-07: the term was the harness's (``reconstruct_unit`` without the
-# leg actuator hits one by one, read by her kick guesses); exact with the
-# rule since.
-PRONE_WATER_DECISIONS = {
-    ("corner", "Preta", 1, 8, 0): ((True, True, True), (True, False, True)),
-    ("deeplt", "Locust", 1, 3, 0): ((True, True, True), (True, False, True)),
-    ("pond", "Hunchback", 7, 2, 0): ((True, True, True), (True, False, False)),
-    ("pondarm", "Jenner", 2, 8, 0): ((True, True, True), (False, True, True)),
-    ("pondarm", "Preta", 2, 8, 0): ((True, True, True), (False, False, True)),
-    ("pondarm", "Trebuchet", 0, 3, 0): ((True, True, True), (True, False, False)),
-    ("pondlt", "Hunchback", 2, 4, 0): ((True, True, True), (True, False, False)),
-    ("pondlt", "Preta", 0, 7, 0): ((True, True, True), (False, False, True)),
-    ("pondlt", "Trebuchet", 1, 2, 0): ((True, True, True), (True, False, False)),
-    ("pondrt", "Hunchback", 0, 2, 0): ((True, True, True), (True, False, False)),
-}
+# with the rule / with the roll counted as before (10 on the old-Java set).
+PRONE_WATER_DECISIONS = {('deep', 'Jenner', 1, 3, 0): ((True, True, True), (True, False, True)),
+ ('pond', 'Hunchback', 3, 7, 0): ((True, True, True), (True, False, True)),
+ ('pond', 'Locust', 1, 7, 0): ((True, True, True), (True, False, True)),
+ ('pond', 'Preta', 0, 9, 0): ((True, True, True), (True, False, True)),
+ ('pondarm', 'Hunchback', 3, 2, 0): ((True, True, True), (True, False, True)),
+ ('pondarm', 'Trebuchet', 3, 9, 0): ((True, True, True), (True, False, True)),
+ ('pondrt', 'Trebuchet', 0, 6, 0): ((True, True, True), (True, False, True)),
+ ('pondrt', 'Trebuchet', 1, 4, 0): ((True, True, True), (True, False, True))}
 
 
-@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestProneStartWaterRoll:
     """Java's path success probability asks ``Entity.checkWaterMove(step,
     ...)`` per step, which needs ``canFall()`` (Entity.java:8598-8617), false

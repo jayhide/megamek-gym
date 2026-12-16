@@ -30,10 +30,8 @@ the JVMs it starts): per move decision ``Princess.rlPathsDump`` logs
   (inject_state fields of her unit: ``weapons_destroyed`` — indices in Java's
   weapon order —, ``destroy_locations``), ``--cell NAME``, ``--keep-logs DIR``
   (each game's Java log and raw observations). ``--compact RAW...
-  --no-heatmap`` builds ``tests/data/princess_sprint_states.json.gz`` and
-  ``--sprint-kicks RAW:LOGDIR...`` (logs kept under
-  ``MEGAMEK_RL_DEBUG=paths,physk``) ``tests/data/princess_sprint_kicks.json.gz``,
-  the fixtures of ``tests/test_princess_sprint.py``.
+  --no-heatmap`` builds ``tests/data/princess_sprint_states.json.gz``, the
+  fixture of ``tests/test_princess_sprint.py``.
 
 A path record is ``x,y,facing,mpUsed,hexesMoved,movementType,jumping,
 finalProne,legal,steps`` (steps: F forward, B backward, L / R turn, U get up,
@@ -708,41 +706,6 @@ def compact_long_range(r: dict) -> dict:
     return out
 
 
-def sprint_kicks(pairs: list[str], megamek_dir: str | None) -> dict:
-    """The sprint-kick fixture (tests/test_princess_sprint.py) from collections
-    made with ``--tacops-sprint --keep-logs`` under ``MEGAMEK_RL_DEBUG=paths,physk``:
-    per decision against a moved enemy (``rl.debug.physk``'s ``[rl-phys-state]``)
-    every ``MOVE_SPRINT`` path that ends within one hex of the enemy, with Java's
-    own-kick and enemy-kick to-hit numbers and values (``[rl-phys-path]``), in
-    ``princess_physical_states.PATH_FIELDS``. *pairs*: ``RAW:LOGDIR`` (the
-    collected file names the board and the cell)."""
-    from megamek_gym.config import MegaMekConfig
-    from megamek_gym.sim.env import MegaMekSimEnv
-    from tools.validation import princess_physical_states as phs
-    decisions = []
-    for pair in pairs:
-        raw_path, log_dir = pair.split(":", 1)
-        raw = json.loads(gzip.decompress(Path(raw_path).read_bytes()))
-        board = raw["decisions"][0]["board"]
-        cell = Path(raw_path).name.split(".")[0]
-        kw = {"megamek_dir": megamek_dir} if megamek_dir else {}
-        b = MegaMekSimEnv._load_board(MegaMekConfig(board=board, backend="sim", **kw))
-        for log in sorted(Path(log_dir).glob("*.log")):
-            for d in phs.parse_log(log):
-                st = d["state"]
-                if not st["moved"]:
-                    continue
-                ex, ey = st["en"]
-                rows = sorted({tuple(p) for p in d["paths"]
-                               if p[4] == "MOVE_SPRINT" and b.hex_distance(p[0], p[1], ex, ey) <= 1})
-                if rows:
-                    decisions.append({"cell": cell, "board": board, "game": log.stem,
-                                      "state": st, "paths": [list(p) for p in rows]})
-    return {"meta": {"source": "tools/validation/princess_path_states.py --sprint-kicks",
-                     "path_fields": list(phs.PATH_FIELDS)},
-            "decisions": decisions}
-
-
 def _delta(xs: list[int]) -> list[int]:
     out, prev = [], 0
     for x in xs:
@@ -791,9 +754,6 @@ def main(argv=None) -> int:
     ap.add_argument("--compact", metavar="RAW", nargs="+",
                     help="build the compact fixture --out from collected files (no games); "
                          "RAW@N adds N to the file's seeds")
-    ap.add_argument("--sprint-kicks", metavar="RAW:LOGDIR", nargs="+",
-                    help="build the sprint-kick fixture --out from collections kept with "
-                         "--keep-logs (no games)")
     ap.add_argument("--games-per-cell", type=int, default=None,
                     help="with --compact: keep seeds below this number")
     ap.add_argument("--megamek-git", default=None,
@@ -832,13 +792,6 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-logs", default=None, metavar="DIR",
                     help="keep each game's Java log and raw observations in DIR")
     args = ap.parse_args(argv)
-    if args.sprint_kicks:
-        data = sprint_kicks(args.sprint_kicks, args.megamek_dir)
-        Path(args.out).write_bytes(gzip.compress(
-            json.dumps(data, separators=(",", ":")).encode(), mtime=0))
-        print(f"{len(data['decisions'])} decisions, "
-              f"{sum(len(d['paths']) for d in data['decisions'])} sprint paths -> {args.out}")
-        return 0
     if args.compact:
         rows, meta = [], {}
         for f in args.compact:

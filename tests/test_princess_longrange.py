@@ -16,10 +16,11 @@ long-range path: the clipped path, its decorations, the similar unit paths).
 
 ``TestAgainstJava`` pins every stage on it, both ways: exceptions are listed
 per decision with their TODO owner (``LIVE_*``); every filter that leaves
-decisions out has its count and reason in ``LIVE_SKIPS``. The old Java's
-helpers (``_skip`` .. ``_compare_decision``) stay for
-tests/test_princess_sprint.py's set (TODO.md T-208). ``TestRules`` needs no
-fixture.
+decisions out has its count and reason in ``LIVE_SKIPS``. ``_decide`` /
+``_compare_decision`` replay a decision on Java's logged long-range
+destinations (tests/test_princess_sprint.py's set, which stores no end-phase
+records); ``_live_decide`` this file's, on her rebuilt hot spots.
+``TestRules`` needs no fixture.
 """
 from __future__ import annotations
 
@@ -129,34 +130,6 @@ def _units(d: dict):
 
 def _ident(d: dict) -> tuple:
     return (SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
-
-
-def _skip(d: dict, b, opp, rl) -> str | None:
-    c = d["lr"]["calc"]
-    if d["opp"]["mp_used"] > 0:
-        return "partial"
-    if c is None:
-        return None if opp.walk_mp == 0 else "enumerator thread"
-    # the search before her decision ran with the tracker cleared (asserted,
-    # not a filter; the one search that did not is a "partial" decision)
-    assert c["behavior"] == "Engaged"
-    assert (opp.walk_mp, opp.run_mp, opp.jump_mp) == (d["java"]["wmp"], d["java"]["rmp"], d["java"]["jmp"])
-    if d["opp"]["elevation"] != lr.unit_elevation(b, opp.x, opp.y):
-        return "her elevation"
-    # the search's start state is the observation's (asserted, not a filter)
-    assert (opp.x, opp.y, opp.facing, opp.prone) == (c["x"], c["y"], c["facing"], c["prone"])
-    return None
-
-
-def _note(d: dict, b, opp, rl) -> str | None:
-    """A compared decision's class of ``NOTES``, if any."""
-    if d["lr"]["calc"] is None:
-        return "no walk MP"
-    if d["rl"]["elevation"] != lr.unit_elevation(b, rl.x, rl.y):
-        return "rl elevation"
-    if opp._jets_matched:
-        return "jets"
-    return None
 
 
 def _enemy_hex(dests: list) -> tuple | None:
@@ -323,8 +296,18 @@ def _los(d: dict, board) -> LosTable:
 
 
 def _decide(rec: dict, anchor: bool = False):
-    """``Game._opponent_moves`` on a stored decision: (the sim's ``Choice``,
-    do the sim's unit paths equal Java's legal ones)."""
+    """``Game._opponent_moves`` on a stored decision with Java's logged
+    long-range destinations: (the sim's ``Choice``, do the sim's unit paths
+    equal Java's legal ones, her observation). Her long-range paths built at
+    their first use, around the enemy's hex now (``RoundPaths.search_hex``),
+    under ``MoveToContact`` to the destinations Java logged (``lr.calc``'s;
+    her enemy heat map is not stored in the sprint set), her paths scored
+    under the combat posture Java resolved for the decision (``posture``;
+    its resolution is pinned by tests/test_princess_rank_terms.py /
+    test_princess_posture.py). ``_live_decide`` differs in: hot spots rebuilt
+    from the game's end phases instead of the logged destinations, the RL
+    unit as a building occupant, both views at their hexes' elevation
+    (``obs_with_elevation``), and line of sight also on ``bstate``'s rubble."""
     d, b, opp, rl = rec["d"], rec["b"], rec["opp"], rec["rl"]
     rl_xy = (rl.x, rl.y)
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -342,19 +325,27 @@ def _decide(rec: dict, anchor: bool = False):
     los = _los(d, b)
     hexes = b.to_obs_hexes()
     dmg = princess._sum_weapon_damage(opp_obs, 1)
-
     # anchor: the herding anchor Java logged (else none: the term is the same
     # for every path of an end hex and does not decide the list she ranks)
     fc = tuple(d["anchor"]) if anchor and d.get("anchor") else None
+    defend = d.get("posture") == "DEFEND"
+    calc = d["lr"]["calc"]
+    dests = [tuple(h) for h in calc["dests"]] if calc else []
 
     def keys_fn(moves):
         return princess._order_keys(moves, opp_obs, rl_obs, b, hexes, los, as_moved, fc,
-                                    reach, ends)
+                                    reach, ends, defend)
+
+    def contact_paths():
+        at = paths.search_hex(rl_xy)
+        return paths._found(("contact", at, dmg, tuple(dests)), at, None,
+                            lambda: dests, dmg)
 
     choice = lr.ranked_list(opp, b, cands, rl_xy,
                             lambda: paths.long_paths(rl_xy, dmg, rl.is_crippled()),
-                            keys_fn, dmg, calc_enemy_xy=paths.calc_hex(rl_xy),
-                            others={rl_xy: rl.template.tonnage}, sprint=_sprint(rec))
+                            keys_fn, dmg, calc_enemy_xy=paths.search_hex(rl_xy),
+                            others={rl_xy: rl.template.tonnage}, sprint=_sprint(rec),
+                            contact_paths=contact_paths)
     return choice, same_units, opp_obs
 
 
@@ -363,10 +354,11 @@ def _java_ranked(d: dict, rl) -> set[int]:
     return {v for v in ranked if (v & 31, v >> 5 & 31) != (rl.x, rl.y)}
 
 
-def _compare_decision(rec: dict) -> str:
-    """One decision end to end: ``ok``, or what differs."""
+def _compare_decision(rec: dict, decide=None) -> str:
+    """One decision end to end: ``ok``, or what differs. *decide*: the
+    replay (default ``_decide``; this file's fixture: ``_live_decide``)."""
     d = rec["d"]
-    choice, same_units, opp_obs = _decide(rec)
+    choice, same_units, opp_obs = (decide or _decide)(rec)
     if not same_units:
         return "unit paths"
     java_list = d["lr"]["list"]
@@ -382,10 +374,9 @@ def _compare_decision(rec: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The upstream Princess's decisions (this file's fixture). The helpers above
-# (``_skip`` .. ``_compare_decision``) read the old Java's records, whose
-# search ran with her unit paths every round: tests/test_princess_sprint.py
-# uses them until its set is re-collected (TODO.md T-208). Upstream builds her
+# The upstream Princess's decisions (this file's fixture). ``_decide`` above
+# replays a decision on Java's logged long-range destinations
+# (tests/test_princess_sprint.py's set). Upstream builds her
 # long-range paths at their first use (``getLongRangePathsFor``), so a
 # decision's ``calc`` is that search, under ``MoveToContact`` to her enemy heat
 # map's hot spots or the far edge; ``None`` when she never needed them.
@@ -619,20 +610,7 @@ def _live_decide(rec: dict, anchor: bool = False):
 
 def _live_compare(rec: dict) -> str:
     """One decision end to end: ``ok``, or what differs."""
-    d = rec["d"]
-    choice, same_units, opp_obs = _live_decide(rec)
-    if not same_units:
-        return "unit paths"
-    if choice.behavior != d["java"]["behavior"]:
-        return "behavior"
-    if {ps.sim_path_key(m, rec["opp"], opp_obs) for m in choice.paths} == _java_ranked(d, rec["rl"]):
-        return "ok"
-    java_list = d["lr"]["list"]
-    if java_list is not None and java_list["result"] == "unitpaths":
-        return "set: leveling target in sight"
-    if choice.long_range is not None and choice.long_range.result == "long":
-        return "set: long-range list"
-    return "set: unit paths ranked"
+    return _compare_decision(rec, _live_decide)
 
 
 def _live_long_range_cases() -> tuple[dict, list]:
