@@ -249,6 +249,8 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-285** The hit-table boundary replay turns the target by script even when its pilot is unconscious and Java left it standing (`boundary_hill_right` / `boundary_edge_right` at the new dice, round 15): a fixture failure that reads as a rules difference. *Next:* Skip or model the knocked-out rounds in `fire_exchange` when re-pinning (T-280). [2026-12-16](experiments/2026-12-16-upstream-sync.md)
 
 - **T-290** `pytest_plugin` matches JVM-suite markers by substring: `-m "not integration"` (or any expression naming a JVM marker) turns xdist off for a unit run. *Next:* parse the expression's positive terms; small.
+- **T-291** `tests/test_heat_capacity.py::test_sink_count_and_type_match_mtf[Preta C-PRT-O Invictus]` fails on master since the cut-over: the new mm-data MTF reads `heat sinks:12 IS Double` and the test's parser takes the type as `is`. *Next:* accept the tech-base prefix in the test's MTF parser; check the other five units' lines; S. (found by the phase 1 agent, 2026-12-15)
+- **T-292** `JavaProcess` sets `PR_SET_PDEATHSIG`, which fires when the starting *thread* exits, not the process: a JVM started from a short-lived thread gets SIGTERM. *Next:* check which pools start JVMs from worker threads that end before the JVM is done; a test with a thread-started fake `java`; S. (found by the phase 1 agent, 2026-12-15)
 
 ### Java bridge
 
