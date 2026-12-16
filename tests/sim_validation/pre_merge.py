@@ -433,3 +433,47 @@ def pre_merge_hot_spot(m) -> None:
 def merged_hot_spot(m) -> None:
     """Undo ``pre_merge_hot_spot``: the old-record tests' control."""
     m.setattr(_hm.FriendlyHeatMap, "hot_spot", _own("NEW_HOT_SPOT"))
+
+
+# ---------------------------------------------------------------------------
+# sprint_penalty (2026-12-16-port-small-terrain-terms, T-333's port): the
+# pre-merge Java scored a sprint path's own damage against a moved enemy like
+# any other path's and had no ``calculateSprintExposurePenalty``
+# (``princess.sprint_forfeits_attacks`` / ``princess.sprint_exposure_penalty``;
+# the merged Java: BasicPathRanker.java:874-883, :1010-1056). Its unmoved
+# side (no movement discount) is the ``unmoved`` switch's.
+# ---------------------------------------------------------------------------
+
+_OWN_SPEC.update({
+    "NEW_SPRINT_FORFEITS": (princess, "sprint_forfeits_attacks", princess.__name__,
+                            "sprint_forfeits_attacks"),
+    "NEW_SPRINT_PENALTY": (princess, "sprint_exposure_penalty", princess.__name__,
+                           "sprint_exposure_penalty"),
+})
+for _key in ("NEW_SPRINT_FORFEITS", "NEW_SPRINT_PENALTY"):
+    _in_force(_key)
+
+
+def old_sprint_forfeits_attacks(move) -> bool:
+    """Pre-merge: a sprint's own damage counts."""
+    return False
+
+
+def old_sprint_exposure_penalty(move, enemy_obs, enemy_has_moved, enemy_area) -> float:
+    """Pre-merge: no sprint exposure penalty."""
+    return 0.0
+
+
+def pre_merge_sprint_penalty(m) -> None:
+    """The pre-merge sprint scoring with the ``monkeypatch`` *m*; a test's own
+    replacement stays."""
+    if _in_force("NEW_SPRINT_FORFEITS"):
+        m.setattr(princess, "sprint_forfeits_attacks", old_sprint_forfeits_attacks)
+    if _in_force("NEW_SPRINT_PENALTY"):
+        m.setattr(princess, "sprint_exposure_penalty", old_sprint_exposure_penalty)
+
+
+def merged_sprint_penalty(m) -> None:
+    """Undo ``pre_merge_sprint_penalty``: the old-record tests' control."""
+    m.setattr(princess, "sprint_forfeits_attacks", _own("NEW_SPRINT_FORFEITS"))
+    m.setattr(princess, "sprint_exposure_penalty", _own("NEW_SPRINT_PENALTY"))

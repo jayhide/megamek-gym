@@ -1,8 +1,7 @@
 """Princess's path score term by term against the new Java on water, building
 and sprint games, no JVM: the validation set for T-334 / T-351 (water), the long-range
 search (wading, destinations, leg breach: ported), T-338 (buildings; the heat-map hot spot ported),
-T-333 (sprint) and
-T-336 (facing-5 potential locations).
+T-333 (sprint: ported) and T-336 (facing-5 potential locations).
 
 The open-board module (``tests/test_princess_rank_terms.py``) holds the
 replay and its scheme; this one shares its helpers by import and adds three
@@ -399,7 +398,7 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "utility": (PIN(180, *_D_ALL), PIN(311, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
-    # run MP), so T-333 shows on her long-range list (test_long_range_list_terms).
+    # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
     # T-079: Locust seed 5 round 2's divided line, as in the open set; T-451:
     # one unmoved end set
     "sprint": _pins({
@@ -892,7 +891,7 @@ NOT_RESIDUAL = ("aggressionMod", "combatPosture", "rlCurDist", "positionHoldMod"
 def test_mismatches_only_where_their_cause_acts(name):
     """Every mismatching kept path of a pinned term carries one of the
     path classes its owner's rule reads (``path_class``: water entered or
-    stood in for T-334 / T-351, a sprint for T-333, a building for T-038 /
+    stood in for T-334 / T-351, a building for T-038 /
     T-338), or belongs to a decision named with its own to-do."""
     causes = CAUSES[name]
     seen = Counter()
@@ -914,7 +913,7 @@ def test_mismatches_only_where_their_cause_acts(name):
 
 # ---------------------------------------------------------------------------
 # Her long-range list (MoveToContact decisions): sprint paths are ranked only
-# there (her unit paths stay at run MP on both sides), so T-333 is read here
+# there (her unit paths stay at run MP on both sides), so the sprint terms are read here
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=None)
@@ -1013,9 +1012,9 @@ LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
                       ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 259, ("rlEnemyPhys", "other"): 4,
                       ("rlHeatSinkBoost", "other"): 64, ("rlHeatSinkHex", "other"): 259,
                       ("rlMoveDiscount", "other"): 1, ("successProbability", "other"): 16}, _LR_D)),
-    # T-333: the exposure penalty on 57 of the 60 decisions with a kept sprint
-    # path (Java -250, the sim none); a sprint's own damage is already 0 on
-    # both sides; nothing else off but T-330 / T-331's
+    # the exposure penalty (ported, 2026-12-16-port-small-terrain-terms: -250
+    # on 57 of the 60 decisions with a kept sprint path, 1,295 of 1,303 paths)
+    # and a sprint's own damage (0) are Java's; nothing off but T-330 / T-331's
     "sprint": (Counter({"kept paths": 3756, "kept paths in the sim's list": 2908, "decisions": 69,
                         "other paths": 1605, "sprint paths": 1303, "no kept path in the sim's list": 19,
                         "skipped: partial": 1}),
@@ -1023,17 +1022,17 @@ LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
                     ("combatPosture", "sprint"): 36, ("positionQuality", "other"): 69,
                     ("positionQuality", "sprint"): 60, ("rlCurDist", "other"): 69, ("rlCurDist", "sprint"): 60,
                     ("rlHeatSinkBoost", "other"): 26, ("rlHeatSinkHex", "other"): 69,
-                    ("rlHeatSinkHex", "sprint"): 60, ("sprintExposurePenalty", "sprint"): 57},
-                   {"sprintExposurePenalty": ("T-333",)})),
+                    ("rlHeatSinkHex", "sprint"): 60}, {})),
 }
 
 
 @pytest.mark.parametrize("name", list(FIXTURES))
 def test_long_range_list_terms(name):
     """The terms of Java's kept paths on her long-range list, sprint paths
-    included (T-333: Java pays -250 on a sprint that ends within an enemy's
-    weapon range, ``calculateSprintExposurePenalty``, and counts no own
-    damage for it). Pins per (field, path kind) the decisions off."""
+    included (Java pays -250 on a sprint that ends within an enemy's weapon
+    range, ``calculateSprintExposurePenalty``, and counts no own damage for
+    it: ``princess.sprint_exposure_penalty``, ``sprint_forfeits_attacks``).
+    Pins per (field, path kind) the decisions off."""
     out, n = _long_range_paired(name)
     off = Counter()
     for d, paths in out:

@@ -167,11 +167,13 @@ def test_first_import_under_a_longrange_patch(monkeypatch, holder, name, key):
 
 def _switch_holder(name: str):
     from megamek_gym.sim import princess_heatmap
-    return {"FriendlyHeatMap": princess_heatmap.FriendlyHeatMap}[name]
+    return {"FriendlyHeatMap": princess_heatmap.FriendlyHeatMap, "princess": princess}[name]
 
 
 @pytest.mark.parametrize("holder, name, key, switch", [
     ("FriendlyHeatMap", "hot_spot", "NEW_HOT_SPOT", "hot_spot"),
+    ("princess", "sprint_forfeits_attacks", "NEW_SPRINT_FORFEITS", "sprint_penalty"),
+    ("princess", "sprint_exposure_penalty", "NEW_SPRINT_PENALTY", "sprint_penalty"),
 ])
 def test_first_import_under_a_small_terrain_patch(monkeypatch, holder, name, key, switch):
     """The ``hot_spot`` / ``sprint_penalty`` switches

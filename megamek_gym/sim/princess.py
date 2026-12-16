@@ -34,7 +34,7 @@ from megamek_gym.reward import weapon_unusable
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import java_hex_direction
 from megamek_gym.sim.los import LosTable, compute_los, los_in_building
-from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
+from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los, java_distance
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
     PhysicalContext, _own_elevation, flank_kick_damage, path_movement_type, physical_context,
@@ -495,6 +495,65 @@ def los_as_they_stand(los_table: LosTable, board: Board,
     return los_table.los_at(ax, ay, a_abs, tx, ty, t_abs)
 
 
+# The penalty for ending a sprint inside an enemy's weapon range
+# (BasicPathRanker.java:118-120, SPRINT_INTO_THREAT_PENALTY)
+_SPRINT_INTO_THREAT_PENALTY = 250.0
+
+
+def sprint_forfeits_attacks(move: dict) -> bool:
+    """Whether the path scores none of her own damage against a moved enemy
+    because it sprints (``evaluateMovedEnemy``, BasicPathRanker.java:874-883:
+    ``isSprintingPath(pathCopy)``, :929-933, the last step's movement type of
+    the clipped copy; no weapon or physical estimate of hers). Against an
+    unmoved enemy the same rule is the movement discount's 0
+    (``attacker_movement_damage_discount``).
+
+    The pre-merge Java scored a sprint's own damage like any other path's:
+    tests replaying old-Java records switch it off
+    (``tests/sim_validation/pre_merge.py`` ``sprint_penalty``, T-350)."""
+    return bool(move.get("is_sprint"))
+
+
+def _max_weapon_range(obs: dict) -> int:
+    """``Princess.getMaxWeaponRange(enemy, false)`` =
+    ``ArtilleryReach.maxWeaponRange`` (ArtilleryReach.java:137-167) of a
+    unit's record: the longest long range among its ready weapons
+    (``Mounted.isReady``: not destroyed, breached or missing; ammunition not
+    looked at), the AMS among them (long range 1); no physical-attack floor
+    for a ``BipedMek`` (``getEntityType() == ETYPE_MEK`` is false), no
+    artillery among the sim's units, TacOps extreme range off.
+    ``princess_paths.max_weapon_range`` on the unit itself."""
+    best = 1 if obs.get("ams_ready") else 0
+    for w in obs.get("weapons", []):
+        if not weapon_unusable(w, obs):
+            best = max(best, int(w.get("long_range", 0)))
+    return best
+
+
+def sprint_exposure_penalty(move: dict, enemy_obs: dict, enemy_has_moved: bool,
+                            enemy_area: ConvexBoardArea | None) -> float:
+    """``calculateSprintExposurePenalty`` (BasicPathRanker.java:1010-1056, on
+    ``rankPath``'s clipped copy, :2248-2265): 250 for a sprint path whose end
+    hex lies within the enemy's maximum weapon range (``findSprintThreat``,
+    :961-989) of where it can fire from -- its hex once it has moved
+    (``evaluateAsMoved``), else the point of its movable area closest to her
+    end hex (``getClosestCoordsTo``; its hex without an area), the distance
+    taken from her end hex (``Coords.distance``). 0 for any other path; no
+    forced withdrawal (off on both backends, the behaviour never
+    ``ForcedWithdrawal``).
+
+    The pre-merge Java had no such term (``pre_merge.py`` ``sprint_penalty``)."""
+    if not move.get("is_sprint"):
+        return 0.0
+    x, y = move["dest_x"], move["dest_y"]
+    fx, fy = enemy_obs["x"], enemy_obs["y"]
+    if not enemy_has_moved and enemy_area is not None:
+        fx, fy = enemy_area.closest_coords_to(x, y)
+    if java_distance(x, y, fx, fy) <= _max_weapon_range(enemy_obs):
+        return _SPRINT_INTO_THREAT_PENALTY
+    return 0.0
+
+
 def _approx_closest_range(dest_x: int, dest_y: int,
                           enemy_x: int, enemy_y: int,
                           enemy_run_mp: int,
@@ -679,6 +738,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
             phys = physical_context(unit_obs, enemy_obs, board, True)
         # her best physical attack (calculateMyPhysicalDamagePotential, T-213)
         my_physical_damage = my_physical_damage_of(move, unit_obs, phys, board)
+        if sprint_forfeits_attacks(move):
+            # a sprint: no own damage of hers (BasicPathRanker.java:874-883)
+            my_firing_damage = my_physical_damage = 0.0
 
         max_damage_done = my_firing_damage + my_physical_damage
 
@@ -767,11 +829,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     if hazard:
         expected_damage_taken = hazard + expected_damage_taken
 
-    # A sprint path's own damage is scored like any other path's: Java's
-    # estimate does not read the movement type (BasicPathRanker.java:480-486:
-    # getMaxDamageAtRange x 0.42 at the path's range with line of sight), as
-    # if she could fire after sprinting. Pinned on her ranked sprint paths
-    # (tests/test_princess_sprint.py); a zero stood here until 2026-12-07.
+    # A sprint path's own damage is 0 (sprint_forfeits_attacks above; the
+    # unmoved estimate's movement discount); the pre-merge Java scored it like
+    # any other path's (tests/test_princess_sprint.py, under its switch)
     bravery_mod = success_prob * max_damage_done * _BRAVERY - expected_damage_taken
 
     # --- closeRangeIncentive (close_range_incentive; T-214) on rankPath's
@@ -823,9 +883,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
                                                            board, cache["bias"])
 
+    # --- sprintExposurePenalty (calculateSprintExposurePenalty) ---
+    sprint_penalty = sprint_exposure_penalty(move, enemy_obs, enemy_has_moved, enemy_area)
+
     # Java's sum order (BasicPathRanker.java:2256-2269; the terms the sim
     # does not have are 0 there in 1v1 and change no value)
-    utility = -fall_mod + bravery_mod - aggression_mod + close_incentive - herding_mod - facing_mod
+    utility = (-fall_mod + bravery_mod - aggression_mod + close_incentive - herding_mod - facing_mod
+               - sprint_penalty)
     if parts is not None:
         parts.update(closeRangeIncentive=close_incentive, rlMelee=melee,
                      rlSquareUp=1.0 if square_up else 0.0)
@@ -838,7 +902,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      damageExpectedTotal=expected_damage_taken, braveryMod=bravery_mod,
                      closestEnemyDistance=board.hex_distance(ux, uy, ex, ey),
                      aggressionMod=aggression_mod, mutualSupportMod=herding_mod, facingMod=facing_mod,
-                     utility=utility)
+                     sprintExposurePenalty=sprint_penalty, utility=utility)
         # T-332's inputs, on every path (the dump's rlRankTerms): the path as listed
         cov = hex_cover(board)[ux][uy] if board.in_bounds(ux, uy) else HexCover(0, False, False, 1.0)
         parts.update(rlMoveDiscount=attacker_movement_damage_discount(move, unit_obs),

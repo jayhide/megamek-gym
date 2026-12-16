@@ -2,7 +2,7 @@
 
 The validation set for the rank-term ports of the upstream Princess audit
 (``docs/experiments/2026-12-16-upstream-princess-audit.md``; ``docs/TODO.md``
-T-214, T-330, T-331, T-332, T-213, T-334, T-333, T-336). The fixtures
+T-214, T-330, T-331, T-332, T-213, T-334; T-333, T-336 closed). The fixtures
 (``tests/data/princess_rank_terms_*.json.gz``, ``tools/validation/princess_rank_terms.py``,
 megamek branch ``rl-rank-term-dump``) hold real-Princess move decisions with,
 per kept ranked path, every term of Java's ``BasicPathRanker.rankPath`` utility
@@ -142,7 +142,7 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "rlCrowding": _both(MATCHES),
     "facingMod": _both(MATCHES),                   # T-214's square-up included
     "rlSelfPres": _both(MATCHES),
-    "sprintExposurePenalty": _both(MATCHES),       # no sprint in this set (T-333: the sprint set)
+    "sprintExposurePenalty": _both(MATCHES),       # no sprint in this set (the sprint set: tests/test_princess_rank_terms_terrain.py)
     "positionHoldMod": _both(T331),
     "rlAerospace": _both(MATCHES),
     "rlOffBoard": _both(MATCHES),
