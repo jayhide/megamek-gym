@@ -97,7 +97,7 @@ reply-plane representative found while checking `test_reply`.
   **old-Java** reference cells; the table is not re-recorded here: its Java cells wait for re-collection on the
   new Java (T-208), the groups are T-581.
 - Integration: 26 passed (87 s). Validation: 355 passed, 1 failed (713 s): `test_val_ammo`
-  `TestPrincessDryBin::test_java_princess_fights_on_by_default` (T-583, Java's Princess backs off once).
+  `TestPrincessDryBin::test_java_princess_fights_on_by_default` (T-583, Java's Princess backs off once; restated on integ-followups: no withdrawal against the switch-on arm, the backing off is her combat posture `PostureResolver` turning DEFEND on her own approach).
 - Game hashes: re-recorded (`--games 8 --first-seed 1000`, default and long), compiled = pure Python on all 408
   games; every game changed against `b71d206`; `REFERENCE_SIM` `9fabf33`.
 - Unit suite after all: 4375 passed, 2 failed (T-580), 503 s at `-n 6`.
