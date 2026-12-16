@@ -570,3 +570,66 @@ class TestOneLeg:
         tied = [i for i, k in enumerate(keys) if k == max(keys)]
         assert len(tied) == 14 and sum(bool(moves[i].get("prone")) for i in tied) == 2
         assert tied[0] == 0 and not moves[select_move(*args)].get("prone")
+
+
+# ---------------------------------------------------------------------------
+# Java's jump search: depth getJumpMP(), the jump itself getJumpMPWithTerrain
+# ---------------------------------------------------------------------------
+
+class TestJumpSearchDepth:
+    """``princess_paths.java_jump_order``'s search runs to ``getJumpMP()``
+    (``ShortestPathFinder.newInstanceOfOneToAll(jumpMP)``,
+    PathEnumerator.java:345-353; STANDARD: every working jet, submerged or
+    not, Mek.java:1796-1802 = ``Unit.jump_mp``), while a step is a jump, held
+    to the altitude cap, only up to ``getJumpMPWithTerrain()`` (MoveStep.java:
+    2310-2320, :4297-4304); past it the step is ``MOVE_ILLEGAL``
+    (``compileIllegal`` starts there, :1808) and ``isMovementPossible`` holds it
+    to the ground rule's elevation change (:4093-4135). Counts computed from
+    that rule, not live (no Java collection has a jumper with a leg jet in
+    water)."""
+
+    def _jenner(self, x, y):
+        from tests.test_water_jump import DOWNTOWN, JENNER, _board, _unit
+        from megamek_gym.sim.unit import Location
+        dt = _board(DOWNTOWN)
+        u = _unit(JENNER, x, y)
+        # one torso jet destroyed, one moved to a leg (no supported unit has
+        # one): getJumpMP() 4, in depth 1 the torso jets only, 3
+        u.jump_jets_remaining = {Location.LT: 1, Location.RT: 2, Location.RL: 1}
+        return dt, u
+
+    @staticmethod
+    def _start_alt(dt, x, y):
+        return dt._elev[x][y] + dt._bldg_roof[x][y] - dt._depth[x][y]
+
+    def test_depth_one_water_searches_past_the_jump(self):
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import jump_mp_with_terrain
+        dt, u = self._jenner(7, 7)
+        assert dt.water_depth(7, 7) == 1
+        assert (u.jump_mp, jump_mp_with_terrain(u, dt)) == (4, 3)
+        cap = self._start_alt(dt, 7, 7) + 3
+        javas = pp._jump_node_order(dt, 7, 7, u.facing, 4, cap, 3)
+        jump_only = pp._jump_node_order(dt, 7, 7, u.facing, 3, cap, 3)
+        # 240 nodes (map capacity 512) where a search to the jump's own 3 MP
+        # holds 168 (capacity 256); 72 of them 4 hexes out (ground-rule steps)
+        assert (len(javas), len(jump_only)) == (240, 168)
+        assert sum(dt.hex_distance(7, 7, x, y) == 4 for x, y, _f in javas) == 72
+        assert set(jump_only) < set(javas)
+        moves = [m for m in pp.candidate_paths(u, dt, []) if m.get("is_jump")]
+        assert len(moves) == 156
+        assert max(dt.hex_distance(7, 7, m["dest_x"], m["dest_y"]) for m in moves) == 3
+        got = [(m["dest_x"], m["dest_y"], m["facing"]) for m in moves]
+        assert got == sorted(got, key=javas.__getitem__)
+        # the capacity changes the order: the 3-MP search's would be another
+        assert got != sorted(got, key=jump_only.__getitem__)
+
+    def test_dry_start_unchanged(self):
+        """Out of water both MP are the same: the search is the jump's."""
+        from megamek_gym.sim import princess_paths as pp
+        from megamek_gym.sim.movement import jump_mp_with_terrain
+        dt, u = self._jenner(6, 8)
+        assert u.jump_mp == jump_mp_with_terrain(u, dt) == 4
+        cap = self._start_alt(dt, 6, 8) + 4
+        assert pp._jump_node_order(dt, 6, 8, u.facing, 4, cap, 4) == \
+            pp._jump_node_order(dt, 6, 8, u.facing, 4, cap)

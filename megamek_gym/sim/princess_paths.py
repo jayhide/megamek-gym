@@ -401,7 +401,7 @@ class RoundPaths:
 
 
 def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
-                     max_alt: int) -> dict:
+                     max_alt: int, jump_reach: int | None = None) -> dict:
     """(x, y, facing) -> position in Java's iteration order of the jump
     search's path-cost map (``ShortestPathFinder.newInstanceOfOneToAll`` from
     ``START_JUMP``, PathEnumerator.java:347-357; ``getAllComputedPathsUncategorized``
@@ -414,12 +414,20 @@ def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
     is never strictly better: ``MovePathRelaxer``), its neighbours queued
     right turn, left turn, forward (``NextStepsAdjacencyMap.getAdjacent``: no
     turn against the last one, at most ``MAX_TURN_COUNT`` = 3 the same way;
-    forward only onto the board), each kept within the MP
-    (``MovePathLengthFilter``) and where the step is possible
+    forward only onto the board), each kept within the MP *reach*
+    (``MovePathLengthFilter`` on ``getJumpMP()``, STANDARD: every working jet,
+    submerged or not, Mek.java:1796-1802 = ``Unit.jump_mp``) and where the step
+    is possible
     (``MovePathLegalityFilter``: a forward step onto a hex no higher than the
     jump's altitude cap, the rule of ``movement._enumerate_jump_moves``; a
     path that has left the straight line from the start held to the ground
-    rule's elevation change instead, see below).
+    rule's elevation change instead, see below). A step past *jump_reach*
+    (``getJumpMPWithTerrain``, ``movement.jump_mp_with_terrain``; default
+    *reach*) is no ``MOVE_JUMP`` either (``getMpUsed() <=
+    getAvailableJumpMP``, MoveStep.java:2310-2320; ``compileIllegal`` starts
+    from ``MOVE_ILLEGAL``, :1808) and is held to the same ground rule
+    (MoveStep.java:4093-4135): in depth-1 water with a jet outside the torsos
+    the search runs past the jump the unit can make.
     Every node counts for the map's capacity, the start hex's facings and the
     enemy's hex included (the enumerator filters them out afterwards). Order:
     ``movement._java_node_order`` (bucket at the final capacity, insertion
@@ -430,7 +438,9 @@ def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
     shares the memo; after a change, per board object."""
     gen = getattr(board, "_terrain_generation", 0)
     owner = board._hexes if gen == 0 else board
-    key = (sx, sy, sf, reach, max_alt, gen)
+    if jump_reach is None:
+        jump_reach = reach
+    key = (sx, sy, sf, reach, max_alt, jump_reach, gen)
     per_board = _JUMP_ORDER_CACHE.get(id(owner))
     if per_board is None or per_board[0] is not owner:
         if len(_JUMP_ORDER_CACHE) > 64:
@@ -470,7 +480,7 @@ def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
         # down (the bridge's ``[rl-jump-imp-blocked] check=elev-change``
         # lines), and only a MOVE_JUMP step to the altitude cap
         # (MoveStep.java:4295-4305). Flat boards never reach the first rule.
-        step_off = off or dist(sx, sy, nx, ny) < mp + 1
+        step_off = off or dist(sx, sy, nx, ny) < mp + 1 or mp + 1 > jump_reach
         if step_off:
             if abs(alt - (elev[x][y] + bldg_elev[x][y])) > 2:
                 continue
@@ -499,8 +509,11 @@ def java_jump_order(moves: list[dict], unit: Unit, board: Board) -> list[dict]:
     start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
     if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
         start_elev -= board._depth[sx][sy]
-    reach = jump_mp_with_terrain(unit, board)
-    order = _jump_node_order(board, sx, sy, unit.facing, reach, start_elev + reach)
+    # search depth: getJumpMP() (PathEnumerator.java:345-353); the jump itself
+    # and its altitude cap: getJumpMPWithTerrain (MoveStep.java:2312, :4297-4304)
+    avail = jump_mp_with_terrain(unit, board)
+    order = _jump_node_order(board, sx, sy, unit.facing, unit.jump_mp, start_elev + avail,
+                             avail)
     last = len(order)
     return sorted(moves, key=lambda m: order.get((m["dest_x"], m["dest_y"], m["facing"]), last))
 
