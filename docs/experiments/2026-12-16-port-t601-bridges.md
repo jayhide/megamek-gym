@@ -88,7 +88,11 @@ Game hashes (`game_hash.py check`, master `fec49ef` IDENTICAL): 60 / 320 and 21 
 rlphys 1). Downtown moves by change 3 only (it has no bridge). Woodland, Desert and the other boards are unchanged.
 References re-recorded on this branch (compiled = pure Python).
 
-GATE_PLACEHOLDER
+Outcome parity gate (`outcome_parity.py gate --workers 4`, 25,000 sim games): the same 12 groups flagged on master
+`fec49ef` and on this branch (6 BRANCH, 6 MOVED; Woodland's three among them on master too), each with the same
+status, so no group moves relative to master. Values shift only in Princess cells with a building or the bridge:
+Downtown Locust (win gap -4.5 → -4.0, draw +5.8 → +2.8), UrbanMech (-9.0 → -7.8), Preta / Trebuchet / Hunchback
+by 0.1-0.4, BattleForce 2 Locust (+1.5 → +1.8, ok). The accepted table is not re-recorded here.
 
 ## Conclusion
 
