@@ -57,7 +57,7 @@ poetry run pytest -m integration --megamek-dir ../megamek -v
 poetry run pytest -m validation --megamek-dir ../megamek -v
 ```
 
-**Parallelization:** `-n auto` is the default (set in `pyproject.toml` `addopts`). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
+**Parallelization:** `-n 6` is the default (set in `pyproject.toml` `addopts`; about 9 GB). Unit tests run across xdist workers. Integration and validation tests are excluded from the default run and self-parallelize via ThreadPoolExecutor when explicitly requested with `-m` (xdist is auto-disabled for both).
 
 ```bash
 # Useful options
@@ -77,10 +77,12 @@ seq 1 10 | xargs -P5 -I{} bash -c 'poetry run pytest -m stochastic --megamek-dir
 for i in $(seq 1 10); do poetry run pytest -m stochastic --megamek-dir ../megamek -v --rng-seed $i || break; done
 ```
 
+**Shared workstation (since 2026-12-15):** test sessions, `train_queue.py` lanes (one job per lane), `eval.py` and the heavy tools make themselves *jobs* (`megamek_gym/workstation.py`): each waits for room in the machine's memory budget (RAM − 6 GB; at most 600 s, then exit 75 naming the holders), then runs in its own memory-capped systemd scope, so an overrun kills only that job. `poetry run python ws.py status` shows jobs, JVM slots (12 machine-wide) and port blocks; `ws.py stop <label>` stops your own (label = `MEGAMEK_WS_LABEL`); never `pkill -f` / `killall` / `pgrep -f | kill`. JVM suites lease their ports: pass no `--port`. A job killed by its cap says so: rerun with `MEGAMEK_WS_MEM=12G` or fewer workers. Off in CI and containers, and with `MEGAMEK_WS=off`. Details: `docs/training.md` "Workstation jobs".
+
 **Typical timing** (workstation: 8 cores / 16 threads):
 | Suite | Time |
 |-------|------|
-| Unit (default) | ~6 min: 3,566 tests, 347 s wall, ~2,040 CPU-s at `-n auto` with a warm LOS table cache, load 6.6 at the start (2026-12-15, another agent's suite running; at `-n 8`, partly warm: 476 s, ~2,520 CPU-s; before the cache: 542 s, ~3,840 CPU-s at `-n 8`) |
+| Unit (default) | ~6–9 min: 3,676 tests, 553 s at the default `-n 6`, load ~12 (2026-12-15, other agents' suites running); 347 s at `-n auto` (8 workers) with a warm LOS table cache, load 6.6 |
 | Integration (`-m integration`) | ~1.5 min: 26 tests at 4 JVMs (2026-12-15, idle machine: 76 s) |
 | Validation (`-m validation`) | ~10 min: 274 tests at 4 JVMs, pytest process peak 7.0 GB RSS (2026-12-15, idle: 595 s; 19 min under load) |
 | Stochastic (`-m stochastic`) | ~90s (10-seed parallel sweep) |
@@ -169,6 +171,7 @@ megamek_gym/
 ├── run_records.py       # Per-run records (runs/<run>/run.json): git capture, status, eval records, heartbeat
 ├── checkpoints.py       # Checkpoint retention (MEGAMEK_KEEP_CHECKPOINTS)
 ├── resources.py         # Torch thread sizing, PPO update chunk size, GC tuning
+├── workstation.py       # Workstation jobs: memory-capped scopes, admission queue, JVM slots, port blocks (`ws.py`)
 ├── telemetry.py         # CPU / RAM / GPU sampling to TensorBoard
 ├── pytest_plugin.py     # --megamek-dir / --port pytest options
 ├── argutil.py           # argparse helpers
@@ -185,6 +188,7 @@ experiments.py           # Experiment tracking CLI: list / show / compare / md +
 search_oracle.py         # Greedy 1-ply search oracle
 sync_runs.py, box_watch.py, box_status.py   # Remote box: pull results, event watcher, health report
 tune_envs.py, tune_lanes.py, tb_summary.py  # Throughput calibration, TensorBoard summaries
+ws.py                    # Workstation jobs: run under a memory cap / status / stop <label>
 Dockerfile, compose.yaml # CPU-only training image and inbox daemon for the rented box
 .github/workflows/ci.yml # CI: unit suite, lint, secret scan
 
@@ -198,7 +202,7 @@ docs/
 ├── java-bridge.md       # TCP protocol, persistent JVM reset, known pitfalls
 ├── remote-compute.md    # The rented box: Docker usage, runbook
 ├── benchmarking.md, demo-figures.md
-├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phase 0 done)
+├── workstation-resource-plan.md  # Memory / JVM / port coordination between agents: measurements, phases (phases 0-1 done, `ws.py`)
 ├── melee-step-design.md, no-contact-cost-design.md, self-play-plan.md, hybrid-compute-plan.md   # Designs and plans
 └── experiments/         # Curated experiment log (runs/ is gitignored)
     ├── README.md        # Index, generated from the entries' Bottom line blocks

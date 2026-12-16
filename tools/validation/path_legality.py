@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import os
 import pickle
 import re
 import subprocess
@@ -397,8 +398,17 @@ def run(args):
         o = out / p.name.replace("in_", "out_")
         log = out / p.name.replace("in_", "log_").replace(".jsonl", ".txt")
         cmd = ["java", "-Xmx2g", "-cp", cp, "megamek.client.bot.rl.RLPathJudge", str(p), str(o)]
-        with open(log, "w") as lf:
-            r = subprocess.run(cmd, cwd=mm, stdout=lf, stderr=subprocess.STDOUT)
+        # One of the machine's JVM slots, held by the JVM (megamek_gym/workstation.py):
+        # this is the one JVM launch outside JavaProcess.start().
+        from megamek_gym import workstation
+        slot = workstation.acquire_jvm_slot()
+        held = (slot,) if slot is not None else ()
+        try:
+            with open(log, "w") as lf:
+                r = subprocess.run(cmd, cwd=mm, stdout=lf, stderr=subprocess.STDOUT, pass_fds=held)
+        finally:
+            for fd in held:
+                os.close(fd)
         return p.name, r.returncode
 
     with ThreadPoolExecutor(args.jobs) as ex:
@@ -693,4 +703,7 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # A workstation job: waits for room in the memory budget, runs capped (megamek_gym/workstation.py).
+    from megamek_gym import workstation
+    workstation.ensure_job("tool", default_workers=4, base_gb=1, per_worker_gb=2.2)
     sys.exit(main())

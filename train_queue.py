@@ -95,7 +95,7 @@ from pathlib import Path
 
 import yaml
 
-from megamek_gym import resources, run_records
+from megamek_gym import resources, run_records, workstation
 
 POLL_SECONDS = 1.0            # lane poll interval
 # Minimum gap between launches: train_ppo run dirs are named with 1-second
@@ -846,9 +846,27 @@ def launch_run(run, index, total, queue_dir, lane_logs, resume_from=None, extra_
     print(f"  Started: {time.strftime('%Y-%m-%d %H:%M:%S')}"
           + (f" | log: {log_path}" if log_path else ""), flush=True)
 
+    # Each lane is a workstation job of its own (megamek_gym/workstation.py):
+    # admitted against the memory budget when it starts, capped at one lane's
+    # memory, gone from the budget when it ends; the runner and an idle inbox
+    # daemon hold nothing. A training lane goes through `ws.py run`; eval and
+    # oracle entries size themselves (eval.py, search_oracle.py). Lanes wait
+    # for admission up to LANE_ADMIT_WAIT (nobody waits at a terminal); one
+    # that gives up fails with exit 75 and --resume retries it.
+    # MEGAMEK_WS_MEM in the queue's environment sizes its training lanes only:
+    # an eval / oracle lane sizes itself (eval_cap, its workers), never as a
+    # training lane.
+    cmd = build_cmd(run, resume_from)
+    wait = workstation.admit_wait(env, default=workstation.LANE_ADMIT_WAIT)
+    env[workstation.ADMIT_WAIT_ENV] = str(wait)
+    if run.get("kind", "train") == "train":
+        cmd = workstation.lane_argv(cmd, "train", label=env.get(workstation.LABEL_ENV) or run["name"],
+                                    wait=wait, env=env)
+    else:
+        env.pop(workstation.MEM_ENV, None)
     # start_new_session detaches the child from our process group so a
     # terminal Ctrl+C reaches only the queue, enabling the graceful drain.
-    proc = subprocess.Popen(build_cmd(run, resume_from), env=env,
+    proc = subprocess.Popen(cmd, env=env,
                             start_new_session=True,
                             stdout=log_file, stderr=log_file)
     exp_name = get_exp_name(run["config"]) if run.get("kind", "train") == "train" else run["name"]
@@ -875,6 +893,8 @@ def lane_state_entry(lane):
     """The queue_state.yaml 'lanes' entry for an in-flight lane."""
     entry = {"index": lane["index"], "name": lane["run"]["name"],
              "config": lane["run"]["config"], "pid": lane["proc"].pid,
+             # with the pid, the lane's identity (a recycled pid is not the lane)
+             "pid_start": workstation._proc_start(lane["proc"].pid),
              **job_fields(lane["run"]),
              "started_at": time.strftime("%Y-%m-%dT%H:%M:%S",
                                          time.localtime(lane["start_time"]))}
@@ -967,8 +987,22 @@ def print_lane_status(lanes):
 
 
 def _signal_lane(lane, sig):
+    pid = lane["proc"].pid
+    if sig == signal.SIGKILL:
+        # A lane that is a workstation job: its supervisor forwards SIGINT /
+        # SIGTERM to the job, but SIGKILL kills only the supervisor. The job
+        # first, while the supervisor still knows its child.
+        workstation.kill_job_of(pid)
+    elif workstation.supervisor_of(pid):
+        # The job shares the supervisor's group (no terminal): a signal to the
+        # group would reach the command twice, directly and forwarded.
+        try:
+            os.kill(pid, sig)
+        except ProcessLookupError:
+            pass
+        return
     try:
-        os.killpg(lane["proc"].pid, sig)  # pgid == pid via start_new_session
+        os.killpg(pid, sig)  # pgid == pid via start_new_session
     except ProcessLookupError:
         pass
 
@@ -1055,13 +1089,31 @@ def _trainer_running(lane, queue_dir):
     """A training lane a dead runner left is still this queue's trainer: its
     pid is alive and not a zombie, and the run.json claiming the lane's queue
     slot says ``running`` with that same pid (a recycled pid, or a trainer
-    that already wrote its final status, is not watched)."""
+    that already wrote its final status, is not watched); or the pid is the
+    lane's live workstation supervisor (`workstation.supervisor_of`, pid and
+    start time), which may still wait for admission with no run.json yet."""
     pid = lane.get("pid")
     if not run_records.is_pid_alive(pid) or _pid_is_zombie(pid):
         return False
+    start = lane.get("pid_start")
+    if start is not None and workstation._proc_start(pid) != start:
+        return False                    # the lane's pid, recycled
+    if workstation.supervisor_of(pid, start):
+        return True
     run_dir = find_run_dir_by_record(queue_dir, lane["index"])
     record = run_records.load_record(run_dir) if run_dir else None
-    return bool(record) and record.get("status") == "running" and record.get("pid") == pid
+    # The lane's pid is the trainer's, or that of its workstation job's
+    # supervisor (`ws.py run`), whose child the trainer is.
+    return (bool(record) and record.get("status") == "running"
+            and pid in (record.get("pid"), _ppid(record.get("pid"))))
+
+
+def _ppid(pid):
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+        return int(stat[stat.rfind(")") + 2:].split()[1])
+    except (OSError, TypeError, ValueError, IndexError):
+        return None
 
 
 def adopt_dead_lanes(state, queue_dir):
@@ -1672,4 +1724,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # Not a workstation job itself: each lane is one (launch_run, megamek_gym/workstation.py).
     sys.exit(main() or 0)

@@ -226,6 +226,9 @@ def _select_twostage(agent, obs, action_mask, device, deterministic, is_random):
 
 
 if __name__ == "__main__":
+    # A workstation job: waits for room in the memory budget, runs capped (megamek_gym/workstation.py).
+    from megamek_gym import workstation
+    workstation.ensure_job("eval", cap=workstation.eval_cap)
     args = parse_args()
 
     random.seed(args.seed)

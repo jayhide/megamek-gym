@@ -288,14 +288,26 @@ class JavaProcess:
             target = base_cwd / subdir
             if not link.exists() and target.exists():
                 link.symlink_to(target)
-        self._process = subprocess.Popen(
-            cmd,
-            cwd=jvm_cwd,
-            stdout=self._stderr_file,  # JVM thread dumps (SIGQUIT) go to stdout
-            stderr=subprocess.STDOUT,   # Merge stderr (Log4j2) into same file
-            start_new_session=True,
-            preexec_fn=_set_pdeathsig,
-        )
+        # Workstation coordination (megamek_gym/workstation.py): one of the
+        # machine's JVM slots (waits while all are taken) and this port's lock,
+        # both inherited by the JVM, so the kernel frees them when it exits,
+        # however it died. No-ops with MEGAMEK_WS=off, in CI and in a container.
+        from megamek_gym import workstation
+        held = tuple(fd for fd in (workstation.acquire_jvm_slot(self.port),
+                                   workstation.lock_port(self.port)) if fd is not None)
+        try:
+            self._process = subprocess.Popen(
+                cmd,
+                cwd=jvm_cwd,
+                stdout=self._stderr_file,  # JVM thread dumps (SIGQUIT) go to stdout
+                stderr=subprocess.STDOUT,   # Merge stderr (Log4j2) into same file
+                start_new_session=True,
+                preexec_fn=_set_pdeathsig,
+                pass_fds=held,
+            )
+        finally:
+            for fd in held:
+                os.close(fd)
 
     def stop(self) -> None:
         if self._process is None:

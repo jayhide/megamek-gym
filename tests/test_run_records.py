@@ -401,3 +401,26 @@ class TestScalarWindow:
     def test_heartbeat_tags_cover_close_out_scalars(self):
         assert {"losses/aux_acc", "charts/pred_reply_acc"} <= set(run_records.SUMMARY_SCALARS)
         assert run_records.SUMMARY_SCALAR_WINDOW == 20
+
+
+def test_create_run_dir_is_exclusive_and_keeps_the_name_format(tmp_path):
+    """Review 2 of the workstation jobs, finding 5: two lanes admitted in the
+    same second must not share a run dir. The name keeps its format
+    (``<exp>__<seed>__%Y%m%d_%H%M%S``: experiments.py and
+    tools/analysis/budget_screen.py parse it); a taken second waits for the
+    next one."""
+    import re
+    import time as _time
+    now = [_time.mktime((2026, 12, 15, 10, 0, 0, 0, 0, -1)) + 0.4]
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        now[0] += s
+    first = run_records.create_run_dir("exp__1", runs_root=tmp_path, clock=lambda: now[0], sleep=sleep)
+    second = run_records.create_run_dir("exp__1", runs_root=tmp_path, clock=lambda: now[0], sleep=sleep)
+    assert first == "exp__1__20261215_100000" and second == "exp__1__20261215_100001"
+    assert (tmp_path / first).is_dir() and (tmp_path / second).is_dir() and len(slept) == 1
+    assert re.fullmatch(r"exp__1__\d{8}_\d{6}", second)
+    text = (Path(__file__).resolve().parents[1] / "train_ppo.py").read_text()
+    assert 'run_records.create_run_dir(f"{cfg.exp_name}__{cfg.seed}")' in text

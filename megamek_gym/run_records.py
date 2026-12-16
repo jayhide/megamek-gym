@@ -324,6 +324,23 @@ def finalize_record(run_dir, status, *, metrics=None, error=None):
 # Status inference
 # ---------------------------------------------------------------------------
 
+def create_run_dir(prefix, runs_root="runs", clock=time.time, sleep=time.sleep):
+    """Create ``<runs_root>/<prefix>__%Y%m%d_%H%M%S`` exclusively and return its
+    name: two runs started in the same second (two queue lanes admitted
+    together) would otherwise share a directory. A taken name waits for the
+    next second; the format stays the one tools parse (experiments.py,
+    tools/analysis/budget_screen.py)."""
+    os.makedirs(runs_root, exist_ok=True)
+    while True:
+        t = clock()
+        name = f"{prefix}__{time.strftime('%Y%m%d_%H%M%S', time.localtime(t))}"
+        try:
+            os.mkdir(os.path.join(runs_root, name))
+            return name
+        except FileExistsError:
+            sleep(max(0.05, 1.0 - t % 1.0))
+
+
 def is_pid_alive(pid):
     if not pid:
         return False

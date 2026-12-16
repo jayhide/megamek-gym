@@ -31,7 +31,7 @@ __root__ = "megamek_gym:register_envs"
 megamek-gym = "megamek_gym.pytest_plugin"
 
 [tool.pytest.ini_options]
-addopts = "-n auto"
+addopts = "-n 6"
 # Collect only tests/ by default, and never descend into runs/ (run records, salvaged worktree
 # copies, or a worktree's `runs` symlink to the main checkout's): files there are not tests.
 testpaths = ["tests"]

@@ -447,7 +447,7 @@ if __name__ == "__main__":
     if checkpoint is not None:
         run_name = checkpoint.get("run_name", Path(args.resume).parent.parent.name)
     else:
-        run_name = f"{cfg.exp_name}__{cfg.seed}__{time.strftime('%Y%m%d_%H%M%S')}"
+        run_name = run_records.create_run_dir(f"{cfg.exp_name}__{cfg.seed}")
 
     writer = SummaryWriter(f"runs/{run_name}")
     writer.add_text("hyperparameters", "|param|value|\n|-|-|\n" + "\n".join(

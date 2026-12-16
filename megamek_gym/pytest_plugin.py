@@ -8,10 +8,149 @@ pytest from treating the --megamek-dir value as a test path argument.
 from __future__ import annotations
 
 import os
+import re
 
+import pytest
+
+from megamek_gym import workstation
 # Default size of every JVM pool a test session starts (``--trace-workers``):
 # the trace fixtures, the smoke tests and the per-module pools (11 until 2026-12-15).
 from megamek_gym.java_process import DEFAULT_JVM_POOL
+
+#: ``--port`` when none is given and no block can be leased (the default until 2026-12-15).
+FALLBACK_PORT = 9999
+JVM_MARKERS = ("validation", "integration", "stochastic")
+#: Opt-in suites: a session runs their tests only when ``-m`` selects them.
+SUITE_MARKERS = (*JVM_MARKERS, "exhaustive")
+_MAX_IDENTS = 10
+
+
+def _markexpr(config):
+    try:
+        return config.getoption("markexpr", default="") or ""
+    except (ValueError, AttributeError):
+        return ""
+
+
+def selected_suites(markexpr):
+    """The opt-in suites (`SUITE_MARKERS`) a session with ``-m markexpr`` runs:
+    those the expression names and selects for some test carrying the marker,
+    whatever other markers it names that test has. An opt-in marker it does not
+    name is never run (`pytest_collection_modifyitems` drops it), so ``not
+    integration`` runs none and ``not (integration or validation)`` none either.
+    The one reading of the expression: the JVM-suite test (`_is_jvm_suite`:
+    job kind, port lease), xdist (`pytest_configure`) and the collection
+    filter all use it."""
+    markexpr = (markexpr or "").strip()
+    if not markexpr:
+        return set()
+    try:
+        return _evaluate_suites(markexpr)
+    except Exception:   # noqa: BLE001 -- a bad -m (pytest reports it) or a change of the private API
+        words = re.findall(r"\w+", markexpr)
+        return {w for i, w in enumerate(words)
+                if w in SUITE_MARKERS and (i == 0 or words[i - 1] != "not")}
+
+
+def _evaluate_suites(markexpr):
+    """`selected_suites` through pytest's own expression parser
+    (``_pytest.mark.expression``, private API: any error in it, compile or
+    evaluate, falls back to the word scan in the caller)."""
+    from _pytest.mark.expression import Expression
+    expr = Expression.compile(markexpr)
+
+    def matcher(true, seen):
+        def match(name, /, **_kw):
+            seen.add(name)
+            return name in true
+        return match
+
+    # The names the expression reads, found by evaluating it (short-circuiting
+    # hides a name only until an assignment reaches it).
+    names, grown = [], True
+    while grown and len(names) <= _MAX_IDENTS:
+        grown = False
+        for bits in range(1 << len(names)):
+            seen = set()
+            expr.evaluate(matcher({n for k, n in enumerate(names) if bits >> k & 1}, seen))
+            new = sorted(seen - set(names))
+            if new:
+                names.extend(new)
+                grown = True
+                break
+    names = names[:_MAX_IDENTS]
+    out = set()
+    for bits in range(1 << len(names)):
+        true = {n for k, n in enumerate(names) if bits >> k & 1}
+        suites = true & set(SUITE_MARKERS)
+        if suites - out and expr.evaluate(matcher(true, set())):
+            out |= suites
+    return out
+
+
+def _is_jvm_suite(config):
+    """True when ``-m`` runs a JVM suite (`selected_suites`)."""
+    return bool(selected_suites(_markexpr(config)) & set(JVM_MARKERS))
+
+
+def _xdist_workers(config):
+    """The number of xdist workers this session will start (0: none)."""
+    n = getattr(config.option, "numprocesses", None)
+    if isinstance(n, str):
+        try:
+            n = config.hook.pytest_xdist_auto_num_workers(config=config)
+        except Exception:   # noqa: BLE001 -- sizing only
+            n = (os.cpu_count() or 2) // 2
+    return int(n or 0)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    """Make the session a workstation job (megamek_gym/workstation.py): it
+    waits for room in the machine's memory budget, then runs in its own capped
+    scope. Cap by kind: the unit suite by its xdist worker count, a JVM suite a
+    fixed 8 GB; ``MEGAMEK_WS_MEM`` overrides. Nothing happens inside a job, on
+    an xdist worker, for --collect-only / --help, with MEGAMEK_WS=off, in CI or
+    in a container; the processes the tests start are never wrapped again."""
+    opt = config.option
+    if hasattr(config, "workerinput") or os.environ.get(workstation.JOB_ENV):
+        return None
+    if any(getattr(opt, name, False) for name in
+           ("collectonly", "help", "version", "showfixtures", "show_fixtures_per_test", "markers")):
+        return None
+    if not workstation.enabled():
+        return None
+
+    def release_capture():
+        capman = config.pluginmanager.getplugin("capturemanager")
+        if capman is not None:
+            capman.stop_global_capturing()
+
+    if _is_jvm_suite(config):
+        workstation.ensure_job("jvm-suite", before_exec=release_capture)
+    else:
+        workstation.ensure_job("unit-suite", workers=max(1, _xdist_workers(config)),
+                               before_exec=release_capture)
+    # Not wrapped (an error was reported): the tests' subprocesses still must not
+    # each become a job of their own.
+    os.environ.setdefault(workstation.JOB_ENV, "unconfined")
+    return None
+
+
+def _resolve_port(config):
+    """``--port`` 0 (the default) is "automatic": a JVM suite leases a free
+    block of ports for the session (`workstation.lease_port_blocks`), so two
+    sessions never share ports and nobody hands out ranges; anything else, and
+    a session that cannot lease, uses `FALLBACK_PORT`."""
+    if getattr(config.option, "port", None) not in (0, None):
+        return
+    base = None
+    if not hasattr(config, "workerinput") and _is_jvm_suite(config):
+        try:
+            base = workstation.lease_port_blocks(1)
+        except OSError:
+            base = None
+    config.option.port = base if base is not None else FALLBACK_PORT
 
 
 class JvmPoolOnXdistWorker(RuntimeError):
@@ -114,6 +253,7 @@ def pytest_report_header(config):
 
 
 def pytest_configure(config):
+    _resolve_port(config)
     config.addinivalue_line(
         "markers",
         "integration: smoke tests requiring a live JVM",
@@ -132,11 +272,7 @@ def pytest_configure(config):
     )
     # Disable xdist for integration/validation/stochastic — all self-parallelize
     # via ThreadPoolExecutor and must not be distributed across workers.
-    try:
-        markexpr = config.getoption("markexpr", default="")
-    except (ValueError, AttributeError):
-        markexpr = ""
-    if "validation" in markexpr or "integration" in markexpr or "stochastic" in markexpr:
+    if _is_jvm_suite(config):
         # xdist >= 3 turns -n into ``dist`` / ``tx`` in its pytest_cmdline_main,
         # before this hook: numprocesses alone left the workers on, each with
         # its own --trace-workers JVM pool (8 x 6 = 48 JVMs seen 2026-12-15).
@@ -156,21 +292,8 @@ def pytest_collection_modifyitems(config, items):
     Integration tests run under xdist (port isolation via worker stride).
     Validation tests disable xdist (they self-parallelize internally).
     """
-    try:
-        markexpr = config.getoption("markexpr", default="")
-    except (ValueError, AttributeError):
-        markexpr = ""
-
-    # Determine which markers to exclude (those not explicitly requested)
-    exclude_markers = set()
-    if "integration" not in markexpr:
-        exclude_markers.add("integration")
-    if "validation" not in markexpr:
-        exclude_markers.add("validation")
-    if "stochastic" not in markexpr:
-        exclude_markers.add("stochastic")
-    if "exhaustive" not in markexpr:
-        exclude_markers.add("exhaustive")
+    # Exclude the opt-in markers the expression does not select (`selected_suites`)
+    exclude_markers = set(SUITE_MARKERS) - selected_suites(_markexpr(config))
 
     if not exclude_markers:
         return
@@ -196,9 +319,10 @@ def pytest_addoption(parser):
     )
     parser.addoption(
         "--port",
-        default=9999,
+        default=0,
         type=int,
-        help="Base TCP port for Java bridge (for integration/validation tests)",
+        help="Base TCP port for the Java bridge. Default 0 = automatic: a JVM suite leases a "
+             "free block of 200 ports (megamek_gym/workstation.py); 9999 where it cannot",
     )
     parser.addoption(
         "--max-rounds",
