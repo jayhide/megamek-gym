@@ -217,18 +217,24 @@ def _replayed_postures(name: str) -> dict:
     a round in which she ranked nothing (her unit shut down or its pilot
     unconscious), as in Java: no reading, the posture stands. The later
     decisions of a round read the round's cached answer."""
+    return replay_postures(_fixture(name)[1], _ident, _game_key)
+
+
+def replay_postures(decisions, ident, game_key) -> dict:
+    """``_replayed_postures`` over *decisions*, keyed by *ident*, one game
+    per *game_key* (the terrain module's sets add a start cell to both)."""
     games: dict = defaultdict(list)
-    for d in _fixture(name)[1]:
-        games[_game_key(d)].append(d)
+    for d in decisions:
+        games[game_key(d)].append(d)
     g = _helpers()[0]._game
     out = {}
-    for (board_name, unit, _seed), ds in games.items():
-        board = g(unit, board_name).board
+    for ds in games.values():
+        board = g(ds[0]["unit"], ds[0]["board"]).board
         res = PostureResolver()
         for d in sorted(ds, key=lambda d: (d["round"], d["k"])):
             p = d["posture"]
             res.resolve(d["round"], [tuple(c) for c in p["own"]], [tuple(c) for c in p["enemies"]], board)
-            out[_ident(d)] = res.copy()
+            out[ident(d)] = res.copy()
     return out
 
 
