@@ -5,7 +5,7 @@ from dual-bot Java games with the ``tacops_sprint`` option on; re-collected
 2026-12-16 on the merged upstream Java, megamek ``6463b6e96d``, entry
 docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md) holds every
 sprint the scripted units made and every round in which one sprinted.
-``KNOWN_MOVES``: the one move the sim does not replay exactly (T-660). Compared here:
+``KNOWN_MOVES``: the moves the sim does not replay exactly (none). Compared here:
 
 * ``TestSprintMoves``: each sprint replayed through ``Game._execute_move`` on
   Java's path and dice: the piloting rolls the move makes (getting up,
@@ -236,11 +236,11 @@ def _state_diffs(me, after, mp=True):
 _JAVA_MOVED = _JAVA_MOVED_TO_PYTHON
 
 # Sprints the sim does not replay as Java did, each with its owner
-# (docs/TODO.md): a fall into a basement in the middle of a skid (no roll of
-# its own) avoids pilot damage on the sim's base roll with this move's +2
-# "Sprinting" (target 7), Java's on 5: the second fall's 6 hits the sim's
-# pilot, and the dice run out (T-660)
-KNOWN_MOVES = {"Downtown:Locust:3:6": "T-660"}
+# (docs/TODO.md). None: Downtown:Locust:3:6 (a fall into a basement in the
+# middle of a sprint's skid, no roll of its own) avoids pilot damage on Java's
+# ``getBasePilotingRoll()``, which reads the pre-move ``moved`` (no +2
+# "Sprinting": target 5; ``Unit.java_moved``)
+KNOWN_MOVES: dict[str, str] = {}
 
 
 def _not_replayed(r) -> str | None:
@@ -353,7 +353,7 @@ class TestSprintMoves:
         assert sorted(b[0] for b in bad) == sorted(KNOWN_MOVES), bad[:10]
         assert all(b[1] == "criticals / dice ran out" and b[2] == [] for b in bad), bad
         assert dict(n) == {
-            "exact: move": 185, "exact: round": 154, "exact: firing phase": 8,
+            "exact: move": 186, "exact: round": 154, "exact: firing phase": 8,
             "exact: rolls": 20,
             "with a critical roll": 8,
             "skipped: critical with its dice inside its record": 1,
@@ -455,8 +455,8 @@ class TestSprintMoves:
             n[(r["heat"]["moved"], r["heat"]["buildup"])] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            ("MOVE_SPRINT", 3): 330, ("MOVE_SPRINT", 4): 5, ("MOVE_SKID", 2): 23,
-            ("MOVE_SKID", 3): 1, "fired: not compared": 3, "not replayed: T-660": 1,
+            ("MOVE_SPRINT", 3): 330, ("MOVE_SPRINT", 4): 5, ("MOVE_SKID", 2): 24,
+            ("MOVE_SKID", 3): 1, "fired: not compared": 3,
         }, dict(n)
 
 

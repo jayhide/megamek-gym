@@ -667,6 +667,12 @@ class Unit:
     # Movement tracking (reset each turn)
     moved_hexes: int = 0
     movement_type: str = "none"  # "none", "walk", "run", "sprint", "jump", "skid"
+    # Java's ``Entity.moved`` while this unit's own move is processed: the type
+    # it had before the move (MovePathHandler.java:1116; ``entity.moved =
+    # moveType`` only at the move's end, :1279), which ``getBasePilotingRoll()``
+    # without a type reads (Entity.java:8874-8876). None outside the move
+    # (``Game._execute_move``), where ``movement_type`` is Java's ``moved``.
+    moved_before_move: str | None = None
     # Java IEntityRemovalConditions.REMOVE_PUSHED: skidded off the board
     # (game_movement._skid); destroyed is set with it.
     pushed_off_board: bool = False
@@ -1141,8 +1147,10 @@ class Unit:
                 return True
         return False
 
-    def base_piloting_target(self) -> int:
+    def base_piloting_target(self, movement_type: str | None = None) -> int:
         """Java ``Entity.getBasePilotingRoll(moved)`` for the sim's biped meks
+        (*movement_type*: Java's ``getBasePilotingRoll(moveType)``, the unit's
+        ``movement_type`` when None)
         (Entity.java:7874-8003), the one base every piloting roll of the sim
         uses. In Java's order:
 
@@ -1198,9 +1206,15 @@ class Unit:
                 target += 2
                 continue
             target += self.leg_actuators_bad(i)
-        if self.movement_type == "sprint":
+        if (self.movement_type if movement_type is None else movement_type) == "sprint":
             target += 2
         return target
+
+    def java_moved(self) -> str:
+        """Java's ``Entity.moved`` now: the type before the move while the
+        unit's own move is processed (``moved_before_move``), else
+        ``movement_type``."""
+        return self.movement_type if self.moved_before_move is None else self.moved_before_move
 
     @property
     def sprint_mp(self) -> int:

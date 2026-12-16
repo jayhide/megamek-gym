@@ -1776,7 +1776,13 @@ class MovementPhaseMixin:
         inside are executed the same way (their elevations worked out from the
         path, ``inside.path_elevations``); which long-range path she picks
         there is not Java-checked (scope step B7)."""
-        info = self._execute_move_steps(unit, moves, action, enemy_xy)
+        # Java's ``moved`` stays the pre-move type until the move ends
+        # (MovePathHandler.java:1116, 1279; ``Unit.moved_before_move``)
+        unit.moved_before_move = unit.movement_type
+        try:
+            info = self._execute_move_steps(unit, moves, action, enemy_xy)
+        finally:
+            unit.moved_before_move = None
         unit.moved_this_phase = True
         if unit.deployed and not unit.pushed_off_board:
             set_locations_exposure(unit, self._fall_water_depth(unit.x, unit.y))

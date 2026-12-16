@@ -148,13 +148,16 @@ def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
     number) or a fall without a roll of its own (``None``: a bridge collapse,
     which uses the base roll): an automatic base first
     (``automatic_base_avoid_target``), else the failed target, else the base.
-    """
+    A fall without a roll takes Java's ``getBasePilotingRoll()`` (e.g.
+    BuildingCollapseHandler.java:302), which reads ``Entity.moved``: during
+    the unit's own move the type it had before the move, so a sprint's +2 is
+    not in it (``Unit.java_moved``)."""
     auto = automatic_base_avoid_target(unit)
     if auto is not None:
         return auto
     if failed_target is not None and failed_target < AUTOMATIC_FAIL:
         return failed_target
-    base = unit.base_piloting_target()
+    base = unit.base_piloting_target(unit.java_moved() if failed_target is None else None)
     return base if base < AUTOMATIC_FAIL else unit.template.piloting
 
 
