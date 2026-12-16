@@ -45,6 +45,7 @@ import princess_rank_terms as prt  # noqa: E402
 import tests.test_princess_rank_terms as base  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
+from megamek_gym.sim.elevation import hex_elevation  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
 from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
@@ -127,6 +128,28 @@ def _board_at(d: dict, b0):
     return b, None
 
 
+def _seat(d: dict, opp, rl, b) -> None:
+    """The units' elevations at her decision, one rule for every replay of
+    this module. Each unit is seated as the live game holds it in its hex
+    (``reconstruct.seat_as_live``: where a move puts it -- the roof, the deck,
+    the bottom of the water -- unless the record has it inside a building).
+    Her stored elevation can be the wrong moment (T-520, T-562): the stored
+    units are the RL client's observation of the round with her hex, facing
+    and prone state replaced by her own state line
+    (``princess_path_states.attach_states``); the observation is the RL unit's
+    movement turn, so when the RL unit moves after her (``rl_moved`` false)
+    it shows her after her move, its elevation her end hex's (a ground hex's
+    0 on a roof, a roof's height on the ground). Her search ran from her start
+    hex as a move leaves her there (``[rl-search]`` traces: from the roof, pop
+    for pop the board's step rule): there she is seated on its surface
+    (``elevation.hex_elevation``), whatever the stale record says."""
+    from tests.sim_validation.reconstruct import seat_as_live
+    seat_as_live(opp, b)
+    seat_as_live(rl, b)
+    if not d["rl_moved"]:
+        opp.place(opp.x, opp.y, hex_elevation(b, opp.x, opp.y))
+
+
 def _replay(d: dict):
     """``(reason, None)`` for a decision the sim cannot replay, else
     ``(None, (opp, rl, board, game, cands, ranked))``: the open-board
@@ -145,7 +168,8 @@ def _replay(d: dict):
     b, why = _board_at(d, g.board)
     if why:
         return why, None
-    opp, rl = tc._units(d, b)       # seated as the live game seats them (reconstruct.seat_as_live)
+    opp, rl = tc._units(d)
+    _seat(d, opp, rl, b)
     th._match_jets(rl, d["rl"])
     th._match_jets(opp, d["opp"])
     was = tuple(d["rl_was"]) if d["rl_moved"] else None
@@ -369,7 +393,7 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 _W_TOTAL = ("T-410", "T-451", "T-452")
 _W_ALL = _W_TOTAL + ("T-453", "T-481")
 _D_TOTAL = ("T-038", "T-213", "T-451", "T-453", "T-541")
-_D_ALL = _D_TOTAL + ("T-480", "T-520", "T-521", "T-570")
+_D_ALL = _D_TOTAL + ("T-480", "T-521", "T-570")
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
         "successProbability": (PIN(3, "T-453", "T-481"), MATCHES),
@@ -387,9 +411,10 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "utility": (PIN(7, "T-452", "T-453", "T-481"), PIN(4, "T-410", "T-451")),
     }),
     # Downtown. Her search's building steps are Java's (T-454 ported:
-    # docs/experiments/2026-12-16-port-success-probability.md); T-520: a start
-    # in a building keeps the old step rule (1 Locust decision); T-521: the
-    # Locust's routes beside an RL unit inside a building (2 decisions);
+    # docs/experiments/2026-12-16-port-success-probability.md); her start on a
+    # roof is seated as Java's search starts it (``_seat``, T-520: the stored
+    # elevation is after her move); T-521: the Locust's routes beside an RL
+    # unit inside a building (2 decisions, and s4 r9's terms);
     # T-570: the replay seats a prone RL unit Java has inside a building on
     # its roof (Locust seed 8, 5 decisions);
     # T-038: the building hazard (unported); T-213: her physical choice with
@@ -398,20 +423,20 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     # end set; T-480: one decision whose replayed posture lacks rounds the set
     # did not store. The pool's water terms are ported (T-334 / T-351)
     "downtown": _pins({
-        "successProbability": (PIN(4, "T-521", "T-570"), PIN(4, "T-520", "T-570")),
-        "fallMod": (PIN(4, "T-521", "T-570"), PIN(4, "T-520", "T-570")),
-        "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(32, "T-038")),
-        "myAttackFiring": (PIN(1, "T-453"), PIN(18, "T-451")),
+        "successProbability": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
+        "fallMod": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
+        "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(33, "T-038", "T-521")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
         "myAttackPhysical": (PIN(13, "T-213"), MATCHES),
         "rlEnemyFire": (PIN(1, "T-453"), PIN(10, "T-451")),
-        "rlEnemyPhys": (PIN(3, "T-541"), PIN(38, "T-451")),
-        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(70, *_D_TOTAL)),
-        "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(73, *_D_TOTAL, "T-520")),
+        "rlEnemyPhys": (PIN(3, "T-541"), PIN(40, "T-451")),
+        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(71, *_D_TOTAL, "T-521")),
+        "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(74, *_D_TOTAL, "T-521")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(21, "T-038", "T-451")),
+        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(22, "T-038", "T-451")),
         "positionHoldMod": (PIN(1, "T-038", "T-213"), MATCHES),
-        "utility": (PIN(50, *_D_ALL), PIN(77, *_D_ALL)),
+        "utility": (PIN(50, *_D_ALL), PIN(78, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
@@ -433,14 +458,14 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
 FILTER: dict[str, dict] = {
     "water": {"compared": 856, "not Engaged": 89, "fell (stored state is after her move)": 19,
               "her unit already moved": 16, "stale list": 10, "Java path not a sim candidate": 88},
-    "downtown": {"compared": 722, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
+    "downtown": {"compared": 723, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
                  "fell (stored state is after her move)": 15, "stale list": 14, "her unit already moved": 8,
-                 "no kept path a sim candidate": 1, "Java path not a sim candidate": 253},
+                 "Java path not a sim candidate": 15},
     "sprint": {"compared": 551, "not Engaged": 87, "stale list": 4, "her unit already moved": 4,
                "fell (stored state is after her move)": 3, "Java path not a sim candidate": 16},
 }
 # Java's pick among the sim's best keys (decisions that differ)
-CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(22, *_D_ALL),
+CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(19, *_D_ALL),
                              "sprint": PIN(2, "T-079", "T-451")}
 # The ranked set (validatePaths) against Java's: the candidate-path gaps of
 # water boards (T-334's forgiveness, which reaches the PSR tolerance, took
@@ -448,8 +473,9 @@ CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(22, *_D_A
 RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 811, "Java extra": 4, "sim extra": 36, "both": 5}),
     # the collapse check (T-338) is not separated here; T-454's routes (ported)
-    # took "same" from 453 to 666 (T-570: Locust s8 r35 "sim extra")
-    "downtown": Counter({"same": 666, "both": 26, "Java extra": 11, "sim extra": 19}),
+    # took "same" from 453 to 666 (T-570: Locust s8 r35 "sim extra"); T-520's
+    # seating compares one more decision
+    "downtown": Counter({"same": 666, "both": 23, "Java extra": 13, "sim extra": 21}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 
@@ -614,8 +640,8 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
         return "partial"
     if (opp.walk_mp, opp.run_mp, opp.jump_mp) != (d["java"]["wmp"], d["java"]["rmp"], d["java"]["jmp"]):
         return "MP not Java's"
-    if d["opp"]["elevation"] != lr.unit_elevation(b, opp.x, opp.y):
-        return "her elevation"
+    if opp.elevation != lr.unit_elevation(b, opp.x, opp.y):
+        return "her elevation"          # seated inside a building (``_seat``)
     if (opp.x, opp.y, opp.facing, opp.prone) != (c["x"], c["y"], c["facing"], c["prone"]):
         return "search state not the observation's"
     return None
@@ -629,10 +655,10 @@ def _long_range_skip(d: dict, b, opp) -> str | None:
 # ground search never steps into water, ``underwaterLegBreachCheck``,
 # DestructionAwareDestinationPathfinder.java:281-283, :359-367).
 LONG_RANGE: dict[str, Counter] = {
-    "water": Counter({"Java's dests": 13, "closest same": 98, "ground none": 1,
-                      "ground same": 97, "jump same": 21, "skipped: her elevation": 2, "skipped: partial": 4}),
-    "downtown": Counter({"Java's dests": 29, "closest same": 366, "ground none": 76, "ground same": 290,
-                         "jump same": 65, "skipped: her elevation": 5, "skipped: partial": 5,
+    "water": Counter({"Java's dests": 15, "closest same": 100, "ground none": 1,
+                      "ground same": 99, "jump same": 21, "skipped: partial": 4}),
+    "downtown": Counter({"Java's dests": 29, "closest same": 369, "ground none": 77, "ground same": 292,
+                         "jump same": 65, "skipped: her elevation": 2, "skipped: partial": 5,
                          "skipped: search state not the observation's": 1}),
     "sprint": Counter({"Java's dests": 3, "closest same": 88, "ground none": 19, "ground same": 69,
                        "jump same": 10, "skipped: partial": 1}),
@@ -660,6 +686,7 @@ def test_long_range_search(name):
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
+        _seat(d, opp, rl, b)
         skip = _long_range_skip(d, b, opp)
         if skip:
             n["skipped: " + skip] += 1
@@ -814,8 +841,8 @@ FACING5: dict[str, Counter] = {
                     "off without facing 5": 14}),
     "water": Counter({"unmoved": 365, "java ends with facing 5": 341, "flank kick on a kept path": 277,
                       "off without facing 5": 30, "flank kick off Java's": 3}),
-    "downtown": Counter({"unmoved": 494, "java ends with facing 5": 494, "flank kick on a kept path": 178,
-                         "off without facing 5": 11, "flank kick off Java's": 38}),
+    "downtown": Counter({"unmoved": 495, "java ends with facing 5": 495, "flank kick on a kept path": 177,
+                         "off without facing 5": 12, "flank kick off Java's": 40}),
     "sprint": Counter({"unmoved": 230, "java ends with facing 5": 224, "flank kick on a kept path": 180,
                        "off without facing 5": 22, "flank kick off Java's": 1}),
 }
@@ -894,10 +921,9 @@ _DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-453"}
 # building next to it: her end elevation read as the roof (T-541)
 _DOWN_T541 = {("Downtown", "Locust", 4, 6, 0): "T-541", ("Downtown", "Locust", 5, 6, 0): "T-541",
               ("Downtown", "Locust", 5, 7, 0): "T-541"}
-# her success probability: a start in a building (T-520), routes beside the RL
-# unit inside a building (T-521), a prone RL unit inside seated on the roof (T-570)
-_DOWN_PSR = {("Downtown", "Locust", 3, 8, 0): "T-520",
-             ("Downtown", "Locust", 4, 6, 0): "T-521", ("Downtown", "Locust", 5, 6, 0): "T-521",
+# her success probability: routes beside the RL unit inside a building
+# (T-521), a prone RL unit inside seated on the roof (T-570)
+_DOWN_PSR = {("Downtown", "Locust", 4, 6, 0): "T-521", ("Downtown", "Locust", 5, 6, 0): "T-521",
              **{("Downtown", "Locust", 8, r, 0): "T-570" for r in range(35, 40)}}
 CAUSES: dict[str, dict[str, tuple]] = {
     "water": {
@@ -989,6 +1015,7 @@ def _long_range_paired(name: str):
             continue
         b = lrt._board_for(d)
         opp, rl = lrt._units(d)
+        _seat(d, opp, rl, b)
         why = _long_range_skip(d, b, opp)
         dests = [tuple(h) for h in d["lr"]["calc"]["dests"]]
         if why or not dests:
@@ -1036,9 +1063,11 @@ def _lr(off: dict, owners: dict) -> dict:
 # the list is built from Java's own destinations; on Downtown her current
 # distance, rlCurDist, and with it the DEFEND gate); T-480: the replayed
 # posture of one Downtown decision
-_LR_W = {"successProbability": ("T-471",), "fallMod": ("T-471",), "braveryMod": ("T-456",),
-         "closestEnemyDistance": ("T-456",), "facingMod": ("T-456",), "myAttackFiring": ("T-456",),
-         "rlMoveDiscount": ("T-456",)}
+_LR_W = {"successProbability": ("T-471",), "fallMod": ("T-471",),
+         **{f: ("T-456",) for f in ("braveryMod", "closestEnemyDistance", "facingMod", "myAttackFiring",
+                                    "rlMoveDiscount", "rlEnemyFire", "damageExpectedTotal", "closeRangeIncentive",
+                                    "rlClosePremium", "rlCloseProximity", "rlTerrainDiscount", "rlConcealment",
+                                    "rlConcealmentEdge", "rlSquareUp")}}
 _LR_D = {"aggressionMod": ("T-456", "T-480"), "combatPosture": ("T-480",), "rlCurDist": ("T-456",),
          "successProbability": ("T-454",), "fallMod": ("T-454",), "damageExpectedPath": ("T-038",),
          "damageExpectedTotal": ("T-038", "T-456"), "braveryMod": ("T-038", "T-456", "T-454"),
@@ -1049,19 +1078,24 @@ LONG_RANGE_TERMS: dict[str, tuple[Counter, dict]] = {
     # wading cost ported: 59 more kept paths found, 8 fewer fall terms off; the
     # leg-breach water rule (2026-12-16-port-small-terrain-terms): 4 more decisions' kept paths found;
     # the water-entry forgiveness on the list too (as her unit paths): fall terms off 14 -> 9, all T-471's road rolls
-    "water": (Counter({"kept paths": 4055, "kept paths in the sim's list": 2116, "decisions": 96,
-                       "other paths": 2116, "no kept path in the sim's list": 1, "skipped: partial": 4,
-                       "skipped: her elevation": 2}),
-              _lr({("braveryMod", "other"): 1, ("closestEnemyDistance", "other"): 1, ("facingMod", "other"): 1,
-                   ("fallMod", "other"): 9, ("myAttackFiring", "other"): 1, ("rlMoveDiscount", "other"): 1,
-                   ("successProbability", "other"): 9}, _LR_W)),
-    "downtown": (Counter({"kept paths": 12292, "kept paths in the sim's list": 1946,
-                          "no kept path in the sim's list": 107, "decisions": 259, "other paths": 1946,
-                          "skipped: partial": 5, "skipped: her elevation": 5,
+    # T-520's seating (``_seat``): her two water starts compared, Locust s2 r18
+    # (west cell, depth-1 water) off on its distance, fire and cover terms (T-456)
+    "water": (Counter({"kept paths": 4094, "kept paths in the sim's list": 2151, "decisions": 98,
+                       "other paths": 2151, "no kept path in the sim's list": 1, "skipped: partial": 4}),
+              _lr({("braveryMod", "other"): 2, ("closestEnemyDistance", "other"): 2, ("facingMod", "other"): 1,
+                   ("fallMod", "other"): 9, ("myAttackFiring", "other"): 2, ("rlMoveDiscount", "other"): 2,
+                   ("successProbability", "other"): 9, ("rlEnemyFire", "other"): 1,
+                   ("damageExpectedTotal", "other"): 1, ("closeRangeIncentive", "other"): 1,
+                   ("rlClosePremium", "other"): 1, ("rlCloseProximity", "other"): 1, ("rlTerrainDiscount", "other"): 1,
+                   ("rlConcealment", "other"): 1, ("rlConcealmentEdge", "other"): 1, ("rlSquareUp", "other"): 1},
+                  _LR_W)),
+    "downtown": (Counter({"kept paths": 12428, "kept paths in the sim's list": 1948,
+                          "no kept path in the sim's list": 109, "decisions": 260, "other paths": 1948,
+                          "skipped: partial": 5, "skipped: her elevation": 2,
                           "skipped: search state not the observation's": 1}),
-                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 6, ("closeRangeIncentive", "other"): 8,
+                 _lr({("aggressionMod", "other"): 9, ("braveryMod", "other"): 7, ("closeRangeIncentive", "other"): 8,
                       ("closestEnemyDistance", "other"): 9, ("combatPosture", "other"): 1,
-                      ("damageExpectedPath", "other"): 2, ("damageExpectedTotal", "other"): 6, ("fallMod", "other"): 16,
+                      ("damageExpectedPath", "other"): 3, ("damageExpectedTotal", "other"): 7, ("fallMod", "other"): 16,
                       ("myAttackFiring", "other"): 1, ("rlClosePremium", "other"): 2,
                       ("rlCloseProximity", "other"): 8, ("rlCurDist", "other"): 8, ("rlEnemyPhys", "other"): 4,
                       ("rlMoveDiscount", "other"): 1, ("successProbability", "other"): 16}, _LR_D)),
