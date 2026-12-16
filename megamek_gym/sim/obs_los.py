@@ -43,11 +43,12 @@ the candidate leaves them in:
   (``hex_representatives``).  The posture differs between moves of one hex
   only in a prone unit's own hex (the stay vs a get-up in place).
 
-Cover: the existing fields keep their meaning, "+1 to hit" -- the line's
-partial cover (``firing.unit_los(...)[2]``; none for a prone target).  The
-water a standing mek stands in (depth 1) also covers its legs (Java's hit
-table, no to-hit modifier; ``firing.water_partial_cover``) -- not in any field:
-representing it needs a new bit (open user decision).
+Cover: the existing fields keep their meaning, "+1 to hit" -- Java's one
++1 for partial cover (``firing.partial_cover_plus``): the line's
+(``firing.unit_los(...)[2]``; none for a prone target), the short building a
+standing mek stands in with its top at roof level, or the depth-1 water a
+standing mek stands in (upstream's "+1 (water)", T-210; Java covers its legs
+too).
 
 Heights are ``firing.unit_top`` (a mek on a roof, inside a building, in a
 basement at its own elevation, since buildings step B4), and where both units'
@@ -115,8 +116,8 @@ def annotate_moves(game, moves: list[dict]) -> None:
     """Write ``has_los`` / ``has_los_per_enemy`` and the two partial-cover
     fields per move at the rule's heights (``Game._build_observation`` under
     ``obs_los_rule``): ``has_los`` = ``unit_los(self@dest, enemy)[0]``,
-    offensive cover = ``unit_los(self@dest, enemy)[2]`` (the enemy as target),
-    defensive cover = ``unit_los(enemy, self@dest)[2]``."""
+    offensive cover = ``partial_cover_plus(self@dest, enemy)`` (the enemy as
+    target), defensive cover = ``partial_cover_plus(enemy, self@dest)``."""
     board, table = game.board, game.los_table
     rl = game.rl_unit
     live = [(not o.destroyed and o.deployed) for o in game.opp_units]
@@ -133,10 +134,10 @@ def annotate_moves(game, moves: list[dict]) -> None:
                     dfn.append(False)
                     off.append(False)
                     continue
-                line, _, o_cover = firing.unit_los(s, o, board, table)
+                line = firing.unit_los(s, o, board, table)[0]
                 los.append(bool(line))
-                off.append(bool(o_cover))
-                dfn.append(bool(firing.unit_los(o, s, board, table)[2]))
+                off.append(bool(firing.partial_cover_plus(s, o, board, table)))
+                dfn.append(bool(firing.partial_cover_plus(o, s, board, table)))
             hit = cache[key] = (los, dfn, off)
         los, dfn, off = hit
         m["has_los"] = any(los)

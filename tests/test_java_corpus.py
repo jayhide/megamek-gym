@@ -66,6 +66,28 @@ def _expected() -> dict:
 state_id, summarize_state = C.state_id, C.summarize_state
 
 
+@pytest.fixture(autouse=True)
+def _pre_merge_java(monkeypatch):
+    """The corpus is the pre-merge Java's (T-208): replayed under that Java's
+    water / building cover and jump-into-water rules
+    (``tests/sim_validation/pre_merge.py``; T-210, T-211) until it is
+    re-collected. A test's own patch of the same function stays."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch)
+
+
+def test_the_merged_rules_differ_on_the_record(monkeypatch):
+    """Under the merged Java's rules the pre-merge records differ in the fire
+    states with a mek in depth-1 water (the +1 "(water)") and the move states
+    with a jump into water (the flat 0), nowhere else; exact counts."""
+    from tests.sim_validation.pre_merge import merged_rules
+    merged_rules(monkeypatch)
+    exp = _expected()["states"]
+    got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
+                  if summarize_state(st) != exp[state_id(st)])
+    assert got == {"fire": 32, "move": 65}, got
+
+
 def _chunks() -> list[list[int]]:
     """State indices in N_CHUNKS groups, states of one board together (a
     worker builds few line-of-sight tables)."""

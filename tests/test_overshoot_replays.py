@@ -111,7 +111,16 @@ def _fire() -> dict[str, list[str]]:
 
 
 def _breach() -> dict[str, list[str]]:
-    """Errors per breach episode (``replay``) and per move (``replay_move``)."""
+    """Errors per breach episode (``replay``) and per move (``replay_move``):
+    pre-merge Java records, replayed under that Java's jump-into-water rule
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350)."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    with pytest.MonkeyPatch.context() as m:
+        pre_merge_rules(m, cover=False)
+        return _breach_records()
+
+
+def _breach_records() -> dict[str, list[str]]:
     from tests.test_breach_replay import _episodes, _with_move
     from tests.sim_validation import corpus as C
     out = {}

@@ -19,7 +19,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.replay_rng import ReplayRng
 from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
-from megamek_gym.sim.unit import LOC_NAMES, Location
+from megamek_gym.sim.unit import IMPOSSIBLE, LOC_NAMES, Location
 from tests.sim_validation.fire_plan import trace_unit_names, unit_name, validate_fire_plan_trace
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
 
@@ -114,9 +114,10 @@ class TestMovement:
             for s, me, en in _decisions(trace):
                 unit, enemy = _sim_unit(me), _sim_unit(en)
                 # Java enumerated these moves on the RL client's copy, which
-                # autoWakePilot has woken (the server keeps an unconscious pilot
-                # out and stands the unit still; the sim env offers only that,
-                # docs/java-bridge.md "Unconscious pilot"): compare on a conscious pilot
+                # autoWakePilot has woken (RLBotClient.java:715); the server
+                # plays a chosen get-up at IMPOSSIBLE, the sim offers the stay
+                # alone: known gap T-361 (test_val_get_up_immobile). Compared
+                # here on a conscious pilot
                 unit.unconscious = False
                 java = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
                         for m in s.raw_obs["legal_moves"]}
@@ -173,7 +174,7 @@ class TestPilotingRolls:
         the sim's (skill + 5 for the leg + terrain); one attempt a round for
         1 MP; replayed on Java's dice, the sim falls (facing, hit-table side,
         location, armor) or stands as Java's unit did."""
-        attempts = passed = same_round = runs = 0
+        attempts = passed = same_round = runs = knocked_out = 0
         for name, trace in traces.items():
             for s, me, en in _decisions(trace):
                 tried = _rolls_after(trace, s, me["id"], "getting up")
@@ -184,10 +185,28 @@ class TestPilotingRolls:
                 unit, enemy = _sim_unit(me), _sim_unit(en)
                 game = Game(rl_unit_name=unit_name(me), opponent_unit_names=unit_name(en))
                 game.reset(seed=0)
-                target = game.piloting_target(unit) + terrain_psr_modifier(game.board, unit.x, unit.y)
-                assert rec["target_number"] == target == 10, (name, s.raw_obs["round"])
+                target = game.stand_up_target(unit)
                 act = s.raw_obs["legal_moves"][s.action_taken]
-                moves = enumerate_moves(unit, game.board, enemy)
+                if unit.unconscious:
+                    # the pilot was knocked out in the last firing phase; the
+                    # bridge's autoWakePilot (RLBotClient.java:715, on in the
+                    # collector) cleared the flag on the client copy that builds
+                    # the list (the observation reads the server's crew), so
+                    # Java offers the get-up and the server plays it at
+                    # IMPOSSIBLE. The sim's list, on the true state, is the stay
+                    # alone: known gap T-361 (test_val_get_up_immobile)
+                    assert target == IMPOSSIBLE
+                    assert [m["mp_used"] for m in enumerate_moves(unit, game.board, enemy)] == [0]
+                    unit.unconscious = False
+                    moves = enumerate_moves(unit, game.board, enemy)
+                    unit.unconscious = True
+                    knocked_out += 1
+                else:
+                    # skill + 5 for the leg (+ the pilot's hits) + terrain
+                    assert target == game.piloting_target(unit) + terrain_psr_modifier(
+                        game.board, unit.x, unit.y) >= 10, (name, s.raw_obs["round"])
+                    moves = enumerate_moves(unit, game.board, enemy)
+                assert rec["target_number"] == target, (name, s.raw_obs["round"])
                 chosen = next(i for i, m in enumerate(moves)
                               if (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"]) ==
                               (act["dest_x"], act["dest_y"], act["facing"], act["mp_used"]))
@@ -199,6 +218,16 @@ class TestPilotingRolls:
                     # (weapon hits of the firing phase may follow it)
                     assert hits
                     dice += [(rec["fall_facing"] - unit.facing) % 6] + _split(hits[0]["roll"])
+                    # the critical roll of a fall that reaches the structure
+                    # (none applied: no slot draw to replay)
+                    events = crew_events_of([after_obs.raw_obs], me["id"])
+                    avoid_seq = next(c["seq"] for c in events
+                                     if c["kind"] == "fall_avoid" and c["seq"] > rec["seq"])
+                    fall_crits = [c for c in (after_obs.raw_obs.get("roll_log") or {}).get("crits", [])
+                                  if c["entity_id"] == me["id"] and hits[0]["seq"] < c["seq"] < avoid_seq]
+                    for c in fall_crits:
+                        assert c["num_crits"] == 0, c
+                        dice += _split(c["roll"])
                     # the pilot's roll to avoid damage after the fall (pilot damage,
                     # docs/experiments/2026-11-26-pilot-damage.md)
                     dice += pilot_dice_after_fall(crew_events_of([after_obs.raw_obs], me["id"]), rec)
@@ -211,6 +240,11 @@ class TestPilotingRolls:
                 if not rec["passed"]:
                     assert info["fall_side"] == hits[0]["side"]
                     assert info["fall_hit_loc"] == hits[0]["location"]
+                    # the roll to avoid pilot damage: an unconscious pilot's is
+                    # AUTOMATIC_FAIL without dice (TWGameManager.java:25310-25312)
+                    avoid = next(c for c in events if c["seq"] == avoid_seq)
+                    assert (info["pilot_avoid_target"], info["pilot_avoid_roll"]) == (
+                        avoid["target"], None if avoid["roll"] < 0 else avoid["roll"]), avoid
                 if after_obs.raw_obs["round"] == s.raw_obs["round"]:
                     # Java's next observation is still in the movement phase:
                     # the whole unit state is comparable

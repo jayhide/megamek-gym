@@ -24,6 +24,7 @@ import random
 from collections import Counter
 from functools import lru_cache
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -269,6 +270,15 @@ def _skid_skip(rec, megamek_dir) -> str | None:
     return None
 
 
+@pytest.fixture
+def _pre_merge_java_TestSkidIntoBuilding(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's basement table
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_basement
+    pre_merge_basement(monkeypatch)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestSkidIntoBuilding")
 class TestSkidIntoBuilding:
 
     def test_fixture(self, fixture):
@@ -599,6 +609,15 @@ def probe_failures(megamek_dir, data, only=None) -> list:
     return bad
 
 
+@pytest.fixture
+def _pre_merge_java_TestInsideProbes(monkeypatch):
+    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
+    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_java_TestInsideProbes")
 class TestInsideProbes:
     """Java's RL list of a pristine unit inside every Downtown building hex
     (tests/data/building_probe_states.json.gz: 2,660 probes, a Jenner, a
@@ -896,6 +915,25 @@ class TestRule:
         assert g.in_place_fall_height(me, moving=False) == 0
         me.place(3, 3, 3)
         assert g.in_place_fall_height(me, moving=True) is None
+
+    def test_in_place_fall_from_the_basement_roll_of_9(self):
+        """A basement roll of 9 (Building.java:357, merged Java: one deep,
+        infantry only, depth 1, BasementType.java:48) counts in ``Hex.depth(true)``
+        (Hex.java:413-429): a mek on the ground floor falls in place from
+        height 1, in the move (doEntityFallsInto, TWGameManager.java:9680-9683)
+        and at the end of the phase (doEntityFall(entity, roll),
+        :25381-25404), and does not go down into it (doEntityFall skips an
+        infantry-only basement, :24955-24958). Not pinned live: no stored or
+        live fixture falls on the rolled hex (T-211)."""
+        from megamek_gym.sim.game_movement import MovementPhaseMixin
+        from megamek_gym.sim.replay_rng import ReplayRng
+        b = _town(bldg={(3, 3): (90, 3, 4)})
+        g, me, you = _two(b, (6, 6), (0, 0))
+        me.place(3, 3, 0)
+        rec = MovementPhaseMixin._roll_basement(SimpleNamespace(board=g.board, rng=ReplayRng([4, 5])), 3, 3)
+        assert rec == {"roll": 9, "basement": "ONE_DEEP_NORMAL_INFANTRY_ONLY"}
+        assert g.in_place_fall_height(me, moving=True) == 1
+        assert g.in_place_fall_height(me, moving=False) == 1
 
     def test_a_stay_keeps_the_unit_inside(self):
         """A unit inside keeps its elevation through a stay, a turn, getting

@@ -7,9 +7,11 @@ Java (``LosEffects.calculateLOS`` / ``calculateLos``, ``ComputeTerrainMods``):
   bridge deck on the deck (``los.los_height``);
 * a submerged mek (prone in depth 1, standing in depth 2+) has no line to or
   from one on land;
-* the +1 "target has partial cover" comes from the line only; the water a mek
-  stands in (depth exactly 1, standing, not on a bridge deck) makes leg hits
-  strike the cover and adds no modifier.
+* one +1 "target has partial cover": the line's, or the water a mek stands in
+  (depth exactly 1, standing, not on a bridge deck; "(water)", only when the
+  line gives none, none for a submerged weapon: ComputeTerrainMods.java:
+  256-295, upstream since ``25f287ed4c``, T-210); the water also makes leg
+  hits strike the cover.
 
 ``TestAgainstJava`` replays 929 hex pairs of 320 recorded Java games
 (``tests/data/water_los_states.json.gz``, ``tools/validation/water_los_states.py``):
@@ -85,14 +87,40 @@ class TestCoverRules:
         dt, _ = _board(DOWNTOWN)
         assert not firing.water_partial_cover(_unit(7, 8), dt)           # depth 2
 
-    def test_water_adds_no_modifier_but_covers_the_legs(self):
+    def test_water_adds_one_and_covers_the_legs(self):
         """Target standing in depth-1 water, attacker on the bank: Java's
-        ``water_from_bank`` duel (test_val_water_cover.py): no +1, legs on cover."""
+        ``water_from_bank`` duel (test_val_water_cover.py): +1 "(water)", legs
+        on cover."""
         board, los = _board(BF2)
         att, tgt = _unit(7, 13, eid=1, facing=_hex_direction(7, 13, 3, 13)), _unit(3, 13, eid=2)
         laser = next(w for w in att.template.weapons if w.name == "Medium Laser")
         assert firing.unit_los(att, tgt, board, los) == (True, 1, False)
+        assert firing.compute_to_hit(att, tgt, laser, board, los) == 4 + 2 + 1 + 1
+        assert firing.target_has_partial_cover(att, tgt, board, los)
+        assert firing.partial_cover_plus(att, tgt, board, los, laser)
+        # prone in the water: neither (Java: no line from the bank at all)
+        assert not firing.water_partial_cover(_unit(3, 13, prone=True, eid=2), board)
+
+    def test_submerged_weapon_takes_the_table_and_no_plus_one(self):
+        """``underWater`` (the weapon's location WET, ComputeToHit.java:340)
+        against a target in partial water: the partial-cover table, no +1
+        (ComputeTerrainMods.java:269-272). Princess's fire-phase plan rates
+        the shot at that same number (``calcRealToHit``,
+        WeaponFireInfo.java:1084-1085); only the path ranker's guess
+        (FireControl.java:1035-1049) adds the +1, and the sim has no such
+        guess (live: ``test_val_water_cover.py::test_submerged_weapon_plan``)."""
+        from megamek_gym.sim.breach import WET
+        from megamek_gym.sim.unit import Location
+        board, los = _board(BF2)
+        att, tgt = _unit(7, 13, eid=1, facing=_hex_direction(7, 13, 3, 13)), _unit(3, 13, eid=2)
+        laser = next(w for w in att.template.weapons if w.name == "Medium Laser")
+        att.loc_status = [0] * len(Location)
+        att.loc_status[int(laser.location)] = WET
         assert firing.compute_to_hit(att, tgt, laser, board, los) == 4 + 2 + 1
+        wi = att.template.weapons.index(laser)
+        shot = firing._make_shot(att, tgt, wi, board, los, att.facing, False,
+                                 board.hex_distance(7, 13, 3, 13), 0)
+        assert shot is not None and shot.tn == 4 + 2 + 1
         assert firing.target_has_partial_cover(att, tgt, board, los)
 
     def test_same_pond_gets_line_cover_once(self):

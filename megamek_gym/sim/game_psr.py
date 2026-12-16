@@ -42,8 +42,8 @@ def assemble_pending_psrs(unit: "Unit", batch: list) -> tuple[int, int | None]:
     base = psr_base_target(unit)
     base_avoid = automatic_base_avoid_target(unit)
     if base_avoid is not None or base >= AUTOMATIC_FAIL:
-        return (IMPOSSIBLE if base_avoid == IMPOSSIBLE and unit.unconscious
-                else AUTOMATIC_FAIL), base_avoid
+        # the roll's own target: the base (IMPOSSIBLE for an unconscious pilot)
+        return (IMPOSSIBLE if unit.unconscious else AUTOMATIC_FAIL), base_avoid
     total = base + sum(AUTOMATIC_PILOT_VALUE[desc] if m is None else m
                        for desc, m in batch)
     if any(m is None for _, m in batch):

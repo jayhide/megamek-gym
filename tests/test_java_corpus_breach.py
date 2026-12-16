@@ -51,6 +51,27 @@ pytestmark = pytest.mark.skipif(
     or not (C.REPO.parent / "megamek").exists() and not (C.REPO / "megamek").exists(),
     reason="fixture or the megamek board files are missing")
 
+@pytest.fixture(autouse=True)
+def _pre_merge_java(monkeypatch):
+    """The slice is the pre-merge Java's (T-208): replayed under that Java's
+    cover and jump-into-water rules (``tests/sim_validation/pre_merge.py``;
+    T-210, T-211; the merged rules' count: ``test_the_merged_rules_differ_on_the_record``)
+    until it is re-collected. A test's own patch of the same function stays."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch)
+
+
+def test_the_merged_rules_differ_on_the_record(monkeypatch):
+    """Under the merged Java's rules the pre-merge records differ in the fire
+    states with a mek in depth-1 water (the +1 "(water)"); exact count."""
+    from tests.sim_validation.pre_merge import merged_rules
+    merged_rules(monkeypatch)
+    exp = _expected()["states"]
+    got = Counter(C.state_id(st).split(":")[0] for st in _fixture()["states"]
+                  if C.summarize_state(st) != exp[C.state_id(st)])
+    assert got == {"fire": 31}, got
+
+
 # Mechanism totals on the slice with the rule (``corpus.MECHANISMS``), written
 # by hand; the per-state record cannot move them.
 PINNED: dict[str, tuple[str, int]] = {
@@ -74,6 +95,9 @@ PINNED: dict[str, tuple[str, int]] = {
     # seats Java's elevation under the bridge and the state's line of sight
     # agrees with Java
     "U-other": ("unverified (jump MP of a Jenner with a destroyed jet slot, sim lower)", 1),
+    # an engine hit with a destroyed gyro: crippled upstream, HEAVY in the old
+    # Java's record (T-301 ported); the two states of one Jenner, until T-208
+    "U-crippled-upstream": ("known: old-Java record, Mek.isCrippled ported (T-301)", 2),
 }
 
 # The four classes of the groundwork entry on this slice when the units carry

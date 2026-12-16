@@ -1,4 +1,8 @@
-"""Tests for jump landing PSR mechanics (water landing, terrain modifiers)."""
+"""Tests for jump landing PSR mechanics (water landing, terrain modifiers).
+
+A jump landing in water rolls the base piloting target + 0 at every depth
+("jumping into depth N water", Entity.checkWaterMove, Entity.java:9672-9678,
+upstream ``4407c2de2e``; T-211); walking into water keeps -1 / 0 / +1."""
 
 import random
 
@@ -75,7 +79,7 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Water PSR: 1+2=3 (fail, TN=4), fall direction 0 (front table), hit loc: 3+4=7,
+        # Water PSR: 1+2=3 (fail, TN=5), fall direction 0 (front table), hit loc: 3+4=7,
         # the breach roll of that location 1+1 (holds), the pilot's roll 6+6
         # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
         game.rng = ReplayRng([1, 2, 0, 3, 4, 1, 1, 6, 6])
@@ -106,7 +110,7 @@ class TestJumpWaterPsrExecution:
             "is_jump": True,
         }
 
-        # Water PSR target = 4, need roll >= 4. Dice: 2+3=5 (pass)
+        # Water PSR target = 5 (flat 0), need roll >= 5. Dice: 2+3=5 (pass)
         game.rng = ReplayRng([2, 3])
         result = game._execute_move(unit, [move], 0)
 
@@ -128,7 +132,7 @@ class TestJumpWaterPsrExecution:
         }
 
         # Damage PSR: 4+4=8 (pass, TN=8)
-        # Water PSR: 3+3=6 (fail, TN=7), facing=2, hit loc: 3+4=7, breach roll 1+1
+        # Water PSR: 3+3=6 (fail, TN=8), facing=2, hit loc: 3+4=7, breach roll 1+1
         # (hull breach, 2026-11-29: a fall into water makes every location wet, so the group's location rolls for a breach before the pilot's roll: 1+1, holds)
         game.rng = ReplayRng([4, 4, 3, 3, 2, 3, 4, 1, 1, 6, 6])
         result = game._execute_move(unit, [move], 0)
@@ -136,7 +140,7 @@ class TestJumpWaterPsrExecution:
         assert result["fell"] is True
         assert unit.prone is True
         assert result["psr_reason"] == "water_landing"
-        assert result["psr_target"] == 7
+        assert result["psr_target"] == 8
 
     def test_jump_damage_psr_fails_skips_water(self):
         """Damaged Jenner fails damage PSR -> already prone, water PSR skipped."""
@@ -168,7 +172,7 @@ class TestJumpWaterPsrExecution:
         # roll + 2 for the pilot (no water PSR)
         assert rng.consumed == 9          # + the pilot's roll to avoid damage
 
-    @pytest.mark.parametrize("depth, psr, avoid", [(1, 4, 4), (2, 5, 6), (3, 6, 8)])
+    @pytest.mark.parametrize("depth, psr, avoid", [(1, 5, 5), (2, 5, 6), (3, 5, 7)])
     def test_failed_water_landing_pilot_roll_counts_the_depth(self, depth, psr, avoid):
         """The pilot's roll to avoid damage after a failed water-landing roll
         has the height of the fall: Java rolls the check with the unit at
@@ -176,8 +180,9 @@ class TestJumpWaterPsrExecution:
         height elevation + depth (``doEntityFall(entity, roll)``,
         TWGameManager.java:24934-24958) and ``checkPilotAvoidFallDamage``
         adds height - 1 to the failed roll (:24755, :24844-24846). Jenner
-        (piloting 5): the water roll is 5 - 1 / + 0 / + 1 in depth 1 / 2 / 3,
-        the avoid roll that + 0 / + 1 / + 2. Until 2026-11-30 the sim passed
+        (piloting 5): the water roll is 5 + 0 at every depth (the jump's flat
+        modifier, T-211; the walking table gave 4 / 5 / 6), the avoid roll
+        that + 0 / + 1 / + 2. Until 2026-11-30 the sim passed
         height 0 (avoid 4 / 5 / 6), the review's finding A1; depth 2 is the
         Downtown pond at (7, 8)."""
         game = _make_game_with_water(water_hexes={(8, 5): depth})
@@ -239,8 +244,8 @@ class TestJumpEnumerationProbability:
         water_moves = [m for m in moves if m["dest_x"] == 8 and m["dest_y"] == 5]
         assert len(water_moves) > 0
 
-        # Water PSR target = 5 (piloting) + (-1) (depth 1) = 4
-        expected_prob = _PSR_PROBS[4]
+        # Water PSR target = 5 (piloting) + 0 (a jump: no depth modifier) = 5
+        expected_prob = _PSR_PROBS[5]
         for m in water_moves:
             assert m["success_probability"] == pytest.approx(expected_prob)
 
@@ -260,9 +265,9 @@ class TestJumpEnumerationProbability:
         moves = _enumerate_jump_moves(unit, board, enemy_xy=(8, 14))
 
         # Damage PSR target = 5 + 3 = 8
-        # Water PSR target = 5 + 3 + (-1) = 7
+        # Water PSR target = 5 + 3 + 0 = 8
         damage_prob = _PSR_PROBS[8]
-        water_prob = _PSR_PROBS[7]
+        water_prob = _PSR_PROBS[8]
         expected_water = damage_prob * water_prob
 
         water_moves = [m for m in moves if m["dest_x"] == 8 and m["dest_y"] == 5]
@@ -277,7 +282,7 @@ class TestJumpEnumerationProbability:
             assert m["success_probability"] == pytest.approx(damage_prob)
 
     def test_deep_water_higher_target(self):
-        """Depth 2 and depth 3+ water should use correct modifiers."""
+        """Depth 2 and depth 3+ water: the jump's flat 0 as well."""
         board = _make_water_board(water_hexes={(8, 5): 2, (8, 6): 3})
         unit = _make_jenner()
         unit.deploy(8, 8, 0)
@@ -290,11 +295,11 @@ class TestJumpEnumerationProbability:
         for m in depth2_moves:
             assert m["success_probability"] == pytest.approx(_PSR_PROBS[5])
 
-        # Depth 3: target = 5 + 1 = 6
+        # Depth 3: target = 5 + 0 = 5 (the walking table's +1 is gone)
         depth3_moves = [m for m in moves if m["dest_x"] == 8 and m["dest_y"] == 6]
         assert len(depth3_moves) > 0
         for m in depth3_moves:
-            assert m["success_probability"] == pytest.approx(_PSR_PROBS[6])
+            assert m["success_probability"] == pytest.approx(_PSR_PROBS[5])
 
     def test_fall_tolerance_filters_risky_water(self):
         """Heavily damaged unit jumping into water should be filtered by fall tolerance."""
@@ -347,7 +352,7 @@ class TestClimbOffDeckLanding:
         u.x, u.y, u.facing = 1, 5, 2
         deck = self._deck(pp.candidate_paths(u, board, []))
         assert len(deck) == 6
-        assert all(m["climb_off"] and m["success_probability"] == _PSR_PROBS[4] for m in deck)
+        assert all(m["climb_off"] and m["success_probability"] == _PSR_PROBS[5] for m in deck)
         # the RL list (no bridge wrapping): no roll on the deck
         assert all(m["success_probability"] == 1.0 for m in self._deck(enumerate_moves(u, board)))
 
@@ -360,13 +365,13 @@ class TestClimbOffDeckLanding:
         unit = game.rl_unit
         unit.x, unit.y, unit.facing = 1, 5, 2
         move = {"dest_x": 2, "dest_y": 6, "facing": 2, "mp_used": 1, "hexes_moved": 1,
-                "success_probability": _PSR_PROBS[4], "path": ((1, 5), (2, 6)),
+                "success_probability": _PSR_PROBS[5], "path": ((1, 5), (2, 6)),
                 "is_jump": True}
         if climb_off:
             move["climb_off"] = True
-        # 1+1 = 2 < 4: the water roll fails (then the fall's own dice)
+        # 1+1 = 2 < 5: the water roll fails (then the fall's own dice)
         game.rng = ReplayRng([1, 1] + [3] * 40)
         result = game._execute_move(unit, [move], 0)
         assert result["fell"] is fell
         if fell:
-            assert result["psr_reason"] == "water_landing" and result["psr_target"] == 4
+            assert result["psr_reason"] == "water_landing" and result["psr_target"] == 5

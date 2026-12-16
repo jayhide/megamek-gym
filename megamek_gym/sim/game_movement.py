@@ -9,6 +9,7 @@ from megamek_gym.sim.board import Terrain
 
 from megamek_gym.sim.breach import set_all_normal, set_locations_exposure
 from megamek_gym.sim.crew import fall_avoid_target
+from megamek_gym.sim.unit import AUTOMATIC_FAIL
 from megamek_gym.sim.firing import apply_damage, d6, determine_hit_side, roll_hit_location
 from megamek_gym.sim.melee import _At
 from megamek_gym.sim.elevation import (
@@ -22,7 +23,7 @@ from megamek_gym.sim.board import (
 
 from megamek_gym.sim.movement import (
     enumerate_moves, java_step_distances, landing_roll_needed, skid_checks,
-    stacking_occupant, water_psr_modifier, terrain_psr_modifier,
+    stacking_occupant, water_psr_modifier, jump_water_psr_modifier, terrain_psr_modifier,
 )
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
@@ -1148,7 +1149,11 @@ class MovementPhaseMixin:
             unit.pending_psrs.append(psr)
         depth = board._depth[dx][dy]
         if depth > 0 and not unit.prone:
-            target = self.piloting_target(unit, water_psr_modifier(depth))
+            # checkWaterMove(waterDepth, entity.moved) (TWGameManager.java:
+            # 9963-9967): a unit that jumped this turn takes the jump's flat 0
+            mod = (jump_water_psr_modifier(depth) if unit.movement_type == "jump"
+                   else water_psr_modifier(depth))
+            target = self.piloting_target(unit, mod)
             roll = d6(2, self.rng)
             rec["water_psr"] = {"target": target, "roll": roll}
             if roll < target:
@@ -1259,16 +1264,21 @@ class MovementPhaseMixin:
         return rec
 
     def _roll_basement(self, x: int, y: int) -> dict | None:
-        """``Building.rollBasement`` (Building.java:315-346): the first time it
-        is asked for a hex whose basement is UNKNOWN, 2d6: 2 two deep (feet),
-        3 one deep (feet), 4 or 10 one deep, 11 one deep (head), 12 two deep
-        (head), else none. None when it was rolled before (no dice)."""
+        """``Building.rollBasement`` (Building.java:318-340, the table
+        ``basementTypeForRoll`` :352-362, TW p.179): the first time it is
+        asked for a hex whose basement is UNKNOWN, 2d6: 2 two deep (feet), 3
+        one deep (feet), 4 or 10 one deep, 9 one deep for infantry only
+        (upstream ``814b2e357f``; a mek never enters it, but ``Hex.depth(true)``
+        counts it: ``BASEMENT_DEPTH`` 1, e.g. an in-place fall from height 1),
+        11 one deep (head), 12 two deep (head), else none. None when it was
+        rolled before (no dice)."""
         board = self.board
         if board._bldg_basement[x][y] != BASEMENT_UNKNOWN:
             return None
         roll = d6(2, self.rng)
         kind = {2: BASEMENT_TWO_DEEP_FEET, 3: BASEMENT_ONE_DEEP_FEET,
-                4: BASEMENT_ONE_DEEP_NORMAL, 10: BASEMENT_ONE_DEEP_NORMAL,
+                4: BASEMENT_ONE_DEEP_NORMAL, 9: BASEMENT_ONE_DEEP_NORMAL_INFANTRY_ONLY,
+                10: BASEMENT_ONE_DEEP_NORMAL,
                 11: BASEMENT_ONE_DEEP_HEAD, 12: BASEMENT_TWO_DEEP_HEAD}.get(roll, BASEMENT_NONE)
         board._bldg_basement[x][y] = kind
         return {"roll": roll, "basement": BASEMENT_NAMES[kind]}
@@ -1578,9 +1588,10 @@ class MovementPhaseMixin:
 
         Separate check from the damage-induced landing PSR. Uses full base
         piloting roll (including gyro/hip/leg damage modifiers) plus the
-        depth-dependent water modifier.
+        jump-into-water modifier (``jump_water_psr_modifier``: a flat 0 at
+        every depth, Entity.checkWaterMove with MOVE_JUMP, T-211).
         """
-        target = self.piloting_target(unit, water_psr_modifier(depth))
+        target = self.piloting_target(unit, jump_water_psr_modifier(depth))
 
         roll = d6(2, self.rng)
         if roll >= target:
@@ -1624,7 +1635,22 @@ class MovementPhaseMixin:
         """The target of *unit*'s "getting up" piloting roll where it lies
         (``_stand_up``): the base piloting roll plus the terrain modifier of
         its hex. Above 12 no get-up can succeed (``movement._psr_success_prob``
-        0): the observation's posture rule reads it (``obs_los.move_ends_prone``)."""
+        0): the observation's posture rule reads it (``obs_los.move_ends_prone``).
+        An automatic base is the roll as it stands (``Entity.checkGetUp`` on
+        ``getBasePilotingRoll``, Entity.java:9104; a modifier does not move an
+        automatic result): ``IMPOSSIBLE`` for an unconscious pilot (Entity.java:
+        8892-8895), ``AUTOMATIC_FAIL`` otherwise. The sim offers an immobile
+        unit the stay alone (``movement.enumerate_moves``). Java's search finds
+        the get-up (GET_UP skips ``isMovementPossible``, MoveStep.java:3164-3170)
+        and its RL list drops it at success probability 0, unless
+        ``auto_wake_pilot`` (on in ``MegaMekConfig``) has woken the client copy
+        of a knocked-out unit before the enumeration (RLBotClient.java:715): Java
+        then offers the get-up and plays it at IMPOSSIBLE. Known gap, a user
+        decision: docs/TODO.md T-361 (``test_val_get_up_immobile``,
+        docs/experiments/2026-12-16-port-melee-getup.md)."""
+        base = unit.base_piloting_target()
+        if base >= AUTOMATIC_FAIL:
+            return base
         return self.piloting_target(unit) + terrain_psr_modifier(self.board, unit.x, unit.y)
 
     def _stand_up(self, unit: Unit, move: dict,

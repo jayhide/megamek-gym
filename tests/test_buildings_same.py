@@ -242,6 +242,27 @@ def _duel_tn_errors() -> tuple[list[str], int]:
 
 
 class TestFloorDuel:
+    @pytest.fixture(autouse=True)
+    def _pre_merge_rules(self, monkeypatch):
+        """The stored duel is the pre-merge Java's: replayed under its
+        short-building rule (``relHeight() == 1``: the Trebuchet on the ground
+        floor of the 6-storey building had cover) and hit-table rule (T-210;
+        ``tests/sim_validation/pre_merge.py``) until it is re-collected; the
+        merged Java's is pinned live in tests/test_val_building_cover.py
+        (``same_building_floors``)."""
+        from tests.sim_validation.pre_merge import pre_merge_rules
+        pre_merge_rules(monkeypatch, jump_water=False)
+
+    def test_the_merged_rules_differ_on_the_old_record(self, monkeypatch):
+        from megamek_gym.sim import firing
+        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+        from tests.sim_validation.pre_merge import NEW_INSIDE_TABLE, NEW_SHORT_COVER
+        monkeypatch.setattr(firing, "short_building_cover", NEW_SHORT_COVER)
+        monkeypatch.setattr(firing, "inside_hit_table", NEW_INSIDE_TABLE)
+        res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),
+                                           C.board_for(DOWNTOWN), buildings=True)
+        assert any("hit table on unit 1: sim above, Java partial_cover" in e for e in res.errors)
+
     def test_replays_on_java_dice(self):
         from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
         res = validate_fire_exchange_trace(FixtureTrace(_data()["fire"]["same_building_floors"]),

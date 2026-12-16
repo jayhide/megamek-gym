@@ -10651,12 +10651,18 @@
 "unit:topup/downtown_jenner_jenner_s1_1.json.gz:12": {
 "n": [
 2
-]
+],
+"residual": {
+"unit | value | unit | crippled: sim True java False (unit submerged)": 1
+}
 },
 "unit:topup/downtown_jenner_jenner_s1_1.json.gz:14": {
 "n": [
 2
-]
+],
+"residual": {
+"unit | value | unit | crippled: sim True java False (unit submerged)": 1
+}
 },
 "unit:topup/downtown_jenner_jenner_s1_1.json.gz:5": {
 "n": [
