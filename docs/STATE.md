@@ -6,7 +6,7 @@ Last updated: 2026-12-16.
 
 ## Box
 
-- Idle since 2026-12-16 06:06 UTC, still on master `45d7dae` (not deployed since; deploy between queues only). `99zc-ent-anneal.yaml` (D-015, `runs/queue__20261215_164918`) is done and closed out: 18 runs + 36 evals all succeeded; linear anneal confirmed (+3.1 win / +6.2 W − L pooled, 6 of 6 seed pairs), late anneal rejected; against the pre-`66c6f3b` Princess ([entry](experiments/2026-12-15-ent-coef-anneal.md)). No watcher is running: check `box_status.py --brief` by hand.
+- Running D-029 since 2026-12-16 12:37 UTC on master `ede0a2a` (deployed 12:35, compiled pathfinder, smoke ok): `99zd-ent-anneal-np.yaml`, `runs/queue__20261216_123718`, const vs linear `ent_coef` anneal on Locust / Preta / Hunchback Woodland × 2 seeds against the new Princess, 12 runs + 24 chained evals, 8 lanes. ETA ≈ 23:00 UTC. Close-out: a fresh agent applies the decision rule in the [entry](experiments/2026-12-16-ent-anneal-new-princess.md). No watcher is running: check `box_status.py --brief` by hand.
 - **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
 
 ## Prepared, not dispatched
@@ -25,7 +25,7 @@ Last updated: 2026-12-16.
 - Master `66c6f3b`: the port batch. Princess against stored new-Java decisions: her pick differs on 0 of 849 open-board, 4 of 856 water, 2 of 551 sprint, 19 of 723 Downtown decisions. Unit suite 4,377 passed (needs `MEGAMEK_WS_MEM=14G`: the default 9 GB cap kills it, T-592); exhaustive 76; integration 26; validation 355 of 356 before the T-583 test fix. Game hashes re-recorded (`REFERENCE_SIM = "9fabf33"`).
 - Every seeded game changed: checkpoints trained before `66c6f3b` face a different Princess (defensive posture, hold credit, new long-range targets, fewer kicks and sprints; games against a random policy about 25 % longer).
 - Open sim gaps found on the way: bridge collapse damage and load sum (T-540), Downtown building entries (T-521, T-522, T-541, T-570 to T-572), `predict_replies` 2.5x slower (T-590), parity gate 12 groups against old-Java cells (T-581).
-- Not deployed: the box still runs master `45d7dae`; deploy between queues only.
+- Deployed: the box runs master `ede0a2a` (2026-12-16); deploy between queues only.
 
 ## Held branches
 

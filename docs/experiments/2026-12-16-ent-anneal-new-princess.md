@@ -100,6 +100,12 @@ sources). Smoke: `configs/docker_smoke.yaml` through the inbox, its `run.json` m
 
 ## Runs
 
+- 2026-12-16 12:35 UTC: master `ede0a2a` deployed (daemon restarted, compiled pathfinder rebuilt, fingerprint
+  `7d55dd13c9a9a99e`); smoke `docker-smoke__1476440972__20261216_123537` completed on `ede0a2a`, `pathfind.form: compiled`.
+- 2026-12-16 12:37 UTC: dispatched as `99zd-ent-anneal-np.yaml`, queue `runs/queue__20261216_123718`; 8 lanes (4 Locust,
+  4 Preta) on `ede0a2a`, compiled. At update 11–14: Locust ~114 SPS, ETA ~7.1 h; Preta ~145 SPS, ETA ~5.6 h; the
+  Hunchback runs follow the Preta: queue drain ≈ 23:00 UTC.
+
 ## Results
 
 ## Conclusion
