@@ -2,7 +2,7 @@
 
 The handoff note: read this first. It says where things stand **now** and is overwritten, never appended to (keep it under ~40 lines; history is in git). To-dos are in [TODO.md](TODO.md), experiment directions in [experiments/DIRECTIONS.md](experiments/DIRECTIONS.md), past user decisions in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-15.
+Last updated: 2026-12-16.
 
 ## Box
 
@@ -17,20 +17,22 @@ Last updated: 2026-12-15.
 
 ## Programme (user, 2026-12-15)
 
-- All effort on upstream MegaMek until the sim matches the new Java: `../megamek` / `../mm-data` are cut over and verified (upstream `1ead294a6b` + bridge, Java 21, Total Warfare pinned; [sync](experiments/2026-12-16-upstream-sync.md)); the rules ports are merged; next the Princess ports in the audit's order (fire control T-212 / T-339 / T-340, tie-break T-335, then the rank terms T-214, T-330, T-331, T-332, T-213, T-334, T-333, T-336, then T-338, T-337), T-280 re-pins and the stored Java sets (T-208, T-350), one integration with one hash re-record, one retrain. No new experiment directions until then; the box finishes D-015.
+- All effort on upstream MegaMek until the sim matches the new Java. Done: Java cut over (megamek `main` = `6463b6e96d`: upstream `1ead294a6b` + bridge with rank-term / fire-control dumps, slot injection, both terminal reports; nothing pushed), rules ports, and the Princess port batch ([integration](experiments/2026-12-16-upstream-port-integration.md)). Left, in order: reply-oracle speed (T-590), re-collect the old-Java stored sets and drop the test-side old-rule switches (T-208 / T-350), re-record the parity accepted table (T-581), re-measure passive starts before any Downtown training (T-400), then one retrain (timing is the user's).
 - Agents: at most one Fable agent at a time, or up to three when all are Opus; complex work is split into Opus-sized pieces with the validating tests written first (user, 2026-12-15).
 
-## Merged 2026-12-15, state of master
+## State of master (merged 2026-12-16)
 
-- Master `7cc70ff`: rules ports `sim-integ-1216` ([cover / water](experiments/2026-12-16-port-cover-water.md), [melee / get-up](experiments/2026-12-16-port-melee-getup.md)), both reviewed, game hashes re-recorded (`REFERENCE_SIM = "b71d206"`). Unit suite: one failure, `test_heat_capacity[Preta]` (T-291). Live validation on the new Java: 288 pass / 41 fail of 329, all 41 on the known list (T-280 seeds, T-212, T-352, T-360); integration 25 or 26 of 26 (T-294, a chance early kill). The parity gate shows one MOVED cell (`park3-13`, depth-1 water, Java reference predates the cut-over): accepted table NOT re-recorded, waits for T-208's re-collection.
-- Workstation job system merged (`711500e`, [plan](workstation-resource-plan.md) phase 1): pytest / eval / training lanes / heavy tools run as memory-capped jobs, 12 JVM slots, automatic port blocks, `ws.py status`; `MEGAMEK_WS=off` disables. The `pkill -f` / `killall` deny hook is on in `.claude/settings.json`. Not deployed to the box (inert in its container).
+- Master `66c6f3b`: the port batch. Princess against stored new-Java decisions: her pick differs on 0 of 849 open-board, 4 of 856 water, 2 of 551 sprint, 19 of 723 Downtown decisions. Unit suite 4,377 passed (needs `MEGAMEK_WS_MEM=14G`: the default 9 GB cap kills it, T-592); exhaustive 76; integration 26; validation 355 of 356 before the T-583 test fix. Game hashes re-recorded (`REFERENCE_SIM = "9fabf33"`).
+- Every seeded game changed: checkpoints trained before `66c6f3b` face a different Princess (defensive posture, hold credit, new long-range targets, fewer kicks and sprints; games against a random policy about 25 % longer).
+- Open sim gaps found on the way: bridge collapse damage and load sum (T-540), Downtown building entries (T-521, T-522, T-541, T-570 to T-572), `predict_replies` 2.5x slower (T-590), parity gate 12 groups against old-Java cells (T-581).
 - Not deployed: the box still runs master `45d7dae`; deploy between queues only.
 
 ## Held branches
 
-- `t234-rubble-collapse` (`957af68`, weak-building paths in the RL search): held until T-245 (tie order), then re-merge.
+- None. Leftover merged worktrees and branches are listed under item 10 below.
 
 ## Waiting on the user
+
 
 1. Known reply (zero fill) as the default reply block (T-260): never below reach in 7 cells, gains in 4, mean +5.6 win points at 1.31x a reach run ([breadth](experiments/2026-12-09-known-reply-breadth.md)). Recommend: yes, as a kzero column in the next full retrain.
 2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
@@ -44,3 +46,4 @@ Last updated: 2026-12-15.
 9. Depth-1 water leg cover in `obs_los_rule`; Jenner `cool` heat rule; `ExpectedDamageReward` static weapon damage (D-025).
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
+14. Observation LOS / cover on divided lines (T-023): fire now follows Java (one side's woods and cover together); the observation and Cover reward keep the old rule. Following Java changes 46 of 73,712 Woodland pairs, 102 of 295,392 Grasslands, 4 BattleForce 2, 3 Downtown ([entry](experiments/2026-12-16-jumped-target-tohit.md)). Recommend: yes, at the batch retrain.
