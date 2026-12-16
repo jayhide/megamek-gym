@@ -116,6 +116,15 @@ def _tn(v: int):
     return None if v > _IMPOSSIBLE else v
 
 
+# moved_cases: the decisions compared, and what is left out by reason
+# (decisions; "enemy hex" / "prone turn": paths), pinned by test_coverage
+MOVED_COMPARED = 334
+MOVED_SKIPPED = {"a location lost since the last round": 66,
+                 "the enemy stood up or fell after its observation": 33,
+                 "club in an arm lost without its torso": 10,
+                 "prone turn": 25}
+
+
 @lru_cache(maxsize=1)
 def moved_cases():
     """([(decision, me, enemy, context, [(path row, sim move)])], skipped Counter)."""
@@ -248,7 +257,10 @@ class TestFixture:
                   "enemy threat above its damage (crits, pilot, kill)",
                   "wooded target + woods on the line"):
             assert n[k] >= 20, (k, n)
-        assert skipped["prone turn"] > 0
+        # what the replay leaves out, by reason, exactly: a decision (of the
+        # 443 moved-enemy ones; 334 compared) or, for the last two, a path
+        assert len(cases) == MOVED_COMPARED
+        assert dict(skipped) == MOVED_SKIPPED
 
     def test_java_ranker_uses_the_logged_own_physical(self):
         """Java's ranked path carries ``myAttackPhysical`` = her best physical
