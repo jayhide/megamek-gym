@@ -86,3 +86,11 @@ test's own `_decide` replaced `test_princess_longrange._decide` (the pre-merge s
   ok c1_dt_park 51 → 115, c1_dt_eng 38 → 90, c1_bf_park 110 → 113, c1_bf_eng 90 → 93, gyro_bf 31 → 34. The Downtown
   decisions now compared add residues to T-572 (c1_dt_eng: long-range list 3 → 5, unit-paths ranked set 0 → 2,
   rank 0 → 2, behaviour 3 → 0; c1_dt_park long-range list 0 → 1). Exact cells unchanged.
+
+Review follow-ups on the same branch: `test_princess_sprint`'s `test_stale_crew` deleted (no stale-crew decision in
+the merged set, so it passed vacuously; the rebuild stays, used by the hazard set); `test_princess_readiness`
+`TestRuleSensitivity` replaces the deleted "merged rule differs" controls without `pre_merge.py`: hold credit
+zeroed 17, closing incentive zeroed 130, physical estimates zeroed 31, unmoved discounts off 37 decisions not
+rank-exact (2 with the true rules); `test_princess_candidates` pins the Downtown enumeration residues per decision
+and cause; `test_pathfind_exhaustive` covers her jumps from inside buildings without the collapse margin
+(Downtown: 575 of 1,995 ground-floor cases, 78 of 133 building hexes, change).

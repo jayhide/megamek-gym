@@ -228,3 +228,32 @@ class TestRanks:
         got, tot = _range_zero_ranks()
         assert got == RESIDUES
         assert dict(tot) == RANK_TOTALS
+
+
+# Seeded errors, independent of tests/sim_validation/pre_merge.py: one term of
+# her path score replaced by a wrong variant (the term zeroed, the discount
+# off); the range-0 / stale comparison then has this many decisions not
+# rank-exact (2 with the true rules, ``RESIDUES``).
+RULE_VARIANTS = {
+    "hold credit zeroed": ([("position_hold_credit", lambda *a, **k: (0.0, 0.0, None))], 17),
+    "closing incentive zeroed": ([("close_range_incentive", lambda *a, **k: (0.0, None, None))], 130),
+    "physical estimates zeroed": ([("my_physical_damage_of", lambda *a, **k: 0.0),
+                                   ("their_physical_threat", lambda *a, **k: 0.0)], 31),
+    "unmoved-enemy discounts off": ([("attacker_movement_damage_discount", lambda *a, **k: 1.0),
+                                     ("incoming_fire_terrain_discount", lambda *a, **k: 1.0)], 37),
+}
+
+
+class TestRuleSensitivity:
+    @pytest.mark.parametrize("variant", list(RULE_VARIANTS))
+    def test_a_wrong_rule_is_reported(self, monkeypatch, variant):
+        """The merged-Java ranks notice each ported term of her score
+        (hold credit T-331, closing incentive T-214, physical terms T-213,
+        unmoved-enemy discounts T-332): with the term wrong, the pinned number
+        of decisions is no longer rank-exact."""
+        from megamek_gym.sim import princess
+        patches, off = RULE_VARIANTS[variant]
+        for attr, fn in patches:
+            monkeypatch.setattr(princess, attr, fn)
+        got, _tot = _range_zero_ranks()
+        assert len(got) == off > len(RESIDUES)

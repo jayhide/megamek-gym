@@ -402,10 +402,12 @@ class TestAgainstJava:
     # extra; Hunchback seed 2 round 16, T-643, with one Java ground path the
     # sim lacks). Java's jumps onto weak roofs (T-641) and the backward pass's
     # turns on a roof (T-640) are ported (2026-12-16-port-roof-steps).
-    DOWNTOWN_ENUM = {"sim extra": 5, "both": 1}
-    DOWNTOWN_CAUSES = {"java ground": 1, "sim backward": 1, "sim forward": 6}
-    DOWNTOWN_SIM_FORWARD = {("Downtown", "Locust", 2, r, 0) for r in range(3, 8)} | {
-        ("Downtown", "Hunchback", 2, 16, 0)}
+    # Pinned per decision: a residue moving to another decision fails.
+    DOWNTOWN_ENUM = {**{("Downtown", "Locust", 2, r, 0): "sim extra" for r in range(3, 8)},
+                     ("Downtown", "Hunchback", 2, 16, 0): "both"}
+    DOWNTOWN_CAUSES = {"java ground": {("Downtown", "Hunchback", 2, 16, 0)},
+                       "sim backward": {("Downtown", "Locust", 2, 5, 0)},
+                       "sim forward": set(DOWNTOWN_ENUM)}
     # Ranked sets that differ, every one with an enumeration Java's: all the
     # Locust mirror's seeds 0 and 2, both games with a building that fell
     # (the replay collapses it: rubble entry rolls absent, T-009), her paths
@@ -421,7 +423,7 @@ class TestAgainstJava:
         the same code, not Java's lists everywhere. Pinned by decision and
         cause (docs/sim-status.md "Princess's candidate paths"; docs/TODO.md)."""
         enum, ranked, n, n_ranked = {}, {}, Counter(), Counter()
-        dt, dt_causes, sim_forward = Counter(), Counter(), set()
+        dt, dt_causes = {}, {}
         for r in _classified():
             d = r["d"]
             if r["skip"] or d["board"] in OPEN_BOARDS:
@@ -433,7 +435,7 @@ class TestAgainstJava:
                 sim = _keys(r["cands"], r["opp"])
                 if b == "Downtown":
                     java_x, sim_x = r["legal"] - sim, sim - r["legal"]
-                    dt["both" if java_x and sim_x else "java extra" if java_x else "sim extra"] += 1
+                    dt[r["id"]] = "both" if java_x and sim_x else "java extra" if java_x else "sim extra"
                     by_key = {_keys([m], r["opp"]).pop(): m for m in r["cands"]}
                     causes = set()
                     if any(v >> 26 & 1 for v in java_x):
@@ -442,9 +444,8 @@ class TestAgainstJava:
                         causes.add("java ground")
                     for v in sim_x:
                         causes.add("sim backward" if by_key[v]["bfs_pass"] == "backward" else "sim forward")
-                    dt_causes.update(causes)
-                    if "sim forward" in causes:
-                        sim_forward.add(r["id"])
+                    for c in causes:
+                        dt_causes.setdefault(c, set()).add(r["id"])
                 else:
                     # Java's extra paths end on the bridge hex; the sim's
                     # extra paths end on it or run over it
@@ -460,8 +461,8 @@ class TestAgainstJava:
         assert n_ranked == {"BattleForce": 125, "Downtown": 197}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 128 / 138 equal
         assert dt == self.DOWNTOWN_ENUM                                  # 245 / 251 equal
+        assert set(dt) == enum["Downtown"]
         assert dt_causes == self.DOWNTOWN_CAUSES
-        assert sim_forward == self.DOWNTOWN_SIM_FORWARD
         assert ranked["BattleForce"] == self.BF2_RANKED                 # 122 / 125 equal
         assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 181 / 197 equal
         assert ranked["Downtown"] - enum["Downtown"] == self.DOWNTOWN_RANKED_ENUM_EXACT

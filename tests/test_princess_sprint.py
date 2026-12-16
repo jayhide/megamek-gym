@@ -94,9 +94,9 @@ RANK_NOT_COMPARED: dict = {}
 # The compared ones (``_recs`` rebuilds every such decision; the others are
 # skipped as partial):
 # None in the merged Java's games (the decorations of the prone cells' and
-# gyro cells' decisions were all made awake); the rebuild stays for the
-# fixture's next collection.
-STALE_CREW: set = set()
+# gyro cells' decisions were all made awake), so no test pins the set here;
+# the rebuild stays for the fixture's next collection (the same rebuild,
+# tests/test_princess_hazard.py's ``_awake``, is used on the hazard set).
 
 
 def _awake_at_decision(d: dict) -> bool:
@@ -115,7 +115,7 @@ def _recs(cell: str, sprint: bool | None = None, rebuild_crew: bool = True) -> l
     """The cell's decisions as tests/test_princess_longrange.py's records;
     *sprint*: the option's flag the sim is run with (default: the game's);
     *rebuild_crew*: her pilot awake where the observation's flag postdates
-    her decision (``STALE_CREW``; False: the observation as stored, a
+    her decision (the stale-crew comment above; False: the observation as stored, a
     control)."""
     out = []
     for d in _fixture()[1]:
@@ -126,7 +126,7 @@ def _recs(cell: str, sprint: bool | None = None, rebuild_crew: bool = True) -> l
         stale_crew = (rebuild_crew and bool(d["opp"].get("crew_unconscious"))
                       and _awake_at_decision(d))
         if stale_crew:
-            # the observation's pilot state is after her move (STALE_CREW)
+            # the observation's pilot state is after her move
             d = dict(d, opp=dict(d["opp"], crew_unconscious=False))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -526,15 +526,6 @@ class TestControls:
                     off = analyse([off_rec])
                     assert off[1] == {k: v for k, v in on[1].items() if k == rec["id"]}
                     assert off[2] == {k: v for k, v in on[2].items() if k == rec["id"]}
-
-    def test_stale_crew(self):
-        """The decisions rebuilt with her pilot awake are exactly
-        ``STALE_CREW`` (none in the merged Java's games; the same rebuild,
-        tests/test_princess_hazard.py's ``_awake``, is used on the hazard
-        set)."""
-        rebuilt = {r["id"] for cell in CELLS for r in _recs(cell)
-                   if r["stale_crew"] and not r["skip"]}
-        assert rebuilt == STALE_CREW
 
 
 def _sim_only(rec: dict) -> set[tuple]:

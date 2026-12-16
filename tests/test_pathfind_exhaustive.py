@@ -359,3 +359,48 @@ def test_jumps_without_collapse_margin_every_start(boards, spy, board, chunk):
                     extra += 1
     assert spy["enumerate_jump_moves"] == [counts[1], 0]
     assert counts[1] > 0.5 * counts[0] and extra > 0
+
+
+def test_inside_jumps_without_collapse_margin_every_start(boards, spy):
+    """Her jumps from inside a building (``inside.jump_moves(collapse_margin=
+    False)``, ``princess_paths._inside_paths``; T-641): every Downtown
+    building hex x every floor inside (elevation 0 .. height - 1) x every
+    (jumper, jump MP, stand cost) of product A, compiled against the Python
+    loop; and against the RL list's (margin on) from the same state: a
+    superset, the shared landings identical, every extra one on a building
+    whose CF is below the unit's weight + 10. The margin changes the list from
+    78 of the 133 building hexes (575 of 1,995 ground-floor cases)."""
+    from megamek_gym.sim import inside
+    from megamek_gym.sim.elevation import in_building
+    bd = boards["Map Set 6/16x17 City (Downtown)"]
+    cases = changed = 0
+    changed_ground, starts_changed = 0, set()
+    for x in range(bd.width):
+        for y in range(bd.height):
+            if bd._bldg_group[x][y] < 0:
+                continue
+            for elev in range(bd._bldg_elev[x][y]):
+                for name, jump, sc in JUMP_COMBOS:
+                    u = _jumper(name, x, y, jump)
+                    u.place(x, y, elev)
+                    assert in_building(u, bd)
+                    what = f"{name} jump {jump} stand {sc} inside ({x}, {y}) at {elev}"
+                    compiled = inside.jump_moves(u, bd, stand_cost=sc, collapse_margin=False)
+                    python = _python(inside.jump_moves, u, bd, stand_cost=sc, collapse_margin=False)
+                    _same(compiled, python, what)
+                    rl = {(m["dest_x"], m["dest_y"], m["facing"]): m
+                          for m in _python(inside.jump_moves, u, bd, stand_cost=sc)}
+                    hers = {(m["dest_x"], m["dest_y"], m["facing"]): m for m in python}
+                    assert rl.keys() <= hers.keys(), what
+                    assert all(marshal.dumps(rl[k], 2) == marshal.dumps(hers[k], 2) for k in rl), what
+                    extra = hers.keys() - rl.keys()
+                    for hx, hy, _f in extra:
+                        assert 0 < bd._bldg_cf[hx][hy] < u.template.tonnage + 10, what
+                    cases += 1
+                    changed += bool(extra)
+                    if extra and elev == 0:
+                        changed_ground += 1
+                        starts_changed.add((x, y))
+    assert spy["enumerate_jump_moves"][0] > 0 and spy["enumerate_jump_moves"][1] == 0
+    assert (changed_ground, len(starts_changed)) == (575, 78)
+    assert 0 < changed < cases
