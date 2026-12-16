@@ -133,6 +133,13 @@ code-945e949/tools/validation/parity_recollect.py status --out .` (per group don
 Stop: `poetry run python ws.py stop recollect-parity` (SIGTERM; the games in flight are dropped). Resume: the same
 start command, `runs/outcome_parity/javaref-6463b6e96d/start.sh [lanes]` (default 4 lanes).
 
+## Started
+
+15:10 on 2026-12-16, 4 lanes, job `recollect-parity` (5 GB cap, 3.1 GB peak in the first minutes, 4 JVM slots, ports
+20000-20003). First 5 minutes: 131 games, 1,560 an hour (Locust Downtown, predicted 1,480 for that cell), no failed
+game, every `jvm_check` ok, forced-withdrawal-off lines in all 145 games then stored. Expected: the 12 flagged groups
+by about 18:10, everything by about 23:40 on an otherwise quiet workstation.
+
 ## Next (not in this entry's scope)
 
 1. When `status` shows 13,200 / 13,200 and `progress.log` no FAILED line (otherwise restart to fill the gaps):
