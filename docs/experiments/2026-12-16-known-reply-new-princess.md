@@ -4,7 +4,7 @@
 > **Q:** Is the known-reply block (zero fill) still never below a reach-only control, on three unmeasured cells and one anchor, against the post-`66c6f3b` Princess?
 > **A:** Running.
 
-Date: 2026-12-16 · Status: in-progress (box; dispatch below)
+Date: 2026-12-16 · Status: in-progress (box, master `f75a1c2`, `runs/queue__20261216_210309`)
 Git: megamek-gym = master at dispatch (≥ `4cdafd3`), recorded per run in `run.json`; no code change (configs, a queue
 file, a config test and this entry); megamek unchanged (no Java).
 
@@ -151,6 +151,14 @@ Per run: both eval seeds pooled (2,000 games), greedy W / L / D. Per cell and ar
    D-029; draw shares where they move ≥ 5 points; box hours per arm against the table; every prediction scored.
 
 ## Runs
+
+- 2026-12-16 21:01 UTC: master `f75a1c2` (= `4cdafd3` + this entry's configs) deployed after D-029 drained (daemon
+  restarted, compiled pathfinder rebuilt, fingerprint `d7c9b24c4bdd4180`, the one timed on the workstation); smoke
+  `docker-smoke__950136670__20261216_210203` completed on `f75a1c2`, `pathfind.form: compiled`.
+- 2026-12-16 21:03 UTC: dispatched as `99ze-known-reply-np.yaml`, queue `runs/queue__20261216_210309`; 8 lanes (Locust /
+  Preta Woodland, both arms, both seeds), every `run.json` on `f75a1c2` (clean), compiled. At update 6–10: Locust kzero
+  85–86 SPS, ETA ~9.6 h (table 9.4); Locust reach 107–111, ~7.5 h (6.7); Preta kzero 111, ~7.4 h (7.2); Preta reach
+  132–140, ~6.0 h (5.4). Projected drain ≈ 11:00–11:30 UTC 2026-12-17 (~14 h wall).
 
 ## Results
 

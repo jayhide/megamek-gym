@@ -6,7 +6,7 @@ Last updated: 2026-12-16.
 
 ## Box
 
-- Running D-029 since 2026-12-16 12:37 UTC on master `ede0a2a` (deployed 12:35, compiled pathfinder, smoke ok): `99zd-ent-anneal-np.yaml`, `runs/queue__20261216_123718`, const vs linear `ent_coef` anneal on Locust / Preta / Hunchback Woodland × 2 seeds against the new Princess, 12 runs + 24 chained evals, 8 lanes. ETA ≈ 23:00 UTC. Close-out: a fresh agent applies the decision rule in the [entry](experiments/2026-12-16-ent-anneal-new-princess.md). No watcher is running: check `box_status.py --brief` by hand.
+- Running D-028 since 2026-12-16 21:03 UTC on master `f75a1c2` (deployed 21:01, compiled pathfinder, smoke ok): `99ze-known-reply-np.yaml`, `runs/queue__20261216_210309`, known reply (kzero) vs reach on Locust / Preta Woodland, Trebuchet Desert and the Hunchback Desert anchor × 2 seeds against the new Princess, 16 runs + 32 chained evals, 8 lanes. First SPS: Locust kzero 85, Preta reach 140; ETA ≈ 11:00–11:30 UTC 2026-12-17. Close-out: apply the decision rule in the [entry](experiments/2026-12-16-known-reply-new-princess.md). No watcher is running: check `box_status.py --brief` by hand.
 - **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
 
 ## Prepared, not dispatched
@@ -34,7 +34,7 @@ Last updated: 2026-12-16.
 ## Waiting on the user
 
 
-1. Known reply (zero fill) as the default reply block (T-260): never below reach in 7 cells, gains in 4, mean +5.6 win points at 1.31x a reach run ([breadth](experiments/2026-12-09-known-reply-breadth.md)). Recommend: yes, as a kzero column in the next full retrain.
+1. Known reply (zero fill) as the default reply block (T-260): never below reach in 7 cells, gains in 4, mean +5.6 win points at 1.31x a reach run ([breadth](experiments/2026-12-09-known-reply-breadth.md)). Recommend: yes, as a kzero column in the next full retrain. Re-measuring on the new Princess now (D-028, box).
 2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
 3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
 4. Expected-melee charge on a firing-phase kill (recommend: drop).
@@ -47,4 +47,4 @@ Last updated: 2026-12-16.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
 14. Observation LOS / cover on divided lines (T-023): fire now follows Java (one side's woods and cover together); the observation and Cover reward keep the old rule. Following Java changes 46 of 73,712 Woodland pairs, 102 of 295,392 Grasslands, 4 BattleForce 2, 3 Downtown ([entry](experiments/2026-12-16-jumped-target-tohit.md)). Recommend: yes, at the batch retrain.
-15. Linear entropy anneal (`ent_coef_end: 0.005`) in the recipe: +3.1 win / +6.2 W − L on 3 cells, every seed pair positive, old Princess ([entry](experiments/2026-12-15-ent-coef-anneal.md)). Recommend: yes, at the batch retrain, with a constant twin on a few cells (D-029).
+15. Linear entropy anneal (`ent_coef_end: 0.005`) in the recipe: holds on the new Princess (D-029: +2.8 win / +5.7 W − L over 4 valid pairs, Locust +5.3, Preta / Hunchback Woodland ≈ 0, never harmful; size follows the control's final entropy), after +3.1 / +6.2 on 3 cells of the old Princess ([entry](experiments/2026-12-16-ent-anneal-new-princess.md)). Recommend: adopt at the batch retrain, no constant twin.
