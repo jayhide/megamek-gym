@@ -1587,7 +1587,8 @@ class MovementPhaseMixin:
 
         Separate check from the damage-induced landing PSR. Uses full base
         piloting roll (including gyro/hip/leg damage modifiers) plus the
-        depth-dependent water modifier.
+        jump-into-water modifier (``jump_water_psr_modifier``: a flat 0 at
+        every depth, Entity.checkWaterMove with MOVE_JUMP, T-211).
         """
         target = self.piloting_target(unit, jump_water_psr_modifier(depth))
 
