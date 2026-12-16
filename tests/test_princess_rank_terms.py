@@ -34,15 +34,16 @@ to ``parts`` in ``score_move_parts`` under the Java name, set the field's
 ``STATUS`` to ``MATCHES``, run this file, fix until green. Several terms only
 go green together (they read each other's values); ``DEPENDS`` names them,
 and ``docs/experiments/2026-12-16-princess-rank-term-set.md`` has the table.
-``combatPosture`` and the posture per decision need the sim's posture, which
-is game state across rounds (T-330): replace ``_sim_posture`` with the sim's
-resolver fed from the stored record (``posture``: own / enemy positions this
-round, the history of mean distances by round) and pass it to the scoring.
+``combatPosture`` and the posture per decision are the sim's posture, game
+state across rounds (T-330): ``_sim_posture`` replays the sim's resolver
+(``princess_posture.PostureResolver``) over each stored game, round by round,
+on the positions Java's resolver read (``posture``: own / enemy positions
+this round), and the scoring runs under its answer.
 """
 from __future__ import annotations
 
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,6 +60,7 @@ from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
 from megamek_gym.sim.princess_paths import candidate_paths  # noqa: E402
 from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
+from megamek_gym.sim.princess_posture import DEFEND, PostureResolver, centroid  # noqa: E402
 
 DATA = Path(__file__).parent / "data"
 FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
@@ -66,13 +68,15 @@ FIXTURES = {"open": DATA / "princess_rank_terms_open.json.gz"}
 # terms there are not compared. BattleForce 2 (water, a bridge): T-214's
 # closing incentive, square-up facing and their inputs; T-332's fire
 # estimates, discounts and hex labels (partial cover: depth-1 water, not on
-# the open boards). The fire estimates' damage totals and bravery are not
-# pinned there: the water hazard differs (T-334).
+# the open boards); T-330's aggression term, posture and current distance
+# (its posture replay: ``test_posture_replay``). The fire estimates' damage
+# totals and bravery are not pinned there: the water hazard differs (T-334).
 T214_FIELDS = ("closeRangeIncentive", "facingMod", "rlClosePremium", "rlCloseProximity", "rlMelee",
                "rlSquareUp")
 T332_FIELDS = ("myAttackFiring", "rlEnemyFire", "rlMoveDiscount", "rlTerrainDiscount", "rlConcealment",
                "rlConcealmentEdge", "rlPartialCover")
-TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz", T214_FIELDS + T332_FIELDS)}
+T330_FIELDS = ("aggressionMod", "combatPosture", "rlCurDist")
+TERM_FIXTURES = {"bf2": (DATA / "princess_rank_terms_bf2.json.gz", T214_FIELDS + T332_FIELDS + T330_FIELDS)}
 
 
 class Pending(tuple):
@@ -100,13 +104,12 @@ MATCHES = "MATCHES"
 SIM_ABSENT = {
     "closeRangeIncentive": 0.0, "movementMod": 0.0, "rlCrowding": 0.0, "rlSelfPres": 0.0,
     "sprintExposurePenalty": 0.0, "positionHoldMod": 0.0, "rlAerospace": 0.0, "rlOffBoard": 0.0,
-    "combatPosture": 0.0,
 }
 # Not compared: a property of the path (its packed record holds the movement type)
 NOT_COMPARED = ("isSprinting",)
 SUBSETS = ("moved", "unmoved")
 
-T213, T330, T331 = PENDING("T-213"), PENDING("T-330"), PENDING("T-331")
+T213, T331 = PENDING("T-213"), PENDING("T-331")
 # Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through, the sim
 # not (TODO.md T-079); the only moved-enemy fire estimates off
 _DIVIDED_MINE = {("Woodland", "Locust", 5, 2, 0), ("Woodland", "Locust", 6, 2, 0)}
@@ -131,7 +134,7 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "damageExpectedTotal": {"moved": T213, "unmoved": MATCHES},
     "braveryMod": {"moved": T213, "unmoved": MATCHES},
     "closestEnemyDistance": _both(MATCHES),
-    "aggressionMod": _both(T330),
+    "aggressionMod": _both(MATCHES),               # T-330, ported (DEFEND in contact: 0)
     "closeRangeIncentive": _both(MATCHES),         # T-214, ported
     "mutualSupportMod": _both(MATCHES),            # on Java's logged anchor (herding: its own fixture)
     "movementMod": _both(MATCHES),
@@ -142,14 +145,14 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "positionHoldMod": _both(T331),
     "rlAerospace": _both(MATCHES),
     "rlOffBoard": _both(MATCHES),
-    "utility": _both(PENDING("T-213", "T-330", "T-331")),
-    # inputs of the new terms (T-214's ported; the others the sim has none of yet)
+    "utility": _both(PENDING("T-213", "T-331")),
+    # inputs of the new terms (T-214's, T-330's, T-332's ported; the others the sim has none of yet)
     "rlClosePremium": _both(MATCHES),
     "rlCloseProximity": _both(MATCHES),
     "rlMelee": _both(MATCHES),
     "rlSquareUp": _both(MATCHES),
-    "combatPosture": _both(T330),
-    "rlCurDist": _both(T330),                      # the DEFEND gate reads her current distance
+    "combatPosture": _both(MATCHES),               # T-330: the sim's replayed posture
+    "rlCurDist": _both(MATCHES),                   # the DEFEND gate reads her current distance
     "positionQuality": _both(T331),
     "rlHeatSinkBoost": _both(T331),
     "rlMoveDiscount": _both(MATCHES),              # T-332, ported (an input on every path)
@@ -163,10 +166,10 @@ STATUS = {(f, s): v for f, by in STATUS_BY_FIELD.items() for s, v in by.items()}
 
 # Terms that read other pending terms' values, and what they wait for
 DEPENDS = {
-    "positionHoldMod": ("T-330", "T-213"),  # cap by posture; quality = bravery's inputs (T-332 in)
+    "positionHoldMod": ("T-213",),  # cap by posture (T-330 in); quality = bravery's inputs (T-332 in)
     "braveryMod": ("T-213",),
     "damageExpectedTotal": ("T-213",),
-    "utility": ("T-213", "T-330", "T-331"),
+    "utility": ("T-213", "T-331"),
 }
 
 # What the replay compares of each fixture, and why the rest is left out
@@ -174,11 +177,13 @@ FILTER = {"open": {"compared": 849, "not Engaged": 88, "fell (stored state is af
                    "her unit already moved": 17, "stale list": 6, "Java path not a sim candidate": 4},
           "bf2": {"compared": 221, "not Engaged": 34, "stale list": 1, "Java path not a sim candidate": 0}}
 # Java's pick among the sim's best keys (rank, hexes moved, expected damage)
-CHOICE = {"open": PENDING("T-213", "T-330", "T-331")}
-# Java's posture per decision against the sim's (ATTACK: it has none)
-POSTURE = {"open": T330}
+CHOICE = {"open": PENDING("T-213", "T-331")}
+# Java's posture per decision against the sim's (replayed over each game: _sim_posture)
+POSTURE = {"open": MATCHES}
 # The stored posture records by Java's posture (test_posture_record)
 POSTURE_RECORDS = {"open": Counter({"ATTACK": 521, "DEFEND": 452})}
+# Every stored decision by the posture the sim's replay gives it (test_posture_replay)
+POSTURE_REPLAYED = {"open": Counter({"ATTACK": 521, "DEFEND": 452}), "bf2": Counter({"ATTACK": 143, "DEFEND": 113})}
 # The unmoved RL unit's potential end positions: the sim's set against Java's
 # (sim-only jump landings of the RL Jenner on Desert Mountain 2: TODO.md T-390, ENEMY_ENDS_OFF)
 ENEMY_ENDS = {"open": Counter({"same": 402, "other": 2})}
@@ -197,10 +202,37 @@ def _helpers():
     return tc, th, tu
 
 
-def _sim_posture(d: dict) -> str:
-    """The sim's combat posture for the decision: none yet (T-330), so ATTACK,
-    the posture its score implies."""
-    return "ATTACK"
+def _game_key(d: dict) -> tuple:
+    return (d["board"], d["unit"], d["seed"])
+
+
+@lru_cache(maxsize=None)
+def _replayed_postures(name: str) -> dict:
+    """Per decision (``_ident``) the sim's resolver after it: each stored
+    game replayed in round order through one ``PostureResolver``, fed at
+    every decision with the positions Java's resolver read that round (her
+    units' hexes and the enemy's, as stored); a round without a decision is
+    a round in which she ranked nothing (her unit shut down or its pilot
+    unconscious), as in Java: no reading, the posture stands. The later
+    decisions of a round read the round's cached answer."""
+    games: dict = defaultdict(list)
+    for d in _fixture(name)[1]:
+        games[_game_key(d)].append(d)
+    g = _helpers()[0]._game
+    out = {}
+    for (board_name, unit, _seed), ds in games.items():
+        board = g(unit, board_name).board
+        res = PostureResolver()
+        for d in sorted(ds, key=lambda d: (d["round"], d["k"])):
+            p = d["posture"]
+            res.resolve(d["round"], [tuple(c) for c in p["own"]], [tuple(c) for c in p["enemies"]], board)
+            out[_ident(d)] = res.copy()
+    return out
+
+
+def _sim_posture(d: dict, name: str = "open") -> str:
+    """The sim's combat posture for the decision (``_replayed_postures``)."""
+    return _replayed_postures(name)[_ident(d)].posture
 
 
 def _subset(d: dict) -> str:
@@ -252,10 +284,10 @@ def _anchor(d: dict):
     return tuple(d["anchor"]) if d.get("anchor") else None
 
 
-def _sim_parts(d, opp, rl, g, moves: list[dict]) -> list[dict]:
+def _sim_parts(d, opp, rl, g, moves: list[dict], defend: bool) -> list[dict]:
     """The sim's terms of *moves*, scored as ``princess._order_keys`` scores
     them (one physical context, area, memo and hazard context per decision)
-    on the herding anchor Java logged."""
+    on the herding anchor Java logged, under the posture *defend*."""
     moved, uo, eo, ends, hexes = _context(d, opp, rl, g)
     phys = physical_context(uo, eo, g.board, moved, ends)
     area = None if moved else ConvexBoardArea.of_potential_locations(hexes, g.board)
@@ -265,7 +297,8 @@ def _sim_parts(d, opp, rl, g, moves: list[dict]) -> list[dict]:
     for m in moves:
         parts: dict = {}
         princess.score_move_parts(m, uo, eo, g.board, g.board_hexes, g.los_table, moved, _anchor(d),
-                                  hexes, ends, phys, area, cache, path_hazard(m, hctx), parts=parts)
+                                  hexes, ends, phys, area, cache, path_hazard(m, hctx), parts=parts,
+                                  defend=defend)
         out.append(parts)
     return out
 
@@ -294,7 +327,8 @@ def _paired(name: str):
             drop["no kept path a sim candidate"] += 1
             continue
         drop["compared"] += 1
-        parts = _sim_parts(d, opp, rl, g, [by_key[r[1]] for _, r in rows])
+        defend = _sim_posture(d, name) == DEFEND
+        parts = _sim_parts(d, opp, rl, g, [by_key[r[1]] for _, r in rows], defend)
         paths = []
         for (j, r), p in zip(rows, parts):
             java = {f: d["terms"][f][j] for f in fields}
@@ -306,11 +340,11 @@ def _paired(name: str):
         # (rank, hexes moved, expected damage; the tie-break is T-335's)
         moved, uo, eo, ends, hexes = _context(d, opp, rl, g)
         keys = princess._order_keys(ranked, uo, eo, g.board, g.board_hexes, g.los_table, moved,
-                                    _anchor(d), hexes, ends)
+                                    _anchor(d), hexes, ends, defend=defend)
         best = max(keys)
         tops = {ps.sim_path_key(m, opp, obs) for m, k in zip(ranked, keys) if k == best}
         choice["same" if d["java"]["best"] in tops else "other"] += 1
-        posture["same" if d["posture"]["posture"] == _sim_posture(d) else "other"] += 1
+        posture["same" if d["posture"]["posture"] == _sim_posture(d, name) else "other"] += 1
     return out, drop, choice, posture
 
 
@@ -392,8 +426,8 @@ class TestDecisions:
         _pending_or_matches(_paired(name)[2], CHOICE[name], f"{name}: her pick")
 
     def test_posture(self, name):
-        """The combat posture per decision (T-330: the sim has none, its
-        score is ATTACK's)."""
+        """The combat posture per compared decision: the sim's resolver
+        replayed over the game (``_sim_posture``) against Java's."""
         _pending_or_matches(_paired(name)[3], POSTURE[name], f"{name}: posture")
 
     def test_posture_record(self, name):
@@ -506,8 +540,7 @@ class TestOnlyTheAuditedCauses:
 # "Separability"): a pending cause is active on a decision where one of its
 # fields mismatches on a kept path; a ported cause, which mismatches nowhere,
 # where Java's own value (on the decision's subset) shows it acting.
-CAUSE_FIELDS = {"T-213": ("myAttackPhysical", "rlEnemyPhys"), "T-330": ("aggressionMod",),
-                "T-331": ("positionHoldMod",)}
+CAUSE_FIELDS = {"T-213": ("myAttackPhysical", "rlEnemyPhys"), "T-331": ("positionHoldMod",)}
 CAUSE_SUBSET: dict[str, str] = {}
 PORTED = {
     # the closing incentive acts (and square-up needs it > 0)
@@ -516,6 +549,8 @@ PORTED = {
     "T-332": lambda java, sub: sub == "unmoved" and (
         (java["rlMoveDiscount"] != 1.0 and java["myAttackFiring"] != 0)
         or (java["rlTerrainDiscount"] != 1.0 and java["rlEnemyFire"] != 0)),
+    # DEFEND with her current distance in contact: the aggression term is 0
+    "T-330": lambda java, sub: java["combatPosture"] == 1.0 and java["rlCurDist"] <= 15,
 }
 # Active cause sets per compared decision (the entry's separability table)
 CAUSE_SETS = {"open": Counter({
@@ -533,7 +568,7 @@ _BF2_EXTRA_ENDS = {("BattleForce", "Locust", 0, 2, 0)}
 TERM_KNOWN = {("bf2", "myAttackFiring", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS),
               ("bf2", "rlEnemyFire", "unmoved"): KNOWN("T-410", _BF2_EXTRA_ENDS)}
 # Decisions whose every active cause is ported: utility exact on every kept path
-UTILITY_EXACT = {"open": 318}
+UTILITY_EXACT = {"open": 613}
 
 
 def _causes(sub: str, paths) -> tuple:
@@ -577,6 +612,25 @@ def test_ported_term(name, field, subset):
     ``TERM_KNOWN`` names an accepted gap."""
     _check(_measure(name)[(field, subset)], TERM_KNOWN.get((name, field, subset), MATCHES),
            f"{name}:{field}[{subset}]")
+
+
+@pytest.mark.parametrize("name", list(FIXTURES) + list(TERM_FIXTURES))
+def test_posture_replay(name):
+    """T-330's game state on every stored decision, replayed or not: the
+    sim's resolver replayed over each game (``_replayed_postures``) holds
+    Java's closing-window history and last answer (round and posture) after
+    each decision, and the sim's centroid of her units is Java's."""
+    rep = _replayed_postures(name)
+    n = Counter()
+    for d in _fixture(name)[1]:
+        p, res = d["posture"], rep[_ident(d)]
+        if p["centroid"] is not None:
+            assert centroid([tuple(c) for c in p["own"]]) == tuple(p["centroid"]), _ident(d)
+        assert res.history == dict(p["hist"]), (_ident(d), res, p)
+        assert f"{res.resolved_round}:{res.posture}" == p["last"], (_ident(d), res, p)
+        assert res.posture == p["posture"], (_ident(d), res, p)
+        n[res.posture] += 1
+    assert n == POSTURE_REPLAYED[name]
 
 
 @pytest.mark.parametrize("name", list(TERM_FIXTURES))

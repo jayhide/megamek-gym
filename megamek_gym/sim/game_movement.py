@@ -31,6 +31,7 @@ from megamek_gym.sim.princess import (
 )
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_longrange import ranked_list
+from megamek_gym.sim.princess_posture import DEFEND
 from megamek_gym.sim.princess_paths import (
     RoundPaths, candidate_end_states, candidate_paths, validate_paths,
 )
@@ -2127,6 +2128,8 @@ class MovementPhaseMixin:
                 # her behaviour when she picked (UnitBehavior.BehaviorType; the
                 # round log's record of the MoveToContact switch)
                 opp_move_info["princess_behavior"] = rec[0].behavior
+                # and her force's posture of the round (T-330)
+                opp_move_info["princess_defend"] = rec[1]["defend"]
             if (opp_move_info is not None and queue and not self.rl_unit.moved_this_phase
                     and self.rl_unit.entity_id in self._skid_avoiders):
                 # the RL unit stepped aside from this skid and Java moves it
@@ -2199,15 +2202,21 @@ class MovementPhaseMixin:
             m["index"] = i
         # PathRanker.rankPaths: her valid unit paths, or her long-range list
         # (princess_longrange.ranked_list)
-        ctx = self._princess_context(opp, rl_has_moved)
+        ctx = self._princess_context(opp, rl_has_moved, resolve_posture=False)
         opp_obs, rl_obs = obs_with_elevation(opp, self.board), obs_with_elevation(rl, self.board)
         damage_at_1 = _sum_weapon_damage(opp_obs, 1)
         crippled = rl.is_crippled()
 
         def keys_fn(moves):
+            # her posture is resolved by the round's first ranked path
+            # (BasicPathRanker.resolvePosture from calculateAggressionMod):
+            # a list with no path resolves nothing
+            if moves:
+                ctx["defend"] = self.princess_defends()
             return _order_keys(moves, opp_obs, rl_obs, self.board, self.board_hexes,
                                self.los_table, ctx["enemy_has_moved"], ctx["friends_coords"],
-                               ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"])
+                               ctx["enemy_reachable_hexes"], ctx["enemy_reachable_ends"],
+                               ctx["defend"])
 
         choice = ranked_list(opp, self.board, cands, rl_xy,
                              lambda: paths.long_paths(rl_xy, damage_at_1, crippled, occ),
@@ -2257,10 +2266,40 @@ class MovementPhaseMixin:
         my = round(sum(y for _, y in alive) / len(alive))
         return (mx, my)
 
-    def _princess_context(self, opp: Unit, rl_has_moved: bool) -> dict:
+    def _princess_positions(self) -> tuple[list, list]:
+        """The hexes her posture reads (``BasicPathRanker.deployedPositions``):
+        her units on the board, and the enemy's (none once it is destroyed)."""
+        own = [(o.x, o.y) for o in self.opp_units if not o.destroyed and o.deployed]
+        rl = self.rl_unit
+        enemies = [] if (rl.destroyed or not rl.deployed) else [(rl.x, rl.y)]
+        return own, enemies
+
+    def princess_defends(self) -> bool:
+        """Is her force's posture this round DEFEND (``princess_posture``;
+        T-330)? Resolved on the positions now when the round has no answer
+        yet, then cached for the round (every unit of hers moves under it).
+        A scripted opponent (``princess_controls_opponents`` False) has none."""
+        if not self.princess_controls_opponents:
+            return False
+        own, enemies = self._princess_positions()
+        return self.princess_posture.resolve(self.round, own, enemies, self.board) == DEFEND
+
+    def princess_defends_preview(self, enemy_xy: tuple[int, int]) -> bool:
+        """``princess_defends`` with the enemy at *enemy_xy*, committing
+        nothing: the posture of a ranking that would happen after the enemy
+        moved there (the reply oracle's hypothetical destinations)."""
+        if not self.princess_controls_opponents:
+            return False
+        own, _ = self._princess_positions()
+        return self.princess_posture.preview(self.round, own, [enemy_xy], self.board) == DEFEND
+
+    def _princess_context(self, opp: Unit, rl_has_moved: bool,
+                          resolve_posture: bool = True) -> dict:
         """Keyword arguments of ``select_move`` / ``rank_moves`` for *opp*'s
         decision: the enemy as moved or not, its reachable hexes and end
-        positions, herding, the tie-break context."""
+        positions, herding, the tie-break context, her posture
+        (``princess_defends``; *resolve_posture* False: left False for the
+        caller to resolve when it ranks)."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
         # immobile (shut down or its pilot unconscious, Entity.isImmobile), is
         # scored as moved (evaluateMovedEnemy: its actual hex, and Princess's
@@ -2293,7 +2332,8 @@ class MovementPhaseMixin:
         return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
                     enemy_reachable_hexes=enemy_reachable,
                     tie_break=self.princess_tie_break(opp),
-                    enemy_reachable_ends=enemy_ends)
+                    enemy_reachable_ends=enemy_ends,
+                    defend=self.princess_defends() if resolve_posture else False)
 
     def _perturbed_opponent_move(self, opp: Unit, moves: list[dict], rl_has_moved: bool,
                                  blocked: set | frozenset = frozenset(),

@@ -40,6 +40,7 @@ from megamek_gym.sim.princess_physical import (
     PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, path_movement_type,
     physical_context, their_kick_damage,
 )
+from megamek_gym.sim.princess_posture import THREAT_CONTACT_RANGE
 
 # Java default behavior settings (all index 5)
 _FALL_SHAME = 500.0
@@ -532,6 +533,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      cache: dict | None = None,
                      hazard: float | None = None,
                      parts: dict | None = None,
+                     defend: bool = False,
                      ) -> tuple[float, float]:
     """``(utility, expected_damage)`` of a move: Java's ``RankedPath.rank`` and
     ``RankedPath.expectedDamage`` (``BasicPathRanker.java:1086–1087``: the
@@ -592,6 +594,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     parts: when given, filled with the score's terms under Java's score-map
         names (``BasicPathRanker.rankPath``; read-only, the score is the
         same): the comparison of ``tests/test_princess_rank_terms.py``.
+    defend: her force's combat posture this round is DEFEND
+        (``princess_posture``, ``Game.princess_posture``; T-330): no
+        aggression term while she stands within 15 hexes of the enemy.
+        False (ATTACK) for callers without a game.
     """
     if cache is None:
         cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
@@ -781,7 +787,13 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     # is only used for multi-enemy "which is closest" comparison, not the value).
     if dist_to_enemy == 0:
         dist_to_enemy = 2  # Java: minimum 2 for non-infantry at same hex
-    aggression_mod = dist_to_enemy * _HYPER_AGGRESSION
+    # Under DEFEND with her CURRENT distance (not the path's) within contact
+    # range: 0 for every path of the pass (calculateAggressionMod,
+    # BasicPathRanker.java:1096-1100; T-330)
+    if defend and board.hex_distance(unit_obs["x"], unit_obs["y"], ex, ey) <= THREAT_CONTACT_RANGE:
+        aggression_mod = 0.0
+    else:
+        aggression_mod = dist_to_enemy * _HYPER_AGGRESSION
 
     # --- herdingMod = distToFriends * herdMentality (calculateHerdingMod) ---
     # The anchor: her friendly heat map's hot spot; null (no term) until her
@@ -833,6 +845,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                      closestEnemyDistance=board.hex_distance(ux, uy, ex, ey),
                      aggressionMod=aggression_mod, mutualSupportMod=herding_mod, facingMod=facing_mod,
                      utility=utility)
+        # T-330: the posture (CombatPosture ordinal) and the gate's distance
+        parts.update(combatPosture=1.0 if defend else 0.0,
+                     rlCurDist=float(board.hex_distance(unit_obs["x"], unit_obs["y"], ex, ey)))
         # T-332's inputs, on every path (the dump's rlRankTerms): the path as listed
         cov = hex_cover(board)[ux][uy] if board.in_bounds(ux, uy) else HexCover(0, False, False, 1.0)
         parts.update(rlMoveDiscount=attacker_movement_damage_discount(move, unit_obs),
@@ -890,12 +905,13 @@ def tie_break_key(move: dict, ctx: TieBreak | None) -> int:
 def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 board: Board, board_hexes: list[dict], los_table: LosTable,
                 enemy_has_moved: bool, friends_coords, enemy_reachable_hexes,
-                enemy_reachable_ends=None,
+                enemy_reachable_ends=None, defend: bool = False,
                 ) -> list[tuple[float, int, float]]:
     """Java's deterministic path-order keys per move (``RankedPath.compareTo``,
     ``RankedPath.java:88–106``): rank, then hexes moved
     (``MovePath.getHexesMoved``: forward / backward steps, not turns or
-    getting up; a jump's hexes), then expected damage — larger first."""
+    getting up; a jump's hexes), then expected damage — larger first.
+    *defend*: ``score_move_parts``'."""
     keys = []
     phys = None
     if moves and enemy_obs.get("x", -1) >= 0 and enemy_obs.get("y", -1) >= 0:
@@ -925,7 +941,7 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
             got = scored[ident] = score_move_parts(
                 m, unit_obs, enemy_obs, board, board_hexes, los_table, enemy_has_moved,
                 friends_coords, enemy_reachable_hexes, enemy_reachable_ends, phys, area, cache,
-                hazard)
+                hazard, defend=defend)
         keys.append((got[0], hexes, got[1]))
     return keys
 
@@ -937,13 +953,14 @@ def rank_moves(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                friends_coords: tuple[int, int] | None = ...,
                enemy_reachable_hexes: set[tuple[int, int]] | None = None,
                tie_break: TieBreak | None = None,
-               enemy_reachable_ends: set[tuple[int, int, int]] | None = None) -> list[int]:
+               enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
+               defend: bool = False) -> list[int]:
     """Move indices best-first in Java's path order (``PathRanker.rankPaths``'
     reverse-ordered ``TreeSet``): rank, hexes moved, expected damage, then
     ``tie_break_key``; ``rank_moves(...)[0] == select_move(...)``."""
     keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                        enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                       enemy_reachable_ends)
+                       enemy_reachable_ends, defend)
     full = [(-r, -h, -d, -tie_break_key(m, tie_break)) for (r, h, d), m in zip(keys, moves)]
     # sorted() is stable: with tie_break=None the first of fully tied moves leads
     return sorted(range(len(moves)), key=lambda i: full[i])
@@ -957,7 +974,7 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
                 enemy_reachable_hexes: set[tuple[int, int]] | None = None,
                 tie_break: TieBreak | None = None,
                 enemy_reachable_ends: set[tuple[int, int, int]] | None = None,
-                keys: list | None = None) -> int:
+                keys: list | None = None, defend: bool = False) -> int:
     """Princess's move: the first path of Java's order (``PathRanker.getBestPath``
     = ``TreeSet.first()`` under ``Collections.reverseOrder()``, PathRanker.java:124,
     286): the highest rank, then the most hexes moved, then the most expected
@@ -978,7 +995,7 @@ def select_move(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     if keys is None:
         keys = _order_keys(moves, unit_obs, enemy_obs, board, board_hexes, los_table,
                            enemy_has_moved, friends_coords, enemy_reachable_hexes,
-                           enemy_reachable_ends)
+                           enemy_reachable_ends, defend)
     best = max(keys)
     tied = [i for i, k in enumerate(keys) if k == best]
     if len(tied) == 1 or tie_break is None:

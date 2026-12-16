@@ -434,13 +434,14 @@ class TestMeasurement:
     def test_data_file_reproduces_the_tool(self, hx, monkeypatch):
         """Two hexes of one strip re-measured with the file's settings give the
         stored counts exactly (Downtown Jenner, south: one cut, one kept).
-        The file was measured before Princess's closing incentive (T-214) and
-        unmoved-enemy discounts (T-332): re-measured under that rank
-        (``pre_merge``'s ``closing`` and ``unmoved`` switches) until
+        The file was measured before Princess's closing incentive (T-214),
+        unmoved-enemy discounts (T-332) and combat posture (T-330): re-measured
+        under that rank (``pre_merge``'s ``closing``, ``unmoved`` and
+        ``posture`` switches; each hex differs without ``posture``) until
         the file is re-measured after the rank-term batch (TODO.md T-400; with
         it: 143 and 119 games, one more each than stored)."""
         from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True)
+        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
         from tools.analysis.princess_start_hexes import (
             JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())

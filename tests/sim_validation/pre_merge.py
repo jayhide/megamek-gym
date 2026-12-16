@@ -28,6 +28,13 @@ records that use it.
   that disagree under them ask for it (each with its
   ``test_the_merged_unmoved_rule_differs``); the merged Java's rule is pinned
   by ``tests/test_princess_rank_terms.py``.
+* ``posture`` (T-330, off unless asked): Princess without upstream's combat
+  posture (``Game.princess_defends`` / ``princess_defends_preview`` False:
+  ATTACK every round, the aggression term on every path). Only game-level
+  replays need it; the stored old-Java decision sets score single decisions
+  through ``princess`` directly, under ATTACK (``defend`` False), the old
+  Java's only rule. The merged rule is pinned by
+  ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_posture.py``.
 """
 from __future__ import annotations
 
@@ -53,6 +60,10 @@ _OWN_SPEC = {
                           "attacker_movement_damage_discount"),
     "NEW_TERRAIN_DISCOUNT": (princess, "incoming_fire_terrain_discount", princess.__name__,
                              "incoming_fire_terrain_discount"),
+    "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
+                    "MovementPhaseMixin.princess_defends"),
+    "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
+                            game_movement.__name__, "MovementPhaseMixin.princess_defends_preview"),
 }
 _OWN: dict = {}
 
@@ -132,10 +143,26 @@ def old_incoming_fire_terrain_discount(board, x, y) -> float:
     return 1.0
 
 
+def _old_princess_defends(self) -> bool:
+    """The pre-merge Princess: no posture (ATTACK)."""
+    return False
+
+
+def _old_princess_defends_preview(self, enemy_xy) -> bool:
+    """The pre-merge Princess: no posture (ATTACK)."""
+    return False
+
+
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
-                    unmoved: bool = False) -> None:
+                    unmoved: bool = False, posture: bool = False) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if posture:
+        if _in_force("NEW_DEFENDS"):
+            m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _old_princess_defends)
+        if _in_force("NEW_DEFENDS_PREVIEW"):
+            m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview",
+                      _old_princess_defends_preview)
     if closing and _in_force("NEW_CLOSING"):
         m.setattr(princess, "close_range_incentive", old_close_range_incentive)
     if unmoved:
@@ -168,6 +195,14 @@ def merged_rules(m) -> None:
         m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
     merged_unmoved(m)
+    merged_posture(m)
+
+
+def merged_posture(m) -> None:
+    """The merged Java's combat posture alone with the ``monkeypatch`` *m*
+    (T-330)."""
+    m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _own("NEW_DEFENDS"))
+    m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview", _own("NEW_DEFENDS_PREVIEW"))
 
 
 def merged_unmoved(m) -> None:
