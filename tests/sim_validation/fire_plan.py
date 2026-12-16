@@ -78,6 +78,13 @@ FIRE_PLAN_FIXTURES = {
                                            damage="none", ammo=[1, 0], port=181),
     "fire_plan_locust_pooled": dict(rl=LCT, opp=LCT, seed=4, facing="any", heat="natural",
                                     damage="none", ammo=[2], port=182),
+    # seed 19 (T-530): round 3 both shots run along a divided line, heavy
+    # woods on one side, the target's cover on the other; Java takes the woods
+    # side only (LosEffects.losDivided), the sim added the cover too and its
+    # 13 fired nothing where Java's 12 fires the Small Laser.
+    # Conftest port 184. docs/experiments/2026-12-16-jumped-target-tohit.md
+    "fire_plan_urbanmech_divided": dict(rl=URBIE, opp=URBIE, seed=19, facing="any", heat="hot",
+                                        damage="low_ammo", port=184),
 }
 
 

@@ -1463,6 +1463,38 @@ class LosTable:
             hit = cache[key] = los_only(board, x1, y1, src_abs, x2, y2, tgt_abs)
         return hit
 
+    def fire_effects(self, x1: int, y1: int, a_abs: int, a_height: int,
+                     x2: int, y2: int, t_abs: int, t_height: int) -> tuple[bool, int, bool]:
+        """``effects`` as Java's to-hit reads the line (``firing.unit_fire_los``):
+        on a divided line one side is taken whole, its value counting the
+        target's partial cover (``java_los``; ``LosEffects.losDivided``,
+        LosEffects.java:1290-1466), so the cover of the side not taken never
+        counts and the side taken brings its own woods. ``effects`` (the
+        observation's line, the table) takes the worse woods and either side's
+        cover. Straight lines, and lines drawn underwater (``java_los`` does
+        not model them), are ``effects``. The modifier includes the target
+        hex's woods, as ``compute_terrain_modifier``. Cached by both tops and
+        heights. T-530 / T-023."""
+        if _degree(x1, y1, x2, y2) % 60 != 30:
+            return self.effects(x1, y1, a_abs, x2, y2, t_abs, t_height > 0)
+        cache = self.__dict__.get("_fire_cache")
+        if cache is None:
+            cache = self.__dict__["_fire_cache"] = {}
+        key = (x1, y1, a_abs, a_height, x2, y2, t_abs, t_height)
+        hit = cache.get(key)
+        if hit is None:
+            board = self.board
+            if _water_rules(board, x1, y1, a_abs, x2, y2, t_abs) is not False:
+                hit = self.effects(x1, y1, a_abs, x2, y2, t_abs, t_height > 0)
+            else:
+                jl = java_los(board, x1, y1, a_abs, a_height, x2, y2, t_abs, t_height,
+                              both_inside=False)
+                t = board._terr[x2][y2]
+                tw = 1 if t == Terrain.LIGHT_WOODS else 2 if t == Terrain.HEAVY_WOODS else 0
+                hit = (jl.has_los(), jl.light + 2 * jl.heavy + jl.levels + tw, jl.tcover)
+            cache[key] = hit
+        return hit
+
     def effects_inside(self, x1: int, y1: int, a_abs: int, a_height: int,
                        x2: int, y2: int, t_abs: int, t_height: int) -> tuple[bool, int, bool, int]:
         """(line of sight, modifier, target partial cover, ``thruBldg``) for
