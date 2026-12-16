@@ -310,10 +310,13 @@ def test_admit_waits_for_the_budget_and_goes_when_a_job_ends(reg, monkeypatch):
         _reap(first)
 
 
-def _ticket(reg, proc, cap, label, age=0.0):
-    """A waiting request of *proc* (another process), *age* seconds old."""
+def _ticket(reg, proc, cap, label, age=0.0, wait=None):
+    """A waiting request of *proc* (another process), *age* seconds old, with
+    its own admission bound *wait* (None: a ticket that does not record one)."""
     t = {"pid": proc.pid, "start": ws._proc_start(proc.pid), "cap": cap,
          "label": label, "kind": "job", "t": time.time() - age}
+    if wait is not None:
+        t["wait"] = wait
     (reg / "queue" / f"{time.time_ns() - int(age * 1e9):020d}-{proc.pid}").write_text(json.dumps(t))
 
 
@@ -362,6 +365,49 @@ def test_a_head_that_has_waited_long_reserves_the_room(reg, monkeypatch):
         assert done and done[0][1] == 1 * GB
     finally:
         _reap(running, older)
+
+
+def test_a_waiting_lane_never_reserves_the_room(reg, monkeypatch):
+    """Review 2, finding 1: a waiter with the lanes' long bound
+    (`LANE_ADMIT_WAIT`) never reserves: a younger job that fits starts at
+    once, however long the lane has waited (it used to hold the room for up to
+    4 h, so every pytest session behind a third training lane gave up)."""
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    ws.state_dir()
+    running, lane = _sleeper(), _sleeper()
+    try:
+        _register(reg, "megamek-other-train-1.scope", 8 * GB, running.pid)
+        _ticket(reg, lane, 8 * GB, "lane", age=ws.RESERVE_AFTER + 20, wait=ws.LANE_ADMIT_WAIT)
+        t0 = time.monotonic()
+        unit, cap = ws.admit(1 * GB, label="unit-suite", kind="unit-suite", cmd=["x"], poll=0.05,
+                             log=lambda s: None, wait=3)
+        assert cap == 1 * GB and time.monotonic() - t0 < 2
+    finally:
+        _reap(running, lane)
+
+
+def test_only_a_short_waiter_reserves_and_not_beyond_its_bound(reg, monkeypatch):
+    """Review 2, finding 1, the other side: a waiter with the interactive bound
+    (`ADMIT_WAIT`) still reserves the room against younger requests once it
+    has waited `RESERVE_AFTER`; a reservation lapses when its holder has
+    waited longer than the interactive bound, so none outlives it."""
+    monkeypatch.setenv(ws.BUDGET_ENV, "10")
+    ws.state_dir()
+    running, short = _sleeper(), _sleeper()
+    said = []
+    try:
+        _register(reg, "megamek-other-job-1.scope", 8 * GB, running.pid)
+        _ticket(reg, short, 9 * GB, "short", age=ws.RESERVE_AFTER + 1, wait=ws.ADMIT_WAIT)
+        with pytest.raises(ws.AdmissionTimeout):
+            ws.admit(1 * GB, label="young", cmd=["x"], poll=0.05, log=said.append, wait=0.5)
+        assert any("reserved for short" in s for s in said), said
+        for f in (reg / "queue").iterdir():
+            f.unlink()
+        _ticket(reg, short, 9 * GB, "stale", age=ws.ADMIT_WAIT + 1, wait=ws.ADMIT_WAIT)
+        unit, cap = ws.admit(1 * GB, label="young", cmd=["x"], poll=0.05, log=lambda s: None, wait=3)
+        assert cap == 1 * GB
+    finally:
+        _reap(running, short)
 
 
 def test_an_older_request_that_fits_goes_first(reg, monkeypatch):

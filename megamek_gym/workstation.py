@@ -81,6 +81,9 @@ POLL = 2.0
 #: How long a job waits for admission before it gives up (exit `EX_TEMPFAIL`).
 ADMIT_WAIT = 600.0
 #: An older request that has waited this long reserves the room: nothing younger starts before it.
+#: Only a request whose own wait bound is at most `ADMIT_WAIT` (an interactive
+#: one) reserves, and only until it has waited `ADMIT_WAIT`: a lane's long wait
+#: (`LANE_ADMIT_WAIT`) never holds the room (`_blocker`).
 RESERVE_AFTER = 180.0
 #: The admission bound of a training queue's lanes: a detached queue has nobody
 #: waiting at a terminal, so its lanes wait long; one that gives up fails its
@@ -512,10 +515,14 @@ def _blocker(cap, mine, tickets, used, budget, now):
 
     The rule: a request starts when its cap fits beside the live jobs' caps,
     unless an older waiting request also fits now (it goes first, at its next
-    poll) or an older one has waited `RESERVE_AFTER` (it holds the room: until
-    it starts or gives up, nothing younger does, so the jobs that end make room
-    for it instead of being refilled). A young head that cannot start (a large
-    request, a clamped one that needs an empty machine) holds nothing up."""
+    poll) or an older one with the interactive bound (its own wait at most
+    `ADMIT_WAIT`) has waited `RESERVE_AFTER` (it holds the room: until it
+    starts or gives up, nothing younger does, so the jobs that end make room
+    for it instead of being refilled). A request with a longer bound (a
+    training lane, `LANE_ADMIT_WAIT`) never reserves: it takes room when room
+    is free; and a reservation lapses once its holder has waited `ADMIT_WAIT`,
+    so none outlives the interactive bound. A young head that cannot start (a
+    large request, a clamped one that needs an empty machine) holds nothing up."""
     if used + cap > budget:
         return f"budget {fmt_size(budget)}, in use {fmt_size(used)}"
     for name, t in tickets:
@@ -525,9 +532,10 @@ def _blocker(cap, mine, tickets, used, budget, now):
         ocap = min(t.get("cap", 0), budget)
         if used + ocap <= budget:
             return f"the older request {who} goes first"
-        if now - t.get("t", now) >= RESERVE_AFTER:
+        age = now - t.get("t", now)
+        if t.get("wait", ADMIT_WAIT) <= ADMIT_WAIT and RESERVE_AFTER <= age <= ADMIT_WAIT:
             return (f"the room is reserved for {who} ({fmt_size(ocap)}, waiting "
-                    f"{now - t.get('t', now):.0f}s)")
+                    f"{age:.0f}s)")
     return None
 
 
@@ -548,7 +556,7 @@ def admit(cap, label="", kind="job", cmd=(), poll=POLL, log=_warn, memavail_wait
         cap = budget
     d = state_dir()
     me = {"pid": os.getpid(), "start": _proc_start(os.getpid()), "cap": cap,
-          "label": label, "kind": kind, "t": time.time()}
+          "label": label, "kind": kind, "t": time.time(), "wait": wait}
     mine = f"{time.time_ns():020d}-{os.getpid()}"
     ticket = os.path.join(d, "queue", mine)
     with open(ticket, "w") as f:
