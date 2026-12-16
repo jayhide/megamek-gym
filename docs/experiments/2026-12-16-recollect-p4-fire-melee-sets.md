@@ -2,10 +2,10 @@
 
 > **Bottom line** — *T-208 P4: fire / melee / physical sets on the merged Java* · kind `validation` · verdict `measured`
 > **Q:** Do the building fire, sprint, Princess melee and physical replays still hold once their stored Java sets come from the merged upstream Java?
-> **A:** Re-collected all 7 sets on megamek 6463b6e96d, no pre_merge left. Exact but for pinned cases: T-213 66 + T-170 8 melee choices, T-661 3 physical games, T-660 1 sprint move. Engine-slot control has no game (T-663).
+> **A:** Yes: 7 sets re-collected on megamek 6463b6e96d, no pre_merge left; three sim rules ported (T-213, T-660, T-661), so all exact but 8 Princess pushes (T-170). 15 game_hash games moved (dice order).
 
 Date: 2026-12-16 · Status: concluded
-Git: megamek-gym `recollect-p4` (base `ad08005`), megamek `6463b6e96d` (read-only)
+Git: megamek-gym `recollect-p4` (base `ad08005`), the rule fixes on `fix-p4-rules` (`7341fb8`), integrated on `integ-1216d`; megamek `6463b6e96d` (read-only)
 
 ## What was re-collected
 
@@ -35,14 +35,55 @@ needed.
 No test reads `pre_merge` any more. Removed: `test_buildings_fire`'s `OLD_JAVA_RULE_DUELS` and its control,
 `test_buildings_same`'s pre-merge autouse fixture, and `test_princess_melee`'s `OLD_JAVA_RULES` and old-rule control.
 The breach part of `test_overshoot_replays` is corpus-derived and keeps `pre_merge_rules(cover=False)` (T-350).
-Every comparison is exact. Where a mismatch remains, it is pinned to its exact count and owner:
+Every comparison is exact. The re-collection first left four classes of mismatch; three were sim rules, ported on
+`fix-p4-rules` (next section). What remains is pinned to its exact count and owner:
 
 | Owner | Set | Pinned |
 |---|---|---|
-| T-213 | princess melee | 66 of 616 choices score on a different location table. The merged Java scores on absolute levels (`elevation + hex level`, PhysicalCalculator.java:448-454); the sim scores on elevations. The test checks that each of the 66 is such a decision. Scoring the sim at absolute levels (a test-side patch) leaves only the 4 plain pushes |
-| T-170 | princess melee | Princess chooses a push on 8 decisions (4 plain, 4 `hip`). Pushes are not ported |
-| T-661 (new) | physical treb | 3 games (g11_s112, g27_s128, g61_s162). The pilot went unconscious earlier in the phase. At the end-of-phase fall, Java's roll to avoid pilot damage is an automatic failure; the sim's is a target number (10 / 12) |
-| T-660 (new) | sprint | 1 move, Downtown:Locust:3:6: a basement fall in a skid. The sim's avoid roll is 7 because it includes this move's +2 "Sprinting"; Java's is 5 |
+| T-170 | princess melee | Princess chooses a push on 8 decisions (4 plain, 4 `hip`). Pushes are not ported (`test_princess_melee.CHOICE_KNOWN`) |
+
+Closed by the ports: T-213 (66 melee choices), T-661 (3 physical games, now the `unconscious-avoid` seeded control),
+T-660 (1 sprint move). T-663 (no stored game reaches the engine-slot rule) is closed by a live fixture,
+`physical_engine_slots` in `test_val_physical_exchange` (two engine hits and the gyro injected on the server's copy,
+a coverage floor, the seeded control `engine_slots_closed_at_three`); the stored set's control stays pinned to no game.
+
+## Sim rules changed (`fix-p4-rules`)
+
+| Rule | Java | Sim change | Behaviour that moves |
+|---|---|---|---|
+| T-213 | Princess scores her physical attacks on the location table of the units' absolute levels, `Entity.getElevation()` + hex level (PhysicalCalculator.java:448-467, 505-516) | `melee._scoring_tables`, for `physical_options` and `building_attack_options` (was elevations above the hex surfaces) | Princess's kick / punch choice wherever the two differ: adjacent hexes one level apart (hills, pits, buildings). With it the expected-damage reward's `opp_melee_expected` term (her chosen attack, `game_combat`) and the RL unit's choice under `rl_physical: princess`. The table an attack resolves on is unchanged |
+| T-660 | a fall without a roll of its own during the unit's move takes `getBasePilotingRoll()`, which reads `Entity.moved`: the pre-move type until the move ends (MovePathHandler.java:1116, 1279) | `Unit.moved_before_move` set around `_execute_move`; `crew.fall_avoid_target` reads `Unit.java_moved()` for a rollless fall | a basement fall during a sprint's skid avoids pilot damage at 5, not 7 (no +2 "Sprinting") |
+| T-661 | an unconscious pilot's roll to avoid a fall's pilot damage is an automatic failure, checked when the roll is made (TWGameManager.java:25309-25312) | `crew.avoid_target_now` in `pilot_avoid_fall_damage`, every fall of the sim | an unconscious pilot falling takes the hit without a roll, so the two dice it used to draw are not drawn: **dice order shifts for the rest of the game** in ordinary games, not only the 3 stored ones |
+
+Latent edge left: a basement fall in a sprint's further turn after a failed get-up (Java's `moved` is then the first
+turn's type, the sim's `moved_before_move` spans both turns): TODO.md T-671.
+
+### Game-log hashes
+
+`tools/validation/game_hash.py check` on the merged tree: 12 of 320 default games and 3 of 88 long games changed
+(locust_desert 1000, locust_grass 1004 / 1006, jenner_grass 1006, jenner_woodland 1007, preta_downtown 1006,
+preta_woodland 1000, treb_grass 1007, hbk_woodland 1007, jenner_bf2_jumpaction 1000, jenner_downtown_sprint 1006,
+preta_woodland_reply 1000; locust_bf2_long 1001, hbk_downtown_long 1003 / 1004). Attribution by undoing each rule
+in the moved games: with all three undone every game is back on the old digest (nothing else moved); with T-661 alone
+undone, all 15 are back; with T-213 alone undone, none. Each moved game has exactly one unconscious-pilot fall where
+the rule changes the target (5-10 → automatic failure); the T-213 table differences logged in 6 of them fall after
+the divergence. T-213 and T-660 move no reference game. Both references re-recorded on `integ-1216d` (sim
+`14e5c70`), compiled and pure-Python pathfinder forms identical.
+
+### Parity gate
+
+`outcome_parity.py gate --workers 4` on `integ-1216d` (`8d4e1c1`, 61 cells, 25,000 sim games, 694 s) flags 12 groups,
+the same 12 with the same verdicts as on `fix-p4-rules` and on its base `ad08005` (the review's runs):
+
+- BRANCH (6): Princess City (Downtown) Locust, Preta, Trebuchet, UrbanMech; Princess Woodland Preta, UrbanMech.
+- MOVED (6): dual Jenner BattleForce 2; Princess Downtown Hunchback; Princess Jenner BattleForce 2 `park3-13`; Princess
+  Jenner Woodland `park6-5`; Princess Trebuchet Woodland; Princess UrbanMech BattleForce 2.
+
+Cause of all 12: TODO.md T-581, the accepted table's cells are old-Java references while the sim carries the Princess
+ports and the divided-line fire rule (dual Jenner BattleForce 2: the T-212 / T-340 ports); not re-recorded here. This
+branch's rules move no group: against the branch and base runs every gap is within 0.2 points except Princess
+Downtown Jenner (1.3, `ok`), Downtown UrbanMech (0.7), Locust (0.4) and Trebuchet (0.2), the Downtown / Jenner cells
+master's roof-step port (T-640 / T-641, merged since `ad08005`) moves.
 
 ## Coverage before → after
 
@@ -71,10 +112,25 @@ Every comparison is exact. Where a mismatch remains, it is pinned to its exact c
   - Left-punch phases placed under Java's order 19 → 30. The one-roll control places 11 of them, chance level
     (2e-15).
   - Right punches 10 → 5, kicks 14 → 4.
-  - The stream explosions now carry Java's terminal state, so there are 0 records-only; the old two-bin chain is gone.
-  - `test_cluster_table_java` now has 51 missile records, all SRM 6; the earlier 45 included 3 SRM 4.
+  - The stream explosions now carry Java's terminal state, so there are 0 records-only.
+- **Cluster table.** `test_cluster_table_java` reads 56 missile records: 51 SRM 6 from the re-collected sets (the
+  earlier 45 included 3 SRM 4, which the new sets lack) and 5 SRM 4 from a new small set,
+  `tools/validation/cluster_states.py` → `tests/data/cluster_states.json.gz`, with a floor of one record per rack
+  size a supported unit carries.
+
+### Coverage lost in the re-collection
+
+Floors were met everywhere, but these classes have fewer or no stored cases now:
+
+- Building fire: "blocks the shot" 15 → 5 and hit table "4" 19 → 6 (both at their floors), partial cover 70 → 32.
+- Physical stream: right punches 10 → 5, kicks 14 → 4.
+- The stored Hunchback chained two-bin explosion (`physical_preta_hunchback_2` round 12) is gone; the record order
+  of a two-bin chain is checked on constructed records only (`test_physical_replay_games::test_chain_explosion_nests`).
+- The nested-search case `w4_g10_s1` (a roll before a fall's explosion and the explosion's own rolls, the old set's
+  round 6) is constructed only (`_PUNCH_THEN_FALL`); no stored game of the new set is named for it.
 
 ## Not done
 
-- No injected-state game for the engine-slot control (T-663).
-- The fixes themselves (T-213, T-170, T-660, T-661) are out of scope: no sim code was changed.
+- Pushes (T-170), clubs (T-171): not ported.
+- The stored physical set has no game for the engine-slot control (covered live instead, above).
+- The parity gate's accepted table is not re-recorded (T-581).
