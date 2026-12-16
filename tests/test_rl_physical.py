@@ -674,9 +674,13 @@ def test_clone_carries_mode_not_hook_and_plays_the_phase_alone():
         g.reset(seed=s)
         while not (g.terminated or g.truncated):
             n = len(seen)
+            played = g.round
             g.step(_toward(g))
             if len(seen) > n:
-                post = g.round_log[-1]["phase_snapshots"]["post_physical"]
+                # the round just played: round_log[-1], or [-2] when the
+                # opponents already opened the next round (game.py round log)
+                entry = next(e for e in g.round_log if e["round"] == played)
+                post = entry["phase_snapshots"]["post_physical"]
                 twin = seen[-1]
                 assert [twin.rl_unit.to_obs_dict(), *[o.to_obs_dict() for o in twin.opp_units]] \
                     == post

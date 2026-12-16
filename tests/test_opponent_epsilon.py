@@ -52,8 +52,7 @@ def _key(m):
 
 
 def _ctx(game, opp):
-    return dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set(),
-                tie_break=game.princess_tie_break(opp))
+    return dict(enemy_has_moved=True, friends_coords=None, enemy_reachable_hexes=set())
 
 
 class TestSelection:

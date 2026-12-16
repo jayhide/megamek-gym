@@ -312,10 +312,10 @@ class TestPrincessWithALegGone:
         Not asserted: that she tries every round, or that the sim's Princess
         does. On one leg every option is in the hex and standing ties with
         staying down in her ranking, in Java and in the sim; Java breaks the
-        tie on ``RankedPath.hashCode`` (RankedPath.java:107, arbitrary: in 18
-        such decisions read from six Java logs she stood 16 times); the sim on
-        its stand-in for that key, a uniform pick among the tied moves (she
-        stands in about 3 of 4; ``test_princess_tie_break.py::TestOneLeg``)."""
+        tie on the path ranked first (upstream ``RankedPath`` creation order;
+        before, on ``hashCode``: in 18 such decisions read from six old-Java
+        logs she stood 16 times); the sim on the first of her list, a stand
+        (``test_princess_tie_break.py::TestOneLeg``)."""
         steps = _obs(princess_legged_trace)
         n = 0
         prev = None

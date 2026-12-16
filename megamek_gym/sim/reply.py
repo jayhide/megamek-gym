@@ -1,10 +1,9 @@
 """Princess-reply prediction for per-destination observation channels.
 
-The sim's Princess is deterministic given the game (her last tie-break key,
-``princess.tie_break_key``, is keyed by the game's ``princess_tie_seed``, the
-round and the unit, and this module passes the same context), so her movement
-reply to any destination the RL unit might pick is computable at observation
-time.
+The sim's Princess is deterministic given the game (a full tie goes to the
+first path of her list, as Java's ``RankedPath`` creation order), so her
+movement reply to any destination the RL unit might pick is computable at
+observation time.
 ``predict_replies`` returns, for every reachable RL destination hex, the
 enemy's predicted position at the firing phase and the exchange that
 follows from it:
@@ -246,7 +245,6 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
             om = cands[select_move(cands, opp_obs, e_obs, board, game.board_hexes, los,
                                    enemy_has_moved=True, friends_coords=anchor,
                                    enemy_reachable_hexes=set(),
-                                   tie_break=game.princess_tie_break(opp),
                                    keys=choice.keys)]
             if ghost:
                 opp_g = ghost_at(opp, om["dest_x"], om["dest_y"], hx, hy, by_hex, board)

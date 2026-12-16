@@ -320,12 +320,13 @@ JENNER = "Jenner JR7-D"
 # these games changes the pins, not the rule checked. The Hunchback's moved
 # with the upstream melee and crippled rules (port-melee-getup, T-209 /
 # T-301): seeds 0-1000
-# rescanned, 624 is the first heat ending.
+# rescanned, 624 is the first heat ending. Princess's tie-break port (T-335)
+# moved all four: seeds 0-1499 rescanned, the first game of each kind.
 LATE_ENDINGS = [
-    pytest.param(URBIE, 258, "right_punch", id="urbie-right-punch-258"),
-    pytest.param(HBK, 624, "heat", id="hbk-heat-624"),
-    pytest.param(JENNER, 251, "heat", id="jenner-heat-251"),
-    pytest.param(URBIE, 274, "heat", id="urbie-heat-274"),
+    pytest.param(URBIE, 498, "right_punch", id="urbie-right-punch-498"),
+    pytest.param(HBK, 1448, "heat", id="hbk-heat-1448"),
+    pytest.param(JENNER, 50, "heat", id="jenner-heat-50"),
+    pytest.param(URBIE, 435, "heat", id="urbie-heat-435"),
 ]
 
 

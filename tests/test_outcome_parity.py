@@ -238,9 +238,11 @@ class TestSim:
         princess-unmoved: her moves change, so the seeded games do; seed 291,
         round 3 of 7, from the merge of her herding anchor, 2026-11-27; seed
         214, round 23 of 27, after the pilot-damage merge; seed 120 on the
-        herding branch alone; seed 131 before both)."""
-        r = op.play_sim_game(CELL, 120)
-        assert r["sides"]["opp"]["leg_round"] == 7 and r["rounds"] == 9
+        herding branch alone; seed 131 before both). Seed 156, round 21 of
+        29, since her tie-break port (T-335, 2026-12-16: her full ties go to
+        the first path of her list; seed 149 loses a leg in its last round)."""
+        r = op.play_sim_game(CELL, 156)
+        assert r["sides"]["opp"]["leg_round"] == 21 and r["rounds"] == 29
         assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):

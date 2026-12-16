@@ -1448,24 +1448,5 @@ def ranked_list(unit: Unit, board: Board, unit_paths: list[dict],
             keys = keys_fn(valid)
         # else she got her unit paths back: the same validation and ranking
         # as the first pass, i.e. the list and keys at hand
-    if state["lr"] is not None and state["lr"].result == "long":
-        valid = _number_copies(valid)
     return Choice(valid, keys, state["behavior"], no_valid, state["lr"])
 
-
-def _number_copies(paths: list[dict]) -> list[dict]:
-    """The long-range list with every repeat of an end state numbered
-    (``"copy"``: 1 for the second entry of the same end hex, facing, MP,
-    hexes moved and jump flag, 2 for the third, ...), for the stand-in of the
-    last key of Java's path order (``princess.tie_break_key``): Java ranks
-    each entry as a path of its own. Entries that get a number are copies of
-    the dicts."""
-    seen: dict = {}
-    out = []
-    for m in paths:
-        ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m.get("hexes_moved", 0),
-                 bool(m.get("is_jump")), bool(m.get("prone")), m.get("bfs_pass"))
-        k = seen.get(ident, 0)
-        seen[ident] = k + 1
-        out.append(dict(m, copy=k) if k else m)
-    return out

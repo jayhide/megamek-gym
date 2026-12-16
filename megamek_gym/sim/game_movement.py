@@ -27,7 +27,7 @@ from megamek_gym.sim.movement import (
 )
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.princess import (
-    TieBreak, _order_keys, _sum_weapon_damage, rank_moves, select_move,
+    _order_keys, _sum_weapon_damage, rank_moves, select_move,
 )
 from megamek_gym.sim.princess_heatmap import move_weight
 from megamek_gym.sim.princess_longrange import ranked_list
@@ -2260,7 +2260,7 @@ class MovementPhaseMixin:
     def _princess_context(self, opp: Unit, rl_has_moved: bool) -> dict:
         """Keyword arguments of ``select_move`` / ``rank_moves`` for *opp*'s
         decision: the enemy as moved or not, its reachable hexes and end
-        positions, herding, the tie-break context."""
+        positions, herding."""
         # Java BasicPathRanker.evaluateAsMoved: an enemy that has moved, or is
         # immobile (shut down or its pilot unconscious, Entity.isImmobile), is
         # scored as moved (evaluateMovedEnemy: its actual hex, and Princess's
@@ -2292,7 +2292,6 @@ class MovementPhaseMixin:
             friends_coords = self._compute_opp_friends_coords(exclude=opp)
         return dict(enemy_has_moved=as_moved, friends_coords=friends_coords,
                     enemy_reachable_hexes=enemy_reachable,
-                    tie_break=self.princess_tie_break(opp),
                     enemy_reachable_ends=enemy_ends)
 
     def _perturbed_opponent_move(self, opp: Unit, moves: list[dict], rl_has_moved: bool,
@@ -2382,9 +2381,3 @@ class MovementPhaseMixin:
         if hm is not None and self.princess_controls_opponents:
             hm.end_phase({i: None if o.destroyed or not o.deployed else (o.x, o.y)
                           for i, o in enumerate(self.opp_units)})
-
-    def princess_tie_break(self, opp: Unit) -> TieBreak:
-        """Context of ``opp``'s move decision this round for the last key of
-        Princess's path order (``princess.tie_break_key``)."""
-        return TieBreak(getattr(self, "princess_tie_seed", 0), self.round,
-                        self.opp_units.index(opp))

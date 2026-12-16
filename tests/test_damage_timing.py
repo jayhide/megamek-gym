@@ -515,13 +515,14 @@ def test_observation_flag_of_a_blown_off_limbs_weapon():
 # Seeded Jenner mirror games (random legal moves, max 40 rounds) that end with
 # damage taken in their last phase still marked hit: seed -> what is pending
 # (unit index 0 = RL, 1 = opponent; weapons hit, jets hit per location).
-# Seed 39 since the ammunition-explosion damage port (2026-12-15): the
-# opponent's right-torso bin explodes in the last phase and the rest of it
-# goes into the center torso, whose critical roll hits the SRM 4 and a jet
-# there (until then the explosion stopped in the right torso: {RT: 2} only).
+# Seeds 83 and 78 since Princess's tie-break port (T-335, 2026-12-16: her
+# full ties go to the first path of her list, which changed these games; the
+# seeds before were 39 and 137). Pending on the opponent: seed 83 the SRM 4,
+# a center-torso jet and two right-torso jets (39's pattern); seed 78 the
+# SRM 4 and a center-torso jet (137's).
 TERMINAL_PENDING = {
-    39: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
-    137: {1: ((4,), {Location.CT: 1})},
+    78: {1: ((4,), {Location.CT: 1})},
+    83: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
 }
 
 

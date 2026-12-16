@@ -1469,6 +1469,9 @@ class TestMovesThroughBuildings:
         me.place(3, 6, 0)
         me.facing = 0
         me.prone = False
+        # back on its start hex: reset() may have moved it first (Princess's
+        # choice on this board is no rule of the tests below)
+        you.place(0, 0, 0)
         return g, b, me, you
 
     def _move(self, me, b, you, dest, path):

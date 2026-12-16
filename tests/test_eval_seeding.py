@@ -148,16 +148,18 @@ def test_episode_k_does_not_depend_on_earlier_episodes(records, ckpt):
 # only when a sim / Princess change moves seeded games, as game_hash.py's pins.
 # Re-recorded with the ammunition-explosion damage port (2026-12-15): the fourth
 # greedy game and the first sampled one have an explosion, so they (and the
-# sampled games after it, one stream) are new trajectories.
+# sampled games after it, one stream) are new trajectories. Re-recorded with
+# Princess's tie-break port (T-335, 2026-12-16): her full ties go to the first
+# path of her list, all eight games are new trajectories.
 STREAM_PIN = {
-    "stream": [{"return": -4.7929, "length": 4, "result": "DRAW"},
-               {"return": 0.0731, "length": 4, "result": "DRAW"},
-               {"return": -1.866, "length": 4, "result": "DRAW"},
-               {"return": 9.55, "length": 4, "result": "WIN"}],
-    "stream_sampled": [{"return": -10.775, "length": 4, "result": "LOSS"},
-                       {"return": -8.9115, "length": 4, "result": "LOSS"},
-                       {"return": -3.3788, "length": 4, "result": "DRAW"},
-                       {"return": -1.7929, "length": 4, "result": "DRAW"}],
+    "stream": [{"return": -2.5, "length": 4, "result": "DRAW"},
+               {"return": -0.0276, "length": 4, "result": "DRAW"},
+               {"return": -1.684, "length": 4, "result": "DRAW"},
+               {"return": 0.1224, "length": 4, "result": "DRAW"}],
+    "stream_sampled": [{"return": -2.9538, "length": 4, "result": "DRAW"},
+                       {"return": -1.6615, "length": 4, "result": "DRAW"},
+                       {"return": -2.1429, "length": 4, "result": "DRAW"},
+                       {"return": -1.2955, "length": 4, "result": "DRAW"}],
 }
 
 
@@ -228,7 +230,6 @@ def test_reset_episode_reseeds_every_env_stream():
         assert a._game.rng.getstate() == b._game.rng.getstate()
         assert a._deploy_rng.getstate() == b._deploy_rng.getstate()
         assert a._pred_correct_rng.getstate() == b._pred_correct_rng.getstate()
-        assert a._game.princess_tie_seed == b._game.princess_tie_seed
         assert a._game.deploy_hexes == b._game.deploy_hexes
     finally:
         a.close()

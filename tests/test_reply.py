@@ -180,14 +180,15 @@ class TestPrediction:
         """The same with the TacOps sprinting option on (``allow_sprint``):
         ``predict_replies`` passes the option to her lists
         (``RoundPaths`` / ``ranked_list``), so the predicted reply is her
-        move, sprints included (5 of 39 compared rounds in which she
-        sprinted, Desert Mountain 2 seeds 120-125; 6 of 35 before her facing
+        move, sprints included (2 of 34 compared rounds in which she
+        sprinted, Desert Mountain 2 seeds 120-125; 5 of 39 before her
+        tie-break port, T-335, 2026-12-16; 6 of 35 before her facing
         bias read the overflowed armor's -3, 2026-12-15, T-227: new
         trajectories). Against the sim's Princess, as above."""
         stats: dict = {}
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
             DESERT, seeds=range(120, 126), stats=stats, allow_sprint=True)
-        assert (n, stats.get("sprint", 0)) == (39, 5)
+        assert (n, stats.get("sprint", 0)) == (34, 2)
         assert misses == [] and hex_ok == face_ok == n
         assert second_n > 0 and second_ok == second_n
 

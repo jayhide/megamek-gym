@@ -431,9 +431,13 @@ class TestMeasurement:
 
     # one hex per test item (~50 s each alone): the two run on separate xdist workers
     @pytest.mark.parametrize("hx", [(11, 16), (12, 16)])
-    def test_data_file_reproduces_the_tool(self, hx):
+    def test_data_file_reproduces_the_tool(self, hx, monkeypatch):
         """Two hexes of one strip re-measured with the file's settings give the
-        stored counts exactly (Downtown Jenner, south: one cut, one kept)."""
+        stored counts exactly (Downtown Jenner, south: one cut, one kept). The
+        file was measured with Princess's former tie stand-in, which the test
+        puts back (``pre_tie_port``) until the re-measurement (T-385)."""
+        from tests.sim_validation.pre_tie_port import old_tie_rule
+        old_tie_rule(monkeypatch)
         from tools.analysis.princess_start_hexes import (
             JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())

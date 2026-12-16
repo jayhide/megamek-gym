@@ -240,7 +240,7 @@ class TestAgainstJava:
 
     def test_choice(self):
         """Where every stored rank is Java's, Java's pick is first under the
-        sim's order (up to the tie-break stand-in)."""
+        sim's order (up to a full tie: identity hash in that Java)."""
         n = Counter()
         for d, opp, rl, ranked, packed, keys in _herding_cases():
             kk = dict(zip(packed, keys))
