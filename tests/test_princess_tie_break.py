@@ -633,3 +633,110 @@ class TestJumpSearchDepth:
         cap = self._start_alt(dt, 6, 8) + 4
         assert pp._jump_node_order(dt, 6, 8, u.facing, 4, cap, 4) == \
             pp._jump_node_order(dt, 6, 8, u.facing, 4, cap)
+
+
+# ---------------------------------------------------------------------------
+# java.util.HashMap iteration order (movement._java_node_order)
+# ---------------------------------------------------------------------------
+
+def _hashmap_iteration(keys: list) -> tuple[list, bool]:
+    """A ``java.util.HashMap`` (default constructor) of distinct *keys* put
+    in order, as linked-list bins (``putVal``: append to the bin; the 9th key
+    of a bin calls ``treeifyBin``, which resizes a table under 64 and
+    treeifies otherwise; then ``++size > threshold`` resizes; ``resize``
+    splits each bin keeping its order). Returns (iteration order, treeified)."""
+    from megamek_gym.sim.movement import _java_hash_coords_facing
+
+    def spread(k):
+        h = _java_hash_coords_facing(*k) & 0xFFFFFFFF
+        return h ^ (h >> 16)
+
+    cap, thr = 16, 12
+    table = [[] for _ in range(cap)]
+    treeified = False
+
+    def resize():
+        nonlocal cap, thr, table
+        cap, thr = cap * 2, thr * 2
+        new = [[] for _ in range(cap)]
+        for b in table:
+            for k in b:
+                new[spread(k) & (cap - 1)].append(k)
+        table = new
+
+    size = 0
+    for k in keys:
+        b = table[spread(k) & (cap - 1)]
+        b.append(k)
+        if len(b) >= 9:
+            if cap < 64:
+                resize()
+            else:
+                treeified = True
+        size += 1
+        if size > thr:
+            resize()
+    return [k for b in table for k in b], treeified
+
+
+class TestJavaHashMapOrder:
+    def test_early_resize_moves_the_capacity(self):
+        """Nine keys of one bin in a table of 16 resize it to 32 although ten
+        keys would fit 16: the order is the 32 table's."""
+        from megamek_gym.sim import movement as mv
+        keys = [(5, 9, 2)] + [(i, i, 0) for i in range(5)] + [(16 + i, i, 0) for i in range(4)]
+        nodes = dict.fromkeys(keys)
+        assert len({mv._java_hash_coords_facing(*k) & 15 for k in keys[1:]}) == 1
+        assert mv._java_hashmap_capacity(
+            [(h := mv._java_hash_coords_facing(*k) & 0xFFFFFFFF) ^ (h >> 16) for k in keys]) == 32
+        javas, treeified = _hashmap_iteration(keys)
+        assert not treeified
+        assert mv._java_node_order(nodes) == javas
+        # the size rule alone (a table of 16) would give another order
+        assert sorted(range(10), key=lambda i: (
+            mv._java_hash_coords_facing(*keys[i]) & 15, i)) != [keys.index(k) for k in javas]
+
+    def test_matches_the_model_on_board_like_sets(self):
+        """Insertion-ordered (x, y, facing) sets of every size up to a board's:
+        the linked-list model's order, no treeified bin."""
+        import random
+        from megamek_gym.sim import movement as mv
+        rng = random.Random(7)
+        allk = [(x, y, f) for x in range(16) for y in range(17) for f in range(6)]
+        for n in (1, 12, 13, 24, 25, 48, 49, 200, 1000, len(allk)):
+            keys = rng.sample(allk, n)
+            javas, treeified = _hashmap_iteration(keys)
+            assert not treeified
+            assert mv._java_node_order(dict.fromkeys(keys)) == javas
+
+    def test_treeified_bin_is_counted(self):
+        """A 9th key in one bin of a table of 64 treeifies it (order not
+        mirrored): counted in ``java_node_order_treeified`` with a warning,
+        never passed as Java's."""
+        from megamek_gym.sim import movement as mv
+
+        def bin64(k):
+            h = mv._java_hash_coords_facing(*k) & 0xFFFFFFFF
+            return (h ^ (h >> 16)) & 63
+        grid = [(x, y, f) for x in range(16) for y in range(17) for f in range(6)]
+        same = [k for k in grid if bin64(k) == 5][:9]      # one bin of the 64 table
+        fill, seen = [], {5}                               # 25 keys: a table of 64
+        for k in grid:
+            if len(fill) < 25 and bin64(k) not in seen:
+                fill.append(k)
+                seen.add(bin64(k))
+        keys = fill + same
+        assert len(keys) == 34 and len({bin64(k) for k in same}) == 1
+        assert _hashmap_iteration(keys)[1]
+        before = mv.java_node_order_treeified()
+        with pytest.warns(RuntimeWarning, match="treeif") if before == 0 else _no_warn():
+            mv._java_node_order(dict.fromkeys(keys))
+        assert mv.java_node_order_treeified() == before + 1
+
+
+class _no_warn:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

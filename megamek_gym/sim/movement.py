@@ -2002,19 +2002,75 @@ def _java_hash_coords_facing(x: int, y: int, facing: int) -> int:
     return ((h + 2**31) % 2**32) - 2**31
 
 
+#: Calls of ``_java_node_order`` whose key set would treeify a ``HashMap`` bin
+#: (a 9th key in one bin of a table of 64 or more): Java's iteration order then
+#: follows a red-black tree (``TreeNode.moveRootToFront``), which is not
+#: mirrored; the order returned is the list order without it. Read by tests and
+#: diagnostics (``java_node_order_treeified``); a warning is issued once.
+_JAVA_ORDER_TREEIFIED = 0
+
+
+def java_node_order_treeified() -> int:
+    """How many ``_java_node_order`` calls met a treeified bin (see
+    ``_JAVA_ORDER_TREEIFIED``) in this process."""
+    return _JAVA_ORDER_TREEIFIED
+
+
+def _java_hashmap_capacity(spread: list) -> int | None:
+    """The table capacity of a ``java.util.HashMap`` (default constructor)
+    after putting distinct keys of spread hashes *spread* in order, or None
+    when a bin would be treeified (``HashMap.putVal``: the key appended as the
+    9th of its bin calls ``treeifyBin``, which only resizes a table under 64,
+    ``MIN_TREEIFY_CAPACITY``; then ``++size > threshold`` resizes; the
+    threshold is 0.75 of the capacity)."""
+    cap, size = 16, 0
+    counts: dict = {}
+    for i, h in enumerate(spread):
+        b = h & (cap - 1)
+        c = counts.get(b, 0)
+        counts[b] = c + 1
+        size += 1
+        resize = False
+        if c >= 8:
+            if cap >= 64:
+                return None
+            resize = True
+        if resize or size > cap * 3 // 4:
+            while True:
+                cap *= 2
+                if not (size > cap * 3 // 4):
+                    break
+            counts = {}
+            for hh in spread[:i + 1]:
+                bb = hh & (cap - 1)
+                counts[bb] = counts.get(bb, 0) + 1
+    return cap
+
+
 def _java_node_order(nodes: dict) -> list:
     """Keys of *nodes* (insertion-ordered) in ``java.util.HashMap`` iteration
     order: by bucket ``(h ^ (h >>> 16)) & (capacity - 1)`` at the final
-    capacity (16, doubled whenever the size passes 0.75 of it), then by
-    insertion within a bucket (a resize split keeps the relative order)."""
-    n = len(nodes)
-    cap = 16
-    while n > cap * 0.75:
-        cap *= 2
-    order = []
-    for i, k in enumerate(nodes):
+    capacity (``_java_hashmap_capacity``: 16, doubled whenever the size passes
+    0.75 of it, or early when a bin of a table under 64 reaches 9 keys), then
+    by insertion within a bucket (a resize split keeps the relative order).
+    A treeified bin (``_JAVA_ORDER_TREEIFIED``) is not mirrored."""
+    global _JAVA_ORDER_TREEIFIED
+    spread = []
+    for k in nodes:
         h = _java_hash_coords_facing(*k) & 0xFFFFFFFF
-        order.append(((h ^ (h >> 16)) & (cap - 1), i, k))
+        spread.append(h ^ (h >> 16))
+    cap = _java_hashmap_capacity(spread)
+    if cap is None:
+        _JAVA_ORDER_TREEIFIED += 1
+        if _JAVA_ORDER_TREEIFIED == 1:
+            import warnings
+            warnings.warn("movement._java_node_order: a HashMap bin treeifies; Java's "
+                          "order inside it is not mirrored (counted in "
+                          "java_node_order_treeified())", RuntimeWarning, stacklevel=2)
+        cap = 16
+        while len(spread) > cap * 0.75:
+            cap *= 2
+    order = [(h & (cap - 1), i, k) for i, (h, k) in enumerate(zip(spread, nodes))]
     order.sort()
     return [k for _, _, k in order]
 

@@ -546,18 +546,45 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
         goto done;
     }
     for (Py_ssize_t i = 0; i < n_nodes; i++) best_idx[0][i] = best_idx[1][i] = -1;
-    /* java.util.HashMap order (movement._java_node_order) */
-    uint32_t cap = 16;
-    while ((int64_t)n_acc_nodes * 4 > (int64_t)cap * 3) cap *= 2;
+    /* java.util.HashMap order (movement._java_node_order): the bucket at the
+       final capacity (movement._java_hashmap_capacity: doubled when the size
+       passes 0.75 of it, or early when a bin of a table under 64 reaches 9
+       keys); a bin that would treeify is not mirrored: decline, the Python
+       body runs (and counts it) */
     for (int i = 0; i < n_acc_nodes; i++) {
         int jn = acc_order[i];
         int f = jn % 6, x = jn / 6 / H, y = jn / 6 % H;
         int64_t h64 = 31 * (31 * (31 + (int64_t)x) + y) + f;
         uint32_t h = (uint32_t)h64;
-        order[i].bucket = (h ^ (h >> 16)) & (cap - 1);
+        order[i].bucket = h ^ (h >> 16);     /* the spread hash, masked below */
         order[i].idx = i;
         order[i].jnode = jn;
     }
+    uint32_t cap = 16;
+    {
+        int64_t size = 0;
+        int *counts = calloc(cap, sizeof(int));
+        if (!counts) { PyErr_NoMemory(); goto done; }
+        for (int i = 0; i < n_acc_nodes; i++) {
+            int c0 = counts[order[i].bucket & (cap - 1)]++;
+            size++;
+            int resize = 0;
+            if (c0 >= 8) {
+                if (cap >= 64) { too_long = 1; break; }
+                resize = 1;
+            }
+            if (resize || size * 4 > (int64_t)cap * 3) {
+                cap *= 2;
+                free(counts);
+                counts = calloc(cap, sizeof(int));
+                if (!counts) { PyErr_NoMemory(); goto done; }
+                for (int j = 0; j <= i; j++) counts[order[j].bucket & (cap - 1)]++;
+            }
+        }
+        free(counts);
+    }
+    if (too_long) { Py_INCREF(Py_None); result = Py_None; goto done; }
+    for (int i = 0; i < n_acc_nodes; i++) order[i].bucket &= cap - 1;
     qsort(order, (size_t)n_acc_nodes, sizeof(Order), order_cmp);
     for (int i = 0; i < n_acc_nodes; i++) {
         for (int ai = acc_head[order[i].jnode]; ai >= 0; ai = A[ai].next) {
