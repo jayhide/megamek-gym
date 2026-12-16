@@ -520,6 +520,49 @@ def test_run_without_scopes_runs_unconfined_with_a_warning(reg, tmp_path):
     assert "WITHOUT a memory cap" in err
 
 
+def _stub_systemd(tmp_path, scope_works):
+    """A ``systemd-run`` whose probe (``... true``) succeeds; a real scope
+    either fails as systemd does when it refuses one, or starts the command
+    the way the shim would (marks it started, runs it). A ``systemctl`` that
+    does nothing. Nothing touches the machine's systemd."""
+    bindir = tmp_path / ("stub-ok" if scope_works else "stub-fail")
+    bindir.mkdir()
+    run = ('#!/bin/sh\n'
+           'for a; do last=$a; done\n'
+           '[ "$last" = true ] && exit 0\n')
+    if scope_works:
+        run += ('while [ "$1" != "--" ]; do shift; done; shift 6\n'      # -- /bin/sh -c SHIM sh UNIT
+                ': > "$MEGAMEK_WS_STARTED"\nexec "$@"\n')
+    else:
+        run += 'echo "Failed to start transient scope unit: Access denied" >&2\nexit 1\n'
+    (bindir / "systemd-run").write_text(run)
+    (bindir / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+    for f in ("systemd-run", "systemctl"):
+        (bindir / f).chmod(0o755)
+    return {"PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("scope_works", [False, True])
+def test_a_failing_systemd_run_falls_back_to_running_unconfined(reg, tmp_path, scope_works):
+    """Review finding 3: when systemd refuses the scope the job still runs, once,
+    unconfined with a loud warning and still counted against the budget; when
+    the scope worked and the command itself fails, its status is passed
+    through and the command is not run again."""
+    count = tmp_path / "count"
+    p = _ws(reg, "run", "--mem", "100M", "--label", "fb", "--", "sh", "-c",
+            f'echo x >> {count}; ls "$MEGAMEK_WS_DIR/jobs"; echo "job=$MEGAMEK_WS_JOB"; exit 3',
+            env=_stub_systemd(tmp_path, scope_works))
+    out, err = p.communicate(timeout=60)
+    assert p.returncode == 3, err
+    assert count.read_text() == "x\n"                                   # ran exactly once
+    unit = out.split("job=")[1].strip()
+    assert unit.startswith("megamek-fb-job-") and f"{unit}.json" in out   # registered while it ran
+    assert ("WITHOUT a memory cap" in err) is (not scope_works), err
+    if not scope_works:
+        assert "Failed to start transient scope unit" in err
+    assert ws.live_jobs() == []
+
+
 def test_run_with_the_system_off_just_runs_the_command(reg):
     p = _ws(reg, "run", "--mem", "1G", "--", "sh", "-c", 'echo "[$MEGAMEK_WS_JOB]"',
             env={ws.OFF_ENV: "off"})

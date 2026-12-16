@@ -561,16 +561,20 @@ def _pdeathsig():
         pass
 
 
-# In the scope, before the command: whole-group kill on an overrun.
-_SHIM = ('d=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup); '
-         'echo 1 > "$d/memory.oom.group" 2>/dev/null; exec "$@"')
+# In the scope, before the command: whole-group kill on an overrun (only in the
+# job's own scope, never a cgroup this shell happens to be in), then the mark
+# that tells the supervisor the scope started (`STARTED_ENV`).
+_SHIM = ('d=/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup); u=$1; shift; '
+         'case "$d" in */"$u") echo 1 > "$d/memory.oom.group" 2>/dev/null;; esac; '
+         '[ -n "$MEGAMEK_WS_STARTED" ] && : > "$MEGAMEK_WS_STARTED"; exec "$@"')
+STARTED_ENV = "MEGAMEK_WS_STARTED"
 
 
 def scope_argv(unit, cap, cmd):
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit", unit,
             "--description", f"megamek workstation job: {' '.join(cmd)[:120]}",
             "--slice", slice_name(), "-p", f"MemoryMax={cap}", "-p", "MemorySwapMax=0", "--",
-            "/bin/sh", "-c", _SHIM, "sh", *cmd]
+            "/bin/sh", "-c", _SHIM, "sh", unit, *cmd]
 
 
 def _degraded_wait(cap, log=_warn):
@@ -583,6 +587,29 @@ def _degraded_wait(cap, log=_warn):
             said = True
             log(f"waiting for {fmt_size(need)} of available memory (up to {MEMAVAIL_WAIT:.0f}s)")
         time.sleep(POLL)
+
+
+def _supervise(child, signals=(signal.SIGTERM, signal.SIGINT, signal.SIGHUP), cg=None):
+    """Wait for *child*, forwarding *signals* to it; ``(status, peak, oom kills)``
+    read from the job's cgroup *cg* while it runs."""
+    def forward(signum, _frame):
+        try:
+            child.send_signal(signum)
+        except OSError:
+            pass
+    for s in signals:
+        signal.signal(s, forward)
+    peak = kills = 0
+    while True:
+        try:
+            rc = child.wait(timeout=0.2)
+        except subprocess.TimeoutExpired:
+            rc = None
+        if cg:
+            peak = max(peak, _cg_int(cg, "memory.peak"))
+            kills = max(kills, _cg_oom_kills(cg))
+        if rc is not None:
+            return rc, peak, kills
 
 
 def run_job(cmd, cap=None, label=None, kind="job"):
@@ -603,6 +630,9 @@ def run_job(cmd, cap=None, label=None, kind="job"):
     env[JOB_ENV] = unit
     if label:
         env[LABEL_ENV] = label
+    jobs = os.path.join(state_dir(), "jobs")
+    started = os.path.join(jobs, unit + ".started")
+    env[STARTED_ENV] = started
     # The slice's own cap is the backstop behind admission. Never below the
     # machine default: a lowered MEGAMEK_WS_BUDGET_GB in one shell must not
     # shrink the slice under the jobs already running in it.
@@ -610,29 +640,30 @@ def run_job(cmd, cap=None, label=None, kind="job"):
     subprocess.run(["systemctl", "--user", "set-property", "--runtime", slice_name(),
                     f"MemoryMax={slice_cap}", "MemorySwapMax=0"],
                    capture_output=True, timeout=20, check=False)
-    child = subprocess.Popen(scope_argv(unit, cap, cmd), env=env, preexec_fn=_pdeathsig)
-
-    def forward(signum, _frame):
+    t_start = time.time()
+    cg = job_cgroup(unit)
+    try:
+        child = subprocess.Popen(scope_argv(unit, cap, cmd), env=env, preexec_fn=_pdeathsig)
+        rc, peak, kills = _supervise(child, cg=cg)
+        scoped = os.path.exists(started)
+        if not scoped:
+            # systemd refused the scope (the shim never ran, so neither did the
+            # command): run it anyway, without a cap but still counted, since
+            # this job's record stays while this supervisor lives.
+            _warn("=" * 72)
+            _warn(f"systemd-run could not start the scope {unit} (exit {rc}; its message is "
+                  f"above): this job runs WITHOUT a memory cap, still counted as "
+                  f"{fmt_size(cap)} in the budget")
+            _warn("=" * 72)
+            env.pop(STARTED_ENV, None)
+            child = subprocess.Popen(cmd, env=env, preexec_fn=_pdeathsig)
+            rc, peak, kills = _supervise(child)
+    finally:
         try:
-            child.send_signal(signum)
+            os.unlink(started)
         except OSError:
             pass
-    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(s, forward)
-
-    cg = job_cgroup(unit)
-    peak = kills = 0
-    t_start = time.time()
-    while True:
-        try:
-            rc = child.wait(timeout=0.2)
-        except subprocess.TimeoutExpired:
-            rc = None
-        peak = max(peak, _cg_int(cg, "memory.peak"))
-        kills = max(kills, _cg_oom_kills(cg))
-        if rc is not None:
-            break
-    if not kills and rc in (-9, 137):
+    if scoped and not kills and rc in (-9, 137):
         kills = _kernel_oom(unit, t_start)
     if kills:
         _warn(f"job {unit} was KILLED for memory: cap {fmt_size(cap)}, peak "
@@ -641,7 +672,7 @@ def run_job(cmd, cap=None, label=None, kind="job"):
               f"({MEM_ENV}={fmt_size(cap * 3 // 2)} or `ws.py run --mem`).")
     if not _cg_pids(cg):
         try:
-            os.unlink(os.path.join(state_dir(), "jobs", unit + ".json"))
+            os.unlink(os.path.join(jobs, unit + ".json"))
         except OSError:
             pass
     return 128 - rc if rc < 0 else rc
