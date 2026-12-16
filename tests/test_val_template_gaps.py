@@ -119,7 +119,7 @@ class TestAmmoExplosionRemovesTheUnit:
         trace = ammo_explosion_trace
         victim_id = _java_unit(trace.steps[0].raw_obs, 1)["id"]
 
-        # Round 1: a crit lands on an AC/20 ammo slot, nothing explodes (the dry
+        # First a crit lands on an AC/20 ammo slot, nothing explodes (the dry
         # bin) and the game goes on.
         dry_hits = [st.raw_obs for st in trace.steps[:-1]
                     for c in (st.raw_obs.get("roll_log") or {}).get("crits", [])
@@ -146,7 +146,8 @@ class TestAmmoExplosionRemovesTheUnit:
         last, victim, winner, crits = self._final(ammo_ejection_trace)
         assert len(crits) == 1 and crits[0]["location"] == "LT"
         by_loc = {a["location"]: a for a in victim["armor"]}
-        assert by_loc["CT"]["internal"] == 3 and by_loc["CT"]["armor"] == 16
+        # (armor 18 at seed 132; 16 at seed 2 until 2026-12-16, seed-repins entry)
+        assert by_loc["CT"]["internal"] == 3 and by_loc["CT"]["armor"] == 18
         assert by_loc["HD"]["internal"] == 3
         assert by_loc["RL"]["internal"] == 12 and by_loc["LL"]["internal"] == 12
         assert victim["crit_state"]["engine_hits"] == 2        # three would destroy it

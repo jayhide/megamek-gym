@@ -342,7 +342,8 @@ def trace_unit_names(steps) -> dict[int, str]:
     names: dict[int, str] = {}
     for s in steps:
         for u in s.raw_obs.get("units", []):
-            names[u["owner"]] = unit_name(u)
+            if u.get("crit_state") is not None:        # not an ejected pilot
+                names[u["owner"]] = unit_name(u)
     return names
 
 

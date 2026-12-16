@@ -856,13 +856,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # most); owner 1 has no weapons, no left-torso armor and its two AC/20 bins
     # at 1 and 0 rounds, so an explosion is 20 damage: enough for the left torso
     # (12), never for the unit (8 left over against a center torso of 16).
-    # Pinned seed: a crit lands on the dry bin in round 1 and the game goes on;
-    # the game ends in round 4.
+    # Pinned seed: a crit lands on the dry bin and the game goes on; a later crit
+    # sets off the loaded bin. Seed 13 (round 3 / round 4) since 2026-12-16 (was 4,
+    # whose game has no crit on the dry bin on the new Java's dice; seed-repins entry).
     tasks["ammo_explosion_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 42,
         max_rounds=15, rl_unit=HBK, opponent_unit=HBK,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
-        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=4,
+        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=13,
         initial_state={"entities": [
             {"owner": 0, "weapons_destroyed": [2]},
             {"owner": 1, "armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3],
@@ -872,11 +873,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
 
     # 49. get_up_trace — two prone Trebuchets that stand up in place (pinned
     # seed: owner 0 falls twice and is up on its third attempt of round 1, owner 1
-    # is up on its first). docs/experiments/2026-11-25-get-up-roll.md
+    # is up on its first). docs/experiments/2026-11-25-get-up-roll.md. Seed 54
+    # since 2026-12-16 (was 3; seeds 1-200 on the new Java: 54 and 192 play the
+    # two falls with a pilot hit, from a failed fall-avoid roll; none has seed
+    # 3's fall on the head, TestCrewRollRecords's ("damage", "head") floor: T-432).
     tasks["get_up_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 49,
         max_rounds=3, rl_unit=TBT, opponent_unit=TBT,
-        firing_strategy="none", action_fn=make_hold_action(), rng_seed=3,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=54,
         initial_state={"entities": [{"owner": 0, "prone": True},
                                     {"owner": 1, "prone": True}]},
     )
@@ -884,12 +888,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 50. ammo_ejection_trace — ammo_explosion_trace at another pinned seed: the
     # loaded bin explodes while the left torso still has structure, so the
     # center torso survives the 20 points and the unit is lost to the ejection
-    # alone.
+    # alone. Seed 132 since 2026-12-16 (was 2; seeds 1-160 on the new Java: none
+    # repeats seed 2's center torso exactly, 132 is the first that leaves it 3
+    # structure with two engine hits; seed-repins entry).
     tasks["ammo_ejection_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 50,
         max_rounds=15, rl_unit=HBK, opponent_unit=HBK,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
-        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=2,
+        firing_strategy="naive", action_fn=make_hold_action(), rng_seed=132,
         initial_state={"entities": [
             {"owner": 0, "weapons_destroyed": [2]},
             {"owner": 1, "armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3],
@@ -915,18 +921,23 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     PRETA_NAME = "Preta C-PRT-O Invictus"
     # Preta with an armorless left torso: crits on the AMS and its ammo bin (CASE:
     # no ejection), the torso and arm go, 2 engine hits, a third ends it.
+    # Seed 2 since 2026-12-16 (was 4: on the new Java's dice its torso is lost
+    # before the bin is hit; seed-repins entry).
     tasks["preta_case_trace"] = lambda: _victim_duel(
-        base_port + 51, PRETA_NAME, 4,
+        base_port + 51, PRETA_NAME, 2,
         {"armor": {"LT": 0}, "weapons_destroyed": [0, 2]})
     # Trebuchet whose side torsos have 1 internal left and dry bins: heat-sink and
     # SRM crits (a second hit on the SRM), both torsos and arms lost with their sinks.
+    # Seed 1 since 2026-12-16 (was 2: no repeat hit on the new Java's dice; seed-repins entry).
     tasks["trebuchet_torso_trace"] = lambda: _victim_duel(
-        base_port + 52, TBT, 2,
+        base_port + 52, TBT, 1,
         {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
          "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0, 0]})
     # Jenner, same setup: the right torso takes two jump jets with it.
+    # Seed 5 since 2026-12-16 (was 2: no repeat hit, jets lost before the torso
+    # on the new Java's dice; seed-repins entry).
     tasks["jenner_torso_trace"] = lambda: _victim_duel(
-        base_port + 53, JR7D, 2,
+        base_port + 53, JR7D, 5,
         {"armor": {"LT": 0, "RT": 0}, "internal": {"LT": 1, "RT": 1},
          "weapons_destroyed": [0, 1, 2, 3, 4], "ammo": [0]})
     # Heat cook-off: nobody fires; the victim starts hot enough to roll for an
@@ -974,10 +985,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 57. water_fall_trace — get_up_trace in depth-1 water: two prone Jenners on
     # the BattleForce 2 water hexes (2,5) and (2,4); pinned seed: owner 0 falls
     # twice trying to stand (2 damage each: fall damage is halved in water).
+    # Seed 54 since 2026-12-16 (was 1; seeds 1-200 on the new Java: 54 and 192
+    # fall twice; seed-repins entry).
     tasks["water_fall_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 57,
         max_rounds=4, rl_unit=JR7D, opponent_unit=JR7D, board=BF2_BOARD,
-        firing_strategy="none", action_fn=make_hold_action(), rng_seed=1,
+        firing_strategy="none", action_fn=make_hold_action(), rng_seed=54,
         initial_state={"entities": [{"owner": 0, "prone": True, "x": 2, "y": 5},
                                     {"owner": 1, "prone": True, "x": 2, "y": 4}]},
     )
@@ -1047,10 +1060,12 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # 90-96. boundary_* — a Locust firing at a Hunchback that turns through the
     # four facings that put the attacker exactly between two hit tables
     # (tests/test_val_fire_exchange.py::TestHitTableBoundary). Pinned seed.
-    from tests.sim_validation.fire_exchange import BOUNDARY_FIXTURES, collect_boundary_trace
+    from tests.sim_validation.fire_exchange import (
+        BOUNDARY_FIXTURES, BOUNDARY_SEEDS, collect_boundary_trace,
+    )
     for k, (name, (attacker, target)) in enumerate(BOUNDARY_FIXTURES.items()):
         tasks[name] = partial(collect_boundary_trace, megamek_dir, base_port + 90 + k,
-                              attacker, target)
+                              attacker, target, seed=BOUNDARY_SEEDS.get(name, 1))
 
     # 150-157. physical_* — the real Princess, every weapon destroyed, kicks and
     # punches an RL unit that stands still with thin armor; its physical phases
@@ -1112,13 +1127,14 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # Entity.destroyLocation on the server's copy. Pinned seeds.
     # legged_prone_trace: Hunchbacks 3 hexes apart, both prone, owner 0 without
     # its right leg, owner 1 without either; Princess's fire control. Owner 0
-    # fails to stand in round 1 and stands in round 2 (TN 10), takes 20+ damage
-    # (TN 11), and is destroyed in round 3.
+    # stands (TN 10) and takes 20+ damage on one leg (TN 11). Seed 4 since
+    # 2026-12-16 (was 1: on the new Java's dice owner 0 never rolls for 20+
+    # damage standing, and its round-4 explosion shows T-360; seed-repins entry).
     tasks["legged_prone_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 106, max_rounds=8,
         rl_unit=HBK, opponent_unit=HBK,
         rl_fixed_coords=(8, 8), opponent_fixed_coords=(8, 11),
-        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=1,
+        firing_strategy="princess", action_fn=make_hold_action(), rng_seed=4,
         initial_state={"entities": [
             {"owner": 0, "prone": True, "destroy_locations": ["RL"]},
             {"owner": 1, "prone": True, "destroy_locations": ["RL", "LL"]}]},
@@ -1192,7 +1208,9 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # roll_log.crew_rolls / crew_damage (megamek branch pilot-bridge).
     # pilot_ko_rl_trace: the RL Trebuchet's pilot unconscious with 2 hits next to
     # the real Princess; the RL side neither moves nor fires. Princess keeps her
-    # weapons, so she shoots (aimed shots at the immobile unit) and kicks.
+    # weapons, so she shoots (aimed shots at the immobile unit) and kicks. On the
+    # new Java (2026-12-16) seed 1 meets the floors and its to-hit numbers below
+    # 2 show T-431 (docs/TODO.md); so did seed 3 in one of three runs.
     tasks["pilot_ko_rl_trace"] = _covered("pilot_ko_rl_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 120, max_rounds=6,
         rl_unit=TBT, opponent_unit=TBT,
@@ -1205,10 +1223,11 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     ))
     # pilot_ko_princess_trace: the real Princess's Trebuchet out with 3 hits
     # (wake-up target 7) four hexes from the RL unit, which fires with Princess's
-    # fire control. Seeds from 8 whatever --rng-seed: at seed 8 the RL unit moved
-    # first in round 1 when the fixture was written, so she is out before her first move (with 1 hit she woke
-    # in the first end phase; at seeds 1, 2, 7 she had run before the injection),
-    # is out for two firing phases and then wakes and moves.
+    # fire control. Seeds from 21 whatever --rng-seed: the RL unit must move
+    # first in round 1 (coverage.pilot_ko_princess), so she is out before her
+    # first move (with 1 hit she woke in the first end phase). From 8 until
+    # 2026-12-16; on the new Java seeds 21, 22, 24, 26 of 21-26 move the RL unit
+    # first, 8 and 10-13 do not (seed-repins entry).
     tasks["pilot_ko_princess_trace"] = _covered("pilot_ko_princess_trace", lambda seed: collect_game_trace(
         megamek_dir=megamek_dir, port=base_port + 121, max_rounds=4,
         rl_unit=TBT, opponent_unit=TBT,
@@ -1218,7 +1237,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         initial_state={"entities": [
             {"owner": 1, "crew_hits": 3, "crew_unconscious": True},
         ]},
-    ), first_seed=8, use_cli_seed=False)
+    ), first_seed=21, use_cli_seed=False)
 
     # 130. aim_cover_water_trace (tests/test_val_pilot.py::TestAimDecisions):
     # the RL Trebuchet's pilot out (4 hits: wake-up at 10) standing in depth-1

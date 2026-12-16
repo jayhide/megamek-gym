@@ -48,6 +48,20 @@ def _units_by_id(obs):
     return {u["id"]: u for u in obs.get("units", [])}
 
 
+def _phase_units(obs):
+    """The units to rebuild for the firing phase *obs* reports: its ``units``,
+    or on the game's last observation its ``final_units`` (seed-repins entry: the new
+    Java's dice end most KO games while a pilot is out). Either is the state
+    after the phase; ``set_firing_state`` then gives the firing-time state,
+    and the rebuilt units are alive (both fired or were fired at in it)."""
+    return _units_by_id(obs) or {u["id"]: u for u in obs.get("final_units", [])}
+
+
+def _alive(unit):
+    unit.destroyed = False
+    return unit
+
+
 def _require_crew_injection(obs_list, entity_id, hits):
     """The fixture's injected pilot state reached the server (crew_damage
     totals start from it); fails clearly when the bridge ignores the keys."""
@@ -178,6 +192,12 @@ class TestCrewRollRecords:
                             assert r["total"] == h + r["hits"], (fixture, o.get("round"), r, h)
                             added = set(range(h + 1, r["total"] + 1))
                             h = r["total"]
+                            if h >= crew.DEATH:
+                                # a dead pilot is not unconscious (crew.damage_crew;
+                                # Java's ejection roll after an explosion that kills
+                                # him has no +3: legged_prone_trace seeds 6 and 7,
+                                # 2026-12-16)
+                                out = False
                         else:
                             # Not applied: the crew is dead, ejected (abandoned) or
                             # doomed. A doomed crew's hits are 6 without a damage
@@ -265,12 +285,12 @@ class TestUnconsciousRlUnit:
             # the bridge offered moves (client-side auto-wake), the server stood it still
             assert st["moved"] == "MOVE_NONE" and st["delta_distance"] == 0
             opp = fr.get("opp_entity")
-            units = _units_by_id(o)
-            me = reconstruct_unit(units[rl_id], unit_name(units[rl_id]))
+            units = _phase_units(o)
+            me = _alive(reconstruct_unit(units[rl_id], unit_name(units[rl_id])))
             set_firing_state(me, st)
             me.unconscious = True
             en_id = opp["entity_id"]
-            en = reconstruct_unit(units[en_id], unit_name(units[en_id]))
+            en = _alive(reconstruct_unit(units[en_id], unit_name(units[en_id])))
             set_firing_state(en, opp)
             if board is None:
                 from tests.test_val_leg_loss import _board
@@ -337,10 +357,10 @@ class TestUnconsciousPrincess:
             log = o.get("roll_log") or {}
             assert not [a for a in log.get("weapon_attacks", []) if a["attacker_id"] == opp_id]
             assert not [a for a in physical_phase_attacks(log) if a["attacker_id"] == opp_id]
-            units = _units_by_id(o)
-            me = reconstruct_unit(units[rl_id], unit_name(units[rl_id]))
+            units = _phase_units(o)
+            me = _alive(reconstruct_unit(units[rl_id], unit_name(units[rl_id])))
             set_firing_state(me, fr["rl_entity"])
-            en = reconstruct_unit(units[opp_id], unit_name(units[opp_id]))
+            en = _alive(reconstruct_unit(units[opp_id], unit_name(units[opp_id])))
             set_firing_state(en, st)
             en.unconscious = True
             if board is None:

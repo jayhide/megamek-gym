@@ -76,6 +76,25 @@ def pilot_dice_after_fall(events, psr, next_seq=None):
     return dice
 
 
+def explosion_pilot_states(events, unconscious):
+    """Per ammo explosion in *events* (``crew_events_of``, one observation),
+    the pilot as it finds him: (hits before its damage -- its record's total
+    less its hits, the total of a record not applied --, unconscious), *unconscious* being the state at the start
+    of the observation; a failed consciousness roll knocks him out, a
+    successful wake-up roll brings him back."""
+    out = []
+    for c in events:
+        if c["kind"] == "damage":
+            if c["source"] == "explosion":       # one per record, as explosion_dice
+                out.append((c["total"] - c["hits"] if c["applied"] else c["total"],
+                            unconscious))
+        elif c["kind"] == "consciousness" and c["roll"] >= 0 and not c["passed"]:
+            unconscious = True
+        elif c["kind"] == "wake_up" and c["passed"]:
+            unconscious = False
+    return out
+
+
 def explosion_dice(events):
     """Per ammo explosion in *events* (``crew_events_of``), the dice of its pilot
     rolls in Java's order: the consciousness rolls of its two hits (damage

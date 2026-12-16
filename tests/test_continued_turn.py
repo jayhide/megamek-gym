@@ -161,14 +161,17 @@ def test_fixture_covers_the_events():
             seen |= _events(su)
     assert {"actuator", "gyro", "leg destroyed"} <= seen, seen
     by_seed = {(seed, su["eid"]): su for seed, su, _ in _all()}
-    # seed 53: two actuators in the left leg; the continued turn walks 3 / runs 5
-    # and the next attempt is at 5 + 2 (Java's base roll)
-    su = by_seed[("53", 1)]
-    assert [(_unit(t, 1)["mp_walk"], _unit(t, 1)["mp_run"]) for t in su["turns"]] == [(3, 5)]
-    assert [r["target_number"] for k, r in su["recs"] if k == "psrs"] == [5, 7]
-    # seed 79: the right leg destroyed with 2 MP used: the turn is given (2 < 8,
-    # the MP before the damage), at walk / run 1, with no get-up left
-    su = by_seed[("79", 2)]
+    # seed 134: an actuator in a leg; the continued turn walks 4 / runs 6 and
+    # the next attempt is at 5 + 1 (Java's base roll). (Seed 53 until
+    # 2026-12-16 hit two, walk 3 / run 5 and 5 + 2; no seed of 1-400 on the new
+    # Java does: seed-repins entry.)
+    su = by_seed[("134", 2)]
+    assert [(_unit(t, 2)["mp_walk"], _unit(t, 2)["mp_run"]) for t in su["turns"]] == [(4, 6)]
+    assert [r["target_number"] for k, r in su["recs"] if k == "psrs"] == [5, 6]
+    # seed 30 (79 until 2026-12-16): the right leg destroyed with 2 MP used: the
+    # turn is given (2 < 8, the MP before the damage), at walk / run 1, with no
+    # get-up left
+    su = by_seed[("30", 2)]
     t = su["turns"][0]
     assert (_unit(t, 2)["mp_walk"], _unit(t, 2)["mp_run"], _unit(t, 2)["mp_used"]) == (1, 1, 2)
     assert not any(not m["prone"] for m in t["moves_here"])
@@ -222,6 +225,6 @@ def test_live_java_games_are_the_fixture(megamek_dir, base_port):
     function of the dice seed): two of them collected live, compared record
     for record."""
     from tools.validation import continued_turn_states as T
-    for i, seed in enumerate((53, 79)):
+    for i, seed in enumerate((134, 30)):
         live = T.slim(T.collect_one(str(megamek_dir), base_port + 20 * i, seed))
         assert live == _fixture()["games"][str(seed)], seed

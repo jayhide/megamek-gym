@@ -22,7 +22,9 @@ from megamek_gym.sim.firing import (
 )
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, UNIT_TEMPLATES, Location, Unit
-from tests.sim_validation.crew_rolls import crew_events_of, explosion_dice
+from tests.sim_validation.crew_rolls import (
+    crew_events_of, explosion_dice, explosion_pilot_states,
+)
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 
@@ -83,8 +85,13 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
         unit.x, unit.y, unit.facing = src["x"], src["y"], src["facing"]
         unit.prone = bool(src.get("prone", False))
         prev_java = java
-        pilot_dice = (explosion_dice(crew_events_of([obs], java["id"]))
-                      if "crew_rolls" in (obs.get("roll_log") or {}) else [])
+        events = (crew_events_of([obs], java["id"])
+                  if "crew_rolls" in (obs.get("roll_log") or {}) else [])
+        pilot_dice = explosion_dice(events)
+        # the pilot as each explosion finds it: an earlier hit of the same
+        # phase (a head hit, seed-repins entry: preta_case_trace seed 4, round 6) has
+        # added hits, or knocked it out, after the observation above
+        pilot_before = explosion_pilot_states(events, unit.unconscious)
 
         weapon_names = {w["name"] for w in java["weapons"]}
         for crit in (obs.get("roll_log") or {}).get("crits", []):
@@ -115,6 +122,8 @@ def validate_crit_state_trace(trace, owner: int, template_name: str) -> CritStat
                 rng = None
                 if match[0] == "ammo" and unit.ammo_remaining[match[1]] > 0:
                     rng = ReplayRng(pilot_dice.pop(0) if pilot_dice else [])
+                    if pilot_before:
+                        unit.pilot_hits, unit.unconscious = pilot_before.pop(0)
                 try:
                     with _explosion_damage_from_java():
                         _apply_critical_choice(unit, loc, *match, rng, board)

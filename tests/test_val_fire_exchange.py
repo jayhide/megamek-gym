@@ -268,13 +268,15 @@ class TestCriticalTransfer:
         assert len({where for where, *_ in res.crit_transfers}) == 3     # three phases
 
     def test_location_that_never_had_a_slot(self, results):
-        """The Locust's side torsos are empty: transfer from round 1."""
+        """The Locust's side torsos are empty: every roll there transfers, the
+        first one included. The pinned game's transfers (seed 100 since
+        2026-12-16, seed-repins entry; the values of seed 11's game until then)."""
         res = results["exchange_crit_transfer_bare_locusts"]
         assert res.crit_transfers == [
-            ("round 1", "RT", "CT", 9, ["Engine"]),
-            ("round 3", "LT", "CT", 11, ["Engine", "Engine"]),
-            ("round 3", "LT", "CT", 8, ["Engine"]),
-            ("round 5", "LT", "CT", 10, ["Medium Laser", "Standard Gyro"]),
+            ("round 2", "LT", "CT", 8, ["Medium Laser"]),
+            ("round 3", "LT", "CT", 8, ["Medium Laser"]),
+            ("round 5", "RT", "CT", 9, ["Engine"]),
+            ("round 5", "LT", "CT", 11, ["Engine", "Engine"]),
         ]
 
     def test_no_transfer_in_the_phase_the_slots_were_hit(self, results):
