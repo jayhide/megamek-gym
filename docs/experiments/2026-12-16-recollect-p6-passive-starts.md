@@ -36,6 +36,19 @@ compare the merged sim with no old-rule switch.
   in Java when at least two of its three games have no contact and end on a cul-de-sac / listed parking
   hex. A sim-cut hex that Java does not park from stays in the zone (the rule needs both).
 
+### Design change (2026-12-16, before the Downtown extension, the fix-p4 comparison and every Java game)
+
+The single-rep measurement (cells `runs/princess_starts_p6_716c0d3/`, sim `716c0d3`) was run as designed and its
+Downtown summary seen. It shows that **dice are rolled before contact on Downtown**: in 940 of 6,174 Downtown
+games a unit falls before the first line of sight or in a game without one (pass-through recorders on the fall
+pilot-damage roll, below), the first traced one a Hunchback Princess skidding on pavement in round 7
+(`game_movement._skid`, a failed skid check). The tool's docstring ("nothing is rolled before contact") and the
+design's reason for `--reps 1` are wrong for Downtown: a no-contact game there depends on its dice stream. So
+Downtown goes back to the former tie-stream counts, now dice streams: `--reps` 10 for the Hunchback, Jenner and
+Trebuchet, 20 for the Locust, Preta and UrbanMech (streams 1 .. 9 / 19 measured with `--rep0 1` on the same
+commit and added with the tool's `merge`). The file is built from the merged cells; the other boards keep one
+stream (no Java parking hex there, nothing can be cut). The rule, threshold and margin are unchanged.
+
 ## Prediction (written before any measurement; three trial games seen: Hunchback (12,15) and (0,16) and UrbanMech (12,15) never in sight)
 
 1. The cut stays Downtown south only: Hunchback 6 and Trebuchet 5 (each list within one hex of the old
@@ -50,4 +63,30 @@ Rejected if any of 1-3 fails; the file is written from the measurement either wa
 
 ## Results
 
-Pending.
+**Interim (2026-12-16; not final).** The coordinator held the close-out: branch `port-t601-bridges` (Princess's
+building-collapse check without the mover's weight; a bridge rule) moves Downtown and BattleForce 2 games, so the
+Downtown cells are to be re-measured once on the merged sim. No JSON written, no test re-pinned yet. Records
+(gitignored): `runs/princess_starts_p6_716c0d3/` (28 cells, one stream), `..._ext/` (Downtown streams 1 .. 9 / 19),
+`..._merged/` (the two merged with the tool's `merge`), `runs/p6_java/` (256 Java games),
+`runs/princess_starts_p6_p4cmp_0bda53f/` (fix-p4 comparison), scripts and tables `runs/analysis/p6/`.
+
+**Sim, sim `716c0d3`, Downtown at 10 / 20 streams.** The rule cuts one hex: UrbanMech south (0,16) (Java-confirmed
+start; 0.84, parked). The cul-de-sac groups no longer separate by 0.3: Hunchback south 0.78-0.86 against (9,16)
+0.52 (and 0.45 below it), Trebuchet 0.71-0.93 against (6,15) 0.52, UrbanMech 0.82-0.90 against (9,16) 0.53, Preta
+0.92 / 0.63-0.72 / 0.52-0.53. At one stream the Hunchback's six were cut ((9,16) 0.44): the cut turns on single
+hexes near 0.5. Nothing is cut off Downtown (no Java parking hex there).
+
+**Java (megamek `6463b6e96d`, one game per stationary hex, `runs/p6_java/`).** From every cul-de-sac start of the
+Hunchback (6), Trebuchet (5 of 6; (9,15) 0 / 3) and UrbanMech (7), Princess parks on (9,12) / (10,12) / (10,13)
+in 2 of 3 games (the third, against the east end of the north strip, sees the RL unit in round 3, as in the
+sim); the UrbanMech from (0,16) parks on (1,15) 3 / 3; controls (3,16) do not park. Java does not contradict the
+sim on the cul-de-sac.
+
+**fix-p4-rules reaches pre-contact play.** Princess's physical scoring (`melee.physical_options`) is only called
+at effective distance <= 1 after movement, where the line-of-sight table has sight for every adjacent pair on all
+five boards: 0 calls before contact in 98,604 recorded games. But Princess falls before contact (skids, 945 of
+7,596 Downtown games, 74 BattleForce 2, none on Woodland / Desert), and the pilot-damage roll after a fall is
+changed: master `716c0d3` + `fix-p4-rules` (detached merge `0bda53f`) against master on the Downtown and
+BattleForce 2 cells at one stream: 30,228 games, 72 differ after contact, 2 in contact (Downtown Trebuchet west
+(1,12) and east (15,4) against (15,2) / (1,1)): her pilot falls while unconscious, the merged branch's
+automatic failure adds a pilot hit and the games split.
