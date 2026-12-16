@@ -73,6 +73,17 @@ CHOICE = {"exact": 756, "ranks: anchor False, none False": 42,
           "rank-exact UrbanMech": 212, "rank-exact Locust": 124, "rank-exact Hunchback": 100,
           "rank-exact Jenner": 83, "rank-exact Trebuchet": 74, "rank-exact Preta": 175,
           "tie longer than the stored paths": 12, "not in the sim's list": 10}
+# Under each merged rule alone (the old-record controls): the decisions by
+# whether the sim's rank of every stored path is Java's with / without the
+# anchor, and the rank-exact ones whose pick is not first: the rank term the
+# switch owns
+CHOICE_MERGED = {
+    "closing": ({"ranks: anchor False, none False": 809, "ranks: anchor True, none True": 1}, 0),
+    "physical": ({"ranks: anchor False, none False": 468, "ranks: anchor True, none False": 257,
+                  "ranks: anchor True, none True": 85}, 0),
+    "hold": ({"ranks: anchor False, none False": 139, "ranks: anchor True, none False": 439,
+              "ranks: anchor True, none True": 232}, 0),
+}
 SKIPS = {None: 2172, "fell": 40}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}
 
@@ -221,6 +232,56 @@ def _empty(best: list) -> bool:
     return best[3] == 0 and not best[6]
 
 
+def _choice_cases() -> tuple[dict, list]:
+    """``test_choice_with_the_anchor``'s comparison: the counts, and the
+    rank-exact decisions whose Java pick is not first under the sim's order."""
+    import tests.test_princess_candidates as tc
+    from megamek_gym.sim import princess
+    n, bad = Counter(), []
+    for d in _fixture()["decisions"]:
+        if (_SHORT[d["board"]] != "Woodland" or not (d["rl_moved"] or d["rl_immobile"])
+                or d["java"]["behavior"] != "Engaged" or d["opp"]["mp_used"] > 0
+                or d["opp"]["prone"] or d["stale"] or not d.get("hm") or _skip(d)):
+            continue
+        opp, rl, cands, ranked = tc._sim_lists(d)
+        if tc._mp(opp) != tc._java_mp(d):
+            continue
+        obs = princess_view(opp)
+        packed = [ps.sim_path_key(m, opp, obs) for m in ranked]
+        if not all(t[0] in packed for t in d["top"]):
+            n["not in the sim's list"] += 1
+            continue
+        g = tc._game(d["unit"], d["board"])
+        anchor = _map(d["hm"]).hot_spot((opp.x, opp.y))
+        res = {}
+        for arm, fc in (("anchor", anchor), ("none", None)):
+            keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
+                                        g.los_table, True, fc, set(), None)
+            rank = dict(zip(packed, (k[0] for k in keys)))
+            res[arm] = (keys, all(rank[v] == jr for v, jr, _ in d["top"]))
+        keys, exact = res["anchor"]
+        n["ranks: anchor %s, none %s" % (exact, res["none"][1])] += 1
+        if not exact:
+            continue
+        n["rank-exact " + d["unit"].split()[0]] += 1
+        floor = d["top"][-1][1]
+        stored = {t[0] for t in d["top"]}
+        if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
+            # a sim path above Java's last stored rank that she did not
+            # rank: the ranked sets differ (not checkable on this fixture)
+            n["sim path above Java's stored ranks"] += 1
+            continue
+        if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
+            n["tie longer than the stored paths"] += 1
+            continue
+        pick = keys[packed.index(d["java"]["best"])]
+        if pick != max(keys):
+            bad.append(_ident(d))
+            continue
+        n["exact"] += 1
+    return dict(n), bad
+
+
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
@@ -239,8 +300,8 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice_with_the_anchor()
+        n, bad = _choice_cases()
+        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["closing"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -248,8 +309,8 @@ class TestAgainstJava:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice_with_the_anchor()
+        n, bad = _choice_cases()
+        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -257,8 +318,8 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_choice_with_the_anchor()
+        n, bad = _choice_cases()
+        assert ({k: v for k, v in n.items() if k.startswith("ranks")}, len(bad)) == CHOICE_MERGED["hold"]
 
     def test_fixture(self):
         data = _fixture()
@@ -492,48 +553,8 @@ class TestAgainstJava:
         expected damage) up to the tie-break stand-in; without the anchor the
         same decisions' ranks are not Java's. Ranks compare exactly: Java's
         logged doubles are the sim's bit for bit on every rank-exact decision."""
-        import tests.test_princess_candidates as tc
-        from megamek_gym.sim import princess
-        n = Counter()
-        for d in _fixture()["decisions"]:
-            if (_SHORT[d["board"]] != "Woodland" or not (d["rl_moved"] or d["rl_immobile"])
-                    or d["java"]["behavior"] != "Engaged" or d["opp"]["mp_used"] > 0
-                    or d["opp"]["prone"] or d["stale"] or not d.get("hm") or _skip(d)):
-                continue
-            opp, rl, cands, ranked = tc._sim_lists(d)
-            if tc._mp(opp) != tc._java_mp(d):
-                continue
-            obs = princess_view(opp)
-            packed = [ps.sim_path_key(m, opp, obs) for m in ranked]
-            if not all(t[0] in packed for t in d["top"]):
-                n["not in the sim's list"] += 1
-                continue
-            g = tc._game(d["unit"], d["board"])
-            anchor = _map(d["hm"]).hot_spot((opp.x, opp.y))
-            res = {}
-            for arm, fc in (("anchor", anchor), ("none", None)):
-                keys = princess._order_keys(ranked, obs, princess_view(rl), g.board, g.board_hexes,
-                                            g.los_table, True, fc, set(), None)
-                rank = dict(zip(packed, (k[0] for k in keys)))
-                res[arm] = (keys, all(rank[v] == jr for v, jr, _ in d["top"]))
-            keys, exact = res["anchor"]
-            n["ranks: anchor %s, none %s" % (exact, res["none"][1])] += 1
-            if not exact:
-                continue
-            n["rank-exact " + d["unit"].split()[0]] += 1
-            floor = d["top"][-1][1]
-            stored = {t[0] for t in d["top"]}
-            if any(k[0] > floor and v not in stored for v, k in zip(packed, keys)):
-                # a sim path above Java's last stored rank that she did not
-                # rank: the ranked sets differ (not checkable on this fixture)
-                n["sim path above Java's stored ranks"] += 1
-                continue
-            if len(d["top"]) == ps.TOP_RANKED and floor == d["top"][0][1]:
-                n["tie longer than the stored paths"] += 1
-                continue
-            pick = keys[packed.index(d["java"]["best"])]
-            assert pick == max(keys), _ident(d)
-            n["exact"] += 1
+        n, bad = _choice_cases()
+        assert bad == []
         assert n == CHOICE, n
 
 

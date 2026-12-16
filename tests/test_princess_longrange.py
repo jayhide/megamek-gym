@@ -432,6 +432,52 @@ def _compare_decision(rec: dict) -> str:
     return "set: unit paths ranked"
 
 
+def _long_range_cases() -> tuple[dict, dict, list]:
+    """``test_ranks_and_pick_of_the_long_range_list``'s comparison: the
+    counts, the decisions not exact with their cause, and the compared ones
+    whose stored ranks are not the sim's (``"ranks"``) or whose Java pick is
+    not first (``"pick"``)."""
+    n, known, bad = Counter(), {}, []
+    for board, unit in CELLS:
+        for rec in _cell(board, unit):
+            if rec["skip"]:
+                continue
+            d, opp = rec["d"], rec["opp"]
+            choice, same, obs = _decide(rec, anchor=True)
+            if (not same or choice.behavior != d["java"]["behavior"]
+                    or choice.long_range is None or choice.long_range.result != "long"):
+                continue
+            n["decisions"] += 1
+            sim: dict = {}
+            for m, k in zip(choice.paths, choice.keys):
+                sim.setdefault(ps.sim_path_key(m, opp, obs), Counter())[(k[0], k[2])] += 1
+            java: dict = {}
+            for v, rank, dmg in d["top"]:
+                java.setdefault(v, Counter())[(rank, dmg)] += 1
+            if not all(v in sim for v in java):
+                # the ranked sets differ (test_behaviour_and_ranked_set)
+                n["a stored path is not in the sim's list"] += 1
+                if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
+                    known[rec["id"]] = "ranks"
+                continue
+            if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
+                                        for a in d["opp"]["armor"]):
+                known[rec["id"]] = "stored units later than the decision"
+                continue
+            if any(cnt - sim[v] for v, cnt in java.items()):
+                bad.append((rec["id"], "ranks"))
+                continue
+            n["exact"] += 1
+            n["stored paths"] += len(d["top"])
+            best = max(choice.keys)
+            first = {ps.sim_path_key(m, opp, obs)
+                     for m, k in zip(choice.paths, choice.keys) if k == best}
+            if d["java"]["best"] not in first:
+                bad.append((rec["id"], "pick"))
+            n["no valid unit path"] += choice.no_valid
+    return dict(n), known, bad
+
+
 @pytest.fixture
 def _pre_merge_closing(monkeypatch):
     """Pre-merge Java records (T-208): Princess ranked them without the
@@ -451,8 +497,8 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_ranks_and_pick_of_the_long_range_list()
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -460,8 +506,8 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_ranks_and_pick_of_the_long_range_list()
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -469,8 +515,8 @@ class TestAgainstJava:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_ranks_and_pick_of_the_long_range_list()
+        n, _known, bad = _long_range_cases()
+        assert (n["exact"], Counter(why for _id, why in bad)) == LONG_RANGE_MERGED["physical"]
 
     def test_fixture_and_skips(self):
         """The fixture's shape, and every decision left out of the
@@ -638,43 +684,9 @@ class TestAgainstJava:
         the sim's whole order (rank, hexes moved, expected damage) up to the
         tie-break stand-in. ``RANKS``: the counts; ``RANKS_KNOWN``: the
         decisions that are not exact, with cause."""
-        n = Counter()
-        known = {}
-        for board, unit in CELLS:
-            for rec in _cell(board, unit):
-                if rec["skip"]:
-                    continue
-                d, opp = rec["d"], rec["opp"]
-                choice, same, obs = _decide(rec, anchor=True)
-                if (not same or choice.behavior != d["java"]["behavior"]
-                        or choice.long_range is None or choice.long_range.result != "long"):
-                    continue
-                n["decisions"] += 1
-                sim: dict = {}
-                for m, k in zip(choice.paths, choice.keys):
-                    sim.setdefault(ps.sim_path_key(m, opp, obs), Counter())[(k[0], k[2])] += 1
-                java: dict = {}
-                for v, rank, dmg in d["top"]:
-                    java.setdefault(v, Counter())[(rank, dmg)] += 1
-                if not all(v in sim for v in java):
-                    # the ranked sets differ (test_behaviour_and_ranked_set)
-                    n["a stored path is not in the sim's list"] += 1
-                    if any(cnt - sim[v] for v, cnt in java.items() if v in sim):
-                        known[rec["id"]] = "ranks"
-                    continue
-                if d["armor_logged"] != sum(max(0, a["armor"]) + max(0, a.get("rear_armor", 0))
-                                            for a in d["opp"]["armor"]):
-                    known[rec["id"]] = "stored units later than the decision"
-                    continue
-                assert not any(cnt - sim[v] for v, cnt in java.items()), rec["id"]
-                n["exact"] += 1
-                n["stored paths"] += len(d["top"])
-                best = max(choice.keys)
-                first = {ps.sim_path_key(m, opp, obs)
-                         for m, k in zip(choice.paths, choice.keys) if k == best}
-                assert d["java"]["best"] in first, rec["id"]
-                n["no valid unit path"] += choice.no_valid
-        assert dict(n) == RANKS
+        n, known, bad = _long_range_cases()
+        assert bad == []
+        assert n == RANKS
         assert known == {k: v[0] for k, v in RANKS_KNOWN.items()}
         # Downtown Trebuchet seed 2 round 5: Java's record holds the leveling
         # target, and every stored path with expected damage ends next to it
@@ -851,6 +863,11 @@ RL_ELEVATION_BEHAVIOR: dict = {}
 # with her line of sight at the units' current state is compared since, exact.)
 RANKS: dict = {"decisions": 147, "exact": 136, "stored paths": 2594, "no valid unit path": 2,
                "a stored path is not in the sim's list": 10}
+# Under each merged rule alone (the old-record controls): the compared
+# decisions still exact, and the ones whose stored ranks are no longer the
+# sim's / whose pick is not first: the rank term the switch owns
+LONG_RANGE_MERGED = {"closing": (5, Counter({"ranks": 131})), "unmoved": (122, Counter({"ranks": 14})),
+                     "physical": (135, Counter({"ranks": 1}))}
 RANKS_KNOWN: dict = {
     # Java's record of the list holds a leveling target, (10,16), and the
     # stored paths that end next to it have expected damage 4.17 / 18.34 where

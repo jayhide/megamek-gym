@@ -494,6 +494,30 @@ COVERAGE = {
 # than the sim's (BattleForce 2 north Locust seed 4 round 14: (1,12) with its
 # clipped path twice, the sim's list once; the decorations of BattleForce 2
 # are counted by cause in test_princess_longrange)
+# Under each merged rule alone (the old-record controls): the hazard is
+# still Java's on every path (no hazard difference, no fault of the term),
+# and the rank-exact counts per board drop to these (decisions with every
+# rank exact, end states with / without a hazard ranked exactly): the rank
+# term the switch owns
+_RANK_EXACT_KEYS = ("decisions with every rank exact", "end states with a hazard: rank exact",
+                    "end states without a hazard: rank exact")
+RANK_EXACT_MERGED = {
+    "closing": {"BattleForce": (40, 337, 558), "Downtown": (29, 210, 419)},
+    "unmoved": {"BattleForce": (71, 970, 19272), "Downtown": (79, 2818, 18951)},
+    "physical": {"BattleForce": (76, 2148, 19939), "Downtown": (72, 2751, 20004)},
+    "hold": {"BattleForce": (117, 2403, 20566), "Downtown": (124, 3008, 21025)},
+}
+
+
+def _merged_rank_exact() -> dict:
+    """``_compare_decisions``'s rank-exact counts per board; asserts the
+    hazard itself is Java's everywhere (a control's switch owns a rank term,
+    not the hazard)."""
+    n, hazard_diff, faults = _compare_decisions()
+    assert hazard_diff == [] and faults == []
+    return {b: tuple(c[k] for k in _RANK_EXACT_KEYS) for b, c in n.items()}
+
+
 SIM_DECISIONS = {
     "BattleForce": {"decisions": 147, "compared, unit paths": 91, "compared, long-range list": 40,
                     # 117 / 20,617 / 20,526 before the success-probability cache was
@@ -584,8 +608,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_hazard_and_rank_of_the_sims_paths()
+        assert _merged_rank_exact() == RANK_EXACT_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -593,8 +616,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_hazard_and_rank_of_the_sims_paths()
+        assert _merged_rank_exact() == RANK_EXACT_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -602,8 +624,7 @@ class TestAgainstJava:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_hazard_and_rank_of_the_sims_paths()
+        assert _merged_rank_exact() == RANK_EXACT_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -611,8 +632,7 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_hazard_and_rank_of_the_sims_paths()
+        assert _merged_rank_exact() == RANK_EXACT_MERGED["hold"]
 
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path

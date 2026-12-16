@@ -225,6 +225,12 @@ def _game_for(unit: str, board: str) -> Game:
     return _GAMES[(unit, board)]
 
 
+# Under each merged rule alone (the old-record controls): the decisions in
+# which Java's move is among the sim's tied for the best rank (614 under the
+# pre-merge rules, ``test_fixture_size``): the rank term the switch owns
+JAVA_AT_BEST_MERGED = {"closing": 328, "unmoved": 489, "physical": 488, "hold": 592}
+
+
 def _java_cases():
     """Per stored decision in which Java's move is among the sim's moves tied for
     the best rank: (decision, moves, keys, Java's index, competitors), the
@@ -341,8 +347,7 @@ class TestJavaTieBreak:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_fixture_size(_java_cases())
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -350,8 +355,7 @@ class TestJavaTieBreak:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_fixture_size(_java_cases())
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -359,8 +363,7 @@ class TestJavaTieBreak:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_fixture_size(_java_cases())
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -368,8 +371,7 @@ class TestJavaTieBreak:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        with pytest.raises(AssertionError):
-            self.test_fixture_size(_java_cases())
+        assert len(_java_cases()) == JAVA_AT_BEST_MERGED["hold"]
 
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}

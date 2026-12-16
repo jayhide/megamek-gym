@@ -482,6 +482,32 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                'sprint paths ranked exact': 2}}
 
 
+def _rank_differs() -> dict:
+    """Per exact cell, the decisions whose rank differs from Java's (none
+    under the pre-merge rules: ``EXPECTED``)."""
+    out = {}
+    for c in EXACT_CELLS:
+        k = analyse(_recs(c))[0].get("rank differs", 0)
+        if k:
+            out[c] = k
+    return out
+
+
+# Under each merged rule alone (the old-record controls): the exact cells'
+# decisions whose rank differs (the rank term the switch owns)
+RANK_DIFFERS_MERGED = {
+    "closing": {"c1_wood_park": 92, "c1_wood_eng": 97, "c1_des_park": 112, "c1_des_eng": 99,
+                "gyro_wood": 12, "prone_hb": 10, "prone_tb": 1, "kick_w14": 20, "kick_w15": 24,
+                "kick_d14": 24, "kick_d15": 24},
+    "unmoved": {"c1_wood_park": 36, "c1_wood_eng": 49, "c1_des_park": 60, "c1_des_eng": 29,
+                "gyro_wood": 2, "prone_tb": 2, "kick_w14": 5, "kick_d14": 8},
+    "physical": {"c1_wood_park": 34, "c1_wood_eng": 26, "c1_des_park": 11, "c1_des_eng": 19,
+                 "gyro_wood": 4, "prone_jn": 1, "kick_w14": 11, "kick_w15": 11, "kick_d14": 10,
+                 "kick_d15": 10},
+    "hold": {"c1_wood_park": 8, "c1_wood_eng": 10, "c1_des_park": 2, "c1_des_eng": 9, "prone_jn": 2},
+}
+
+
 @pytest.fixture
 def _pre_merge_java_TestAgainstJava(monkeypatch):
     """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
@@ -517,9 +543,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_closing
         merged_closing(monkeypatch)
-        changed = [c for c in EXACT_CELLS
-                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
-        assert changed
+        assert _rank_differs() == RANK_DIFFERS_MERGED["closing"]
 
     def test_the_merged_unmoved_rule_differs(self, monkeypatch):
         """Under the merged Java's unmoved-enemy discounts (T-332)
@@ -527,9 +551,7 @@ class TestAgainstJava:
         switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_unmoved
         merged_unmoved(monkeypatch)
-        changed = [c for c in EXACT_CELLS
-                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
-        assert changed
+        assert _rank_differs() == RANK_DIFFERS_MERGED["unmoved"]
 
     def test_the_merged_physical_rule_differs(self, monkeypatch):
         """Under the merged Java's physical path terms (T-213: best of kick /
@@ -537,9 +559,7 @@ class TestAgainstJava:
         longer replay as pinned: the ``physical`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_physical
         merged_physical(monkeypatch)
-        changed = [c for c in EXACT_CELLS
-                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
-        assert changed
+        assert _rank_differs() == RANK_DIFFERS_MERGED["physical"]
 
     def test_the_merged_hold_rule_differs(self, monkeypatch):
         """Under the merged Java's position-hold credit (T-331: a zero-hex
@@ -547,9 +567,7 @@ class TestAgainstJava:
         replay as pinned: the ``hold`` switch is load-bearing."""
         from tests.sim_validation.pre_merge import merged_hold
         merged_hold(monkeypatch)
-        changed = [c for c in EXACT_CELLS
-                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
-        assert changed
+        assert _rank_differs() == RANK_DIFFERS_MERGED["hold"]
 
     def test_she_sprints(self):
         """What the exact cells pin, in total: sprint decorations, sprint
@@ -739,8 +757,9 @@ class TestSprintKicks:
     def test_the_merged_physical_rule_differs(self):
         """The merged Java's threat (T-213) is not the stored kick value on
         these paths: the ``physical`` rule is load-bearing."""
-        assert any(ph.their_physical_threat(m, me, ctx._ctx, board) != r["their"]
-                   for d, r, m, me, ctx, board in _kicks())
+        # 12 of the 13 stored kick paths
+        assert sum(ph.their_physical_threat(m, me, ctx._ctx, board) != r["their"]
+                   for d, r, m, me, ctx, board in _kicks()) == 12
 
     def test_control_the_same_path_as_a_run_is_one_harder(self):
         n = 0

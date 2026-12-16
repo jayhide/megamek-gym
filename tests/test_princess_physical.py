@@ -392,7 +392,8 @@ class TestAgainstJava:
             for r, m in rows:
                 n["my"] += pm.old_my_kick_damage(m, me, old, board) != r["my"]
                 n["their"] += pm.old_their_kick_damage(m, me, old, board) != r["their"]
-        assert n["my"] > 0 and n["their"] > 0, n
+        # paths whose kick-only value differs from Java's merged term
+        assert n == {"my": 2270, "their": 5091}, n
 
     def test_flank_kick_per_end_position(self):
         """Unmoved enemy: the flank-kick term of every end hex / facing Java
