@@ -88,6 +88,12 @@ NO_HEAD_ARMOR = {"armor": {"HD": 0}}
 ONE_ROUND_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 1, 2, 3], "ammo": [1, 0]}
 PRETA_BARE_BIN = {"armor": {"LT": 0}, "weapons_destroyed": [0, 2]}
 
+# Slots destroyed in an earlier phase, injected on the server's copy
+# (psr_ct3_trebuchet_gyro)
+_EARLIER_PHASE_CRITS = {"crit_state": {"gyro_hits": 1, "right_leg": {"upper_leg_hits": 1},
+                                       "left_leg": {"foot_hits": 1}},
+                        "crit_state_on_server": True}
+
 # name -> duel. ``seed`` is pinned: dual-bot games replay exactly (seeds chosen
 # 2026-11-25 from 56 games, all of which replay without a difference).
 FIRE_EXCHANGE_FIXTURES = {
@@ -120,15 +126,17 @@ FIRE_EXCHANGE_FIXTURES = {
     # The Hunchback's left torso holds two ammunition slots and nothing else;
     # the bins are dry, so a critical hit on one destroys the slot and no more.
     # It stands with its left side to the attacker, no armor on that side.
-    # Locust: both slots go in round 2 (roll 11), then three rolls on the left
-    # torso in rounds 3-5 land in the center torso (gyro and engine, heat sink
-    # and engine, engine and gyro).
+    # Locust: on the old Java's dice both slots went in round 2 (roll 11), then
+    # three rolls on the left torso in rounds 3-5 landed in the center torso.
+    # On the new Java's dice (seed 1) one transfer, in round 4; the duel stays
+    # as replay coverage, TestCriticalTransfer reads the ``_slots`` duels below.
     "exchange_crit_transfer_locust": dict(rl=LCT, opp=HBK, seed=1, dist=2, rounds=14,
                                           state=({}, DRY_LEFT), facings={1: 2}),
-    # Jenner: round 1, a roll of 12 on the left torso (3 hits) has two slots to
-    # hit and loses the third; a later roll of 8 on it *in the same phase* is
-    # lost as well (the slots are hit, not yet destroyed: no transfer). In
-    # round 3 a roll of 10 on it lands in the center torso (gyro, engine).
+    # Jenner: on the old Java's dice, round 1, a roll of 12 on the left torso
+    # (3 hits) had two slots to hit and lost the third; a later roll of 8 on it
+    # *in the same phase* was lost as well (the slots are hit, not yet
+    # destroyed: no transfer); round 3 a roll of 10 landed in the center
+    # torso. Replay coverage now, as the Locust's above.
     "exchange_crit_transfer_jenner": dict(rl=JR7D, opp=HBK, seed=43, dist=2, rounds=12,
                                           state=({}, DRY_LEFT), facings={1: 2}),
     # A Locust has no critical slot in either side torso: every critical hit
@@ -208,6 +216,38 @@ FIRE_EXCHANGE_FIXTURES = {
     # 119, 125 meet the test; the round and the numbers above are seed 2's; seed-repins entry).
     "exchange_preta_case": dict(rl=PRETA, opp=PRETA, seed=50, dist=3, rounds=12,
                                 state=({}, PRETA_BARE_BIN), facings={1: 2}, port=87),
+    # Damage from an earlier phase injected instead of waited for (T-435; the
+    # new Java's dice reach neither of the next two in seeds 1-200; the base
+    # leg actuators of TestPilotingRolls in none of the 22 pinned duels):
+    # ``crit_state`` slots marked destroyed on the
+    # server's copy (``crit_state_on_server``; ``slots`` needs megamek branch
+    # ``rl-crit-slot-inject``). Validation-coverage-floors entry, 2026-12-16.
+    # The Hunchback's two left-torso ammunition slots destroyed before round
+    # 1, a Locust firing machine guns only (2 points a hit, so the torso takes
+    # many rolls before it goes): rolls on the left torso in rounds 4, 7 and
+    # 10 land in the center torso (seeds 1-24: 4, 6, 8 have three phases).
+    "exchange_crit_transfer_locust_slots": dict(
+        rl=LCT, opp=HBK, seed=8, dist=2, rounds=14,
+        state=({"weapons_destroyed": [0]},
+               {**DRY_LEFT, "crit_state": {"slots": {"LT": [0, 1]}}, "crit_state_on_server": True}),
+        facings={1: 2}, port=192),
+    # One of the two slots destroyed before round 1: in round 2 a roll of 11
+    # (two hits) takes the other and loses its second hit, a roll of 9 later
+    # in the phase finds no slot and stays (the slot is hit, not destroyed);
+    # in round 5 a roll of 9 lands in the center torso (seeds 1-32: 15 only).
+    "exchange_crit_transfer_jenner_slot": dict(
+        rl=JR7D, opp=HBK, seed=15, dist=2, rounds=12,
+        state=({}, {**DRY_LEFT, "crit_state": {"slots": {"LT": [0]}}, "crit_state_on_server": True}),
+        facings={1: 2}, port=193),
+    # CT3 with a gyro hit, an upper leg actuator (right) and a foot actuator
+    # (left) from an earlier phase on both units: Java's base roll carries
+    # "gyro 1 damaged" (+3; upstream dc6418ad45's text, "Gyro damaged" before)
+    # and the two actuators, the sim's base must equal it (seeds 1-16: 2, 5, 7,
+    # 8, 9, 11, 13, 14, 16 roll with them; 2 has the longest duel, 52 declared shots).
+    "psr_ct3_trebuchet_gyro": dict(
+        rl=TBT, opp=TBT, seed=2, dist=6, rounds=12,
+        state=({**CT3, **_EARLIER_PHASE_CRITS}, {**CT3, **_EARLIER_PHASE_CRITS}),
+        port=194),
 }
 
 
@@ -939,7 +979,8 @@ def _compare_declared(res, where: str, reports: dict, id_of: dict, phase,
     """Every shot declared in the phase, hits and misses: the sim's
     (weapon, location, to-hit number) multiset per attacker against Java's
     (``java_declared``), exact (T-017). A unit whose firing report is missing
-    (the game-ending round: only one client sends it) is counted unchecked."""
+    is counted unchecked (the game-ending round on a Java build without the
+    terminal ``opponent_firing_report``, megamek ``rl-terminal-both-reports``)."""
     from collections import Counter
     for o, eid in id_of.items():
         sim = Counter(phase.declared.get(eid, []))
@@ -1231,11 +1272,11 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             if fr and "rl_entity" in fr:
                 assert fr["round"] == rnd, (where, fr["round"])
                 reports.setdefault(fr["rl_entity"]["owner"], fr)
-        # The game-ending round: the terminal observation may carry this round's
-        # report (``firing_report.round``), but only the client that sends it
-        # (one of the two), so the round falls back to the movement state below.
-        # Mixing one report with one rebuilt state would be a small change; not
-        # done, since the fallback already covers these rounds.
+        # The game-ending round: the terminal observation carries this round's
+        # reports (``firing_report`` and, since megamek
+        # ``rl-terminal-both-reports``, ``opponent_firing_report``), read only
+        # for the declared shots below; the state falls back to the movement
+        # state (reading them here too is T-551).
         if len(reports) == 2:
             for o, fr in reports.items():
                 _apply_fire_state(units[o], fr["rl_entity"])
@@ -1261,12 +1302,16 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
                 elif s.action_taken < len(lm):
                     _movement_state(units[me["owner"]], lm[s.action_taken], me["mp_walk"])
         # Java's declared plans (_compare_declared): the reports above, and the
-        # game-ending round's one report on the terminal observation
+        # game-ending round's reports on the terminal observation: the sending
+        # client's, and the other client's (``opponent_firing_report``, megamek
+        # ``rl-terminal-both-reports``: that client sends nothing after the game
+        # ends; docs/experiments/2026-12-16-jumped-target-tohit.md)
         decl_reports = dict(reports)
         if after_obs is not None and terminal is not None and after_obs is terminal.raw_obs:
-            fr = after_obs.get("firing_report")
-            if fr and "rl_entity" in fr and fr.get("round") == rnd:
-                decl_reports.setdefault(fr["rl_entity"]["owner"], fr)
+            for key in ("firing_report", "opponent_firing_report"):
+                fr = after_obs.get(key)
+                if fr and "rl_entity" in fr and fr.get("round") == rnd:
+                    decl_reports.setdefault(fr["rl_entity"]["owner"], fr)
 
         first_owner = next(u for u in moves[0].raw_obs["units"]
                            if u["id"] == moves[0].active_entity_id)["owner"]

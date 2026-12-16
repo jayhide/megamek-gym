@@ -94,7 +94,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
 
     # LOS check: drawn between the units' own heights (prone, in water, on a
     # bridge deck; Java LosEffects.calculateLOS)
-    has_los, terrain_mod, line_cover = unit_los(attacker, target, board, los_table)
+    has_los, terrain_mod, line_cover = unit_fire_los(attacker, target, board, los_table)
     if not has_los:
         return None
 
@@ -1050,6 +1050,25 @@ def unit_los_full(attacker: Unit, target: Unit, board: Board,
     return los, mod, cover, -1
 
 
+def unit_fire_los(attacker: Unit, target: Unit, board: Board,
+                  los_table: LosTable) -> tuple[bool, int, bool]:
+    """``unit_los`` as Java's to-hit reads the line: on a divided line the
+    side Java takes whole, its woods and its cover together
+    (``LosTable.fire_effects``, ``LosEffects.losDivided``). Read by
+    ``compute_to_hit`` and the hit table (``target_has_partial_cover``);
+    ``unit_los`` stays the observation's line (``obs_los_rule``,
+    ``partial_cover_plus``), which takes either side's cover (T-023; changing it
+    is the user's decision, docs/experiments/2026-12-16-jumped-target-tohit.md)."""
+    a_abs, a_h = unit_top(attacker, board)
+    t_abs, t_h = unit_top(target, board)
+    ax, ay, tx, ty = attacker.x, attacker.y, target.x, target.y
+    if (board.has_any_building
+            and los_in_building(board, ax, ay, a_abs - board._elev[ax][ay])
+            and los_in_building(board, tx, ty, t_abs - board._elev[tx][ty])):
+        return los_table.effects_inside(ax, ay, a_abs, a_h, tx, ty, t_abs, t_h)[:3]
+    return los_table.fire_effects(ax, ay, a_abs, a_h, tx, ty, t_abs, t_h)
+
+
 def unit_los(attacker: Unit, target: Unit, board: Board,
              los_table: LosTable) -> tuple[bool, int, bool]:
     """(line of sight, intervening-terrain modifier, line partial cover) from
@@ -1133,7 +1152,10 @@ def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: Lo
     "target has partial cover" / "target has partial cover (water)"): the
     line's cover, the short building the target stands in, or the depth-1
     water it stands in (``water_cover_plus``; with no *weapon*, none
-    submerged)."""
+    submerged). The observation's value (``obs_los_rule``): the line is
+    ``unit_los``', so on a divided line it is either side's cover where
+    ``compute_to_hit`` takes the side Java takes (``unit_fire_los``; left
+    as it was pending the user's decision, T-023)."""
     if unit_los(attacker, target, board, los_table)[2]:
         return True
     if board.has_any_building and short_building_cover(target, board):
@@ -1152,7 +1174,8 @@ def target_has_partial_cover(attacker: Unit, target: Unit, board: Board,
     building it stands in (``short_building_cover``, +1 of its own)."""
     if target.prone:
         return False
-    return (unit_los(attacker, target, board, los_table)[2] or water_partial_cover(target, board)
+    return (unit_fire_los(attacker, target, board, los_table)[2]
+            or water_partial_cover(target, board)
             or short_building_cover(target, board))
 
 

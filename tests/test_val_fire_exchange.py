@@ -28,7 +28,8 @@ What this pins (all found or fixed 2026-11-25):
 * critical hits rolled on a location whose slots were all destroyed in earlier
   phases, or that never had one, land in the next location inward
   (``TestCriticalTransfer``: two duels against a Hunchback with dry bins in
-  its left torso, one between Locusts, whose side torsos are empty);
+  its left torso, their slots destroyed by injection, one between Locusts,
+  whose side torsos are empty);
 * an ammunition explosion skips the armor, goes inward unless CASE holds it,
   and its structure damage counts toward the phase's 20 (``TestAmmoExplosion``,
   T-011: a one-round AC/20 bin, a Preta's AMS bin behind CASE; seeded errors).
@@ -101,16 +102,21 @@ class TestFireExchange:
     def test_every_declared_shot_is_compared(self, results):
         """T-017: the (weapon, location, to-hit number) of every declared shot,
         hits and misses, against Java's plan (``fire_exchange.java_declared``;
-        ``test_phase_resolves_as_in_java`` holds them equal). Unchecked: the
-        game-ending round's unit without a firing report."""
+        ``test_phase_resolves_as_in_java`` holds them equal). None unchecked:
+        the game-ending round's second report is on the terminal observation
+        (``opponent_firing_report``, megamek ``rl-terminal-both-reports``; 49
+        shots of 11 duels went unchecked without it,
+        docs/experiments/2026-12-16-jumped-target-tohit.md)."""
         total = lambda attr: sum(getattr(r, attr) for r in results.values())  # noqa: E731
         assert total("declared_checked") >= 407
         assert total("declared_misses") >= 139
-        assert total("declared_unchecked") <= 32
+        assert total("declared_unchecked") == 0
         # a prone Trebuchet's plan fires both arms: the second arm's lasers are
         # impossible when Java resolves them (Compute.java:2449-2464), the sim
-        # never declares them
-        assert results["psr_bare_trebuchet_b"].declared_impossible == 2
+        # never declares them. psr_ct3_trebuchet_gyro round 8 (the left arm's
+        # two Medium Lasers); psr_bare_trebuchet_b (seed 3) has none on the new
+        # Java's dice (same entry)
+        assert results["psr_ct3_trebuchet_gyro"].declared_impossible == 2
         # the roll log's hits of units with a report: their numbers equal the telemetry's
         assert total("telemetry_checked") >= 253
 
@@ -258,12 +264,15 @@ class TestCriticalTransfer:
     these say that the rule was exercised (pinned seeds)."""
 
     def test_hits_move_to_the_center_torso(self, results):
-        res = results["exchange_crit_transfer_locust"]
+        """The left torso's slots destroyed before round 1 (injected, T-435:
+        ``exchange_crit_transfer_locust`` on its old seed's game until
+        2026-12-16, validation-coverage-floors entry)."""
+        res = results["exchange_crit_transfer_locust_slots"]
         moved = [(frm, to, roll, slots) for _, frm, to, roll, slots in res.crit_transfers]
         assert moved == [
-            ("LT", "CT", 11, ["Standard Gyro", "Engine"]),
+            ("LT", "CT", 9, ["Engine"]),
             ("LT", "CT", 10, ["Heat Sink", "Engine"]),
-            ("LT", "CT", 10, ["Engine", "Standard Gyro"]),
+            ("LT", "CT", 9, ["Engine"]),
         ]
         assert len({where for where, *_ in res.crit_transfers}) == 3     # three phases
 
@@ -280,17 +289,19 @@ class TestCriticalTransfer:
         ]
 
     def test_no_transfer_in_the_phase_the_slots_were_hit(self, results):
-        res = results["exchange_crit_transfer_jenner"]
-        # Round 1: a roll of 12 (three hits) takes both ammunition slots and
-        # loses the third hit; a later roll of 8 on the same location finds
-        # no slot and is not moved inward ...
+        # One slot destroyed before round 1 (injected, T-435; the old seed's
+        # game of ``exchange_crit_transfer_jenner`` until 2026-12-16). Round 2:
+        # a roll of 11 (two hits) takes the other ammunition slot and loses the
+        # second hit; a later roll of 9 on the same location finds no slot and
+        # is not moved inward ...
+        res = results["exchange_crit_transfer_jenner_slot"]
         assert res.crit_lost == [
-            ("round 1", "LT", 12, 3, ["AC/20 Ammo", "AC/20 Ammo"]),
-            ("round 1", "LT", 8, 1, []),
+            ("round 2", "LT", 11, 2, ["AC/20 Ammo"]),
+            ("round 2", "LT", 9, 1, []),
         ]
         # ... a later round's roll is.
         assert res.crit_transfers == [
-            ("round 3", "LT", "CT", 10, ["Standard Gyro", "Engine"])]
+            ("round 5", "LT", "CT", 9, ["Standard Gyro"])]
 
 
 # Java's hit table per fixture at 90 / 150 / 210 / 270 degrees off the target's
@@ -373,7 +384,10 @@ class TestPilotingRolls:
                         "leg destroyed", "20+ damage", "two or more triggers"):
             assert kinds.get(trigger, 0) >= 1, (trigger, kinds)
         # slots destroyed in earlier phases in Java's base roll, and the sim's
-        assert kinds.get("base: Gyro damaged", 0) >= 1, kinds
+        # (Java's text since upstream dc6418ad45: "gyro <hits> damaged", was
+        # "Gyro damaged"; psr_ct3_trebuchet_gyro, T-435: its gyro and leg
+        # actuators are injected as an earlier phase's damage)
+        assert kinds.get("base: gyro 1 damaged", 0) >= 1, kinds
         assert kinds.get("base: Gyro destroyed", 0) >= 1, kinds          # automatic base
         assert sum(v for k, v in kinds.items()
                    if k.startswith("base: ") and "Leg" in k and "Hip" not in k

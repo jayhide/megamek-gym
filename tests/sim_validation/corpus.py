@@ -742,7 +742,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
         return {"skip": "unit missing or not in the sim"}
     me, en = units
     to_hit = to_hit_fn or firing.compute_to_hit
-    sim_los, _, sim_cover = (los_fn or firing.unit_los)(me, en, board, los_table)
+    sim_los, _, sim_cover = (los_fn or firing.unit_fire_los)(me, en, board, los_table)
     java = [w for w in fr.get("rl_weapons", []) if w["weapon_name"] != "Anti-Missile System"]
     order = me.template.weapon_fire_order
     if len(java) != len(order):
