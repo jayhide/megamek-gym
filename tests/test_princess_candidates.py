@@ -71,15 +71,12 @@ def _ident(d: dict) -> tuple:
     return (_SHORT[d["board"]], d["unit"].split()[0], d["seed"], d["round"], d["k"])
 
 
-def _units(d: dict, seat=None):
-    """The stored units rebuilt; *seat* a board: re-seated at the elevation
-    the live game holds them at (``reconstruct.seat_as_live``)."""
-    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit, seat_as_live
+def _units(d: dict):
+    """The stored units rebuilt (seated as stored: ``_sim_lists`` seats them
+    as the live game holds them)."""
+    from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
     opp = reconstruct_unit(d["opp"], d["unit"])
     rl = reconstruct_unit(d["rl"], d["unit"])
-    if seat is not None:
-        seat_as_live(opp, seat)
-        seat_as_live(rl, seat)
     ps.impose_readiness(rl, d["rl"])          # Java's readiness, where recorded (T-206)
     rl.mp_used = d["rl"]["mp_used"]
     rl.moved_hexes = d["rl"]["delta_distance"]
@@ -87,20 +84,43 @@ def _units(d: dict, seat=None):
     return opp, rl
 
 
-def _sim_lists(d: dict, fresh: bool = False):
+def _decision_board(d: dict):
+    """The sim board as she saw it at the decision: the building CF of the
+    round and the buildings that fell collapsed
+    (``reconstruct.board_at_decision``; her enumeration and ``validate_paths``
+    read no line of sight, so a fallen building is rebuilt here, where the
+    rank-term replay leaves the decision out)."""
+    from tests.sim_validation.reconstruct import board_at_decision
+    return board_at_decision(d, _game(d["unit"], d["board"]).board, collapse_fallen=True)[0]
+
+
+def _sim_lists(d: dict, fresh: bool = False, seat: bool = True, jets: bool = False):
     """(her unit, the RL unit, the sim's candidate paths, the paths it ranks)
-    for a stored decision, as ``Game._opponent_moves`` builds them. *fresh*:
-    her paths found around the RL unit's hex as it is (no kept list)."""
-    g = _game(d["unit"], d["board"])
+    for a stored decision, as ``Game._opponent_moves`` builds them: the
+    path-state replay every P1 module shares. The board at the decision
+    (``_decision_board``); *seat*: the units seated as the rank-term replay
+    seats them (``reconstruct.seat_at_decision``: as the live game holds
+    them, her on her start hex's surface where the stored elevation is the
+    after-move one, T-520). *jets*: jump jets matched to Java's jump MP
+    (``test_princess_herding._match_jets``). *fresh*: her paths found around
+    the RL unit's hex as it is (no kept list)."""
+    from tests.sim_validation.reconstruct import seat_at_decision
+    b = _decision_board(d)
     opp, rl = _units(d)
+    if seat:
+        seat_at_decision(d, opp, rl, b)
+    if jets:
+        from tests.test_princess_herding import _match_jets
+        _match_jets(rl, d["rl"])
+        _match_jets(opp, d["opp"])
     # she is deciding, so her crew is awake: the stored observation can be
     # older than her wake-up roll (``crew_unconscious`` on 2 prone Woodland
     # decisions; an unconscious unit's only path is the empty one)
     opp.unconscious = False
     was = tuple(d["rl_was"]) if d["rl_moved"] and not fresh else None
-    cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
+    cands = pp.candidate_paths(opp, b, [rl], enemy_was=was)
     # the sim's own maximum weapon range (test_max_weapon_range_is_javas)
-    ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
+    ranked = pp.validate_paths(cands, opp, b, (rl.x, rl.y),
                                others={(rl.x, rl.y): rl.template.tonnage}) or cands
     return opp, rl, cands, ranked
 
@@ -381,16 +401,35 @@ class TestAgainstJava:
     # City (Downtown): enumerations that differ both ways since the upstream
     # Princess (on the old Java's fixture Java held paths the sim lacked,
     # never the reverse: light buildings her enumerator entered): decisions by
-    # direction, and the ranked sets that differ. docs/TODO.md T-600.
-    DOWNTOWN_ENUM = {"sim extra": 52, "java extra": 22, "both": 41}
-    DOWNTOWN_RANKED = 25
+    # direction, and by cause (a decision can have several; the replay is the
+    # rank-term one, ``_sim_lists``):
+    # Java's jumps onto roofs the sim's jump list lacks (37, none ranked;
+    # docs/TODO.md T-641), Java's ground paths the sim lacks (13: 1-hex walks
+    # into 2-level buildings, T-522), the sim's backward-pass paths onto low
+    # roofs Java's list lacks (80, T-640) and the sim's forward-pass extras
+    # (6: the RL Locust inside the building at (6, 11), T-521; Hunchback
+    # seed 2 round 16, T-643).
+    DOWNTOWN_ENUM = {"sim extra": 56, "java extra": 22, "both": 27}
+    DOWNTOWN_CAUSES = {"java jump": 37, "java ground": 13, "sim backward": 80, "sim forward": 6}
+    DOWNTOWN_SIM_FORWARD = {("Downtown", "Locust", 2, r, 0) for r in range(3, 8)} | {
+        ("Downtown", "Hunchback", 2, 16, 0)}
+    # Ranked sets that differ: all the Locust mirror's seeds 0 and 2, both
+    # games with a building that fell (the replay collapses it: rubble entry
+    # rolls absent, T-009), her paths from a roof that the sim's collapse rule
+    # drops (T-642) and building entries the sim ranks and Java cuts (T-640,
+    # T-643). The ones whose enumeration is Java's:
+    DOWNTOWN_RANKED = ({("Downtown", "Locust", 0, r, 0) for r in (7, 8, 10, 11, 12)}
+                       | {("Downtown", "Locust", 2, r, 0) for r in (9, 10, 12, 13, 15, 16, 17, 18, 19, 20,
+                                                                    22, 23, 24, 25, 26, 27, 28, 29, 31)})
+    DOWNTOWN_RANKED_ENUM_EXACT = {("Downtown", "Locust", 0, 12, 0)} | {
+        ("Downtown", "Locust", 2, r, 0) for r in (9, 12, 15, 19, 22, 24, 26, 28)}
 
     def test_water_and_city_boards_are_not_exact(self):
         """BattleForce 2 (water, a bridge, the paved road) and City (Downtown):
         the same code, not Java's lists everywhere. Pinned by decision and
         cause (docs/sim-status.md "Princess's candidate paths"; docs/TODO.md)."""
         enum, ranked, n, n_ranked = {}, {}, Counter(), Counter()
-        dt = Counter()
+        dt, dt_causes, sim_forward = Counter(), Counter(), set()
         for r in _classified():
             d = r["d"]
             if r["skip"] or d["board"] in OPEN_BOARDS:
@@ -403,6 +442,17 @@ class TestAgainstJava:
                 if b == "Downtown":
                     java_x, sim_x = r["legal"] - sim, sim - r["legal"]
                     dt["both" if java_x and sim_x else "java extra" if java_x else "sim extra"] += 1
+                    by_key = {_keys([m], r["opp"]).pop(): m for m in r["cands"]}
+                    causes = set()
+                    if any(v >> 26 & 1 for v in java_x):
+                        causes.add("java jump")
+                    if any(not v >> 26 & 1 for v in java_x):
+                        causes.add("java ground")
+                    for v in sim_x:
+                        causes.add("sim backward" if by_key[v]["bfs_pass"] == "backward" else "sim forward")
+                    dt_causes.update(causes)
+                    if "sim forward" in causes:
+                        sim_forward.add(r["id"])
                 else:
                     # Java's extra paths end on the bridge hex; the sim's
                     # extra paths end on it or run over it
@@ -417,10 +467,12 @@ class TestAgainstJava:
         assert n == {"BattleForce": 138, "Downtown": 251}
         assert n_ranked == {"BattleForce": 125, "Downtown": 197}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 121 / 138 equal
-        assert dt == self.DOWNTOWN_ENUM                                  # 136 / 251 equal
+        assert dt == self.DOWNTOWN_ENUM                                  # 146 / 251 equal
+        assert dt_causes == self.DOWNTOWN_CAUSES
+        assert sim_forward == self.DOWNTOWN_SIM_FORWARD
         assert ranked["BattleForce"] == self.BF2_RANKED                 # 122 / 125 equal
-        assert len(ranked["Downtown"]) == self.DOWNTOWN_RANKED          # 172 / 197 equal
-        assert ranked["Downtown"] - enum["Downtown"] == {("Downtown", "Locust", 0, 12, 0)}
+        assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 173 / 197 equal
+        assert ranked["Downtown"] - enum["Downtown"] == self.DOWNTOWN_RANKED_ENUM_EXACT
 
     def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):
         """When no ranked path has expected damage Java's Princess re-ranks her

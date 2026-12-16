@@ -155,21 +155,16 @@ def _order_cases() -> list[dict]:
     (her list from a fresh start: no partial move, every stored path replays,
     the sim's MP Java's) with the sim's candidate list and the list it ranks."""
     import princess_path_states as ps
-    from megamek_gym.sim import princess_paths as pp
-    from tests.test_princess_candidates import _java_mp, _mp, _units
+    from tests.test_princess_candidates import _java_mp, _mp, _sim_lists
     from tools.validation.princess_tie_states import order_digest
     out = []
     for d in _order_fixture():
         if d["list"] != "unit" or d["opp"]["mp_used"] > 0 or d["stale"]:
             continue
         g = _order_game(d["unit"], d["board"])
-        opp, rl = _units(d)
+        opp, rl, cands, ranked = _sim_lists(d)       # the shared path-state replay
         if _mp(opp) != _java_mp(d):
             continue
-        was = tuple(d["rl_was"]) if d["rl_moved"] else None
-        cands = pp.candidate_paths(opp, g.board, [rl], enemy_was=was)
-        ranked = pp.validate_paths(cands, opp, g.board, (rl.x, rl.y),
-                                   others={(rl.x, rl.y): rl.template.tonnage}) or cands
         obs = princess_view(opp)
         packed = [ps.sim_path_key(m, opp, obs) for m in cands]
         out.append({"d": d, "id": _ident(d), "opp": opp, "obs": obs, "g": g,
@@ -234,12 +229,12 @@ class TestJavaTieOrder:
         assert all(d["tie_in_order"] for d in read)
 
     def test_sim_list_is_javas_in_javas_order(self):
-        """Where the sim's candidate list holds Java's paths (1,014 of 1,064
-        rebuilt unit-list decisions; the other 50 are candidate-set gaps of
+        """Where the sim's candidate list holds Java's paths (1,015 of 1,064
+        rebuilt unit-list decisions; the other 49 are candidate-set gaps of
         their own), it holds them in Java's order, the known cases apart."""
         cases = _order_cases()
         same_set = [c for c in cases if c["same_set"]]
-        assert (len(cases), len(same_set)) == (1064, 1014)
+        assert (len(cases), len(same_set)) == (1064, 1015)
         off = [c for c in same_set if not c["same_order"]]
         desert_jump = [c for c in off if "Desert" in c["id"][0] and _jumps(c["d"])]
         assert {c["id"] for c in off} - {c["id"] for c in desert_jump} == self.KNOWN_ORDER

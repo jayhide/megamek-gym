@@ -2,7 +2,7 @@
 
 > **Bottom line** — *P1: path / herding / long-range / water-jump sets on upstream Java* · kind `validation` · verdict `measured`
 > **Q:** Do the sim's Princess candidates, herding, unmoved estimate, long-range list and water-jump rule match upstream Java's stored decisions, no switch?
-> **A:** Mostly. 1,408 / 1,864 / 1,510 / 24 new decisions; every residual is pinned to a TODO owner (T-600..T-605 new). The old tie set (718) is deleted. The six tests no longer import a switch.
+> **A:** Mostly. 1,408 / 1,864 / 1,510 / 24 new decisions; every residual is pinned to a TODO owner (T-601..T-605, T-640..T-643 new). The old tie set (718) is deleted. The six tests no longer import a switch.
 
 Date: 2026-12-16 · Status: concluded
 Git: megamek-gym branch `recollect-p1` (on master `964d125`); Java data from megamek `3954a1b63b` /
@@ -149,3 +149,41 @@ collapsed: enumeration and validation read no line of sight) in the candidates r
   the candidates helpers can move.
 - Answer expected: T-600 is a real enumeration gap on ~91 decisions, nearly all in paths her validation cuts, plus a
   replay artifact (fallen buildings) on 24; not the seating.
+
+### Results (branch `t600-downtown-enum`; no sim code changed)
+
+The candidates replay (`test_princess_candidates._sim_lists`) is now the shared path-state replay: the board from
+`reconstruct.board_at_decision` (CF, and with `collapse_fallen` the fallen buildings collapsed) and the units seated
+by `reconstruct.seat_at_decision` (the rank-term modules' `_seat` / `_board_at` now call the same two functions).
+`test_princess_unmoved._sim_lists` and the tie-break replay call it instead of their copies. It also wakes her crew,
+as the candidates replay already did.
+
+| Pin | Before | After | Owners |
+|---|---|---|---|
+| Downtown enumeration off (sim extra / Java extra / both) | 115 (52 / 22 / 41) | **105** (56 / 22 / 27) | T-640 (80 decisions), T-641 (37), T-522 (13), T-521 / T-643 (6) |
+| Downtown ranked set off | 25 | **24** (all the Locust, seeds 0 and 2) | T-009 rubble (11), T-642 roof collapse rule (5), T-640 / T-643 |
+| unmoved four-board expected damage, Woodland | 231 | 234 | the 3 `crew_unconscious` decisions, now woken |
+| unmoved four-board paths compared / not candidates | 13,161 / 289 | 13,225 / 225 | |
+| unmoved scoring-memo sample paths | 27,907 | 27,908 | |
+| tie order: same set | 1,014 of 1,064 | 1,015 | one woken decision |
+
+Unchanged: Woodland, Desert and BattleForce 2 pins, herding, long-range, water jump, both rank-term modules.
+
+The prediction was wrong in both counts. Enumeration: 105, inside 91-101's upper half. The ranked set stayed at 24, not
+6-8. Collapsing the fallen buildings fixed 10 of the 24 rubble decisions' enumerations, but not their ranked sets: the
+sim has no rubble entry roll (T-009).
+
+Answer: T-600 is real, not the replay. The seating moves no Downtown decision (one candidate set, Locust s0 r2). The
+two tests count different things: every enumerated path both ways, keyed on MP and hexes, against Java's kept rows,
+one way. The causes, by `java_bsteps` with its backward rule off (diagnostic only): the sim's backward steps onto low
+roofs give 445 of the 472 sim-only paths. Without the rule Java holds 381 paths the sim lacks, so the rule is half right
+(T-640). Java's jump pass lands on 3,240 roofs, the sim's on 312 (T-641). None of these paths is ranked by both.
+
+Triage of the other lines (no port):
+
+- **T-601** (BattleForce 2 bridge): real. No seating changes at any of its 19 decisions. Java's `adjustPathsForBridges`
+  (PathEnumerator.java:626-660) rewrites a path across a bridge that holds her as a climb-mode path; the sim does not.
+- **T-604**: not a seating artifact (her and the RL unit on open ground, stored elevation = seated). Cause not read.
+- **T-605**: replay artifact. Both decisions have the RL unit moving second. The stored weapons are the after-move
+  observation's: a left-arm weapon destroyed after her decision, intact in the previous round's record. Java's 14 / 13
+  is that record's value. Owner T-562 (her own state before the move).

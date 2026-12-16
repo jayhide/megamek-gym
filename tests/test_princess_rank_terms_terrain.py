@@ -45,7 +45,6 @@ import princess_rank_terms as prt  # noqa: E402
 import tests.test_princess_rank_terms as base  # noqa: E402
 from megamek_gym.sim import princess  # noqa: E402
 from megamek_gym.sim import princess_paths as pp  # noqa: E402
-from megamek_gym.sim.elevation import hex_elevation  # noqa: E402
 from megamek_gym.sim.princess_area import ConvexBoardArea  # noqa: E402
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard  # noqa: E402
 from megamek_gym.sim.princess_physical import physical_context, princess_view  # noqa: E402
@@ -113,41 +112,17 @@ def _board_at(d: dict, b0):
     decision (the building CF the observation of the round reports, where
     it differs from the game's start), or why it cannot be rebuilt: a
     building that fell (rubble where the board file has a building: the
-    replay's line-of-sight table is the board file's)."""
-    st = d.get("bstate")
-    if not st or (not st["cf"] and not st["rubble"]):
-        return b0, None
-    if any(b0._bldg_cf[x][y] > 0 or b0._bridge_cf[x][y] > 0 for x, y in st["rubble"]):
-        return None, "a building fell (line-of-sight table not rebuilt)"
-    b = b0.snapshot()
-    for x, y, cf in st["cf"]:
-        if b._bldg_cf[x][y] > 0:
-            b._bldg_cf[x][y] = cf
-        elif b._bridge_cf[x][y] > 0:
-            b._bridge_cf[x][y] = cf
-    return b, None
+    replay's line-of-sight table is the board file's).
+    ``reconstruct.board_at_decision``, shared with the candidates replay."""
+    from tests.sim_validation.reconstruct import board_at_decision
+    return board_at_decision(d, b0)
 
 
 def _seat(d: dict, opp, rl, b) -> None:
     """The units' elevations at her decision, one rule for every replay of
-    this module. Each unit is seated as the live game holds it in its hex
-    (``reconstruct.seat_as_live``: where a move puts it -- the roof, the deck,
-    the bottom of the water -- unless the record has it inside a building).
-    Her stored elevation can be the wrong moment (T-520, T-562): the stored
-    units are the RL client's observation of the round with her hex, facing
-    and prone state replaced by her own state line
-    (``princess_path_states.attach_states``); the observation is the RL unit's
-    movement turn, so when the RL unit moves after her (``rl_moved`` false)
-    it shows her after her move, its elevation her end hex's (a ground hex's
-    0 on a roof, a roof's height on the ground). Her search ran from her start
-    hex as a move leaves her there (``[rl-search]`` traces: from the roof, pop
-    for pop the board's step rule): there she is seated on its surface
-    (``elevation.hex_elevation``), whatever the stale record says."""
-    from tests.sim_validation.reconstruct import seat_as_live
-    seat_as_live(opp, b)
-    seat_as_live(rl, b)
-    if not d["rl_moved"]:
-        opp.place(opp.x, opp.y, hex_elevation(b, opp.x, opp.y))
+    this module and of the candidates set: ``reconstruct.seat_at_decision``."""
+    from tests.sim_validation.reconstruct import seat_at_decision
+    seat_at_decision(d, opp, rl, b)
 
 
 def _replay(d: dict):

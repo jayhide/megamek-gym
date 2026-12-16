@@ -969,8 +969,9 @@ LIVE_RANKS: dict = {"decisions": 144, "exact": 137, "stored paths": 2655, "no va
 # (test_princess_unmoved FOUR_BOARD_OFF)
 LIVE_RANKS_BAD: dict = {("BattleForce", "Locust", 3, 3, 0): ("pick", "T-604"),
                         ("Downtown", "Preta", 0, 8, 0): ("ranks", "T-451")}
-# Her damage at range 1 off the sim's (Java's, the sim's): Java counts weapons
-# the observation reports destroyed (TODO.md T-605)
+# Her damage at range 1 off the sim's (Java's, the sim's): a replay artifact,
+# the stored weapons are the after-move observation's (RL unit moving second:
+# a weapon destroyed after her decision; TODO.md T-605)
 SWITCH_DAMAGE_OFF: dict = {("Downtown", "Jenner", 0, 9, 0): ((14.0, 9.0), "T-605"),
                            ("Downtown", "UrbanMech", 3, 4, 0): ((13.0, 10.0), "T-605")}
 
