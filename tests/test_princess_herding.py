@@ -28,6 +28,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -220,7 +221,27 @@ def _empty(best: list) -> bool:
     return best[3] == 0 and not best[6]
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_choice_with_the_anchor()
+
     def test_fixture(self):
         data = _fixture()
         decs = data["decisions"]

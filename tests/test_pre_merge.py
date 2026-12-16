@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from megamek_gym.sim import firing, game_movement, movement
+from megamek_gym.sim import firing, game_movement, movement, princess
 
 _PATH = Path(__file__).resolve().parent / "sim_validation" / "pre_merge.py"
 
@@ -31,6 +31,7 @@ def _fresh_copy():
     (firing, "inside_hit_table"),
     (firing, "water_cover_plus"),
     (movement, "jump_water_psr_modifier"),
+    (princess, "close_range_incentive"),
 ])
 def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     own = getattr(mod, name)
@@ -87,6 +88,14 @@ def test_switches_apply_and_undo():
         assert firing.inside_hit_table is pm.old_inside_hit_table
         assert firing.water_cover_plus is not own[2]
         assert game_movement.jump_water_psr_modifier is movement.water_psr_modifier
+        assert princess.close_range_incentive is pm.old_close_range_incentive
+        pm.merged_rules(m)
+        assert princess.close_range_incentive is pm.NEW_CLOSING
+        pm.pre_merge_rules(m, cover=False, jump_water=False)
+        assert firing.short_building_cover is own[0]
+        assert princess.close_range_incentive is pm.old_close_range_incentive
+        pm.merged_closing(m)
+        assert princess.close_range_incentive is pm.NEW_CLOSING
         pm.merged_rules(m)
         assert (firing.short_building_cover, firing.inside_hit_table, firing.water_cover_plus,
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own

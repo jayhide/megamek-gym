@@ -22,6 +22,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools" / "validation"))
@@ -172,10 +173,30 @@ def _tie_case(rec: dict) -> bool | None:
     return all(k[1:] <= pick[1:] for v, k in zip(packed, keys) if v in sim_tie)
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
     """The sim's lists on real-Princess decisions (Java games, megamek
     ``f7057d5b41``: 8 games per unit on Woodland, 6 on Desert Mountain 2 for
     three units, 3 each on BattleForce 2 and City (Downtown) for two)."""
+
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_java_pick_is_first_under_the_sim_keys()
 
     # Java's jump MP is below the sim's: a jump jet is hit, which the sim's
     # unit does not model (docs/sim-status.md). Not compared.

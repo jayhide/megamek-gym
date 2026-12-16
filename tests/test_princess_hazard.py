@@ -578,6 +578,15 @@ class TestAgainstJava:
                     assert hz > _hazard_of_java_path(seq, jump, bare, b), _ident(d)
         assert n == JAVA_PATHS["paths with a building step"]
 
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_hazard_and_rank_of_the_sims_paths()
+
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path
         whose end state Java ranked is Java's, and its rank is Java's bit for
@@ -988,6 +997,7 @@ PRONE_WATER_DECISIONS = {
 }
 
 
+@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestProneStartWaterRoll:
     """Java's path success probability asks ``Entity.checkWaterMove(step,
     ...)`` per step, which needs ``canFall()`` (Entity.java:8598-8617), false

@@ -215,6 +215,17 @@ def _herding_cases():
     return _herding_filtered()[0]
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
     def test_ranks_on_the_herding_fixture(self):
         """Every stored ranked path of an unmoved-enemy decision: the sim's
@@ -238,11 +249,20 @@ class TestAgainstJava:
         """What the decision filter of the tests above drops, by reason."""
         assert _herding_filtered()[1] == HERDING_FILTER
 
-    def test_choice(self):
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_choice(_herding_filtered.__wrapped__()[0])
+
+    def test_choice(self, cases=None):
         """Where every stored rank is Java's, Java's pick is first under the
         sim's order (up to the tie-break stand-in)."""
         n = Counter()
-        for d, opp, rl, ranked, packed, keys in _herding_cases():
+        for d, opp, rl, ranked, packed, keys in (_herding_cases() if cases is None else cases):
             kk = dict(zip(packed, keys))
             if not all(kk[v][0] == rank for v, rank, _ in d["top"]):
                 continue
@@ -257,13 +277,16 @@ class TestAgainstJava:
             n["pick first"] += 1
         assert n == CHOICE
 
-    def test_scoring_memos_change_nothing(self):
+    def test_scoring_memos_change_nothing(self, monkeypatch):
         """``_order_keys``' per-decision memos (armor bias, weapon damage by
         range, the area's range and line-of-fire by hex, one score per
         distinct end state) against ``score_move_parts`` without them
         (``cache=None``, area and physical context built per call): every
         ranked path of every 12th decision of the path fixture, the RL unit
-        moved and unmoved, four boards -- the same floats."""
+        moved and unmoved, four boards -- the same floats. Under the merged
+        rank (the closing incentive's memos included, T-214)."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
         tc = _cands()
         _meta, decs = tc._fixture()
         n = Counter()

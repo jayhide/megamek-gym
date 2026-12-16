@@ -432,7 +432,27 @@ def _compare_decision(rec: dict) -> str:
     return "set: unit paths ranked"
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestAgainstJava:
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_ranks_and_pick_of_the_long_range_list()
+
     def test_fixture_and_skips(self):
         """The fixture's shape, and every decision left out of the
         comparisons, by reason."""
@@ -963,10 +983,12 @@ class TestRules:
         (``BasicPathRanker.rankPath``: ``pathCopy``, :833, clipped by
         ``calculateMovePathPSRDamage`` at :851) and still reads the path as
         listed for the unmoved-enemy estimate (:891: end hex and facing) and
-        for the distance of the aggression term (:974). Against a moved enemy
-        only the aggression term differs from the clipped end's score;
-        against an unmoved one the damage estimates are those of the end as
-        listed, the facing term the clipped end's."""
+        for the distance of the aggression term (:974) and of the closing
+        incentive (:2101, T-214). Against a moved enemy only those two terms
+        (and the facing term, when the incentive decides square-up
+        differently) differ from the clipped end's score; against an unmoved
+        one the damage estimates are those of the end as listed, the facing
+        term the clipped end's."""
         g = _game("Trebuchet TBT-5S", WOODLAND)
         opp, rl = g.opp_unit, g.rl_unit
         b = g.board
@@ -981,9 +1003,11 @@ class TestRules:
         ends = {(m["dest_x"], m["dest_y"], m["facing"]) for m in pp.candidate_paths(rl, b, [opp])}
         reach = {(x, y) for x, y, _f in ends}
 
-        def parts(m, moved):
+        def parts(m, moved, terms=None):
             return princess.score_move_parts(m, oo, ro, b, g.board_hexes, g.los_table, moved,
-                                             None, reach, ends)
+                                             None, reach, ends, parts=terms)
+
+        melee = princess.estimated_melee_damage(oo)
 
         def facing_mod(x, y, f):
             return princess._FACING_MOD_MULTIPLIER * princess._facing_diff(x, y, f, *rl_xy, oo, b)
@@ -997,16 +1021,23 @@ class TestRules:
             d_list = b.hex_distance(ux, uy, *rl_xy)
             assert d_clip != d_list and min(d_clip, d_list) > 0
             # a moved enemy: evaluateMovedEnemy reads the clipped copy
-            got, got_dmg = parts(c, True)
-            want, want_dmg = parts(at_clip, True)
+            gt, wt = {}, {}
+            got, got_dmg = parts(c, True, gt)
+            want, want_dmg = parts(at_clip, True, wt)
             assert got_dmg == want_dmg
-            assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION, abs=1e-9)
+            close = princess.close_range_incentive(oo, d_list, melee, {})[0]
+            assert gt["closeRangeIncentive"] == close
+            assert got == pytest.approx(want - (d_list - d_clip) * princess._HYPER_AGGRESSION
+                                        + close - wt["closeRangeIncentive"]
+                                        - gt["facingMod"] + wt["facingMod"], abs=1e-9)
             # an unmoved enemy: the estimate of the end as listed
-            got, got_dmg = parts(c, False)
-            want, want_dmg = parts(as_listed, False)
+            gt, wt = {}, {}
+            got, got_dmg = parts(c, False, gt)
+            want, want_dmg = parts(as_listed, False, wt)
             assert got_dmg == want_dmg
-            assert got == pytest.approx(want + facing_mod(ux, uy, uf)
-                                        - facing_mod(c["dest_x"], c["dest_y"], c["facing"]), abs=1e-9)
+            assert gt["closeRangeIncentive"] == wt["closeRangeIncentive"] == close
+            assert gt["facingMod"] == facing_mod(c["dest_x"], c["dest_y"], c["facing"]) or gt["rlSquareUp"]
+            assert got == pytest.approx(want + wt["facingMod"] - gt["facingMod"], abs=1e-9)
             damage_differs += got_dmg != parts(at_clip, False)[1]
         assert damage_differs == 1
 

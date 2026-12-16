@@ -353,8 +353,10 @@ def test_finish_round_is_step_tail(runner):
 def test_search_arm_seeded_and_counts(runner):
     s1 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
     s2 = mv.PhysicalSearch(runner, rollouts=2, max_rollout_rounds=4)
-    a = mv.run(runner, "search", 8, 40, s1)   # seeds 40, 46, 47: RL physical decisions
-    assert a == mv.run(runner, "search", 8, 40, s2)
+    # seeds 39 and 45: RL physical decisions (40, 46, 47 until Princess's
+    # closing incentive changed the games, T-214)
+    a = mv.run(runner, "search", 8, 39, s1)
+    assert a == mv.run(runner, "search", 8, 39, s2)
     assert sum(len(g["search"]) for g in a) >= 3
     for g in a:
         for d in g["search"]:
@@ -370,8 +372,8 @@ def test_search_picks(runner, monkeypatch):
     none = mv.PhysicalSearch(runner)
     monkeypatch.setattr(none, "values", lambda g, f, cands: [1.0] + [0.0] * (len(cands) - 1))
     seen = 0
-    # seeds 40, 46 and 47 have RL physical decisions (30-39 had them until
-    # t001-arm-armor changed the games)
+    # seed 45 has RL physical decisions (40, 46 and 47 until T-214's closing
+    # incentive; 30-39 until t001-arm-armor changed the games)
     for seed in range(40, 50):
         r = mv.run(runner, "rlphys", 1, seed)[0]
         e = mv.run(runner, "search", 1, seed, eq)[0]

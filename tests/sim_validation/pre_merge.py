@@ -17,10 +17,15 @@ records that use it.
 * ``jump_water`` (T-211): a jump landing in water takes the walking table
   (depth 1 -1, 2 0, 3+ +1).
 * ``pre_merge_basement`` (T-211): a basement roll of 9 is no basement.
+* ``closing`` (T-214): Princess's path rank without the closing incentive
+  (``princess.close_range_incentive`` 0, so no square-up: the old facing rule
+  on every path). Every stored Princess decision set from the old Java replays
+  under it; the merged Java's rule is pinned by
+  ``tests/test_princess_rank_terms.py``.
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_movement, movement, princess_paths
+from megamek_gym.sim import firing, game_movement, movement, princess, princess_paths
 from megamek_gym.sim.elevation import unit_elevation
 
 # The sim's own functions (the merged Java's rules), resolved at use
@@ -37,6 +42,7 @@ _OWN_SPEC = {
                        "jump_water_psr_modifier"),
     "NEW_ROLL_BASEMENT": (game_movement.MovementPhaseMixin, "_roll_basement",
                           game_movement.__name__, "MovementPhaseMixin._roll_basement"),
+    "NEW_CLOSING": (princess, "close_range_incentive", princess.__name__, "close_range_incentive"),
 }
 _OWN: dict = {}
 
@@ -100,9 +106,17 @@ def old_inside_hit_table(a, t, b, thru: int) -> str:
     return "above" if a_elev > t_elev else "below"
 
 
-def pre_merge_rules(m, cover: bool = True, jump_water: bool = True) -> None:
+def old_close_range_incentive(unit_obs, dist, melee, mine):
+    """The pre-merge rank: no closing incentive (``(incentive, premium,
+    proximity)`` = 0, none, none), hence no square-up."""
+    return 0.0, None, None
+
+
+def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if closing and _in_force("NEW_CLOSING"):
+        m.setattr(princess, "close_range_incentive", old_close_range_incentive)
     if cover:
         if _in_force("NEW_SHORT_COVER"):
             m.setattr(firing, "short_building_cover", old_short_building_cover)
@@ -125,6 +139,14 @@ def merged_rules(m) -> None:
     m.setattr(firing, "water_cover_plus", _own("NEW_WATER_PLUS"))
     for mod in (movement, game_movement, princess_paths):
         m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
+    m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
+
+
+def merged_closing(m) -> None:
+    """The merged Java's closing incentive alone (``princess.close_range_incentive``)
+    with the ``monkeypatch`` *m*: the old-record tests' control that the
+    ``closing`` switch is load-bearing (T-214)."""
+    m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
 
 
 def _old_roll_basement(self, x: int, y: int):

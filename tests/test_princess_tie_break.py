@@ -252,9 +252,25 @@ def _java_cases():
 
 @pytest.fixture(scope="module")
 def java_cases():
-    return _java_cases()
+    # module scope: built before the class's function-scoped pre-merge
+    # fixture, so under its own (the same rule, T-214)
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    with pytest.MonkeyPatch.context() as m:
+        pre_merge_rules(m, cover=False, jump_water=False)
+        return _java_cases()
 
 
+@pytest.fixture
+def _pre_merge_closing(monkeypatch):
+    """Pre-merge Java records (T-208): Princess ranked them without the
+    closing incentive and its square-up facing (T-214;
+    ``tests/sim_validation/pre_merge.py``, T-350) until re-collected; the
+    merged rule's difference: ``test_the_merged_closing_rule_differs``."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)
+
+
+@pytest.mark.usefixtures("_pre_merge_closing")
 class TestJavaTieBreak:
     """The deterministic tie keys against the real Princess's choices."""
 
@@ -317,6 +333,15 @@ class TestJavaTieBreak:
         ("Jenner JR7-D", 75, 12), ("Jenner JR7-D", 75, 14), ("Jenner JR7-D", 75, 25),
         ("Hunchback HBK-4G", 11, 3), ("Hunchback HBK-4G", 26, 7), ("Hunchback HBK-4G", 39, 4),
     }
+
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_fixture_size(_java_cases())
 
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}

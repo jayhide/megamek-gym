@@ -228,6 +228,15 @@ class TestRanks:
                for d in _fixture()["decisions"] if d["cls"] == "readiness"}
         assert got != READINESS_RANKS
 
+    def test_the_merged_closing_rule_differs(self, monkeypatch):
+        """Under the merged Java's closing incentive and square-up (T-214)
+        the pre-merge records no longer replay as pinned: the ``closing``
+        switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_closing
+        merged_closing(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_readiness_class()
+
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected
         and with Java's readiness."""

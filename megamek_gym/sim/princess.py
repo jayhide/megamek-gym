@@ -1,7 +1,8 @@
 """Princess AI opponent — ports Java's BasicPathRanker scoring for 1v1.
 
 Implements Java's BasicPathRanker.rankPath() for 1v1:
-    utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
+    utility = -fallMod + braveryMod - aggressionMod + closeRangeIncentive
+              - herdingMod - facingMod
 
 The paths it ranks are her own (``princess_paths``: Java's path enumerator
 and ``validatePaths``), not the RL legal-move list.
@@ -25,6 +26,7 @@ damage, then ``tie_break_key`` — a stand-in for Java's ``hashCode()`` key.
 from __future__ import annotations
 
 import hashlib
+import math
 from typing import NamedTuple
 
 from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as _hex_distance_math
@@ -49,6 +51,52 @@ _QUICK_DAMAGE_DISCOUNT = 0.42  # Java's approximate average hit probability
 _UNMOVED_DAMAGE_DISCOUNT = 0.25  # Discount for unmoved enemy uncertainty
 _FACING_TOLERANCE = 1  # Java's DEFAULT_ALLOW_FACING_TOLERANCE
 _HERD_MENTALITY = 1.0  # Default index 5
+# The closing incentive's band and weight (BasicPathRanker.java:127-128)
+_CLOSE_RANGE_BAND = 12.0
+_CLOSE_RANGE_INCENTIVE_WEIGHT = 1.0
+
+
+def estimated_melee_damage(unit_obs: dict) -> float:
+    """Java ``BasicPathRanker.estimatedMeleeDamage`` (BasicPathRanker.java:1156-1161):
+    ``floor(weight / 5)`` for a Mek that is not prone and has walk MP
+    (``Entity.getWalkMP``: heat and leg damage included, the observation's
+    ``mp_walk``), else 0. The unit as it stands before the move: every path
+    of a decision reads the same value. Every sim unit is a Mek."""
+    if unit_obs.get("prone", False) or unit_obs.get("mp_walk", 0) <= 0:
+        return 0.0
+    return float(math.floor(float(unit_obs.get("tonnage", unit_obs.get("weight", 50))) / 5.0))
+
+
+def close_range_incentive(unit_obs: dict, dist: int, melee: float,
+                          mine: dict) -> tuple[float, float | None, float | None]:
+    """``(incentive, premium, proximity)``: Java
+    ``BasicPathRanker.calculateCloseRangeIncentive`` (BasicPathRanker.java:1122-1144,
+    upstream ``851338cff2``) for a path ending *dist* hexes from the closest
+    enemy (rankPath's ``distToEnemy``, :2101: the path's final hex as listed,
+    not the aggression term's 0 -> 2). For 1 <= d < 12: premium = (max damage
+    at 1 + *melee*) - max damage at ceil(d) (``getMaxDamageAtRange``, the
+    damage-at-range cache, :262-280: ``_sum_weapon_damage``, memoised in
+    *mine* by range), proximity = (12 - d) / 11, incentive = premium x
+    proximity x 1 when the premium is > 0, else 0; premium and proximity None
+    outside the band (as the rank-term dump). Java's operation order. Called at
+    :2160-2166 when the unit has no standoff role, does not ignore its damage
+    output and is not withdrawing: always for her in the harness.
+
+    The pre-merge Java had no such term: tests replaying old-Java records
+    switch it off (``tests/sim_validation/pre_merge.py``, T-350)."""
+    if not 1 <= dist < _CLOSE_RANGE_BAND:
+        return 0.0, None, None
+    v1 = mine.get(1)
+    if v1 is None:
+        v1 = mine[1] = _sum_weapon_damage(unit_obs, 1)
+    vd = mine.get(dist)          # ceil of an int distance
+    if vd is None:
+        vd = mine[dist] = _sum_weapon_damage(unit_obs, dist)
+    premium = (v1 + melee) - vd
+    proximity = (_CLOSE_RANGE_BAND - dist) / (_CLOSE_RANGE_BAND - 1)
+    if premium <= 0:
+        return 0.0, premium, proximity
+    return premium * proximity * _CLOSE_RANGE_INCENTIVE_WEIGHT, premium, proximity
 
 
 def _hex_direction(x1: int, y1: int, x2: int, y2: int,
@@ -370,7 +418,11 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
     Score a move using Java Princess's BasicPathRanker formula (1v1 simplified).
 
-    utility = -fallMod + braveryMod - aggressionMod - herdingMod - facingMod
+    utility = -fallMod + braveryMod - aggressionMod + closeRangeIncentive - herdingMod
+              - facingMod
+
+    The closing incentive (``close_range_incentive``) and its square-up
+    facing rule are upstream's (T-214, ported 2026-12-16).
 
     Java uses two code paths depending on whether the enemy has moved:
     - evaluateMovedEnemy (enemy_has_moved=True): Uses actual positions, terrain
@@ -591,6 +643,14 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     # (tests/test_princess_sprint.py); a zero stood here until 2026-12-07.
     bravery_mod = success_prob * max_damage_done * _BRAVERY - expected_damage_taken
 
+    # --- closeRangeIncentive (close_range_incentive; T-214) on rankPath's
+    # distToEnemy (:2101), before the aggression term's 0 -> 2 ---
+    melee = cache.get("melee")
+    if melee is None:
+        melee = cache["melee"] = estimated_melee_damage(unit_obs)
+    close_incentive, close_premium, close_proximity = close_range_incentive(
+        unit_obs, dist_to_enemy, melee, mine)
+
     # --- aggressionMod = distToEnemy * hyperAggression ---
     # Java's distanceToClosestEnemy returns raw hex distance (walkMP modifier
     # is only used for multi-enemy "which is closest" comparison, not the value).
@@ -616,11 +676,30 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         herding_mod = 0.0
 
     # --- facingMod = 50 * facingDiff ---
-    facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
-                                                       board, cache["bias"])
+    # Square-up (BasicPathRanker.java:2214-2227, FacingDiffCalculator.java:95-111):
+    # while the closing incentive is > 0 and her melee estimate > 0 she faces
+    # the closest enemy exactly (no armor bias, tolerance 0), when it is at
+    # least one hex from the clipped end hex (findClosestEnemy's minDistance 1,
+    # :2205-2208; PathRanker.java:486-490); otherwise the usual rule.
+    square_up = close_incentive > 0 and melee > 0
+    if square_up and (dest_x, dest_y) != (ex, ey):
+        desired = java_hex_direction(dest_x, dest_y, ex, ey)
+        diff = abs(facing - desired)
+        if diff > 3:
+            diff = 6 - diff
+        facing_mod = _FACING_MOD_MULTIPLIER * diff
+    else:
+        facing_mod = _FACING_MOD_MULTIPLIER * _facing_diff(dest_x, dest_y, facing, ex, ey, unit_obs,
+                                                           board, cache["bias"])
 
-    utility = -fall_mod + bravery_mod - aggression_mod - herding_mod - facing_mod
+    # Java's sum order (BasicPathRanker.java:2256-2269; the terms the sim
+    # does not have are 0 there in 1v1 and change no value)
+    utility = -fall_mod + bravery_mod - aggression_mod + close_incentive - herding_mod - facing_mod
     if parts is not None:
+        parts.update(closeRangeIncentive=close_incentive, rlMelee=melee,
+                     rlSquareUp=1.0 if square_up else 0.0)
+        if close_premium is not None:
+            parts.update(rlClosePremium=close_premium, rlCloseProximity=close_proximity)
         parts.update(successProbability=success_prob, fallMod=fall_mod,
                      damageExpectedPath=hazard or 0.0, myAttackFiring=my_firing_damage,
                      myAttackPhysical=my_physical_damage if enemy_has_moved else 0.0,

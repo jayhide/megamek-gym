@@ -148,16 +148,17 @@ def test_episode_k_does_not_depend_on_earlier_episodes(records, ckpt):
 # only when a sim / Princess change moves seeded games, as game_hash.py's pins.
 # Re-recorded with the ammunition-explosion damage port (2026-12-15): the fourth
 # greedy game and the first sampled one have an explosion, so they (and the
-# sampled games after it, one stream) are new trajectories.
+# sampled games after it, one stream) are new trajectories. Re-recorded with
+# Princess's closing incentive (T-214, 2026-12-16): her moves changed in every game.
 STREAM_PIN = {
-    "stream": [{"return": -4.7929, "length": 4, "result": "DRAW"},
-               {"return": 0.0731, "length": 4, "result": "DRAW"},
-               {"return": -1.866, "length": 4, "result": "DRAW"},
-               {"return": 9.55, "length": 4, "result": "WIN"}],
-    "stream_sampled": [{"return": -10.775, "length": 4, "result": "LOSS"},
-                       {"return": -8.9115, "length": 4, "result": "LOSS"},
-                       {"return": -3.3788, "length": 4, "result": "DRAW"},
-                       {"return": -1.7929, "length": 4, "result": "DRAW"}],
+    "stream": [{"return": -1.7199, "length": 4, "result": "DRAW"},
+               {"return": -0.0321, "length": 4, "result": "DRAW"},
+               {"return": -0.375, "length": 4, "result": "DRAW"},
+               {"return": -0.05, "length": 4, "result": "DRAW"}],
+    "stream_sampled": [{"return": -4.725, "length": 4, "result": "DRAW"},
+                       {"return": -0.9115, "length": 4, "result": "DRAW"},
+                       {"return": -3.825, "length": 4, "result": "DRAW"},
+                       {"return": 1.7, "length": 4, "result": "DRAW"}],
 }
 
 
