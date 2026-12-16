@@ -596,6 +596,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_hazard_and_rank_of_the_sims_paths()
 
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_hazard_and_rank_of_the_sims_paths()
+
     def test_hazard_and_rank_of_the_sims_paths(self):
         """The sim's decision on the stored state: the hazard of every path
         whose end state Java ranked is Java's, and its rank is Java's bit for

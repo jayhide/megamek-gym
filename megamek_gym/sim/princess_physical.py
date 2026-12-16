@@ -1,21 +1,28 @@
 """Princess's physical-attack terms of the path score (Java ``BasicPathRanker``).
 
-Three terms, each a port of the Java code that computes it for one ranked path:
+Three terms, each a port of the Java code that computes it for one ranked path
+(upstream 9ce93f8d46; T-213):
 
-- **own kick** (``my_kick_damage``, Java ``calculateMyKickDamagePotential``,
-  BasicPathRanker.java:511-529): when the enemy has moved and the path ends
-  within one hex of it, a ``PhysicalInfo`` for a ``RIGHT_KICK`` from the path's
-  end state at the enemy as it stands, built on FireControl's *guess* of the
-  to-hit number (``guessToHitModifierPhysical``, FireControl.java:473), not on
-  the kick's real legality. It is 0 when the probability to hit is at most
-  0.5, else ``floor(weight / 5) * P(hit)`` (PhysicalInfo.initDamage). It goes
-  into the path's damage estimate (``FiringPhysicalDamage.physicalDamage``,
+- **her best physical attack** (``my_physical_damage``,
+  ``calculateMyPhysicalDamagePotential``, BasicPathRanker.java:823-853): when
+  the enemy has moved and the path ends within one hex of it, the best of her
+  right kick, her two punches together and each club (``getClubs``: the
+  Preta's retractable blade), each a ``PhysicalInfo`` (PhysicalInfo.java:
+  252-374) built on FireControl's *guess* of the to-hit number
+  (``guessToHitModifierPhysical``, FireControl.java:553-711), not on the
+  attack's real legality, at plain expected damage P(hit) x damage (kick
+  ``floor(weight / 5)``, punch ``ceil(weight / 10)``, no P > 0.5 gate). It
+  goes into the path's damage estimate (``FiringPhysicalDamage.physicalDamage``,
   inside the bravery term and the tie-break's expected damage).
-- **the enemy's kick** (``their_kick_damage``, ``calculateKickDamagePotential``,
-  :428-448): the same guess with the roles swapped (the enemy as it stands
-  kicking the path's end state); added to the expected damage taken.
+- **the enemy's physical threat** (``their_physical_threat``,
+  ``calculateEnemyPhysicalThreat``, :704-742): the same attacks with the roles
+  swapped (the enemy as it stands at the path's end state), each priced
+  expected damage + expected crits x 30 + expected pilot hits x 100 + kill
+  odds x 1000 on the hit table their levels give (``PhysicalHitTable``),
+  from the enemy's direction relative to her end facing; added to the expected
+  damage taken.
 - **the enemy flanking and kicking** (``flank_kick_damage``, ``canFlankAndKick``
-  in ``evaluateUnmovedEnemy``, :209-224 / :285-287): when the enemy has not
+  in ``evaluateUnmovedEnemy``, :282-301 / :377-379): when the enemy has not
   moved, ``ceil(weight / 5) * 0.25`` if any of nine (hex, facing) combinations
   behind or beside the path's end is among the enemy's potential end
   positions; added to the expected damage taken.
@@ -24,15 +31,17 @@ The guess reads some of its inputs from the units' *current* state, not from
 the path, and that is ported as Java has it: the woods along the line of sight
 between the units' current hexes (``LosEffects.calculateLOS(game, shooter,
 target)``: light + heavy + ultra woods hexes, each 1, on top of the target hex's
-woods level), the moving unit's current elevation above its hex (added to the
-level of the path's end hex) and, for the enemy's kick, her current height
-(prone now: 0). The elevations are the units' own (``Entity.getElevation()``,
-FireControl.java:524-527): an observation dict's ``elevation`` (Java's
-observation carries it; the sim's callers add it, ``obs_with_elevation``),
-else the elevation a move puts a unit at in its hex. The woods count draws
-each unit at its own elevation on a building hex too (inside, on the roof, in
-the basement; since buildings step B4), and through the building when both are
-inside it (``los.java_los``).
+woods level). The elevation checks are at absolute levels from the states
+(FireControl.java:604-618): the path's end elevation
+(``MovePath.getFinalElevation``, ``path_end_elevation``) and stance, the
+enemy's own elevation (``Entity.getElevation()``); her own attacks' target is
+``EntityState(Targetable)`` (standing, immobile, facing 0). The units' own
+elevations are an observation dict's ``elevation`` (Java's observation carries
+it; the sim's callers add it, ``obs_with_elevation``), else the elevation a
+move puts a unit at in its hex. The woods count draws each unit at its own
+elevation on a building hex too (inside, on the roof, in the basement; since
+buildings step B4), and through the building when both are inside it
+(``los.java_los``).
 """
 
 from __future__ import annotations
@@ -42,14 +51,13 @@ from typing import NamedTuple
 
 from megamek_gym.reward import hex_distance as _hex_distance_math, weapon_unusable
 from megamek_gym.sim.board import Board, Terrain
-from megamek_gym.sim.firing import target_movement_modifier, to_hit_probability
+from megamek_gym.sim.firing import java_hex_direction, target_movement_modifier, to_hit_probability
 from megamek_gym.sim.los import (
     _degree, _intervening, _intervening_split, _mek_elevation, _translated, java_los,
     los_in_building,
 )
 from megamek_gym.sim.unit import LOC_NAMES, Location
 
-_KICK_GATE = 0.5          # PhysicalInfo: P(hit) <= 0.5 scores nothing
 _FLANK_DISCOUNT = 0.25    # evaluateUnmovedEnemy's damageDiscount
 
 # Compute.getAttackerMovementModifier (no special pilot abilities)
@@ -68,11 +76,14 @@ def princess_view(unit) -> dict:
     """``unit.to_obs_dict()`` with the state only Princess reads: the front
     armor Java reads ARMOR_DESTROYED (-3) for, a hit having overflowed it
     (``armor_overshot``: location names; ``Unit.armor_overshot``), which her
-    facing bias sums (``princess._armor_bias``). Not in ``to_obs_dict``: the
+    facing bias sums (``princess._armor_bias``), and what her physical
+    guesses read off the unit (``arm_state``). Not in ``to_obs_dict``: the
     agent's observation and the rewards read the armor as 0."""
     obs = unit.to_obs_dict()
     obs["armor_overshot"] = [LOC_NAMES[loc] for loc in Location
                              if unit.armor_overshot[loc][0] and not unit.loc_destroyed[loc]]
+    # her physical guesses' arms, clubs and locations (``arm_state``, T-213)
+    obs.update(arm_state(unit))
     return obs
 
 
@@ -307,28 +318,231 @@ def los_woods_count(board: Board, ax: int, ay: int, a_prone: bool,
 
 
 # ---------------------------------------------------------------------------
-# Per-decision context and the three terms
+# The unit state the physical guess reads: arms, clubs, locations
+# ---------------------------------------------------------------------------
+
+_ARM_LOCS = (Location.RA, Location.LA)     # arm index 0 = right, 1 = left (melee.py's)
+# Physical weapons of the supported units (Entity.getClubs: misc with F_CLUB,
+# MiscType.java:4152): name -> (ClubAttackAction.getHitModFor,
+# ClubAttackAction.getDamageFor as a function of the weight)
+_CLUBS = {"Retractable Blade": (-2, lambda w: int(math.ceil(w / 10.0)))}   # ClubAttackAction.java:117-118, 239-245
+_WET = 2                                   # ILocationExposureStatus.WET
+
+
+def _template(obs: dict):
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+    return UNIT_TEMPLATES.get(f"{obs.get('chassis', '')} {obs.get('model', '')}")
+
+
+def arm_state(unit) -> dict:
+    """What the punch / club guess reads off the unit itself (Java
+    FireControl.guessToHitModifierPhysical, FireControl.java:626-670), in the
+    dict ``princess_view`` builds: per arm (0 = right, 1 = left) ``isLocationBad``
+    and ``hasWorkingSystem`` of the shoulder, upper arm, lower arm and hand
+    (a slot destroyed, or of a location destroyed by damage; a missing
+    actuator of the template is not working); the unit's clubs (name,
+    location) and its locations' ``isLocationBad`` (the threat's crit loop,
+    PhysicalInfo.java:350-358)."""
+    t = unit.template
+    arms = []
+    for i, loc in enumerate(_ARM_LOCS):
+        lost = unit.loc_destroyed[loc] and loc not in unit.blown_off_locs
+        arms.append([bool(unit.loc_destroyed[loc] and loc not in unit.locs_lost_this_phase),
+                     not (unit.shoulder_destroyed[i] or lost),
+                     not (unit.upper_arm_destroyed[i] or lost),
+                     t.has_lower_arm[i] and not (unit.lower_arm_destroyed[i] or lost),
+                     t.has_hand[i] and not (unit.hand_destroyed[i] or lost)])
+    return {"arms": arms,
+            "clubs": [(e.name, int(e.location)) for e in t.equipment if e.name in _CLUBS],
+            "loc_bad": [bool(unit.loc_destroyed[loc] and loc not in unit.locs_lost_this_phase)
+                        for loc in Location]}
+
+
+def _loc_bad_any(obs: dict, i: int) -> bool:
+    if "loc_bad" in obs:
+        return bool(obs["loc_bad"][i])
+    for a in obs.get("armor", []):
+        if a.get("location") == LOC_NAMES[i]:
+            internal = a.get("internal", 1)
+            return internal <= 0 and internal != _ARMOR_DOOMED and a.get("internal_max", 1) > 0
+    return False
+
+
+def _arms(obs: dict) -> list:
+    """``arm_state``'s ``arms``; for a dict without it, the template's
+    actuators intact (all present for a dict that names no supported unit)
+    and the arm's location as the armor reads it."""
+    if "arms" in obs:
+        return obs["arms"]
+    t = _template(obs)
+    lower = t.has_lower_arm if t is not None else (True, True)
+    hand = t.has_hand if t is not None else (True, True)
+    return [[_loc_bad_any(obs, int(loc)), True, True, lower[i], hand[i]]
+            for i, loc in enumerate(_ARM_LOCS)]
+
+
+def _clubs(obs: dict) -> list:
+    if "clubs" in obs:
+        return obs["clubs"]
+    t = _template(obs)
+    return [] if t is None else [(e.name, int(e.location)) for e in t.equipment if e.name in _CLUBS]
+
+
+def _punch_base(obs: dict, arm: int) -> int | None:
+    """The punch's own part of the guess (FireControl.java:626-647): impossible
+    without the arm or its shoulder, else piloting + 2 upper arm + 2 lower arm
+    + 1 hand for each actuator not working. The no-arms quirk is inert
+    (quirks off)."""
+    bad, shoulder, upper, lower, hand = _arms(obs)[arm]
+    if bad or not shoulder:
+        return None
+    return obs.get("piloting", 5) + 2 * (not upper) + 2 * (not lower) + (not hand)
+
+
+def _club_parts(obs: dict) -> tuple:
+    """((to-hit part, damage) per club): FireControl.java:648-671 (piloting +
+    the weapon's modifier + 2 upper / 2 lower arm actuator not working when
+    arm-mounted; no arc but the forward one, no arm or extension check) and
+    ``ClubAttackAction.getDamageFor`` (halved, integer, when the club's
+    location is WET now, ClubAttackAction.java:200-202)."""
+    out = []
+    w = _weight(obs)
+    arms = _arms(obs)
+    exposure = {a.get("location"): a.get("exposure", 0) for a in obs.get("armor", [])}
+    for name, loc in _clubs(obs):
+        mod, dmg = _CLUBS[name]
+        base = obs.get("piloting", 5) + mod
+        if loc in (int(Location.RA), int(Location.LA)):
+            _bad, _sh, upper, lower, _hand = arms[0 if loc == int(Location.RA) else 1]
+            base += 2 * (not upper) + 2 * (not lower)
+        d = dmg(w)
+        if exposure.get(LOC_NAMES[loc], 0) == _WET:
+            d //= 2
+        out.append((base, d))
+    return tuple(out)
+
+
+def _target_locations(obs: dict) -> tuple:
+    """Per location (Mek order HD..LL): (``isLocationBad``, front armor, rear
+    armor, internal structure), negative readings (destroyed, n/a) as 0
+    (PhysicalInfo.java:363-371; ``Mek.getArmor(loc, rear)``: the rear only
+    where the location has one, the torsos)."""
+    by = {a.get("location"): a for a in obs.get("armor", [])}
+    out = []
+    for i, name in enumerate(LOC_NAMES):
+        a = by.get(name, {})
+        front = max(0, a.get("armor", 0))
+        rear = max(0, a.get("rear_armor", 0)) if i in (1, 2, 3) else front
+        out.append((_loc_bad_any(obs, i), front, rear, max(0, a.get("internal", 0))))
+    return tuple(out)
+
+
+# ---------------------------------------------------------------------------
+# PhysicalInfo's valuation (PhysicalInfo.initDamage, ProbabilityCalculator)
+# ---------------------------------------------------------------------------
+
+_ROLL_TWO = 0.028                # PhysicalInfo.java:330
+_EXPECTED_CRIT_HITS = 0.611      # ProbabilityCalculator.getExpectedCriticalHitCount
+_CRIT_WEIGHT = 30.0              # BasicPathRanker PHYSICAL_CRIT_WEIGHT (:116)
+_PILOT_HIT_WEIGHT = 100.0        # PHYSICAL_PILOT_HIT_WEIGHT (:115)
+_DESTRUCTION_FACTOR = 1000       # UNIT_DESTRUCTION_FACTOR (:106)
+_HEAD, _CT = 0, 1
+# Mek.getInnerLocation (Mek.java:499-506)
+_INNER = (0, 1, 1, 1, 2, 3, 2, 3)
+
+# ProbabilityCalculator's tables, Mek location order: (front, right side, left side)
+_TABLES = {
+    "normal": ((1 / 36, 7 / 36, 5 / 36, 5 / 36, 5 / 36, 5 / 36, 4 / 36, 4 / 36),
+               (1 / 36, 5 / 36, 7 / 36, 4 / 36, 7 / 36, 3 / 36, 7 / 36, 3 / 36),
+               (1 / 36, 5 / 36, 4 / 36, 7 / 36, 3 / 36, 7 / 36, 3 / 36, 7 / 36)),
+    "punch": ((1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 1 / 6, 0, 0),
+              (1 / 6, 1 / 6, 2 / 6, 0, 2 / 6, 0, 0, 0),
+              (1 / 6, 1 / 6, 0, 2 / 6, 0, 2 / 6, 0, 0)),
+    "kick": ((0, 0, 0, 0, 0, 0, 3 / 6, 3 / 6),
+             (0, 0, 0, 0, 0, 0, 1.0, 0),
+             (0, 0, 0, 0, 0, 0, 0, 1.0)),
+}
+
+
+def _hit_probability(table: str, direction: int, loc: int) -> float:
+    """``ProbabilityCalculator.getHitProbability(hitTable, attackedFromFacing,
+    location)``: front table from 5, 0, 1 and 3, the right side from 2, the
+    left side otherwise."""
+    front, right, left = _TABLES[table]
+    if direction in (5, 0, 1, 3):
+        return front[loc]
+    if direction == 2:
+        return right[loc]
+    return left[loc]
+
+
+def threat_value(tn: int | None, dmg: int, table: str, direction: int, locs: tuple) -> float:
+    """``physicalThreatValue`` (BasicPathRanker.java:731-742) of one attack:
+    ``PhysicalInfo`` (PhysicalInfo.java:252-374; impossible above 12: every
+    part 0) expected damage + crits x 30 + pilot hits x 100 + kill odds x
+    1000, in Java's operation order; *locs* the target's
+    ``_target_locations``."""
+    if tn is None or tn > 12:
+        return 0.0
+    p = to_hit_probability(tn)
+    crit = _ROLL_TWO * _EXPECTED_CRIT_HITS * p
+    kill = 0.0
+    pilot = _hit_probability(table, direction, _HEAD) * p
+    for i in range(8):
+        hl = i
+        while locs[hl][0] and hl != _CT and hl != _HEAD:
+            hl = _INNER[hl]
+        hp = _hit_probability(table, direction, hl)
+        _bad, front, rear, internal = locs[hl]
+        armor = rear if direction == 3 else front
+        if dmg > armor + internal:
+            crit = crit + hp * p
+            if hl == _HEAD or hl == _CT:
+                kill = kill + hp * p
+        elif dmg > armor:
+            crit = crit + hp * _EXPECTED_CRIT_HITS * p
+    return p * dmg + crit * _CRIT_WEIGHT + pilot * _PILOT_HIT_WEIGHT + kill * _DESTRUCTION_FACTOR
+
+
+def expected_damage(tn: int | None, dmg: int) -> float:
+    """``PhysicalInfo.getExpectedDamage``: P(hit) x damage, 0 when impossible
+    (no gate: upstream 9ce93f8d46)."""
+    if tn is None or tn > 12:
+        return 0.0
+    return to_hit_probability(tn) * dmg
+
+
+# ---------------------------------------------------------------------------
+# Per-decision context and the terms
 # ---------------------------------------------------------------------------
 
 class PhysicalContext(NamedTuple):
-    """What the three terms need of one Princess decision."""
+    """What the terms need of one Princess decision."""
     moved: bool                 # enemy evaluated as moved (evaluateMovedEnemy)
     ex: int
     ey: int
     walk_mp: int
-    # own kick: the enemy as the target
-    my_dmg: int                 # floor(weight / 5)
-    my_fixed: int | None        # path-independent part of the TN; None = impossible
+    # her attacks at the enemy (target: EntityState(Targetable), standing,
+    # immobile, facing 0)
+    my_any: int | None          # guessToHitModifierHelperForAnyAttack's path-independent part; None = impossible
+    my_kick: int | None         # the right kick's own part (piloting - 2 + leg actuators); None: hip
+    my_punch: tuple             # (right, left) punch parts, None = impossible
+    my_clubs: tuple             # ((to-hit part, damage), ...)
+    my_kick_dmg: int            # floor(weight / 5)
+    my_punch_dmg: int           # ceil(weight / 10)
     my_elev: int                # Princess's current elevation above her hex
     tgt_elev: int               # enemy's base level
-    tgt_top: int                # enemy's base level + height
-    # the enemy's kick: Princess's path end as the target
-    their_dmg: int
-    their_fixed: int | None
+    # the enemy's attacks at her path end (shooter: EntityState(enemy))
+    their_any: int | None
+    their_kick: int | None
+    their_punch: tuple
+    their_clubs: tuple
+    their_kick_dmg: int
+    their_punch_dmg: int
     their_facing: int           # enemy's secondary facing
     att_elev: int               # enemy's base level
-    my_height_now: int          # Princess's current height (prone: 0)
     their_woods_los: int        # woods on the line enemy -> Princess (current hexes)
+    my_locs: tuple              # her locations as the enemy's target (_target_locations)
     # the flank kick
     flank_dmg: float
     enemy_ends: frozenset | None
@@ -344,40 +558,50 @@ def physical_context(unit_obs: dict, enemy_obs: dict, board: Board, enemy_has_mo
     # EntityState.isImmobile = Entity.isImmobile: shut down or pilot unconscious
     u_immobile = bool(unit_obs.get("shutdown") or unit_obs.get("crew_unconscious"))
 
-    # own kick: PhysicalInfo(me, EntityState(path), enemy, null): initDamage
+    # her attacks: PhysicalInfo(me, EntityState(path), enemy, null): initDamage
     # builds the missing target state as ``new EntityState(getTarget())``,
-    # and getTarget() is a Targetable, so the Targetable constructor runs:
-    # immobile (-4), not prone, no movement (no TMM) — whatever the enemy did.
-    my_fixed: int | None = None
-    if not _has_hip_crit(unit_obs) and _in_weapon_range(unit_obs):
-        my_fixed = -4
-        my_fixed += _woods_mod(board, ex, ey, los_woods_count(
+    # and getTarget() is a Targetable, so the Targetable constructor runs
+    # (EntityState.java:71-86): immobile (-4), not prone, facing 0, no
+    # movement (no TMM) -- whatever the enemy did.
+    my_any: int | None = None
+    if _in_weapon_range(unit_obs):
+        my_any = -4 + _woods_mod(board, ex, ey, los_woods_count(
             board, ux, uy, u_prone, ex, ey, e_prone,
             _own_elevation(unit_obs, board), _own_elevation(enemy_obs, board)))
-        my_fixed += unit_obs.get("piloting", 5) - 2 + _right_leg_mod(unit_obs)
+    my_kick = None if _has_hip_crit(unit_obs) else (
+        unit_obs.get("piloting", 5) - 2 + _right_leg_mod(unit_obs))
     tgt_elev = board.elevation(ex, ey) + _own_elevation(enemy_obs, board)
 
-    # the enemy's kick: guessToHitModifierPhysical(enemy, EntityState(enemy), me, path)
-    their_fixed: int | None = None
+    # the enemy's attacks: guessToHitModifierPhysical(enemy, EntityState(enemy), me, path);
+    # a prone shooter can make none of them (FireControl.java:633, 654, 677)
+    their_any: int | None = None
     e_mt = _movement_type(enemy_obs)
-    if (not e_prone and not _has_hip_crit(enemy_obs) and e_mt in _ATTACKER_MOVE_MOD
-            and _in_weapon_range(enemy_obs)):
-        their_fixed = _ATTACKER_MOVE_MOD[e_mt]
+    if not e_prone and e_mt in _ATTACKER_MOVE_MOD and _in_weapon_range(enemy_obs):
+        their_any = _ATTACKER_MOVE_MOD[e_mt]
         if u_immobile:
-            their_fixed -= 4
-        their_fixed += enemy_obs.get("piloting", 5) - 2 + _right_leg_mod(enemy_obs)
+            their_any -= 4
+    their_kick = None if _has_hip_crit(enemy_obs) else (
+        enemy_obs.get("piloting", 5) - 2 + _right_leg_mod(enemy_obs))
 
     return PhysicalContext(
         moved=enemy_has_moved, ex=ex, ey=ey, walk_mp=unit_obs.get("mp_walk", 0),
-        my_dmg=int(math.floor(_weight(unit_obs) / 5.0)), my_fixed=my_fixed,
+        my_any=my_any, my_kick=my_kick,
+        my_punch=(_punch_base(unit_obs, 0), _punch_base(unit_obs, 1)),
+        my_clubs=_club_parts(unit_obs),
+        my_kick_dmg=int(math.floor(_weight(unit_obs) / 5.0)),
+        my_punch_dmg=int(math.ceil(_weight(unit_obs) / 10.0)),
         my_elev=_own_elevation(unit_obs, board), tgt_elev=tgt_elev,
-        tgt_top=tgt_elev + (0 if e_prone else 1),
-        their_dmg=int(math.floor(_weight(enemy_obs) / 5.0)), their_fixed=their_fixed,
+        their_any=their_any, their_kick=their_kick,
+        their_punch=(_punch_base(enemy_obs, 0), _punch_base(enemy_obs, 1)),
+        their_clubs=_club_parts(enemy_obs),
+        their_kick_dmg=int(math.floor(_weight(enemy_obs) / 5.0)),
+        their_punch_dmg=int(math.ceil(_weight(enemy_obs) / 10.0)),
         their_facing=enemy_obs.get("secondary_facing", enemy_obs.get("facing", 0)),
-        att_elev=tgt_elev, my_height_now=0 if u_prone else 1,
+        att_elev=tgt_elev,
         their_woods_los=los_woods_count(board, ex, ey, e_prone, ux, uy, u_prone,
                                         _own_elevation(enemy_obs, board),
                                         _own_elevation(unit_obs, board)),
+        my_locs=_target_locations(unit_obs),
         flank_dmg=math.ceil(_weight(enemy_obs) / 5.0) * _FLANK_DISCOUNT,
         enemy_ends=frozenset(enemy_ends) if enemy_ends is not None else None,
     )
@@ -407,67 +631,162 @@ def _in_forward_arc(board: Board, x1: int, y1: int, facing: int, x2: int, y2: in
     return _rel_dir(board, x1, y1, x2, y2, facing) in (5, 0, 1)
 
 
-def kick_expected(dmg: int, tn: int | None) -> float:
-    """PhysicalInfo: expected damage of a kick at to-hit ``tn``."""
-    if tn is None or tn > 12:
-        return 0.0
-    p = to_hit_probability(tn)
-    if p <= _KICK_GATE:
-        return 0.0
-    return dmg * p
+# Arcs of an adjacent hex by relative direction (FacingArc: forward 300-60,
+# right arm 300-120, left arm 240-60), arm index 0 = right, 1 = left
+_FORWARD = (5, 0, 1)
+_ARM_ARC = ((5, 0, 1, 2), (4, 5, 0, 1))
+
+
+def path_end_elevation(move: dict, unit_obs: dict, own_elev: int, board: Board) -> int:
+    """``MovePath.getFinalElevation`` (``EntityState(path).getElevation``):
+    ``elevation.move_end_elevation`` on an observation dict -- the move's
+    ``end_elevation`` when it carries one, the unit's own (*own_elev*) on a
+    ground move that stays in its hex, else where a move puts a mek in the
+    destination hex."""
+    e = move.get("end_elevation")
+    if e is not None:
+        return e
+    x, y = move["dest_x"], move["dest_y"]
+    if (x, y) == (unit_obs["x"], unit_obs["y"]) and not (move.get("is_jump") or move.get("jumping")):
+        return own_elev
+    return _mek_elevation(board, x, y)
+
+
+def _hit_table(kind: str, a_base: int, t_base: int, t_height: int) -> str:
+    """``PhysicalHitTable.resolve`` (PhysicalHitTable.java:96-160) at absolute
+    levels; a standing attacker (a prone one makes no attack): arms at its
+    base + 1."""
+    if kind == "punch":
+        if a_base + 1 == t_base:
+            return "normal" if t_height == 0 else "kick"
+        return "punch"
+    if kind == "club":
+        if a_base == t_base:
+            return "normal"
+        if a_base < t_base:
+            return "normal" if t_height == 0 else "kick"
+        return "punch"
+    if a_base < t_base + t_height:
+        return "kick"
+    return "punch" if t_height > 0 else "normal"
+
+
+def _my_attacks(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board):
+    """Her guessed to-hit numbers from the path's end at the enemy
+    (``guessToHitModifierPhysical``, FireControl.java:553-711): (right kick,
+    (right punch, left punch), (club, ...)), None for an impossible attack;
+    None for all when no attack is possible. Elevations at absolute levels,
+    the path's end elevation and the enemy's own, both standing
+    (``PhysicalHitTable.projectedHeight`` of the states: the target's
+    Targetable state is never prone)."""
+    dx, dy, f = move["dest_x"], move["dest_y"], move["facing"]
+    if ctx.my_any is None or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1:
+        return None
+    mt = path_movement_type(move, ctx.walk_mp, unit_obs)
+    if mt == "sprint" or path_final_prone(move, unit_obs):
+        return None     # sprinted: automatic failure; prone: no physical attack
+    any_ = ctx.my_any + _ATTACKER_MOVE_MOD[mt]
+    a_base = path_end_elevation(move, unit_obs, ctx.my_elev, board) + board.elevation(dx, dy)
+    t_base, t_top = ctx.tgt_elev, ctx.tgt_elev + 1
+    rel = _rel_dir(board, dx, dy, ctx.ex, ctx.ey, f)     # secondary facing = final facing
+    arms_reach = t_base <= a_base + 1 <= t_top
+    kick = None
+    if ctx.my_kick is not None and rel in _FORWARD and t_base <= a_base <= t_top:
+        kick = any_ + ctx.my_kick
+    punch = tuple(any_ + b if b is not None and arms_reach and rel in _ARM_ARC[i] else None
+                  for i, b in enumerate(ctx.my_punch))
+    clubs = tuple(any_ + b if arms_reach and rel in _FORWARD else None for b, _d in ctx.my_clubs)
+    return kick, punch, clubs, a_base
+
+
+def _their_attacks(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board):
+    """The enemy's guessed to-hit numbers at the path's end, as
+    ``_my_attacks`` (the target state: the path's end, its final prone,
+    movement and hexes moved)."""
+    dx, dy = move["dest_x"], move["dest_y"]
+    if ctx.their_any is None or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1:
+        return None
+    prone = path_final_prone(move, unit_obs)
+    t_base = path_end_elevation(move, unit_obs, ctx.my_elev, board) + board.elevation(dx, dy)
+    t_height = 0 if prone else 1
+    a_base = ctx.att_elev
+    mt = path_movement_type(move, ctx.walk_mp, unit_obs)
+    any_ = ctx.their_any + target_movement_modifier(move.get("hexes_moved", 0),
+                                                    is_jump=(mt == "jump"))
+    if mt == "sprint":
+        any_ -= 1       # TH_TAR_SPRINT (FireControl.java:433-436)
+    any_ += _woods_mod(board, dx, dy, ctx.their_woods_los)
+    if prone:
+        any_ -= 2       # TH_TAR_PRONE_ADJ
+    rel = _rel_dir(board, ctx.ex, ctx.ey, dx, dy, ctx.their_facing)
+    arms_reach = t_base <= a_base + 1 <= t_base + t_height
+    kick = None
+    if ctx.their_kick is not None and rel in _FORWARD and t_base <= a_base <= t_base + t_height:
+        kick = any_ + ctx.their_kick
+    punch = tuple(any_ + b if b is not None and arms_reach and rel in _ARM_ARC[i] else None
+                  for i, b in enumerate(ctx.their_punch))
+    clubs = tuple(any_ + b if arms_reach and rel in _FORWARD else None for b, _d in ctx.their_clubs)
+    return kick, punch, clubs, t_base, t_height
 
 
 def my_kick_tn(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> int | None:
     """Java's guessed to-hit number of Princess's right kick from the path's
-    end at the enemy (None: impossible)."""
-    dx, dy, f = move["dest_x"], move["dest_y"], move["facing"]
-    if ctx.my_fixed is None or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1:
-        return None
-    mt = path_movement_type(move, ctx.walk_mp, unit_obs)
-    if mt == "sprint" or path_final_prone(move, unit_obs):
-        return None     # sprinted: automatic failure; prone: no kick
-    if not _in_forward_arc(board, dx, dy, f, ctx.ex, ctx.ey):
-        return None
-    a_elev = ctx.my_elev + board.elevation(dx, dy)
-    if a_elev < ctx.tgt_elev or a_elev > ctx.tgt_top:
-        return None
-    return ctx.my_fixed + _ATTACKER_MOVE_MOD[mt]
+    end at the enemy (None: impossible; the dump's ``myTn``)."""
+    got = _my_attacks(move, unit_obs, ctx, board)
+    return None if got is None else got[0]
 
 
 def their_kick_tn(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> int | None:
     """Java's guessed to-hit number of the enemy's right kick at the path's
-    end (None: impossible)."""
+    end (None: impossible; the dump's ``theirTn``)."""
+    got = _their_attacks(move, unit_obs, ctx, board)
+    return None if got is None else got[0]
+
+
+def my_physical_damage(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> float:
+    """``calculateMyPhysicalDamagePotential`` (BasicPathRanker.java:823-853;
+    moved enemy, path within one hex): the best of her right kick, both
+    punches together and each club, at plain expected damage."""
+    if not ctx.moved:
+        return 0.0
+    got = _my_attacks(move, unit_obs, ctx, board)
+    if got is None:
+        return 0.0
+    kick, (rp, lp), clubs, _a = got
+    kick_damage = expected_damage(kick, ctx.my_kick_dmg)
+    punch_damage = expected_damage(lp, ctx.my_punch_dmg) + expected_damage(rp, ctx.my_punch_dmg)
+    weapon_damage = 0.0
+    for tn, (_b, dmg) in zip(clubs, ctx.my_clubs):
+        weapon_damage = max(weapon_damage, expected_damage(tn, dmg))
+    return max(weapon_damage, max(kick_damage, punch_damage))
+
+
+def their_physical_threat(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> float:
+    """``calculateEnemyPhysicalThreat`` (BasicPathRanker.java:704-742; moved
+    enemy, path within one hex): the enemy's best of its right kick, both
+    punches together and each club, each priced by ``threat_value`` against
+    her locations, on the hit table its levels give
+    (``PhysicalHitTable.resolve``) from the direction of the enemy relative
+    to her path's end facing."""
+    if not ctx.moved:
+        return 0.0
+    got = _their_attacks(move, unit_obs, ctx, board)
+    if got is None:
+        return 0.0
+    kick, (rp, lp), clubs, t_base, t_height = got
     dx, dy = move["dest_x"], move["dest_y"]
-    if ctx.their_fixed is None or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1:
-        return None
-    if not _in_forward_arc(board, ctx.ex, ctx.ey, ctx.their_facing, dx, dy):
-        return None
-    t_elev = ctx.my_elev + board.elevation(dx, dy)
-    if ctx.att_elev < t_elev or ctx.att_elev > t_elev + ctx.my_height_now:
-        return None
-    mt = path_movement_type(move, ctx.walk_mp, unit_obs)
-    tn = ctx.their_fixed + target_movement_modifier(move.get("hexes_moved", 0),
-                                                    is_jump=(mt == "jump"))
-    if mt == "sprint":
-        tn -= 1     # TH_TAR_SPRINT (FireControl.java:384-387)
-    tn += _woods_mod(board, dx, dy, ctx.their_woods_los)
-    if path_final_prone(move, unit_obs):
-        tn -= 2
-    return tn
-
-
-def my_kick_damage(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> float:
-    """``calculateMyKickDamagePotential`` (moved enemy, path within one hex)."""
-    if not ctx.moved:
-        return 0.0
-    return kick_expected(ctx.my_dmg, my_kick_tn(move, unit_obs, ctx, board))
-
-
-def their_kick_damage(move: dict, unit_obs: dict, ctx: PhysicalContext, board: Board) -> float:
-    """``calculateKickDamagePotential`` (moved enemy, path within one hex)."""
-    if not ctx.moved:
-        return 0.0
-    return kick_expected(ctx.their_dmg, their_kick_tn(move, unit_obs, ctx, board))
+    direction = (java_hex_direction(dx, dy, ctx.ex, ctx.ey) - move["facing"] + 6) % 6
+    a_base, locs = ctx.att_elev, ctx.my_locs
+    kick_threat = threat_value(kick, ctx.their_kick_dmg, _hit_table("kick", a_base, t_base, t_height),
+                               direction, locs)
+    punch_table = _hit_table("punch", a_base, t_base, t_height)
+    punch_threat = (threat_value(lp, ctx.their_punch_dmg, punch_table, direction, locs)
+                    + threat_value(rp, ctx.their_punch_dmg, punch_table, direction, locs))
+    weapon_threat = 0.0
+    club_table = _hit_table("club", a_base, t_base, t_height)
+    for tn, (_b, dmg) in zip(clubs, ctx.their_clubs):
+        weapon_threat = max(weapon_threat, threat_value(tn, dmg, club_table, direction, locs))
+    return max(weapon_threat, max(kick_threat, punch_threat))
 
 
 def flank_kick_damage(move: dict, ctx: PhysicalContext) -> float:

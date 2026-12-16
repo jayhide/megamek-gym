@@ -463,6 +463,15 @@ class TestAgainstJava:
         with pytest.raises(AssertionError):
             self.test_ranks_and_pick_of_the_long_range_list()
 
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_ranks_and_pick_of_the_long_range_list()
+
     def test_fixture_and_skips(self):
         """The fixture's shape, and every decision left out of the
         comparisons, by reason."""

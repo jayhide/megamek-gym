@@ -233,6 +233,23 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     return unit
 
 
+def arms_lost_with_torso(unit: Unit, java_unit_dict: dict) -> None:
+    """An arm lost with its side torso is blown off (Java
+    ``Entity.destroyLocation``'s dependent location, Entity.java:13970-13973:
+    ``destroyLocation(arm, true)``, its slots missing, not hit; the sim's
+    ``firing.py`` does the same): its actuators are then not damaged
+    (``hasWorkingSystem``), which Princess's punch / club guess reads (T-213).
+    The observation's bad-slot counts include missing slots, so
+    ``reconstruct_unit`` marks them destroyed; an actuator hit before the arm
+    went is not told apart (taken as intact)."""
+    gone = {a["location"] for a in java_unit_dict.get("armor", []) if a["internal"] == -3}
+    for i, (arm, torso) in enumerate(((Location.RA, "RT"), (Location.LA, "LT"))):
+        if arm.name in gone and torso in gone:
+            unit.blown_off_locs.add(arm)
+            unit.shoulder_destroyed[i] = unit.upper_arm_destroyed[i] = False
+            unit.lower_arm_destroyed[i] = unit.hand_destroyed[i] = False
+
+
 def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> None:
     """Put Java's location statuses (``ILocationExposureStatus`` per location,
     index = location: the unit observation's ``armor[].exposure`` or the

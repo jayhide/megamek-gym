@@ -353,6 +353,15 @@ class TestJavaTieBreak:
         with pytest.raises(AssertionError):
             self.test_fixture_size(_java_cases())
 
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_fixture_size(_java_cases())
+
     def test_fixture_size(self, java_cases):
         units = {c[0]["unit"] for c in java_cases}
         assert units == {"Jenner JR7-D", "Hunchback HBK-4G"}

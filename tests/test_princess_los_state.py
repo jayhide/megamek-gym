@@ -36,13 +36,17 @@ _REAL = P.los_as_they_stand
 _REAL_TABLE = P.java_table_los
 
 
-def _expected_damage(variant: str | None = None) -> Counter:
+def _expected_damage(variant: str | None = None, physical: bool = True) -> Counter:
     """Per stored ranked path of every compared decision with the RL unit
     moved: Java's expected damage against the sim's, by state class (both
     units standing on dry ground, or a unit prone / in water). *variant*: a
-    rule changed on purpose (the controls)."""
+    rule changed on purpose (the controls). The records are the pre-merge
+    Java's: her kick estimate as it scored it (``pre_merge``'s ``physical``
+    switch, T-213 / T-350; *physical* False: the merged terms)."""
+    from tests.sim_validation.pre_merge import pre_merge_rules
     n = Counter()
     with pytest.MonkeyPatch.context() as mp:
+        pre_merge_rules(mp, cover=False, jump_water=False, closing=False, physical=physical)
         if variant is not None:
             mp.setattr(P, "los_as_they_stand", _VARIANTS[variant])
         for d in T._fixture()[1]:
@@ -140,6 +144,12 @@ CONTROLS = {
 class TestAgainstJava:
     def test_expected_damage_of_the_stored_paths(self):
         assert dict(_expected_damage()) == EXPECTED_DAMAGE
+
+    def test_the_merged_physical_rule_differs(self):
+        """Under the merged Java's physical path terms (T-213) the pre-merge
+        records no longer replay as pinned: the ``physical`` switch is
+        load-bearing."""
+        assert dict(_expected_damage(physical=False)) != EXPECTED_DAMAGE
 
     @pytest.mark.parametrize("variant", sorted(_VARIANTS))
     def test_control(self, variant):

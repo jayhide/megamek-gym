@@ -146,7 +146,11 @@ class TestNotInTheObservationOrReward:
         u.armor_overshot[Location.LA] = [True, False]
         view = princess_view(u)
         assert view["armor_overshot"] == ["LA"]
-        assert {k: v for k, v in view.items() if k != "armor_overshot"} == u.to_obs_dict()
+        # beyond the observation: the arms, clubs and locations lost her
+        # physical terms read (``princess_physical.arm_state``, T-213)
+        extra = {"armor_overshot", "arms", "clubs", "loc_bad"}
+        assert set(view) - set(u.to_obs_dict()) == extra
+        assert {k: v for k, v in view.items() if k not in extra} == u.to_obs_dict()
         # the bias: left = -3 + LL + LT against the right side's
         left = -3 + sum(u.armor[loc][0] for loc in (Location.LL, Location.LT))
         right = sum(u.armor[loc][0] for loc in (Location.RA, Location.RL, Location.RT))

@@ -28,10 +28,19 @@ records that use it.
   that disagree under them ask for it (each with its
   ``test_the_merged_unmoved_rule_differs``); the merged Java's rule is pinned
   by ``tests/test_princess_rank_terms.py``.
+* ``physical`` (T-213): Princess's physical path terms as the pre-merge Java
+  scored them: her own right kick and the enemy's right kick only, each 0 at
+  P(hit) <= 0.5, at plain expected damage, the elevations of the guess from
+  her current elevation (``old_physical_context``, ``old_my_kick_tn``,
+  ``old_their_kick_tn``). Every stored Princess decision set from the old
+  Java replays under it (a set without a path next to the enemy is not
+  touched); the merged Java's terms are pinned by
+  ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_physical.py``.
 """
 from __future__ import annotations
 
 from megamek_gym.sim import firing, game_movement, movement, princess, princess_paths
+from megamek_gym.sim import princess_physical as pp
 from megamek_gym.sim.elevation import unit_elevation
 
 # The sim's own functions (the merged Java's rules), resolved at use
@@ -53,6 +62,9 @@ _OWN_SPEC = {
                           "attacker_movement_damage_discount"),
     "NEW_TERRAIN_DISCOUNT": (princess, "incoming_fire_terrain_discount", princess.__name__,
                              "incoming_fire_terrain_discount"),
+    "NEW_PHYS_CONTEXT": (princess, "physical_context", pp.__name__, "physical_context"),
+    "NEW_MY_PHYSICAL": (princess, "my_physical_damage_of", pp.__name__, "my_physical_damage"),
+    "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
 }
 _OWN: dict = {}
 
@@ -132,12 +144,101 @@ def old_incoming_fire_terrain_discount(board, x, y) -> float:
     return 1.0
 
 
+class OldPhysicalContext:
+    """The merged ``princess_physical.PhysicalContext`` with what the
+    pre-merge kick guess read besides: the enemy's top from its current
+    stance (``tgt_top``) and her current height (``my_height_now``)."""
+
+    def __init__(self, ctx, tgt_top: int, my_height_now: int):
+        self._ctx, self.tgt_top, self.my_height_now = ctx, tgt_top, my_height_now
+
+    def __getattr__(self, name):
+        return getattr(self._ctx, name)
+
+
+def old_physical_context(unit_obs: dict, enemy_obs: dict, board, enemy_has_moved: bool,
+                         enemy_ends=None) -> OldPhysicalContext:
+    """The decision's constants of the pre-merge terms."""
+    ctx = _own("NEW_PHYS_CONTEXT")(unit_obs, enemy_obs, board, enemy_has_moved, enemy_ends)
+    return OldPhysicalContext(ctx, ctx.tgt_elev + (0 if enemy_obs.get("prone") else 1),
+                              0 if unit_obs.get("prone") else 1)
+
+
+def old_my_kick_tn(move: dict, unit_obs: dict, ctx, board) -> int | None:
+    """The pre-merge guess of her right kick (no hip critical, a weapon in
+    range, the enemy in her forward arc, her current elevation on the end
+    hex's level between the enemy's base and its current top)."""
+    dx, dy, f = move["dest_x"], move["dest_y"], move["facing"]
+    if ctx.my_any is None or ctx.my_kick is None or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1:
+        return None
+    mt = pp.path_movement_type(move, ctx.walk_mp, unit_obs)
+    if mt == "sprint" or pp.path_final_prone(move, unit_obs):
+        return None
+    if not pp._in_forward_arc(board, dx, dy, f, ctx.ex, ctx.ey):
+        return None
+    a_elev = ctx.my_elev + board.elevation(dx, dy)
+    if a_elev < ctx.tgt_elev or a_elev > ctx.tgt_top:
+        return None
+    return ctx.my_any + ctx.my_kick + pp._ATTACKER_MOVE_MOD[mt]
+
+
+def old_their_kick_tn(move: dict, unit_obs: dict, ctx, board) -> int | None:
+    """The pre-merge guess of the enemy's right kick at her path's end (her
+    current elevation and height on the end hex's level)."""
+    dx, dy = move["dest_x"], move["dest_y"]
+    if (ctx.their_any is None or ctx.their_kick is None
+            or board.hex_distance(dx, dy, ctx.ex, ctx.ey) > 1):
+        return None
+    if not pp._in_forward_arc(board, ctx.ex, ctx.ey, ctx.their_facing, dx, dy):
+        return None
+    t_elev = ctx.my_elev + board.elevation(dx, dy)
+    if ctx.att_elev < t_elev or ctx.att_elev > t_elev + ctx.my_height_now:
+        return None
+    mt = pp.path_movement_type(move, ctx.walk_mp, unit_obs)
+    tn = ctx.their_any + ctx.their_kick + firing.target_movement_modifier(
+        move.get("hexes_moved", 0), is_jump=(mt == "jump"))
+    if mt == "sprint":
+        tn -= 1
+    tn += pp._woods_mod(board, dx, dy, ctx.their_woods_los)
+    if pp.path_final_prone(move, unit_obs):
+        tn -= 2
+    return tn
+
+
+def old_kick_expected(dmg: int, tn: int | None) -> float:
+    """The pre-merge ``PhysicalInfo``: 0 at P(hit) <= 0.5."""
+    if tn is None or tn > 12:
+        return 0.0
+    p = firing.to_hit_probability(tn)
+    return 0.0 if p <= 0.5 else dmg * p
+
+
+def old_my_kick_damage(move: dict, unit_obs: dict, ctx, board) -> float:
+    """The pre-merge ``calculateMyKickDamagePotential``."""
+    if not ctx.moved:
+        return 0.0
+    return old_kick_expected(ctx.my_kick_dmg, old_my_kick_tn(move, unit_obs, ctx, board))
+
+
+def old_their_kick_damage(move: dict, unit_obs: dict, ctx, board) -> float:
+    """The pre-merge ``calculateKickDamagePotential``."""
+    if not ctx.moved:
+        return 0.0
+    return old_kick_expected(ctx.their_kick_dmg, old_their_kick_tn(move, unit_obs, ctx, board))
+
+
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
-                    unmoved: bool = False) -> None:
+                    unmoved: bool = False, physical: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
     if closing and _in_force("NEW_CLOSING"):
         m.setattr(princess, "close_range_incentive", old_close_range_incentive)
+    if physical:
+        for key, attr, old in (("NEW_PHYS_CONTEXT", "physical_context", old_physical_context),
+                               ("NEW_MY_PHYSICAL", "my_physical_damage_of", old_my_kick_damage),
+                               ("NEW_THEIR_PHYSICAL", "their_physical_threat", old_their_kick_damage)):
+            if _in_force(key):
+                m.setattr(princess, attr, old)
     if unmoved:
         if _in_force("NEW_MOVE_DISCOUNT"):
             m.setattr(princess, "attacker_movement_damage_discount",
@@ -168,6 +269,16 @@ def merged_rules(m) -> None:
         m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
     merged_unmoved(m)
+    merged_physical(m)
+
+
+def merged_physical(m) -> None:
+    """The merged Java's physical path terms alone with the ``monkeypatch``
+    *m*: the old-record tests' control that the ``physical`` switch is
+    load-bearing (T-213)."""
+    m.setattr(princess, "physical_context", _own("NEW_PHYS_CONTEXT"))
+    m.setattr(princess, "my_physical_damage_of", _own("NEW_MY_PHYSICAL"))
+    m.setattr(princess, "their_physical_threat", _own("NEW_THEIR_PHYSICAL"))
 
 
 def merged_unmoved(m) -> None:

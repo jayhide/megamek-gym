@@ -434,9 +434,10 @@ class TestMeasurement:
     def test_data_file_reproduces_the_tool(self, hx, monkeypatch):
         """Two hexes of one strip re-measured with the file's settings give the
         stored counts exactly (Downtown Jenner, south: one cut, one kept).
-        The file was measured before Princess's closing incentive (T-214) and
-        unmoved-enemy discounts (T-332): re-measured under that rank
-        (``pre_merge``'s ``closing`` and ``unmoved`` switches) until
+        The file was measured before Princess's closing incentive (T-214),
+        unmoved-enemy discounts (T-332) and physical terms (T-213): re-measured
+        under that rank (``pre_merge``'s ``closing``, ``unmoved`` and
+        ``physical`` switches) until
         the file is re-measured after the rank-term batch (TODO.md T-400; with
         it: 143 and 119 games, one more each than stored)."""
         from tests.sim_validation.pre_merge import pre_merge_rules

@@ -531,6 +531,16 @@ class TestAgainstJava:
                    if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
         assert changed
 
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        changed = [c for c in EXACT_CELLS
+                   if {k: v for k, v in analyse(_recs(c))[0].items() if v} != EXPECTED[c]]
+        assert changed
+
     def test_she_sprints(self):
         """What the exact cells pin, in total: sprint decorations, sprint
         paths ranked bit for bit (with own damage: scored as if she could
@@ -665,6 +675,11 @@ CONTROL: dict[str, int] = {"lists": 19}
 
 @lru_cache(maxsize=1)
 def _kicks():
+    """The stored sprint paths next to the enemy, from the pre-merge Java:
+    its kick-only terms (``pre_merge``'s ``physical`` rule, T-213, T-350;
+    the set is re-collected with the sprint set, T-333), so the
+    context is that rule's (``old_physical_context``)."""
+    from tests.sim_validation import pre_merge as pm
     data = json.loads(gzip.decompress(KICKS.read_bytes()))
     fields = data["meta"]["path_fields"]
     out = []
@@ -672,7 +687,7 @@ def _kicks():
         st = d["state"]
         board = TP._board(d["board"])
         me, en = TP.obs_pair(st)
-        ctx = ph.physical_context(me, en, board, True)
+        ctx = pm.old_physical_context(me, en, board, True)
         for p in d["paths"]:
             r = dict(zip(fields, p))
             m = dict(TP._move(r), is_sprint=True)
@@ -693,17 +708,29 @@ class TestSprintKicks:
         assert len(rows) - len(standing) == 4
 
     def test_own_kick_impossible_after_a_sprint(self):
+        from tests.sim_validation import pre_merge as pm
         for d, r, m, me, ctx, board in _kicks():
             assert TP._tn(r["my_tn"]) is None and r["my"] == 0.0
-            assert ph.my_kick_tn(m, me, ctx, board) is None
-            assert ph.my_kick_damage(m, me, ctx, board) == 0.0
+            assert pm.old_my_kick_tn(m, me, ctx, board) is None
+            assert pm.old_my_kick_damage(m, me, ctx, board) == 0.0
+            # the merged rule: every attack automatic failure after a sprint
+            assert ph.my_kick_tn(m, me, ctx._ctx, board) is None
+            assert ph.my_physical_damage(m, me, ctx._ctx, board) == 0.0
 
     def test_enemy_kick_at_a_sprint_path(self):
         """Java's to-hit number and value of the enemy's kick, exact
-        (``TH_TAR_SPRINT``, FireControl.java:384-387)."""
+        (``TH_TAR_SPRINT``, FireControl.java:433-436), under the pre-merge
+        Java's kick-only rule."""
+        from tests.sim_validation import pre_merge as pm
         for d, r, m, me, ctx, board in _kicks():
-            assert ph.their_kick_tn(m, me, ctx, board) == TP._tn(r["their_tn"]), (d["cell"], r)
-            assert ph.their_kick_damage(m, me, ctx, board) == r["their"], (d["cell"], r)
+            assert pm.old_their_kick_tn(m, me, ctx, board) == TP._tn(r["their_tn"]), (d["cell"], r)
+            assert pm.old_their_kick_damage(m, me, ctx, board) == r["their"], (d["cell"], r)
+
+    def test_the_merged_physical_rule_differs(self):
+        """The merged Java's threat (T-213) is not the stored kick value on
+        these paths: the ``physical`` rule is load-bearing."""
+        assert any(ph.their_physical_threat(m, me, ctx._ctx, board) != r["their"]
+                   for d, r, m, me, ctx, board in _kicks())
 
     def test_control_the_same_path_as_a_run_is_one_harder(self):
         n = 0
@@ -711,7 +738,7 @@ class TestSprintKicks:
             if r["prone"] or TP._tn(r["their_tn"]) is None:
                 continue
             run = dict(m, is_sprint=False)
-            assert ph.their_kick_tn(run, me, ctx, board) == r["their_tn"] + 1
+            assert ph.their_kick_tn(run, me, ctx._ctx, board) == r["their_tn"] + 1
             n += 1
         assert n == 8
 

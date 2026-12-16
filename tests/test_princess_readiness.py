@@ -246,6 +246,15 @@ class TestRanks:
         with pytest.raises(AssertionError):
             self.test_range_zero_class()
 
+    def test_the_merged_physical_rule_differs(self, monkeypatch):
+        """Under the merged Java's physical path terms (T-213: best of kick /
+        punches / club, the priced threat, no gate) the pre-merge records no
+        longer replay as pinned: the ``physical`` switch is load-bearing."""
+        from tests.sim_validation.pre_merge import merged_physical
+        merged_physical(monkeypatch)
+        with pytest.raises(AssertionError):
+            self.test_readiness_class()
+
     def test_readiness_class(self):
         """The 20 decisions of the readiness class: Java's ranks as collected
         and with Java's readiness."""

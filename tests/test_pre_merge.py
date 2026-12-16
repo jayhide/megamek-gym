@@ -34,6 +34,9 @@ def _fresh_copy():
     (princess, "close_range_incentive"),
     (princess, "attacker_movement_damage_discount"),
     (princess, "incoming_fire_terrain_discount"),
+    (princess, "physical_context"),
+    (princess, "my_physical_damage_of"),
+    (princess, "their_physical_threat"),
 ])
 def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     own = getattr(mod, name)
@@ -92,6 +95,9 @@ def test_switches_apply_and_undo():
         assert game_movement.jump_water_psr_modifier is movement.water_psr_modifier
         assert princess.close_range_incentive is pm.old_close_range_incentive
         assert princess.attacker_movement_damage_discount is pm.NEW_MOVE_DISCOUNT    # unmoved: asked for
+        assert princess.physical_context is pm.old_physical_context                 # physical: default
+        assert princess.my_physical_damage_of is pm.old_my_kick_damage
+        assert princess.their_physical_threat is pm.old_their_kick_damage
         pm.pre_merge_rules(m, unmoved=True)
         assert princess.attacker_movement_damage_discount is pm.old_attacker_movement_damage_discount
         assert princess.incoming_fire_terrain_discount is pm.old_incoming_fire_terrain_discount
@@ -109,6 +115,13 @@ def test_switches_apply_and_undo():
         assert princess.close_range_incentive is pm.old_close_range_incentive
         pm.merged_closing(m)
         assert princess.close_range_incentive is pm.NEW_CLOSING
+        assert princess.their_physical_threat is pm.old_their_kick_damage
+        pm.merged_physical(m)
+        assert (princess.physical_context, princess.my_physical_damage_of,
+                princess.their_physical_threat) == (pm.NEW_PHYS_CONTEXT, pm.NEW_MY_PHYSICAL,
+                                                    pm.NEW_THEIR_PHYSICAL)
+        pm.pre_merge_rules(m, physical=False)
+        assert princess.physical_context is pm.NEW_PHYS_CONTEXT
         pm.merged_rules(m)
         assert (firing.short_building_cover, firing.inside_hit_table, firing.water_cover_plus,
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own

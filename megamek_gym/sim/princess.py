@@ -37,8 +37,11 @@ from megamek_gym.sim.los import LosTable, compute_los, los_in_building
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
-    PhysicalContext, _own_elevation, flank_kick_damage, my_kick_damage, path_movement_type,
-    physical_context, their_kick_damage,
+    PhysicalContext, _own_elevation, flank_kick_damage, path_movement_type, physical_context,
+    their_physical_threat,
+)
+from megamek_gym.sim.princess_physical import (
+    my_physical_damage as my_physical_damage_of,
 )
 
 # Java default behavior settings (all index 5)
@@ -549,9 +552,10 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
     Java uses two code paths depending on whether the enemy has moved:
     - evaluateMovedEnemy (enemy_has_moved=True): Uses actual positions, terrain
       LOS at both units' current height and elevation (``los_as_they_stand``),
-      discount=0.42. Includes own physical (kick) damage and the
-      enemy's kick against her when adjacent (``princess_physical``: Java's
-      guessed kick to-hit from the path's end state, 0 at P(hit) <= 0.5).
+      discount=0.42. Includes her best physical attack (kick, punches,
+      club) and the enemy's priced physical threat against her when adjacent
+      (``princess_physical``, T-213: Java's guessed to-hits from the path's
+      end state, BasicPathRanker.java:704-742, 823-853).
     - evaluateUnmovedEnemy (enemy_has_moved=False): Uses the range to the
       closest point of the convex area of the enemy's potential end hexes (0
       inside it: every weapon counts), own damage only when that whole area is
@@ -673,7 +677,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
 
         if phys is None:
             phys = physical_context(unit_obs, enemy_obs, board, True)
-        my_physical_damage = my_kick_damage(move, unit_obs, phys, board)
+        # her best physical attack (calculateMyPhysicalDamagePotential, T-213)
+        my_physical_damage = my_physical_damage_of(move, unit_obs, phys, board)
 
         max_damage_done = my_firing_damage + my_physical_damage
 
@@ -686,8 +691,9 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         expected_damage_taken = enemy_firing_damage * discount
         enemy_fire = expected_damage_taken
 
-        # The enemy's kick (calculateKickDamagePotential), when adjacent
-        enemy_phys = their_kick_damage(move, unit_obs, phys, board)
+        # The enemy's physical threat (calculateEnemyPhysicalThreat, T-213),
+        # when adjacent
+        enemy_phys = their_physical_threat(move, unit_obs, phys, board)
         expected_damage_taken += enemy_phys
 
     else:
@@ -919,7 +925,8 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
         hazard = path_hazard(m, hctx) if hctx is not None else 0.0
         ident = (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                  m.get("success_probability", 1.0), m.get("is_sprint", False),
-                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"), hazard)
+                 m.get("is_jump"), m.get("prone"), hexes, m.get("clipped_from"), hazard,
+                 m.get("end_elevation"))
         got = scored.get(ident)
         if got is None:
             got = scored[ident] = score_move_parts(
