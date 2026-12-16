@@ -70,6 +70,11 @@ the rule changes the target (5-10 → automatic failure); the T-213 table differ
 the divergence. T-213 and T-660 move no reference game. Both references re-recorded on `integ-1216d` (sim
 `14e5c70`), compiled and pure-Python pathfinder forms identical.
 
+Two more seeded pins of the unit suite moved, each back with the rules undone: `test_reply_equivalence`
+`downtown-sprint` (93 → 94 decisions; back only with T-660 and T-661 both undone), re-recorded with its own
+`--record` (no other cell changed); `test_terminal_reward` `urbie-heat-74` (T-661: the game no longer ends in the
+heat phase), rescanned as its comment prescribes: no UrbanMech heat ending in seeds 0-1000, 1295 is the first.
+
 ### Parity gate
 
 `outcome_parity.py gate --workers 4` on `integ-1216d` (`8d4e1c1`, 61 cells, 25,000 sim games, 694 s) flags 12 groups,

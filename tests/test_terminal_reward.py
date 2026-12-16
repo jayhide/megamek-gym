@@ -327,12 +327,15 @@ JENNER = "Jenner JR7-D"
 # moves changed, so did every game. Rescanned again (the first of each kind)
 # since the 2026-12-16 upstream-port integration: seeds 0-1000 for the
 # UrbanMech and the Jenner; the Hunchback has no heat ending in 0-1000, 3330 is
-# the first in 0-4000.
+# the first in 0-4000. The UrbanMech's heat ending rescanned (seeds 0-4000) on
+# integ-1216d: an unconscious pilot's fall no longer rolls (fix-p4-rules), so
+# seed 74's dice moved; none in 0-1000, 1295 is the first (an ammunition
+# explosion of a unit with engine hits).
 LATE_ENDINGS = [
     pytest.param(URBIE, 83, "right_punch", id="urbie-right-punch-83"),
     pytest.param(HBK, 3330, "heat", id="hbk-heat-3330"),
     pytest.param(JENNER, 144, "heat", id="jenner-heat-144"),
-    pytest.param(URBIE, 74, "heat", id="urbie-heat-74"),
+    pytest.param(URBIE, 1295, "heat", id="urbie-heat-1295"),
 ]
 
 
