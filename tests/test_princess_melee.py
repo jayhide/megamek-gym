@@ -233,28 +233,10 @@ def _choice_errors() -> list[str]:
     return errors
 
 
-def _scoring_level(side: dict) -> int:
-    """The unit's level as the merged Java's choice compares them for its
-    scoring table (PhysicalCalculator.java:448-454): elevation plus hex level."""
-    return side["unit"]["elevation"] + side["hex_level"]
-
-
-def _tables_move(d) -> bool:
-    """Whether the scoring tables of the merged Java (absolute levels) and of
-    the sim (elevations above the hex surfaces) differ on this decision."""
-    if d["to"]["unit"].get("prone"):
-        return False
-    rel = d["to"]["unit"]["elevation"] - d["from"]["unit"]["elevation"]
-    ab = _scoring_level(d["to"]) - _scoring_level(d["from"])
-    return (rel in (1, -1) or ab in (1, -1)) and rel != ab
-
-
-# Choice errors by owner, exact counts. T-213: the merged Java scores
-# Princess's attacks on the location table of the units' absolute levels
-# (PhysicalCalculator.java:448-454), the sim on their elevations above the hex
-# surfaces: a different score (the same attack) wherever the two differ.
-# T-170: pushes are not ported (Java's choice, the sim's best other attack).
-CHOICE_KNOWN = {"T-213": 66, "T-170": 8}
+# Choice errors by owner, exact counts. T-170: pushes are not ported (Java's
+# choice, the sim's best other attack). The scoring table is at absolute levels
+# on both sides (PhysicalCalculator.java:448-454, ``melee._scoring_tables``).
+CHOICE_KNOWN = {"T-170": 8}
 
 
 def test_choice_and_expected_damage_match_java():
@@ -268,15 +250,10 @@ def test_choice_and_expected_damage_match_java():
         d = by[e.split(":")[0]]
         if d["best"] == _PUSH:
             owners["T-170"] += 1
-        elif "score sim" in e and _tables_move(d):
-            owners["T-213"] += 1
         else:
             other.append(e)
     assert not other, f"{len(other)} of {len(_decisions())}:\n" + "\n".join(other[:20])
     assert dict(owners) == CHOICE_KNOWN, owners
-    # every decision whose scoring tables move is a T-213 error unless its
-    # scores agree anyway (no punch-through either way)
-    assert sum(_tables_move(d) for d in _decisions()) >= CHOICE_KNOWN["T-213"]
 
 
 _DECLARED = {"punch_left": _PUNCH_LEFT, "punch_right": _PUNCH_RIGHT,
