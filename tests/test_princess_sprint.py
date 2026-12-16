@@ -269,6 +269,11 @@ def _cell(cell: str) -> tuple[Counter, dict, dict]:
 
 
 # Per cell, every count of ``analyse`` (zero counts left out).
+# c1_dt_park / c1_dt_eng since her search takes Java's building steps (T-454):
+# park ok 37 -> 62, ranked-set differs 10 -> 0, rank exact 41 -> 59, rank
+# differs 2 -> 0; eng ok 20 -> 29, ranked-set differs 5 -> 1, rank exact
+# 18 -> 26, rank differs 5 -> 4, but 'decision set: long-range list' 0 -> 1
+# (Preta seed 11 round 3, newly compared: TODO.md T-572)
 EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                   'decision ok': 103,
                   'her pick first': 103,
@@ -447,38 +452,36 @@ EXPECTED: dict[str, dict] = {'c1_wood_park': {'compared': 103,
                'skip: partial': 1,
                'sprint paths ranked exact': 14},
  'c1_dt_park': {'compared': 111,
-                'decision ok': 37,
-                'decision set: unit paths ranked': 10,
-                'decision unit paths': 64,
-                'her pick first': 41,
+                'decision ok': 62,
+                'decision unit paths': 49,
+                'her pick first': 59,
                 'java picks a sprint': 1,
                 'java sprint decorations': 43,
                 'list differs': 1,
                 'long lists': 4,
                 'no destination': 4,
                 'no walk MP': 1,
-                'rank differs': 2,
-                'rank exact': 41,
-                'rank: path missing': 2,
-                'rank: stale units': 2,
+                'rank exact': 59,
+                'rank: stale units': 3,
                 'skip: enumerator thread': 1,
                 'skip: partial': 6,
                 'sprint paths ranked exact': 2,
                 'sprint paths ranked exact, own damage': 2},
  'c1_dt_eng': {'compared': 92,
                'decision behavior': 3,
-               'decision ok': 20,
-               'decision set: unit paths ranked': 5,
-               'decision unit paths': 64,
-               'her pick first': 18,
+               'decision ok': 29,
+               'decision set: long-range list': 1,
+               'decision set: unit paths ranked': 1,
+               'decision unit paths': 58,
+               'her pick first': 26,
                'java picks a sprint': 1,
                'java sprint decorations': 300,
                'list differs': 1,
                'long lists': 21,
                'no destination': 2,
-               'rank differs': 5,
-               'rank exact': 18,
-               'rank: path missing': 2,
+               'rank differs': 4,
+               'rank exact': 26,
+               'rank: stale units': 1,
                'sprint paths ranked exact': 2}}
 
 

@@ -697,7 +697,7 @@ class TestAgainstJava:
         full tie (identity hash in the Java these decisions come from). ``RANKS``: the counts; ``RANKS_KNOWN``: the
         decisions that are not exact, with cause."""
         n, known, bad = _long_range_cases()
-        assert bad == []
+        assert bad == [(k, v[0]) for k, v in RANKS_BAD.items()]
         assert n == RANKS
         assert known == {k: v[0] for k, v in RANKS_KNOWN.items()}
         # Downtown Trebuchet seed 2 round 5: Java's record holds the leveling
@@ -829,6 +829,12 @@ DECO_TERRAIN: dict = {('BattleForce', 'Jenner'): {(4, 8): ('bridge', 'open'),
 # order (a walk the collapse rule drops at the 50-ton Preta's bridge seeds
 # nothing, 2026-12-15).
 
+# Downtown since her search takes Java's building steps (T-454,
+# 2026-12-16-port-success-probability): Hunchback ok 44 -> 54, Jenner 'set:
+# unit paths ranked' 2 -> 0, Locust ok 4 -> 5, Preta ok 18 -> 96 (long-range
+# list 12 -> 0, ranked 10 -> 1), UrbanMech unchanged; Trebuchet ok 102 -> 116
+# but 'set: unit paths ranked' 3 -> 11 (seed 4 rounds 18-36, newly compared:
+# TODO.md T-571).
 DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('BattleForce', 'Preta'): {'ok': 44,
                             'set: long-range list': 2,
@@ -838,17 +844,16 @@ DECISIONS: dict = {('BattleForce', 'Jenner'): {'ok': 15, 'unit paths': 81},
  ('Desert', 'Locust'): {'ok': 90, 'unit paths': 2},
  ('Desert', 'Trebuchet'): {'ok': 47},
  ('Desert', 'UrbanMech'): {'ok': 59},
- ('Downtown', 'Hunchback'): {'ok': 44, 'unit paths': 13},
- ('Downtown', 'Jenner'): {'set: unit paths ranked': 2, 'unit paths': 40},
- ('Downtown', 'Locust'): {'ok': 4, 'unit paths': 38},
- ('Downtown', 'Preta'): {'ok': 18,
-                         'set: long-range list': 12,
-                         'set: unit paths ranked': 10,
-                         'unit paths': 106},
- ('Downtown', 'Trebuchet'): {'ok': 102,
+ ('Downtown', 'Hunchback'): {'ok': 54, 'unit paths': 3},
+ ('Downtown', 'Jenner'): {'ok': 2, 'unit paths': 40},
+ ('Downtown', 'Locust'): {'ok': 5, 'unit paths': 37},
+ ('Downtown', 'Preta'): {'ok': 96,
+                         'set: unit paths ranked': 1,
+                         'unit paths': 49},
+ ('Downtown', 'Trebuchet'): {'ok': 116,
                              'set: long-range list': 1,
-                             'set: unit paths ranked': 3,
-                             'unit paths': 36},
+                             'set: unit paths ranked': 11,
+                             'unit paths': 14},
  ('Downtown', 'UrbanMech'): {'ok': 11, 'unit paths': 40},
  ('Woodland', 'Hunchback'): {'ok': 28},
  ('Woodland', 'Jenner'): {'ok': 32},
@@ -873,13 +878,20 @@ RL_ELEVATION_BEHAVIOR: dict = {}
 # the decision.
 # (146 / 135 / 2,574 until 2026-11-30: the decision whose behaviour became Java's
 # with her line of sight at the units' current state is compared since, exact.)
-RANKS: dict = {"decisions": 147, "exact": 136, "stored paths": 2594, "no valid unit path": 2,
-               "a stored path is not in the sim's list": 10}
+# Since her search takes Java's building steps (T-454): 175 decisions, 172
+# exact (3,299 stored paths), 1 with a stored path not in the sim's list, and
+# one whose stored ranks are not the sim's (``RANKS_BAD``).
+RANKS: dict = {"decisions": 175, "exact": 172, "stored paths": 3299, "no valid unit path": 2,
+               "a stored path is not in the sim's list": 1}
+# Compared decisions whose stored ranks are not the sim's: (what, owner).
+# Downtown Trebuchet seed 4 round 8: compared since T-454's port (its unit
+# paths became Java's), ranks off (TODO.md T-571)
+RANKS_BAD: dict = {("Downtown", "Trebuchet", 4, 8, 0): ("ranks", "T-571")}
 # Under each merged rule alone (the old-record controls): the compared
 # decisions still exact, and the ones whose stored ranks are no longer the
 # sim's / whose pick is not first: the rank term the switch owns
-LONG_RANGE_MERGED = {"closing": (5, Counter({"ranks": 131})), "unmoved": (122, Counter({"ranks": 14})),
-                     "physical": (135, Counter({"ranks": 1})), "longrange": (125, Counter({"pick": 2, "ranks": 1}))}
+LONG_RANGE_MERGED = {"closing": (34, Counter({"ranks": 139})), "unmoved": (158, Counter({"ranks": 15})),
+                     "physical": (171, Counter({"ranks": 2})), "longrange": (159, Counter({"pick": 2, "ranks": 2}))}
 RANKS_KNOWN: dict = {
     # Java's record of the list holds a leveling target, (10,16), and the
     # stored paths that end next to it have expected damage 4.17 / 18.34 where

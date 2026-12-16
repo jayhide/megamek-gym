@@ -64,6 +64,15 @@ records that use it.
   crit terms on the expected damage, every launcher rated at the whole shared
   pool, no shot dropped by ``loadAmmo``, and Princess firing every plan (no
   spot instead of a trivial shot).
+* ``bsteps`` (T-454): Princess's unit-path search without Java's building
+  steps (``princess_paths._ground_start`` False: no illegal roof climbs in
+  her queue, no backward step onto a low roof). Not an old-Java rule -- the
+  pre-merge Java searched the same way, and its stored sets replay closer to
+  Java with the steps -- but the sim's own rule before the port: off by
+  default, for data the sim measured before it
+  (``megamek_gym/sim/passive_opponent_starts.json``, TODO.md T-400); the
+  merged rule is pinned by ``tests/test_princess_rank_terms_terrain.py``
+  (Downtown set).
 """
 from __future__ import annotations
 
@@ -95,6 +104,7 @@ _OWN_SPEC = {
     "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
     "NEW_HOLD": (princess, "position_hold_credit", princess_hold.__name__, "position_hold_credit"),
     "NEW_WATER_ODDS": (princess_paths, "water_entry_odds", princess_paths.__name__, "water_entry_odds"),
+    "NEW_GROUND_START": (princess_paths, "_ground_start", princess_paths.__name__, "_ground_start"),
     "NEW_HEX_HAZARD": (princess_hazard, "hex_hazard", princess_hazard.__name__, "hex_hazard"),
     "NEW_STANDING_HAZARD": (princess_hazard, "standing_hazard", princess_hazard.__name__, "standing_hazard"),
     "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
@@ -323,9 +333,15 @@ def _old_princess_defends_preview(self, enemy_xy) -> bool:
     return False
 
 
+def old_ground_start(board, x: int, y: int) -> bool:
+    """Her search before T-454: the board's own step rule from every start."""
+    return False
+
+
 def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
                     unmoved: bool = False, physical: bool = True, posture: bool = False,
-                    hold: bool = True, water: bool = True, fire_control: bool = True) -> None:
+                    hold: bool = True, water: bool = True, fire_control: bool = True,
+                    bsteps: bool = False) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
     if fire_control:
@@ -334,6 +350,8 @@ def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: boo
             if _in_force(key) and all(getattr(mod, _OWN_SPEC[key][1]) is _own(key) for mod in mods):
                 for mod in mods:
                     m.setattr(mod, _OWN_SPEC[key][1], PRE_MERGE_FIRE_CONTROL[rule][1])
+    if bsteps and _in_force("NEW_GROUND_START"):
+        m.setattr(princess_paths, "_ground_start", old_ground_start)
     if water:
         for key, holder, attr, old in (
                 ("NEW_WATER_ODDS", princess_paths, "water_entry_odds", old_water_entry_odds),
@@ -394,6 +412,13 @@ def merged_rules(m) -> None:
     for key, (_rule, mods) in _FIRE_CONTROL.items():
         for mod in mods:
             m.setattr(mod, _OWN_SPEC[key][1], _own(key))
+    merged_bsteps(m)
+
+
+def merged_bsteps(m) -> None:
+    """Java's building steps in her search with the ``monkeypatch`` *m*
+    (T-454): the control that the ``bsteps`` switch is load-bearing."""
+    m.setattr(princess_paths, "_ground_start", _own("NEW_GROUND_START"))
 
 
 def merged_water(m) -> None:

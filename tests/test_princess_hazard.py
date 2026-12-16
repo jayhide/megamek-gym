@@ -508,9 +508,9 @@ _RANK_EXACT_KEYS = ("decisions with every rank exact", "end states with a hazard
                     "end states without a hazard: rank exact")
 RANK_EXACT_MERGED = {
     "closing": {"BattleForce": (43, 361, 561), "Downtown": (29, 210, 419)},
-    "unmoved": {"BattleForce": (77, 1012, 19315), "Downtown": (79, 2818, 18951)},
-    "physical": {"BattleForce": (86, 2228, 19949), "Downtown": (72, 2751, 20004)},
-    "hold": {"BattleForce": (128, 2485, 20614), "Downtown": (124, 3008, 21025)},
+    "unmoved": {"BattleForce": (77, 1012, 19315), "Downtown": (97, 2818, 19622)},
+    "physical": {"BattleForce": (86, 2228, 19949), "Downtown": (81, 2751, 20675)},
+    "hold": {"BattleForce": (128, 2485, 20614), "Downtown": (146, 3008, 21724)},
 }
 
 
@@ -540,11 +540,13 @@ SIM_DECISIONS = {
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
     "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
-                 "decisions with every rank exact": 129,
+                 # 129 / 22,116 / 21,046 before her search took Java's
+                 # building steps (T-454, 2026-12-16)
+                 "decisions with every rank exact": 153,
                  "end states with a hazard": 3108,
                  "end states with a hazard: rank exact": 3008,
-                 "end states without a hazard": 22116,
-                 "end states without a hazard: rank exact": 21046,   # 21035 before the cache fix
+                 "end states without a hazard": 22387,
+                 "end states without a hazard: rank exact": 21745,   # 21035 before the cache fix
                  "not compared: behaviour is not Java's": 1,
                  "not compared: her unit has moved": 1},
 }

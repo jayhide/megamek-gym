@@ -577,6 +577,75 @@ def _search_cost_table(board: Board) -> list:
     return table
 
 
+#: ``_building_step_table`` entry of a step its rule leaves to the board's own
+#: (``_step_target``): not into a building hex, or from water / a bridge deck
+_BSTEP_REGULAR = -3
+
+
+def _building_step_table(board: Board) -> tuple:
+    """``(steps, tall)`` of *board* for the Java-order search of a unit that
+    starts its move at elevation 0 on plain ground (``java_bsteps``: Princess's
+    unit paths, ``princess_paths._longest_paths``; T-454).
+
+    Java's search (``LongestPathFinder`` with ``MovePathLegalityFilter``) pushes
+    every step ``MoveStep.isMovementPossible`` allows, legal or not, and a
+    path's legality is read only after the search (``isMoveLegal``). For a
+    building hex (no bridge) that check takes the hex's *floor* as the step's
+    destination altitude while the unit itself stands at elevation 0 with climb
+    mode on (MoveStep.java:3920-3932), whereas the step's compiled elevation
+    puts a Mek on the roof whenever it stands at its current hex's building
+    level (``Entity.calcElevation``, Entity.java:2930-2932: from the ground or
+    from a roof). So, from a hex on the ground or a roof:
+
+    - into a building hex whose floor is within 2 levels of the unit: possible;
+      the step costs 1 MP plus the climb to the roof (MoveStep
+      ``calcMovementCostFor``), and with a climb over 2 levels it is illegal
+      (MoveStep.java:2999-3034): such a path is searched, takes its node and
+      is dropped afterwards; nothing follows it (from a roof over 2 levels no
+      step is possible, below);
+    - a backward step into a building hex needs the same floor altitude as the
+      unit's (MoveStep.java:3975-3988), so it is possible from the ground onto
+      a low roof (no elevation change by that check) and never from a roof;
+    - on a roof more than 2 levels above its floor every step drops further
+      than 2 levels by that check: no step from it (*tall*).
+
+    *steps*[x][y][d]: for a step in direction *d* from (x, y): ``_BSTEP_REGULAR``
+    (not one of these), -1 (no step), else ``cost * 4 + 2 * illegal + back_ok``
+    (*back_ok*: possible as a backward step). Kept on the board per terrain
+    generation, as ``_board_move_sets``."""
+    gen = board._terrain_generation
+    cached = board.__dict__.get("_bstep_table")
+    if cached is not None and cached[0] == gen:
+        return cached[1], cached[2]
+    width, height = board.width, board.height
+    nb = board.neighbor_table
+    bldg_cf, bridge_cf, depth = board._bldg_cf, board._bridge_cf, board._depth
+    steps = [[[_BSTEP_REGULAR] * 6 for _ in range(height)] for _ in range(width)]
+    tall = [[0] * height for _ in range(width)]
+    for x in range(width):
+        for y in range(height):
+            if depth[x][y] > 0 or bridge_cf[x][y] > 0:
+                continue
+            here = board.elevation(x, y)
+            if bldg_cf[x][y] > 0:
+                tall[x][y] = int(board.building_elev(x, y) > _MEK_MAX_ELEVATION_CHANGE)
+                here += board.building_elev(x, y)
+            row = steps[x][y]
+            for d in range(6):
+                nx, ny = nb[x][y][d]
+                if nx < 0 or bldg_cf[nx][ny] <= 0 or bridge_cf[nx][ny] > 0:
+                    continue
+                floor = board.elevation(nx, ny)
+                if abs(floor - here) > _MEK_MAX_ELEVATION_CHANGE:
+                    row[d] = -1
+                    continue
+                climb = floor + board.building_elev(nx, ny) - here
+                row[d] = ((1 + abs(climb)) * 4 + 2 * (climb > _MEK_MAX_ELEVATION_CHANGE)
+                          + (floor == here))
+    board._bstep_table = (gen, steps, tall)
+    return steps, tall
+
+
 def _runs_into_water(board: Board, start_facing: int, facing: int, data: tuple,
                      first_cost: int | None) -> bool:
     """True when a run output of the search (*data*: ``(mp, hexes, psr, path,
@@ -1431,6 +1500,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                       accepted_out: dict | None = None,
                       prone_stand_cost: int = 0,
                       blocked_ok: bool | None = None,
+                      java_bsteps: bool = False,
                       ) -> tuple[dict, dict]:
     """Deque-relaxation pathfinder matching Java's LongestPathFinder.
 
@@ -1475,6 +1545,12 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     candidates leave it. They are queued here as Java queues them (MP counted
     from the get-up: the prone start is at ``-prone_stand_cost``) and never
     reported.
+    *java_bsteps* (with *java_search*; a unit at elevation 0 on plain ground
+    at the start): Java's search rule for steps into and on buildings
+    (``_building_step_table``): a climb of more than 2 levels onto a roof is
+    searched as an illegal path, recorded in *accepted_out* with
+    ``run_blocked`` 2 and no neighbours, never an output; a backward step onto
+    a low roof from the ground is possible; no step from a roof over 2 levels.
     *blocked_ok*: whether a step may enter *blocked_hex*, decided by the
     caller (``stacking_ok``: the level-aware check against a unit inside a
     building); None asks ``_building_allows_stacking`` (a unit where its hex
@@ -1494,7 +1570,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
         out = _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp,
                                piloting, free_turns, backward, start_facings, blocked_hex,
                                has_just_stood, unit_tonnage, java_search, accepted_out,
-                               prone_stand_cost, force_block)
+                               prone_stand_cost, force_block, java_bsteps and java_search)
         if out is not None:
             return out
     turn_cost = 0 if free_turns else 1
@@ -1536,6 +1612,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     S_PRONE, S_PTR, S_PTL = _STEP_PRONE_START, _STEP_PRONE_TURN_RIGHT, _STEP_PRONE_TURN_LEFT
     MAXC = _MAX_CONSEC_TURNS
     split_rb = not java_search
+    java_bsteps = java_bsteps and java_search
+    if java_bsteps:
+        bstep_table, tall_roof = _building_step_table(board)
+        bstep_memo = [None] * (board.width * height * 6)
 
     # Seed from one or more start facings.
     # Matching Java: starting edges go into the priority queue only;
@@ -1679,6 +1759,10 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             if acc is None:
                 accepted[jnode] = acc = []
             acc.append((cx, cy, cf, mp, hm, psr, path, bmask, run_blocked))
+            if java_bsteps and (run_blocked == 2 or tall_roof[cx][cy]):
+                # an illegal climb, or a roof over 2 levels above its floor:
+                # Java's search takes no step from it (_building_step_table)
+                continue
 
             # --- Generate neighbor candidates and push unconditionally ---
             # Matches Java: accepted path generates neighbors, all pushed.
@@ -1726,7 +1810,27 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             # FORWARD / BACKWARD movement (clears hasJustStood): the board
             # side of the step, memoised (see _step_target)
             mi = (cx * height + cy) * 6 + cf
-            step = fwd_memo[mi]
+            if java_bsteps:
+                bstep = bstep_memo[mi]
+                if bstep is None:
+                    bstep = bstep_memo[mi] = _building_step(
+                        board, nb_table, bstep_table, cx, cy, cf, backward, blocked_hex)
+                if bstep is not _NO_BSTEP:
+                    if bstep:
+                        nx, ny, cost, step_backward, illegal = bstep
+                        new_mp_f = mp + cost
+                        if new_mp_f <= eff_run_mp:
+                            new_hm = hm + 1 if step_backward == bwd else 1
+                            pending.append((
+                                new_mp_f * 1024 - new_hm, new_mp_f, new_hm, nx, ny, cf, psr,
+                                S_FWD, 0, path + ((nx, ny),), 2 if illegal else run_blocked,
+                                step_backward,
+                                (bmask | (1 << len(path))) if step_backward else bmask))
+                    step = _NO_STEP
+                else:
+                    step = fwd_memo[mi]
+            else:
+                step = fwd_memo[mi]
             if step is None:
                 step = fwd_memo[mi] = _step_target(
                     board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, depth_t,
@@ -1800,6 +1904,8 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
     # node are read as one deque, in acceptance order.)
     for jkey in _java_node_order(accepted):
         for cx, cy, cf, mp, hm, psr, path, bmask, _rb in accepted[jkey]:
+            if _rb == 2:
+                continue    # an illegal climb (java_bsteps)
             out_key = (cx, cy, cf)
             best = best_run if mp > walk_mp else best_walk
             existing = best.get(out_key)
@@ -1823,7 +1929,7 @@ def _c_int(v) -> bool:
 def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, piloting,
                      free_turns, backward, start_facings, blocked_hex, has_just_stood,
                      unit_tonnage, java_search, accepted_out, prone_stand_cost,
-                     force_block=False):
+                     force_block=False, java_bsteps=False):
     """``_facing_bfs_deque`` through the compiled module; None when it declines,
     and the Python body runs instead.
 
@@ -1883,7 +1989,8 @@ def _compiled_search(board, start_x, start_y, start_facing, walk_mp, run_mp, pil
         board._bridge_cf, board._bldg_cf, board._depth, width, height,
         start_x, start_y, facings, initial_step, walk_mp, run_mp, bool(free_turns),
         bool(backward), bx, by, unit_tonnage, bool(blocked_ok), bool(has_just_stood),
-        bool(java_search), prone_stand_cost, accepted_out is not None, *mults)
+        bool(java_search), prone_stand_cost, accepted_out is not None, *mults,
+        *(_building_step_table(board) if java_bsteps else (None, None)))
     if out is None:
         return None
     best_walk, best_run, accepted = out
@@ -1946,6 +2053,34 @@ def _step_target(board, nb_table, cost_table, elev_diff, bridge_cf, bldg_cf, dep
         # roof step; SharedUtility.doPSRCheck needs bit 2).
         psr_mult = psr_probs.get(piloting + water_psr_modifier(dest_depth), 0.0)
     return (nx, ny, cost, wet, psr_mult, step_backward)
+
+
+#: ``_building_step`` memo value: the board's own rule decides the step
+_NO_BSTEP = (None,)
+
+
+def _building_step(board, nb_table, bstep_table, cx, cy, cf, backward, blocked_hex):
+    """The step ``_facing_bfs_deque`` takes from (cx, cy) at facing *cf* by
+    ``_building_step_table`` (*java_bsteps*): ``_NO_BSTEP`` when the table
+    leaves it to ``_step_target`` (also a step onto *blocked_hex*), ``()`` for
+    no step, else ``(nx, ny, cost, backward step, illegal)``. The direction is
+    ``_step_target``'s (a backward pass steps forward at the board edge)."""
+    step_backward = False
+    move_dir = cf
+    if backward:
+        rear_dir = (cf + 3) % 6
+        if nb_table[cx][cy][rear_dir][0] >= 0:
+            step_backward = True
+            move_dir = rear_dir
+    v = bstep_table[cx][cy][move_dir]
+    if v == _BSTEP_REGULAR:
+        return _NO_BSTEP
+    nx, ny = nb_table[cx][cy][move_dir]
+    if blocked_hex is not None and (nx, ny) == blocked_hex:
+        return _NO_BSTEP
+    if v < 0 or (step_backward and not v & 1):
+        return ()
+    return (nx, ny, v >> 2, step_backward, bool(v & 2))
 
 
 def _java_pq_push(q: list, x: tuple) -> None:
@@ -2323,6 +2458,8 @@ def _java_node_order(nodes: dict) -> list:
 #: The Python functions _pathfind.c mirrors, as defined here: replaced at run
 #: time (a test's monkeypatch), they are honoured only by the Python body.
 _MIRRORED = (("_step_target", _step_target), ("_is_better_output", _is_better_output),
+             ("_building_step", _building_step),
+             ("_building_step_table", _building_step_table),
              ("_candidate_is_worse", _candidate_is_worse),
              ("_java_node_order", _java_node_order),
              ("_java_hash_coords_facing", _java_hash_coords_facing),
@@ -2332,7 +2469,7 @@ _BOARD_ON_BRIDGE_DECK = Board.on_bridge_deck
 #: The constants _pathfind.c hard-codes (its step enum and MAXC), with their
 #: values at import: a module-level value changed at run time is honoured only
 #: by the Python body (a changed value in the source makes the build stale).
-_MIRRORED_CONSTS = ("_STEP_NONE", "_STEP_FORWARD", "_STEP_TURN_LEFT", "_STEP_TURN_RIGHT",
+_MIRRORED_CONSTS = ("_BSTEP_REGULAR", "_STEP_NONE", "_STEP_FORWARD", "_STEP_TURN_LEFT", "_STEP_TURN_RIGHT",
                     "_STEP_JS_TURN_LEFT", "_STEP_JS_TURN_RIGHT", "_STEP_PRONE_START",
                     "_STEP_PRONE_TURN_RIGHT", "_STEP_PRONE_TURN_LEFT", "_MAX_CONSEC_TURNS")
 _MIRRORED_CONST_VALUES = tuple(globals()[_n] for _n in _MIRRORED_CONSTS)

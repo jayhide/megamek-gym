@@ -115,6 +115,16 @@ def water_roll_piloting(unit: Unit) -> int:
     return _NO_WATER_ROLL if unit.prone else unit.base_piloting_target()
 
 
+def _ground_start(board: Board, x: int, y: int) -> bool:
+    """Whether a path from (x, y) starts at elevation 0 on plain ground -- no
+    building, bridge or water -- so that Java's search takes its building steps
+    by the floor rule (``movement._building_step_table``, T-454). A start in
+    a building, on a bridge or in water keeps the board's own step rule
+    (T-520)."""
+    return (board._bldg_cf[x][y] <= 0 and board._bridge_cf[x][y] <= 0
+            and board._depth[x][y] <= 0)
+
+
 def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
                    stand_cost: int = 0, ends_only: bool = False, occupant=None) -> list:
     """One pass of ``PathEnumerator.computeLongestPaths``: the last path of each
@@ -137,7 +147,8 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
                       water_roll_piloting(unit), backward=backward, blocked_hex=enemy_xy,
                       has_just_stood=stand_cost > 0, java_search=True, accepted_out=accepted,
                       prone_stand_cost=stand_cost,
-                      blocked_ok=_search_blocked_ok(unit, board, enemy_xy, occupant))
+                      blocked_ok=_search_blocked_ok(unit, board, enemy_xy, occupant),
+                      java_bsteps=_ground_start(board, unit.x, unit.y))
     sx, sy, sf = unit.x, unit.y, unit.facing
     first_cost = None
     fx, _fy = board.neighbor_table[sx][sy][sf]
@@ -147,6 +158,8 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
         ends = []
         for node in accepted.values():
             x, y, f, mp, _hm, _psr, path, bmask, run_blocked = node[-1]
+            if run_blocked == 2:
+                continue        # an illegal climb (the loop below)
             if (run_blocked and mp > walk_mp
                     and not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost)):
                 continue        # the legality rule of the loop below
@@ -158,6 +171,10 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     piloting = water_roll_piloting(unit)
     for jkey in _java_node_order(accepted):
         x, y, f, mp, hm, psr, path, bmask, run_blocked = accepted[jkey][-1]
+        if run_blocked == 2:
+            # a climb of more than 2 levels onto a roof: searched, taking its
+            # node, and illegal (MoveStep MOVE_ILLEGAL; PathEnumerator drops it)
+            continue
         if run_blocked and mp > walk_mp:
             # MoveStep: a run-prohibited step beyond walk MP is illegal, but for
             # the path's first step when it is a forward step (the amnesty; not

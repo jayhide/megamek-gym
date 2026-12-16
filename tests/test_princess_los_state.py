@@ -124,10 +124,13 @@ _VARIANTS = {
 # order (2026-12-15: paths a dropped walk's roll had pushed under her fall
 # tolerance are ranked), all exact. 5 more decisions compared since her
 # long-range ground search never steps into water with a leg's armor gone
-# (2026-12-16-port-small-terrain-terms; 117 more paths), all exact.
+# (2026-12-16-port-small-terrain-terms; 117 more paths), all exact. More paths
+# compared since her search takes Java's building steps (T-454,
+# 2026-12-16-port-success-probability: the decisions whose unit paths became
+# Java's; 187 / 39 more), all exact.
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21267,
-    "a unit prone, in water or above its hex: exact": 13043,
+    "both standing on dry ground: exact": 21454,
+    "a unit prone, in water or above its hex: exact": 13082,
     "not compared": 2,
 }
 
@@ -138,14 +141,14 @@ MERGED_PHYSICAL_OFF = {"both standing on dry ground: off": 462,
                        "a unit prone, in water or above its hex: off": 437}
 # Stored paths off (both classes) under each control
 CONTROLS = {
-    "the sim's standing table only": 2543,
+    "the sim's standing table only": 2546,
     "the sim's surface table for Java's": 181,
     # 185 before the buildings line: the variant now draws a unit on a roof at
     # its roof (no floor table to gate it), 55 more paths off
     "no table, the current state only": 236,
-    "attacker and target heights swapped": 497,
+    "attacker and target heights swapped": 500,
     "the attacker standing": 2013,
-    "the target standing": 373,
+    "the target standing": 376,
 }
 
 

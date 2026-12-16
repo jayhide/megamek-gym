@@ -142,6 +142,53 @@ def test_random_searches_match_the_python_body(boards, c_calls):
     assert c_calls == [400, 0]
 
 
+def test_building_steps_match_the_python_body(boards, c_calls):
+    """``java_bsteps`` (T-454: Java's building steps in her search, illegal
+    roof climbs queued as dead ends) on the boards with buildings, from
+    ground starts and others, with and without a blocked hex and its verdict."""
+    rng = random.Random(20261216)
+    names = sorted(n for n in boards if any(boards[n]._bldg_cf[x][y] > 0
+                                            for x in range(boards[n].width)
+                                            for y in range(boards[n].height)))
+    assert names
+    illegal = 0
+    for _ in range(300):
+        bd = boards[rng.choice(names)]
+        sx, sy, sf = rng.randrange(bd.width), rng.randrange(bd.height), rng.randrange(6)
+        walk = rng.randint(1, 8)
+        run = walk + rng.randint(0, 6)
+        kw = _random_kw(rng, bd, sx, sy)
+        kw.update(java_search=True, java_bsteps=True, want_acc=True)
+        if kw["blocked_hex"] is not None and rng.random() < 0.5:
+            kw["blocked_ok"] = rng.random() < 0.5
+        a, b = _both(bd, sx, sy, sf, walk, run, rng.randint(2, 12), **kw)
+        _assert_same(a, b)
+        illegal += sum(1 for v in a[1].values() for e in v if e[8] == 2)
+    assert c_calls == [300, 0]
+    assert illegal > 0       # the illegal climbs were exercised
+
+
+def test_an_illegal_roof_climb_is_queued_as_a_dead_end(boards):
+    """Downtown, from (8, 16) facing 0 (the Jenner's round-1 trace, Java's
+    ``[rl-search]`` log): the step into the 10-level building (8, 15) is
+    searched at 1 + 10 MP and kept at its node with no step from it, never an
+    output (MoveStep MOVE_ILLEGAL); without ``java_bsteps`` it is not searched."""
+    bd = boards["Map Set 6/16x17 City (Downtown)"]
+    assert bd.building_elev(8, 15) == 10 and bd.elevation(8, 15) == 0
+    acc: dict = {}
+    walk, run = mv._facing_bfs_deque(bd, 8, 16, 0, 7, 11, 5, backward=False, blocked_hex=(6, 2),
+                                     java_search=True, java_bsteps=True, accepted_out=acc)
+    dead = [e for v in acc.values() for e in v if e[8] == 2]
+    assert [(e[0], e[1], e[2], e[3], e[6]) for e in dead if (e[0], e[1]) == (8, 15)] == [
+        (8, 15, 0, 11, ((8, 15),))]
+    assert all((x, y) != (8, 15) for x, y, _f in list(walk) + list(run))
+    acc2: dict = {}
+    mv._facing_bfs_deque(bd, 8, 16, 0, 7, 11, 5, backward=False, blocked_hex=(6, 2),
+                         java_search=True, accepted_out=acc2)
+    assert not any(e[8] == 2 for v in acc2.values() for e in v)
+    assert (8, 15, 0) not in acc2
+
+
 def test_blocked_ok_and_force_block_match_the_python_body(boards, c_calls):
     """The caller's verdict on the blocked hex (*blocked_ok*, the level-aware
     stacking check: True = no blocked hex, False = blocked outright, the

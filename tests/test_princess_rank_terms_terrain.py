@@ -369,7 +369,7 @@ _FIELDS = ("successProbability", "fallMod", "damageExpectedPath", "myAttackFirin
 _W_TOTAL = ("T-410", "T-451", "T-452")
 _W_ALL = _W_TOTAL + ("T-453", "T-481")
 _D_TOTAL = ("T-038", "T-213", "T-451", "T-453", "T-541")
-_D_ALL = _D_TOTAL + ("T-454", "T-480")
+_D_ALL = _D_TOTAL + ("T-480", "T-520", "T-521", "T-570")
 STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     "water": _pins({
         "successProbability": (PIN(3, "T-453", "T-481"), MATCHES),
@@ -386,27 +386,32 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "positionQuality": (PIN(1, "T-452"), PIN(1, "T-451")),
         "utility": (PIN(7, "T-452", "T-453", "T-481"), PIN(4, "T-410", "T-451")),
     }),
-    # Downtown. T-454: her success probability off the water (most of it);
+    # Downtown. Her search's building steps are Java's (T-454 ported:
+    # docs/experiments/2026-12-16-port-success-probability.md); T-520: a start
+    # in a building keeps the old step rule (1 Locust decision); T-521: the
+    # Locust's routes beside an RL unit inside a building (2 decisions);
+    # T-570: the replay seats a prone RL unit Java has inside a building on
+    # its roof (Locust seed 8, 5 decisions);
     # T-038: the building hazard (unported); T-213: her physical choice with
     # the RL unit in a building (absolute levels); T-541: the RL unit's
     # threat with it inside a building and her path's end in one; T-451: the unmoved enemy's
     # end set; T-480: one decision whose replayed posture lacks rounds the set
     # did not store. The pool's water terms are ported (T-334 / T-351)
     "downtown": _pins({
-        "successProbability": (PIN(77, "T-454"), PIN(168, "T-454")),
-        "fallMod": (PIN(77, "T-454"), PIN(168, "T-454")),
+        "successProbability": (PIN(4, "T-521", "T-570"), PIN(4, "T-520", "T-570")),
+        "fallMod": (PIN(4, "T-521", "T-570"), PIN(4, "T-520", "T-570")),
         "damageExpectedPath": (PIN(40, "T-038", "T-453"), PIN(32, "T-038")),
-        "myAttackFiring": (PIN(1, "T-453"), PIN(19, "T-451")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(18, "T-451")),
         "myAttackPhysical": (PIN(13, "T-213"), MATCHES),
-        "rlEnemyFire": (PIN(1, "T-453"), PIN(13, "T-451")),
-        "rlEnemyPhys": (PIN(3, "T-541"), PIN(42, "T-451")),
-        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(71, *_D_TOTAL)),
-        "braveryMod": (PIN(70, *_D_TOTAL, "T-454"), PIN(123, *_D_TOTAL, "T-454")),
+        "rlEnemyFire": (PIN(1, "T-453"), PIN(10, "T-451")),
+        "rlEnemyPhys": (PIN(3, "T-541"), PIN(38, "T-451")),
+        "damageExpectedTotal": (PIN(41, *_D_TOTAL), PIN(70, *_D_TOTAL)),
+        "braveryMod": (PIN(50, *_D_TOTAL, "T-521", "T-570"), PIN(73, *_D_TOTAL, "T-520")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
-        "positionQuality": (PIN(12, "T-038", "T-213", "T-454"), PIN(21, "T-038", "T-451", "T-454")),
-        "positionHoldMod": (PIN(2, "T-038", "T-213", "T-454"), MATCHES),
-        "utility": (PIN(99, *_D_ALL), PIN(211, *_D_ALL)),
+        "positionQuality": (PIN(8, "T-038", "T-213"), PIN(21, "T-038", "T-451")),
+        "positionHoldMod": (PIN(1, "T-038", "T-213"), MATCHES),
+        "utility": (PIN(50, *_D_ALL), PIN(77, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
@@ -430,20 +435,21 @@ FILTER: dict[str, dict] = {
               "her unit already moved": 16, "stale list": 10, "Java path not a sim candidate": 88},
     "downtown": {"compared": 722, "not Engaged": 365, "a building fell (line-of-sight table not rebuilt)": 28,
                  "fell (stored state is after her move)": 15, "stale list": 14, "her unit already moved": 8,
-                 "no kept path a sim candidate": 1, "Java path not a sim candidate": 329},
+                 "no kept path a sim candidate": 1, "Java path not a sim candidate": 253},
     "sprint": {"compared": 551, "not Engaged": 87, "stale list": 4, "her unit already moved": 4,
                "fell (stored state is after her move)": 3, "Java path not a sim candidate": 16},
 }
 # Java's pick among the sim's best keys (decisions that differ)
-CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(40, *_D_ALL),
+CHOICE: dict[str, object] = {"water": PIN(4, *_W_ALL), "downtown": PIN(22, *_D_ALL),
                              "sprint": PIN(2, "T-079", "T-451")}
 # The ranked set (validatePaths) against Java's: the candidate-path gaps of
 # water boards (T-334's forgiveness, which reaches the PSR tolerance, took
 # "Java extra" from 42 to 4)
 RANKED_SET: dict[str, Counter] = {
     "water": Counter({"same": 811, "Java extra": 4, "sim extra": 36, "both": 5}),
-    # T-454's probabilities reach the tolerance; the collapse check (T-338) is not separated here
-    "downtown": Counter({"same": 453, "both": 155, "Java extra": 96, "sim extra": 18}),
+    # the collapse check (T-338) is not separated here; T-454's routes (ported)
+    # took "same" from 453 to 666 (T-570: Locust s8 r35 "sim extra")
+    "downtown": Counter({"same": 666, "both": 26, "Java extra": 11, "sim extra": 19}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 
@@ -808,8 +814,8 @@ FACING5: dict[str, Counter] = {
                     "off without facing 5": 14}),
     "water": Counter({"unmoved": 365, "java ends with facing 5": 341, "flank kick on a kept path": 277,
                       "off without facing 5": 30, "flank kick off Java's": 3}),
-    "downtown": Counter({"unmoved": 494, "java ends with facing 5": 494, "flank kick on a kept path": 174,
-                         "off without facing 5": 11, "flank kick off Java's": 42}),
+    "downtown": Counter({"unmoved": 494, "java ends with facing 5": 494, "flank kick on a kept path": 178,
+                         "off without facing 5": 11, "flank kick off Java's": 38}),
     "sprint": Counter({"unmoved": 230, "java ends with facing 5": 224, "flank kick on a kept path": 180,
                        "off without facing 5": 22, "flank kick off Java's": 1}),
 }
@@ -888,6 +894,11 @@ _DOWN_T443 = {("Downtown", "Hunchback", 0, 23, 0): "T-453"}
 # building next to it: her end elevation read as the roof (T-541)
 _DOWN_T541 = {("Downtown", "Locust", 4, 6, 0): "T-541", ("Downtown", "Locust", 5, 6, 0): "T-541",
               ("Downtown", "Locust", 5, 7, 0): "T-541"}
+# her success probability: a start in a building (T-520), routes beside the RL
+# unit inside a building (T-521), a prone RL unit inside seated on the roof (T-570)
+_DOWN_PSR = {("Downtown", "Locust", 3, 8, 0): "T-520",
+             ("Downtown", "Locust", 4, 6, 0): "T-521", ("Downtown", "Locust", 5, 6, 0): "T-521",
+             **{("Downtown", "Locust", 8, r, 0): "T-570" for r in range(35, 40)}}
 CAUSES: dict[str, dict[str, tuple]] = {
     "water": {
         "successProbability": ((), {**_WATER_T443_PSR, **_WATER_T443_POS}),
@@ -906,8 +917,8 @@ CAUSES: dict[str, dict[str, tuple]] = {
         "positionQuality": ((), {**_WATER_T441, **_WATER_T442}),
     },
     "downtown": {
-        "successProbability": ANY,
-        "fallMod": ANY,
+        "successProbability": ((), _DOWN_PSR),
+        "fallMod": ((), _DOWN_PSR),
         "damageExpectedPath": (("building", "building start"),
                                {("Downtown", "Locust", 4, 6, 0): "T-453"}),
         "myAttackFiring": (("d:ends differ",), _DOWN_T443),
