@@ -22,7 +22,7 @@ Java on the state Java reports, so the tests are ``validation``.
 import pytest
 
 from tests.sim_validation.fire_plan import (
-    FIRE_PLAN_FIXTURES, PRE_MERGE_FIRE_CONTROL, needs_ammo_shots, pre_merge_fire_control,
+    FIRE_PLAN_FIXTURES, PLAN_RULES, needs_ammo_shots, pre_merge_fire_control,
 )
 
 # A shared-bin fixture re-fills its bins at every movement decision; the
@@ -117,7 +117,7 @@ class TestPreMergeRulesAreCaught:
     fixtures' plans differ from Java's. Measured counts are in
     docs/experiments/2026-12-16-port-fire-control.md."""
 
-    @pytest.mark.parametrize("rule", list(PRE_MERGE_FIRE_CONTROL))
+    @pytest.mark.parametrize("rule", PLAN_RULES)
     def test_pre_merge_rule_differs_from_java(self, fire_plan_traces, monkeypatch, rule):
         from megamek_gym.sim.board import BOARD
         from megamek_gym.sim.los import LosTable

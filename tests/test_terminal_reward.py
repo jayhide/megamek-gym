@@ -267,7 +267,9 @@ class TestConstructedEndings:
 CELLS = [
     pytest.param(dict(unit=TBT, board=WOODLAND, rounds=40), range(0, 14), id="treb-woodland"),
     pytest.param(dict(unit=PRETA, board=DESERT, rounds=40), range(0, 10), id="preta-desert"),
-    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 16), id="hbk-woodland-cap3"),
+    # seeds 0-19 since the merged fire control (2026-12-16-port-fire-control):
+    # seed 19 is the first whose capped ending pays cover
+    pytest.param(dict(unit=HBK, board=WOODLAND, rounds=3), range(0, 20), id="hbk-woodland-cap3"),
 ]
 
 
@@ -320,12 +322,16 @@ JENNER = "Jenner JR7-D"
 # these games changes the pins, not the rule checked. The Hunchback's moved
 # with the upstream melee and crippled rules (port-melee-getup, T-209 /
 # T-301): seeds 0-1000
-# rescanned, 624 is the first heat ending.
+# rescanned, 624 is the first heat ending. Rescanned for the merged Java's
+# fire control (2026-12-16-port-fire-control: Princess's plans change, new
+# trajectories): the first heat endings are Hunchback 385 (seeds 0-699),
+# Jenner 151 and UrbanMech 243 (0-399); the right-arm punch kill is the
+# Hunchback's 119 (UrbanMech: none in seeds 0-399).
 LATE_ENDINGS = [
-    pytest.param(URBIE, 258, "right_punch", id="urbie-right-punch-258"),
-    pytest.param(HBK, 624, "heat", id="hbk-heat-624"),
-    pytest.param(JENNER, 251, "heat", id="jenner-heat-251"),
-    pytest.param(URBIE, 274, "heat", id="urbie-heat-274"),
+    pytest.param(HBK, 119, "right_punch", id="hbk-right-punch-119"),
+    pytest.param(HBK, 385, "heat", id="hbk-heat-385"),
+    pytest.param(JENNER, 151, "heat", id="jenner-heat-151"),
+    pytest.param(URBIE, 243, "heat", id="urbie-heat-243"),
 ]
 
 

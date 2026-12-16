@@ -532,7 +532,12 @@ PRE_MERGE_FIRE_CONTROL = {
     "pooled": ("conservation_shots", lambda a, wi: a.shots_left_for(wi)),
     # T-339: no shot dropped by loadAmmo
     "load_ammo": ("_load_ammo", lambda a, t, shots, board, los: shots),
+    # T-340: Princess fires every plan (``Game._fire_plan``; not a plan rule)
+    "spot": ("spots_instead_of_firing", lambda plan: False),
 }
+
+#: the rules of the plan itself (``validate_fire_plan_trace`` compares them)
+PLAN_RULES = ("tolerance", "valuation", "pooled", "load_ammo")
 
 
 def pre_merge_fire_control(monkeypatch, *rules: str) -> None:

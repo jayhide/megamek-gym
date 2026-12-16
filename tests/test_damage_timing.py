@@ -519,9 +519,12 @@ def test_observation_flag_of_a_blown_off_limbs_weapon():
 # opponent's right-torso bin explodes in the last phase and the rest of it
 # goes into the center torso, whose critical roll hits the SRM 4 and a jet
 # there (until then the explosion stopped in the right torso: {RT: 2} only).
+# Seeds 14 and 71 since the merged Java's fire control (2026-12-16-port-fire-
+# control: Princess's plans change, every game is a new trajectory; 14 of
+# seeds 0-199 end with hits pending, the first two kept).
 TERMINAL_PENDING = {
-    39: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
-    137: {1: ((4,), {Location.CT: 1})},
+    14: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
+    71: {0: ((4,), {Location.CT: 1})},
 }
 
 

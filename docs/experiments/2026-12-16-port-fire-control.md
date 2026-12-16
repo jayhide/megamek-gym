@@ -1,10 +1,10 @@
 # Port of the merged Java's fire-control changes (T-212, T-339, T-340)
 
-> **Bottom line** — *Princess's fire control ported to the merged Java* · kind `sim-port` · verdict `in-progress`
+> **Bottom line** — *Princess's fire control ported to the merged Java* · kind `sim-port` · verdict `ported`
 > **Q:** Does the sim's fire control match the merged MegaMek's heat tolerance, plan valuation, pooled ammunition and spot-instead-of-fire rules exactly?
-> **A:** Running.
+> **A:** Yes: T-212, T-339, T-340 ported; 11 fire-plan fixtures and a spot fixture exact live, and each pre-merge rule fails them. The tests need megamek `rl-firectl-dump` merged (T-370).
 
-Date: 2026-12-16 · Status: in-progress
+Date: 2026-12-16 · Status: done
 Git: megamek-gym branch `port-firectl` from master `f35b93b`; megamek `39282d3e55` (upstream `1ead294a6b` + bridge, Java 21, Total Warfare)
 
 ## Hypothesis
@@ -155,3 +155,77 @@ Unit pins: `test_fire_control.py::TestSpotInsteadOfTrivialFire` (the same Locust
 medium laser kills the glass target and the survivor ended under heat 14; the fixture now injects heat
 27 at seed 12 (heat 17 at the heat phase, shutdown roll 2 < 4, the reactor-shutdown piloting roll
 exercised again), passing on both Java builds.
+
+## Stored Java sets and trajectory pins
+
+The stored Java corpora were collected on the pre-merge Java, so their fire states now differ from the
+sim (measured, unit suite after T-340: 6 `test_java_corpus` and 8 `test_java_corpus_breach` slices,
+`test_buildings_fire` `same_building_apart`, `test_overshoot_replays[fire]` and its control). They
+replay under the pre-merge fire control, test-side: `pre_merge_rules(..., fire_control=True)` (the
+default; `tests/sim_validation/pre_merge.py`, the rules of `fire_plan.PRE_MERGE_FIRE_CONTROL`, the
+spot rule in `game_combat` as well), the same switch the cover / jump rules use (T-350; remove with
+T-208's re-collection). Exact counts of what the merged fire control alone moves on the records:
+`test_java_corpus` 42 fire states, `test_java_corpus_breach` 14 (new
+`test_the_merged_fire_control_differs_on_the_record`); the cover / jump counts (32 + 65, 31) are kept
+by applying the old fire control in their test.
+
+Sim-only seeded games are new trajectories (Princess's plans change); re-pinned, each with a history
+comment: `test_damage_timing` (seeds 14, 71), `test_observation_order` (the terminal step's reward is
+checked as the growth of the components, the win's 1.0 included, instead of `>= 1.0`: Princess's
+last volley now costs 2.2 on that step), `test_terminal_reward` (cap-3 cell seeds 0-19; late endings
+Hunchback 119 punch / 385 heat, Jenner 151, UrbanMech 243), `test_melee_variants` (seeds 0-7 / 0-4),
+`test_pred_reply` (`test_info_fields`: a generator per seed, window 23-32; oracle-hex block 351 first
+decisions, 349 valid / 22 with a fall), `test_reply` sprinting (37 compared rounds, 5 sprints),
+`test_outcome_parity` legged Princess (seed 250, round 14 of 32). `test_unit_elevation::test_whole_games`
+(Downtown, Locust v Jenner) now reaches a skid stopped by a building, which leaves the unit inside at
+elevation 0 against the test's roof invariant: not a fire-control rule, T-372, left failing.
+
+## Gates
+
+Parity gate (`outcome_parity.py gate --workers 4`, tree `8100d04`, measured): one BRANCH, one MOVED,
+the former MOVED `park3-13` now ok (move +4.8).
+
+- BRANCH `princess__jenner_v_jenner__woodland__park6-5`: WIN gap -4.0 -> -15.5, LOSS +4.5 -> +16.0.
+- MOVED `dual__jenner_v_jenner__battleforce2`: WIN gap +5.0 -> +10.2.
+
+Cause, measured with the same gate on those two groups: with the whole pre-merge fire control switched
+back both are `ok` (moves +0.8 / +0.7), so it is the port; the Java cells were collected on the
+pre-merge Java (their re-collection is T-208), so the sim moves away from a stale reference. By rule:
+the heat tolerance (T-212) alone switched back leaves moves -4.8 / -2.5 (both ok); the T-339 rules or
+the spot rule alone switched back leave the BRANCH. The Jenner's jump heat now counts against her
+tolerance, so both Jenners fire less.
+
+Game hashes (`game_hash.py check`, not re-recorded): 196 of 320 games and 48 of 88 long games differ.
+
+Unit suite `-n 6` (tree with every re-pin, measured): 3,807 passed, 29 failed: 27 `test_game_hash`
+(not re-recorded), `test_heat_capacity[Preta]` (T-291), `test_unit_elevation` Downtown Locust v
+Jenner (T-372). `ruff` clean; tracking-doc tests pass.
+
+Live, on the `rl-firectl-dump` build (measured; `test_val_fire_plan`, `test_val_fire_exchange`,
+`test_val_pilot`, `test_val_water_cover`, `test_val_building_cover`, `test_val_template_gaps`,
+`test_val_ammo`): 139 passed, 24 failed. Of the known failures these files held on master, now passing:
+`TestFireControlHeatBudget`, `TestGameEndPhase`, and 5 of `test_val_fire_plan`'s 6 (the UrbanMech
+to-hit floor stays, T-352). Unchanged known: `test_val_fire_exchange` 13 (T-352 / T-280 / T-285),
+`test_val_pilot` 6, `test_val_template_gaps::TestAmmoExplosionRemovesTheUnit` 2 (T-280),
+`test_val_ammo::TestPrincessDryBin` (Java-only, the same distances on master). New: `test_val_pilot`
+`TestCrewRollRecords[melee_trace]`, a real-Princess game that reached a kick blowing a leg off and the
+fall-avoid target after that automatic fall (Java 12, sim 10): a crew-rule gap met by chance, T-373.
+The whole validation suite was not run.
+
+## Conclusion
+
+The three to-dos are ported and pinned live, each by a seeded-error control that fails on the
+pre-merge rule (measured above); T-212, T-339 and T-340 are deleted. The new live tests need the
+megamek branch `rl-firectl-dump` (additive reads only: `ammo_shots`, `heat_buildup`,
+`roll_log.fire_actions`), which must be merged into megamek `main` and compiled (T-370); on the main
+checkout they skip with that reason. Behaviour changes: Princess's plans (all four rules) and the RL
+unit's own automatic fire (the same plan: T-212, T-339; not T-340). Size on whole games: the parity
+gate above (two Jenner groups move against the pre-merge Java references) and the game hashes (196 of
+320, 48 of 88 differ); the RL unit's share was not measured separately.
+
+## Next steps
+
+- T-370 merge the Java branch; T-208 re-collect the parity cells and corpora, then drop the
+  `fire_control` switch (T-350).
+- T-057 (spot without a plan) is now cheap with `roll_log.fire_actions`; T-371 the reply oracle;
+  T-372 the skid-into-building seat.

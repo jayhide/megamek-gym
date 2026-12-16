@@ -92,3 +92,23 @@ def test_switches_apply_and_undo():
                 movement.jump_water_psr_modifier, game_movement.jump_water_psr_modifier) == own
     finally:
         m.undo()
+
+
+def test_fire_control_switch_applies_and_undoes():
+    """``fire_control``: the pre-merge fire control (T-212, T-339, T-340), the
+    spot rule in ``game_combat`` too; ``merged_rules`` puts the sim's back."""
+    from megamek_gym.sim import game_combat
+    from tests.sim_validation import pre_merge as pm
+    from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL
+    names = [(firing, a) for a, _ in PRE_MERGE_FIRE_CONTROL.values()] + [
+        (game_combat, "spots_instead_of_firing")]
+    own = [getattr(mod, a) for mod, a in names]
+    m = pytest.MonkeyPatch()
+    try:
+        pm.pre_merge_rules(m, cover=False, jump_water=False)
+        assert all(getattr(mod, a) is not o for (mod, a), o in zip(names, own))
+        assert game_combat.spots_instead_of_firing is firing.spots_instead_of_firing
+        pm.merged_rules(m)
+        assert [getattr(mod, a) for mod, a in names] == own
+    finally:
+        m.undo()

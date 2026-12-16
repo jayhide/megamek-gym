@@ -17,10 +17,15 @@ records that use it.
 * ``jump_water`` (T-211): a jump landing in water takes the walking table
   (depth 1 -1, 2 0, 3+ +1).
 * ``pre_merge_basement`` (T-211): a basement roll of 9 is no basement.
+* ``fire_control`` (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``):
+  the heat tolerance without this round's movement and engine heat, the kill /
+  crit terms on the expected damage, every launcher rated at the whole shared
+  pool, no shot dropped by ``loadAmmo``, and Princess firing every plan (no
+  spot instead of a trivial shot).
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_movement, movement, princess_paths
+from megamek_gym.sim import firing, game_combat, game_movement, movement, princess_paths
 from megamek_gym.sim.elevation import unit_elevation
 
 # The sim's own functions (the merged Java's rules), resolved at use
@@ -37,6 +42,20 @@ _OWN_SPEC = {
                        "jump_water_psr_modifier"),
     "NEW_ROLL_BASEMENT": (game_movement.MovementPhaseMixin, "_roll_basement",
                           game_movement.__name__, "MovementPhaseMixin._roll_basement"),
+    "NEW_HEAT_TOLERANCE": (firing, "heat_tolerance", firing.__name__, "heat_tolerance"),
+    "NEW_CRITS_AND_KILL": (firing, "_criticals_and_kill", firing.__name__, "_criticals_and_kill"),
+    "NEW_CONSERVATION": (firing, "conservation_shots", firing.__name__, "conservation_shots"),
+    "NEW_LOAD_AMMO": (firing, "_load_ammo", firing.__name__, "_load_ammo"),
+    "NEW_SPOT": (firing, "spots_instead_of_firing", firing.__name__, "spots_instead_of_firing"),
+}
+
+# fire-control key -> (its PRE_MERGE_FIRE_CONTROL rule, the modules that hold the name)
+_FIRE_CONTROL = {
+    "NEW_HEAT_TOLERANCE": ("tolerance", (firing,)),
+    "NEW_CRITS_AND_KILL": ("valuation", (firing,)),
+    "NEW_CONSERVATION": ("pooled", (firing,)),
+    "NEW_LOAD_AMMO": ("load_ammo", (firing,)),
+    "NEW_SPOT": ("spot", (firing, game_combat)),
 }
 _OWN: dict = {}
 
@@ -100,9 +119,16 @@ def old_inside_hit_table(a, t, b, thru: int) -> str:
     return "above" if a_elev > t_elev else "below"
 
 
-def pre_merge_rules(m, cover: bool = True, jump_water: bool = True) -> None:
+def pre_merge_rules(m, cover: bool = True, jump_water: bool = True,
+                    fire_control: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
+    if fire_control:
+        from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL
+        for key, (rule, mods) in _FIRE_CONTROL.items():
+            if _in_force(key) and all(getattr(mod, _OWN_SPEC[key][1]) is _own(key) for mod in mods):
+                for mod in mods:
+                    m.setattr(mod, _OWN_SPEC[key][1], PRE_MERGE_FIRE_CONTROL[rule][1])
     if cover:
         if _in_force("NEW_SHORT_COVER"):
             m.setattr(firing, "short_building_cover", old_short_building_cover)
@@ -125,6 +151,9 @@ def merged_rules(m) -> None:
     m.setattr(firing, "water_cover_plus", _own("NEW_WATER_PLUS"))
     for mod in (movement, game_movement, princess_paths):
         m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
+    for key, (_rule, mods) in _FIRE_CONTROL.items():
+        for mod in mods:
+            m.setattr(mod, _OWN_SPEC[key][1], _own(key))
 
 
 def _old_roll_basement(self, x: int, y: int):

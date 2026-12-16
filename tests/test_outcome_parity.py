@@ -238,9 +238,11 @@ class TestSim:
         princess-unmoved: her moves change, so the seeded games do; seed 291,
         round 3 of 7, from the merge of her herding anchor, 2026-11-27; seed
         214, round 23 of 27, after the pilot-damage merge; seed 120 on the
-        herding branch alone; seed 131 before both)."""
-        r = op.play_sim_game(CELL, 120)
-        assert r["sides"]["opp"]["leg_round"] == 7 and r["rounds"] == 9
+        herding branch alone; seed 131 before both). Seed 250, round 14 of
+        32, with the merged Java's fire control (2026-12-16-port-fire-control:
+        Princess's plans change, new trajectories)."""
+        r = op.play_sim_game(CELL, 250)
+        assert r["sides"]["opp"]["leg_round"] == 14 and r["rounds"] == 32
         assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):

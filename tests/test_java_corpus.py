@@ -80,8 +80,9 @@ def test_the_merged_rules_differ_on_the_record(monkeypatch):
     """Under the merged Java's rules the pre-merge records differ in the fire
     states with a mek in depth-1 water (the +1 "(water)") and the move states
     with a jump into water (the flat 0), nowhere else; exact counts."""
-    from tests.sim_validation.pre_merge import merged_rules
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
     merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, cover=False, jump_water=False)   # fire control: below
     exp = _expected()["states"]
     got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
                   if summarize_state(st) != exp[state_id(st)])
@@ -512,3 +513,17 @@ class TestControls:
         base = n_diff()
         monkeypatch.setattr(C, "sim_plan", lambda me, en, board, lt: ((None, 0, False, ()), ()))
         assert n_diff() == len(states) > base
+
+
+def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
+    """The merged Java's fire control alone (T-212 heat tolerance, T-339 plan
+    valuation and ammunition, T-340 spot; 2026-12-16-port-fire-control), the
+    pre-merge cover and jump rules kept: the fire states whose plan moves;
+    exact count."""
+    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
+    merged_rules(monkeypatch)
+    pre_merge_rules(monkeypatch, fire_control=False)
+    exp = _expected()["states"]
+    got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
+                  if summarize_state(st) != exp[state_id(st)])
+    assert got == {"fire": 42}, got

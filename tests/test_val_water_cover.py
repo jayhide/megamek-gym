@@ -204,6 +204,6 @@ class TestOldRules:
 
     def test_no_water_plus_one(self, monkeypatch, water_traces):
         from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=True, jump_water=False)
+        pre_merge_rules(monkeypatch, cover=True, jump_water=False, fire_control=False)
         got = {n for n, tr in water_traces.items() if _water_failures(n, tr)}
         assert got == {"water_from_bank", "deck_from_pond"}, got

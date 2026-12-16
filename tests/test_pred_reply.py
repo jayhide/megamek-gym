@@ -394,11 +394,15 @@ class TestEnvBlock:
         62 windows 286-905 had such a round. With the fall of a failed
         stand-up after a fall entering water (2026-12-15, T-006: BattleForce 2
         games with one are new trajectories) the window is 266-275, the first
-        of the windows 96-275 with such a round."""
+        of the windows 96-275 with such a round. With the merged Java's fire
+        control (2026-12-16-port-fire-control: new trajectories) each game
+        draws its random moves from its own generator (``default_rng(seed)``),
+        so a window is found seed by seed: seed 32 (window 23-32) is the
+        second of seeds 0-399 with such a round (19, 32, 108, ...)."""
         W = env.board_width
-        rng = np.random.default_rng(3)
         n_valid = n_hit = n_immobile = 0
-        for s in range(266, 276):
+        for s in range(23, 33):
+            rng = np.random.default_rng(s)
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
             done = False
@@ -420,7 +424,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (window 266-275)
+        assert n_immobile >= 1          # the exception was exercised (seed 32)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -760,7 +764,9 @@ class TestOracleHex:
         # 308 with the merged Java's jump-into-water and cover rules (T-210,
         # T-211, 2026-12-16: jumps into water and fire at units in depth-1
         # water change, new trajectories)
-        assert n_first == 308, n_first
+        # 351 with the merged Java's fire control (T-212, T-339, T-340,
+        # 2026-12-16-port-fire-control: Princess's plans change, new trajectories)
+        assert n_first == 351, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -792,7 +798,9 @@ class TestOracleHex:
         # 250 of the 258 without one hit
         # the merged Java's jump-into-water and cover rules (T-210, T-211,
         # 2026-12-16, new trajectories): 307 valid, 17 with a fall
-        assert (n_valid, n_fell) == (307, 17) and n_clean + n_fell == n_valid
+        # the merged Java's fire control (2026-12-16-port-fire-control, new
+        # trajectories): 349 valid, 22 with a fall
+        assert (n_valid, n_fell) == (349, 22) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
