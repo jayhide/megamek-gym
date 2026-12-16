@@ -120,24 +120,26 @@ _VARIANTS = {
 # damaged leg); every control reports those 4 paths no longer. 29 more paths
 # compared since the success-probability cache is filled in validatePaths
 # order (2026-12-15: paths a dropped walk's roll had pushed under her fall
-# tolerance are ranked), all exact.
+# tolerance are ranked), all exact. 226 more paths compared (187 / 39) since
+# her search takes Java's building steps (T-454, 2026-12-16: the decisions
+# whose unit paths became Java's), all exact; each control reports 3 of them.
 EXPECTED_DAMAGE = {
-    "both standing on dry ground: exact": 21267,
-    "a unit prone, in water or above its hex: exact": 12926,
+    "both standing on dry ground: exact": 21454,
+    "a unit prone, in water or above its hex: exact": 12965,
     "not compared": 7,
 }
 
 
 # Stored paths off (both classes) under each control
 CONTROLS = {
-    "the sim's standing table only": 2543,
+    "the sim's standing table only": 2546,
     "the sim's surface table for Java's": 181,
     # 185 before the buildings line: the variant now draws a unit on a roof at
     # its roof (no floor table to gate it), 55 more paths off
     "no table, the current state only": 236,
-    "attacker and target heights swapped": 497,
+    "attacker and target heights swapped": 500,
     "the attacker standing": 2013,
-    "the target standing": 373,
+    "the target standing": 376,
 }
 
 

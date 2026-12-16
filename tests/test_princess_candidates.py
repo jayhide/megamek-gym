@@ -383,8 +383,10 @@ class TestAgainstJava:
     # City (Downtown): Java's enumerator enters light buildings (CF 15) the
     # UrbanMech's weight would collapse, and validatePaths' collapse rule
     # drops them before ranking; the sim's search does not enter them. Java
-    # holds paths the sim lacks, never the reverse.
-    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 29, (6, 13): 6, (6, 14): 4, (10, 16): 3,
+    # holds paths the sim lacks, never the reverse. Since her search takes
+    # Java's building steps (T-454, 2026-12-16) one decision fewer differs
+    # (39 -> 38; (5, 10) 29 -> 28).
+    DOWNTOWN_ENUM_HEXES = {(6, 11): 30, (5, 10): 28, (6, 13): 6, (6, 14): 4, (10, 16): 3,
                            (4, 8): 1, (4, 0): 1}
 
     def test_water_and_city_boards_are_not_exact(self):
@@ -420,7 +422,7 @@ class TestAgainstJava:
         assert n == {"BattleForce": 39, "Downtown": 80}
         assert n_ranked == {"BattleForce": 35, "Downtown": 78}
         assert enum["BattleForce"] == self.BF2_ENUM                     # 30 / 39 equal
-        assert len(enum["Downtown"]) == 39 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
+        assert len(enum["Downtown"]) == 38 and dt_hexes == self.DOWNTOWN_ENUM_HEXES
         assert ranked.get("BattleForce", set()) == self.BF2_RANKED      # 35 / 35 (33 until 2026-12-01)
         assert set(ranked) <= {"BattleForce"}                           # Downtown 78 / 78
         assert self.BF2_RANKED <= self.BF2_ENUM

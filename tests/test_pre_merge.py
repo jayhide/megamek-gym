@@ -41,6 +41,7 @@ def _fresh_copy():
     (princess_paths, "water_entry_odds"),
     (princess_hazard, "hex_hazard"),
     (princess_hazard, "standing_hazard"),
+    (princess_paths, "_ground_start"),
 ])
 def test_first_import_under_a_patch_keeps_the_sims_rule(monkeypatch, mod, name):
     own = getattr(mod, name)
@@ -163,6 +164,15 @@ def test_switches_apply_and_undo():
                                                      pm.NEW_STANDING_HAZARD]
         pm.pre_merge_rules(m, water=False)
         assert princess_hazard.hex_hazard is pm.NEW_HEX_HAZARD
+        # bsteps (T-454): off by default, undone by merged_bsteps / merged_rules
+        assert princess_paths._ground_start is pm.NEW_GROUND_START
+        pm.pre_merge_rules(m, cover=False, jump_water=False, closing=False, bsteps=True)
+        assert princess_paths._ground_start is pm.old_ground_start
+        pm.merged_bsteps(m)
+        assert princess_paths._ground_start is pm.NEW_GROUND_START
+        pm.pre_merge_rules(m, bsteps=True)
+        pm.merged_rules(m)
+        assert princess_paths._ground_start is pm.NEW_GROUND_START
         pm.pre_merge_rules(m)
         pm.merged_rules(m)
         assert princess_paths.water_entry_odds is pm.NEW_WATER_ODDS

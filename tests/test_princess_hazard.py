@@ -510,11 +510,13 @@ SIM_DECISIONS = {
                     "not compared: her unit has moved": 2,
                     "not compared: stored units are not the ranker's": 1},
     "Downtown": {"decisions": 173, "compared, unit paths": 128, "compared, long-range list": 43,
-                 "decisions with every rank exact": 129,
+                 # 129 / 22,116 / 21,046 before her search took Java's
+                 # building steps (T-454, 2026-12-16)
+                 "decisions with every rank exact": 153,
                  "end states with a hazard": 3108,
                  "end states with a hazard: rank exact": 3008,
-                 "end states without a hazard": 22116,
-                 "end states without a hazard: rank exact": 21046,   # 21035 before the cache fix
+                 "end states without a hazard": 22387,
+                 "end states without a hazard: rank exact": 21745,   # 21035 before the cache fix
                  "not compared: behaviour is not Java's": 1,
                  "not compared: her unit has moved": 1},
 }

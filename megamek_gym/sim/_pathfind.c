@@ -11,7 +11,10 @@
  * node's deque top, the same neighbour generation and the same output pass
  * (Java's HashMap order over the accepted paths). It returns the same Python
  * objects: (best_walk, best_run, accepted) where accepted is the dict
- * movement._facing_bfs_deque puts into accepted_out (or None).
+ * movement._facing_bfs_deque puts into accepted_out (or None). Two optional
+ * trailing arguments, movement._building_step_table's (steps, tall), switch on
+ * its java_bsteps building steps for a java_search (an illegal climb is an
+ * accepted entry with run_blocked 2: no neighbours, never an output).
  *
  * movement._facing_bfs_deque calls it when the module (top-level
  * _megamek_pathfind) is importable and was built from the sources beside it --
@@ -74,6 +77,14 @@ typedef struct {
     int nx, ny, cost;
     double mult;
 } Step;
+
+/* a step by movement._building_step (java_bsteps) */
+typedef struct {
+    signed char state;  /* 0 unknown, 1 regular (step_target decides), 2 no step, 3 step */
+    signed char back, illegal;
+    int nx, ny, cost;
+} BStep;
+#define BSTEP_REGULAR (-3)  /* movement._BSTEP_REGULAR */
 
 typedef struct {
     void *p;
@@ -145,8 +156,10 @@ typedef struct {
     int backward, blocked_x, blocked_y, blocked_ok;
     long tonnage;
     double mults[4];    /* success probability factor entering water of depth 1, 2, 3+ */
+    PyObject *bst, *tall;   /* movement._building_step_table, or NULL */
     /* state */
     Step *steps;
+    BStep *bsteps;
     int declined;       /* a table entry this file does not reproduce */
 } Ctx;
 
@@ -202,6 +215,43 @@ static Step *step_target(Ctx *c, int x, int y, int f) {
     s->nx = nx; s->ny = ny; s->cost = (int)cost; s->back = back;
     s->state = 2;
     return s;
+}
+
+/* movement._building_step: the memo entry, or NULL (c->declined set for a decline) */
+#define BTRY(expr)                                  \
+    do {                                            \
+        int r_ = (expr);                            \
+        if (r_ < 0) {                               \
+            b->state = 0;                           \
+            c->declined = r_ == DECLINE;            \
+            return NULL;                            \
+        }                                           \
+    } while (0)
+
+static BStep *building_step(Ctx *c, int x, int y, int f) {
+    BStep *b = &c->bsteps[(x * c->H + y) * 6 + f];
+    if (b->state) return b;
+    b->state = 1;
+    int back = 0, move_dir = f, nx, ny;
+    if (c->backward) {
+        int rear = (f + 3) % 6, rx, ry;
+        BTRY(neighbor(c->nb, c->W, c->H, x, y, rear, &rx, &ry));
+        back = rx >= 0;
+        move_dir = back ? rear : f;
+    }
+    long v;
+    BTRY(get3(c->bst, x, y, move_dir, &v));
+    if (v == BSTEP_REGULAR) return b;
+    if (v < -1 || v > VAL_LIMIT) { b->state = 0; c->declined = 1; return NULL; }
+    BTRY(neighbor(c->nb, c->W, c->H, x, y, move_dir, &nx, &ny));
+    if (nx < 0) { b->state = 0; c->declined = 1; return NULL; }  /* the table never says so */
+    if (nx == c->blocked_x && ny == c->blocked_y) return b;
+    b->state = 2;
+    if (v < 0 || (back && !(v & 1))) return b;
+    b->nx = nx; b->ny = ny; b->cost = (int)(v >> 2); b->back = back;
+    b->illegal = (v & 2) != 0;
+    b->state = 3;
+    return b;
 }
 
 /* ---- queues ---------------------------------------------------------- */
@@ -311,14 +361,20 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     int has_just_stood, java_search, prone_stand_cost, want_acc, initial_step;
     long tonnage;
     double m1, m2, m3;
-    if (!PyArg_ParseTuple(args, "OOOOOOiiiiOiiiiiiiliiiiiddd",
+    PyObject *bst = Py_None, *tall = Py_None;    /* optional: java_bsteps */
+    if (!PyArg_ParseTuple(args, "OOOOOOiiiiOiiiiiiiliiiiiddd|OO",
                           &nb, &cost_t, &elev_diff, &bridge_cf, &bldg_cf, &depth,
                           &W, &H, &sx, &sy, &facings, &initial_step,
                           &walk_mp, &run_mp, &free_turns, &backward,
                           &bx, &by, &tonnage, &blocked_ok, &has_just_stood,
                           &java_search, &prone_stand_cost, &want_acc,
-                          &m1, &m2, &m3))
+                          &m1, &m2, &m3, &bst, &tall))
         return NULL;
+    int java_bsteps = java_search && bst != Py_None;
+    if (java_bsteps && tall == Py_None) {
+        PyErr_SetString(PyExc_ValueError, "the building step table needs its tall table");
+        return NULL;
+    }
     if (!PyList_Check(facings)) {
         PyErr_SetString(PyExc_TypeError, "facings must be a list");
         return NULL;
@@ -359,9 +415,11 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
 
     PyObject *result = NULL;
     Ctx c = {nb, cost_t, elev_diff, bridge_cf, bldg_cf, depth, W, H, backward, bx, by,
-             blocked_ok, tonnage, {0.0, m1, m2, m3}, NULL, 0};
+             blocked_ok, tonnage, {0.0, m1, m2, m3}, java_bsteps ? bst : NULL,
+             java_bsteps ? tall : NULL, NULL, NULL, 0};
     Py_ssize_t n_nodes = (Py_ssize_t)W * H * 6;
     c.steps = calloc((size_t)n_nodes, sizeof(Step));
+    if (java_bsteps) c.bsteps = calloc((size_t)n_nodes, sizeof(BStep));
     /* per node (jnode * 2 + run_blocked): deque top */
     int *top_mp = malloc(sizeof(int) * 2 * n_nodes);
     int *top_hm = malloc(sizeof(int) * 2 * n_nodes);
@@ -378,7 +436,7 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     int *best_idx[2] = {NULL, NULL}, *best_order[2] = {NULL, NULL};
     int n_best[2] = {0, 0};
     PyObject *dicts[2] = {NULL, NULL}, *acc_dict = NULL;
-    if (!c.steps || !top_mp || !top_hm || !top_state || !top_bwd || !acc_head || !acc_tail
+    if (!c.steps || (java_bsteps && !c.bsteps) || !top_mp || !top_hm || !top_state || !top_bwd || !acc_head || !acc_tail
             || !acc_order) {
         PyErr_NoMemory();
         goto done;
@@ -464,6 +522,17 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
             ((Acc *)accs.p)[acc_tail[jnode]].next = ai;
         }
         acc_tail[jnode] = ai;
+        if (java_bsteps) {
+            /* an illegal climb, or a roof over 2 levels: no step (_building_step_table) */
+            if (e.rb == 2) continue;
+            long t;
+            int r = get2(c.tall, e.x, e.y, &t);
+            if (r < 0) {
+                if (r == DECLINE) { too_long = 1; break; }
+                goto done;
+            }
+            if (t) continue;
+        }
 
         int is_js, eff_last;
         if (e.step == S_JSL) { is_js = 1; eff_last = S_TL; }
@@ -495,6 +564,35 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
             if (push(&q, &n) < 0) goto done;
         }
 
+        if (java_bsteps) {
+            BStep *b = building_step(&c, e.x, e.y, e.f);
+            if (!b) {
+                if (c.declined) { too_long = 1; break; }
+                goto done;
+            }
+            if (b->state == 3) {
+                int new_mp_f = e.mp + b->cost;
+                if (new_mp_f <= eff_run_mp) {
+                    if (e.plen >= MAX_PATH) { too_long = 1; break; }
+                    int new_hm = b->back == e.bwd ? e.hm + 1 : 1;
+                    seq++;
+                    if (paths.n == paths.cap && vec_grow(&paths) < 0) goto done;
+                    PathNode *pn = &((PathNode *)paths.p)[paths.n];
+                    pn->x = b->nx; pn->y = b->ny; pn->parent = e.path;
+                    n.path = (int)paths.n++;
+                    n.plen = e.plen + 1;
+                    n.mp = new_mp_f; n.hm = new_hm;
+                    n.key = (int64_t)new_mp_f * 1024 - new_hm;
+                    n.x = b->nx; n.y = b->ny; n.f = e.f;
+                    n.psr = e.psr;
+                    n.step = S_FWD; n.consec = 0; n.rb = b->illegal ? 2 : e.rb;
+                    n.bwd = b->back;
+                    n.bmask = b->back ? (e.bmask | ((uint64_t)1 << e.plen)) : e.bmask;
+                    if (push(&q, &n) < 0) goto done;
+                }
+            }
+            if (b->state != 1) continue;
+        }
         Step *st = step_target(&c, e.x, e.y, e.f);
         if (!st) {
             if (c.declined) { too_long = 1; break; }
@@ -562,6 +660,7 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
     for (int i = 0; i < n_acc_nodes; i++) {
         for (int ai = acc_head[order[i].jnode]; ai >= 0; ai = A[ai].next) {
             Acc *x = &A[ai];
+            if (x->rb == 2) continue;   /* an illegal climb (java_bsteps) */
             int b = x->mp > walk_mp ? 1 : 0;
             int ok = (x->x * H + x->y) * 6 + x->f;
             int cur = best_idx[b][ok];
@@ -602,9 +701,11 @@ static PyObject *facing_bfs_deque(PyObject *self, PyObject *args) {
                 Acc *x = &A[ai];
                 PyObject *path = build_path(PN, path_cache, hexes, H, x->path, x->plen);
                 if (!path) { Py_DECREF(lst); goto done; }
-                PyObject *t = Py_BuildValue("(iiiiidNKO)", x->x, x->y, x->f, x->mp, x->hm,
-                                            x->psr, path, (unsigned long long)x->bmask,
-                                            x->rb ? Py_True : Py_False);
+                PyObject *rbo = x->rb == 2 ? PyLong_FromLong(2)
+                                : (Py_INCREF(x->rb ? Py_True : Py_False), x->rb ? Py_True : Py_False);
+                if (!rbo) { Py_DECREF(path); Py_DECREF(lst); goto done; }
+                PyObject *t = Py_BuildValue("(iiiiidNKN)", x->x, x->y, x->f, x->mp, x->hm,
+                                            x->psr, path, (unsigned long long)x->bmask, rbo);
                 if (!t || PyList_Append(lst, t) < 0) { Py_XDECREF(t); Py_DECREF(lst); goto done; }
                 Py_DECREF(t);
             }
@@ -631,7 +732,7 @@ done:
     }
     free(order);
     for (int b = 0; b < 2; b++) { free(best_idx[b]); free(best_order[b]); }
-    free(c.steps); free(top_mp); free(top_hm); free(top_state); free(top_bwd);
+    free(c.steps); free(c.bsteps); free(top_mp); free(top_hm); free(top_state); free(top_bwd);
     free(acc_head); free(acc_tail); free(acc_order);
     free(q.p); free(paths.p); free(accs.p);
     return result;
