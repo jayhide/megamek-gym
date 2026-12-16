@@ -79,7 +79,7 @@ Owners of the Downtown residue: T-038 (building hazard), T-213, T-451, T-453, T-
 | `test_eval_seeding` stream scheme | new exact value | 8 episode returns (derived streams unchanged) |
 | `test_pred_reply` oracle-hex block | new exact value | 318 -> 423; (316, 27) -> (421, 19) |
 | `test_reply` sprinting reply | new exact value | (37, 3) -> (42, 1), 42 / 42 exact |
-| `test_game_hash` `test_rl_physical_cells_play_rl_attacks` (2) | new start hexes | T-580 (integ-followups): random starts -> fixed (8,4)/(9,11), (8,6)/(8,10); 2/0 -> 4/3, off-rule 0 -> 3 |
+| `test_game_hash` `test_rl_physical_cells_play_rl_attacks` (2) | other cells | T-580 (integ-followups): on the long RL-physical cells, seeds 1000-1007: Hunchback 8 / 3, random Preta 21 / 11 / 8 off-rule |
 
 Observed on the way: the new Princess is rarely adjacent to a closing UrbanMech on level ground (Hunchback games,
 seeds 0-39: 10 adjacent rounds, 53 before), so RL kicks are rare there; she sprints in 1 of 42 compared rounds of
