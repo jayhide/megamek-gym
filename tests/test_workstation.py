@@ -600,20 +600,23 @@ def _hook():
     return mod
 
 
-@pytest.mark.parametrize("command, expected", [
-    ('pkill -KILL -f "java -Drl"', "pkill -f"),
-    ("pkill -f foo", "pkill -f"),
-    ("timeout 5 pkill -9f x", "pkill -f"),
-    ("cd x && sudo pkill --full y", "pkill -f"),
-    ("a=1 pkill -f z", "pkill -f"),
-    ("echo x\npkill -f y", "pkill -f"),
-    ("(pkill -f q)", "pkill -f"),
-    ('bash -c "pkill -f inner"', "pkill -f"),
-    ("sleep 1; killall java", "killall"),
-    ("echo hi | xargs killall", "killall"),
-    ("/usr/bin/killall -9 java", "killall"),
-    ("pkill -f java", "pkill -f"),
-    ("killall java", "killall"),
+PK, KA, PG = "pkill -f", "killall", "pgrep -f | kill"
+
+HOOK_CASES = [
+    # the original table
+    ('pkill -KILL -f "java -Drl"', PK),
+    ("pkill -f foo", PK),
+    ("timeout 5 pkill -9f x", PK),
+    ("cd x && sudo pkill --full y", PK),
+    ("a=1 pkill -f z", PK),
+    ("echo x\npkill -f y", PK),
+    ("(pkill -f q)", PK),
+    ('bash -c "pkill -f inner"', PK),
+    ("sleep 1; killall java", KA),
+    ("echo hi | xargs killall", KA),
+    ("/usr/bin/killall -9 java", KA),
+    ("pkill -f java", PK),
+    ("killall java", KA),
     ("pkill java", None),
     ("kill 1234", None),
     ("pkill -P 1234", None),
@@ -624,7 +627,77 @@ def _hook():
     ('grep "killall" notes.txt', None),
     ("poetry run python ws.py stop t235", None),
     ('echo "unterminated', None),
-])
+    # the review's hook_cases.py (finding 6)
+    ('git commit -m "replace killall with ws stop"', None),
+    ("grep -n killall docs/*.md", None),
+    ("grep -rn 'pkill -f' .", None),
+    ("echo pkill -f java", None),
+    ("pkill  -f java", PK),
+    ("pkill -9f java", PK),
+    ("pkill -KILL -f 'java -Drl'", PK),
+    ("/usr/bin/pkill -f java", PK),
+    ("sudo pkill -f java", PK),
+    ("sudo -u root pkill -f java", PK),
+    ("timeout 5 pkill -f java", PK),
+    ("xargs pkill -f", PK),
+    ("pgrep -f java | xargs kill", PG),
+    ("pgrep -f java | xargs kill -9", PG),
+    ("kill $(pgrep -f java)", PG),
+    ("kill -9 $(pgrep java)", None),            # by exact name, as `pkill java`
+    ("bash -c 'pkill -f java'", PK),
+    ("bash -lc 'pkill -f java'", PK),
+    ('sh -c "killall java"', KA),
+    ("ssh box 'pkill -f java'", None),          # another machine
+    ("pkill --signal KILL --full java", PK),
+    ("pkill -e -f java", PK),
+    ("pkill --full=x java", PK),
+    ("pkill -u jhyde java", None),
+    ("pkill java", None),
+    ("pkill -n -f java", PK),
+    ("pkill -s 0 -f x", PK),
+    ("pkill -signal=9 x", None),
+    ("for p in 1; do pkill -f java; done", PK),
+    ("$(pkill -f java)", PK),
+    ("echo `pkill -f java`", PK),
+    ("env -i pkill -f java", PK),
+    ("nice -n 5 pkill -f java", PK),
+    ("watch pkill -f java", PK),
+    # known limit: a kill inside another interpreter's string (docs/training.md "Workstation jobs")
+    ("python -c 'import os; os.system(\"pkill -f java\")'", None),
+    ("killall5 -9", KA),
+    ("pkill -F pidfile", None),
+    ("cat <<EOF\npkill -f java\nEOF", None),
+    ("git commit -m 'msg\n\npkill -f was bad'", None),
+    ("pkill -f", PK),
+    # the review's hook_cases2.py
+    ("pkill -f java  # don't hit others", PK),
+    ("pkill -f java\necho it's done", PK),
+    ("git commit -F - <<'EOF'\nWorkstation hook\n\nkillall and pkill -f are denied\nEOF", None),
+    ("cat > notes.md <<'EOF'\npkill -f java was the incident\nEOF", None),
+    # around those
+    ("bash <<'EOF'\npkill -f java\nEOF", PK),                # a heredoc a shell runs
+    ("cat <<EOF\n$(pkill -f java)\nEOF", PK),               # expanded in an unquoted heredoc
+    ("cat <<'EOF'\n$(pkill -f java)\nEOF", None),           # not expanded: quoted delimiter
+    ("cat <<-EOF\n\tkillall x\n\tEOF\necho done", None),
+    ("cat <<EOF\ntext\nEOF\npkill -f java", PK),            # after the heredoc ends
+    ("echo hi # pkill -f java", None),                       # a comment
+    ("echo a#b; pkill -f x", PK),
+    ("watch -n 5 'pkill -f java'", PK),
+    ("if true; then killall x; fi", KA),
+    ("{ pkill -f x; }", PK),
+    ('echo "$(pkill -f java)"', PK),
+    ("sudo -u root -g wheel killall java", KA),
+    ("xargs -I{} pkill -f {}", PK),
+    ("pgrep -f java", None),                                  # listing is fine
+    ("pgrep -f java | head", None),
+    ("kill $(cat pid) && pgrep -f java", None),
+    ("echo 'it'\\''s fine'; kill 12", None),
+    ("echo \"it's pkill -f\"", None),
+    ("echo 'unterminated; pkill -f x", PK),                  # cannot parse: the conservative scan
+]
+
+
+@pytest.mark.parametrize("command, expected", HOOK_CASES)
 def test_hook_recognises_pattern_kills(command, expected):
     assert _hook().violation(command) == expected
 
