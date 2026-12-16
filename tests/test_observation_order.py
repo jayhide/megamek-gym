@@ -170,8 +170,11 @@ class TestRoundLog:
             for e in game.round_log:
                 if e["rl_movement"] is None:
                     continue
-                first, second = ((e["rl_movement"], e["opp_movements"][0]) if e["rl_moves_first"]
-                                 else (e["opp_movements"][0], e["rl_movement"]))
+                # no opponent movement when the game ended in the RL unit's
+                # move (it died of its own fall, getting up)
+                opp = e["opp_movements"][0] if e["opp_movements"] else None
+                first, second = ((e["rl_movement"], opp) if e["rl_moves_first"]
+                                 else (opp, e["rl_movement"]))
                 # the second mover never ends on the first mover's hex
                 if first and second:
                     assert tuple(first["to_pos"]) != tuple(second["to_pos"])
