@@ -22,7 +22,8 @@ firing report of all eight (to-hit number, cover, line of sight): every weapon
 Java rules out the sim rules out too, except the weapons pinned in
 ``SIM_ONLY`` -- Java's underwater weapon rules in the two underwater-combat
 duels (``Compute.java:1426-1466``, not ported: the sim fires every weapon at
-full range there; ``docs/sim-status.md``).
+full range there; ``docs/sim-status.md``). ``TestOldRules``: the pre-merge
+rules (no water +1, ``pre_merge_rules``) fail the duels with the water's +1.
 
 Usage:
     poetry run pytest -m validation --megamek-dir ../megamek -n0 tests/test_val_water_cover.py -v
@@ -196,3 +197,30 @@ class TestWaterCover:
         for name in ("water_prone_pond", "water_depth2_depth1"):
             r = reports[name]
             assert r.counts["to_hit"] >= 4 and sum(SIM_ONLY[name].values()) >= 8, (name, r.counts)
+
+
+def _water_failures(name: str, trace) -> bool:
+    """Whether the duel *name* fails ``TestWaterCover`` under the rules now in
+    force: its exchange replay (when replayed) or its reports."""
+    from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+    from tests.sim_validation.water_cover import compare_reports
+    board, los = _board(WATER_FIXTURES[name][0])
+    if name in WATER_REPLAYED:
+        errors = [e for e in validate_fire_exchange_trace(trace, board).errors if ": ^ plans " not in e]
+        if errors != PLAN_CHOICE_RESIDUE.get(name, []):
+            return True
+    res = compare_reports(trace.steps, board, los)
+    want = {**SIM_ONLY.get(name, {}), **SIM_ONLY_UNEXPLAINED.get(name, {})}
+    return bool(res.errors) or dict(res.sim_only) != want
+
+
+class TestOldRules:
+    """Seeded-error control: the pre-merge rules (``pre_merge_rules(cover)``:
+    no +1 for the depth-1 water a standing mek stands in, T-210) fail the duels
+    with Java's "target has partial cover (water)" and only those."""
+
+    def test_no_water_plus_one(self, monkeypatch, water_traces):
+        from tests.sim_validation.pre_merge import pre_merge_rules
+        pre_merge_rules(monkeypatch, cover=True, jump_water=False)
+        got = {n for n, tr in water_traces.items() if _water_failures(n, tr)}
+        assert got == {"water_from_bank", "deck_from_pond"}, got
