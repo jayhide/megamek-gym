@@ -78,7 +78,7 @@ FIRE_PLAN_FIXTURES = {
                                            damage="none", ammo=[1, 0], port=181),
     "fire_plan_locust_pooled": dict(rl=LCT, opp=LCT, seed=4, facing="any", heat="natural",
                                     damage="none", ammo=[2], port=182),
-    # seed 19 (T-530): round 3 both shots run along a divided line, heavy
+    # seed 19: round 3 both shots run along a divided line, heavy
     # woods on one side, the target's cover on the other; Java takes the woods
     # side only (LosEffects.losDivided), the sim added the cover too and its
     # 13 fired nothing where Java's 12 fires the Small Laser.

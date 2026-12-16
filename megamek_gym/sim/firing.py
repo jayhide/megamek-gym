@@ -1057,8 +1057,8 @@ def unit_fire_los(attacker: Unit, target: Unit, board: Board,
     (``LosTable.fire_effects``, ``LosEffects.losDivided``). Read by
     ``compute_to_hit`` and the hit table (``target_has_partial_cover``);
     ``unit_los`` stays the observation's line (``obs_los_rule``,
-    ``partial_cover_plus``), which takes either side's cover (T-530 entry:
-    changing it is the user's decision)."""
+    ``partial_cover_plus``), which takes either side's cover (T-023; changing it
+    is the user's decision, docs/experiments/2026-12-16-jumped-target-tohit.md)."""
     a_abs, a_h = unit_top(attacker, board)
     t_abs, t_h = unit_top(target, board)
     ax, ay, tx, ty = attacker.x, attacker.y, target.x, target.y
@@ -1155,7 +1155,7 @@ def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: Lo
     submerged). The observation's value (``obs_los_rule``): the line is
     ``unit_los``', so on a divided line it is either side's cover where
     ``compute_to_hit`` takes the side Java takes (``unit_fire_los``; left
-    as it was pending the user's decision, T-530 entry)."""
+    as it was pending the user's decision, T-023)."""
     if unit_los(attacker, target, board, los_table)[2]:
         return True
     if board.has_any_building and short_building_cover(target, board):

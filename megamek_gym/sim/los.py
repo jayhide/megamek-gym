@@ -1474,7 +1474,7 @@ class LosTable:
         cover. Straight lines, and lines drawn underwater (``java_los`` does
         not model them), are ``effects``. The modifier includes the target
         hex's woods, as ``compute_terrain_modifier``. Cached by both tops and
-        heights. T-530 / T-023."""
+        heights. T-023 (fire path; the table's half stays open)."""
         if _degree(x1, y1, x2, y2) % 60 != 30:
             return self.effects(x1, y1, a_abs, x2, y2, t_abs, t_height > 0)
         cache = self.__dict__.get("_fire_cache")

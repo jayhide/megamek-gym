@@ -372,6 +372,7 @@ class TestRules:
         from tests.test_rl_physical import _town
         face = _facing(_town({}), (3, 2), (3, 3))
         monkeypatch.setattr(firing, "unit_los", lambda *a, **k: (True, 0, False))
+        monkeypatch.setattr(firing, "unit_fire_los", lambda *a, **k: (True, 0, False))
         tns = {}
         for t_el in (1, 3):                       # above the ground floor: no short cover
             g = _pair(cells, (3, 2, 0, face), (3, 3, t_el, 0))

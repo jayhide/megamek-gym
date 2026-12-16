@@ -1,4 +1,4 @@
-"""To-hit on a divided line: woods and partial cover from one side (T-530, T-023; no JVM).
+"""To-hit on a divided line: woods and partial cover from one side (T-023; no JVM).
 
 Java ``LosEffects.losDivided`` (LosEffects.java:1290-1466, unchanged from the
 pre-upstream fork): the line runs between two hexes at each split pair; each
@@ -17,7 +17,7 @@ to, as in ``fire_plan_urbanmech`` seeds 18 and 19 (``docs/experiments/
 takes (``firing.unit_fire_los``); the observation's cover planes keep the
 table's value (a user decision, the entry).
 
-T-530 was filed as a target-movement difference against a target that jumped.
+The case was filed as a target-movement difference against a target that jumped.
 It is not: the rule below is the sim's already (hand values from the source).
 """
 from __future__ import annotations

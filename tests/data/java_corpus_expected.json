@@ -1398,10 +1398,7 @@
 1,
 1,
 0
-],
-"residual": {
-"fire | value | to-hit | sim +1: A standing open -> T standing open (divided line)": 1
-}
+]
 },
 "fire:ac10/woodland_80_127.json.gz:46:1": {
 "n": [
@@ -1441,11 +1438,7 @@
 2,
 0,
 0
-],
-"residual": {
-"fire | value | cover | sim True java False: A standing open -> T standing woods (divided line)": 2,
-"fire | value | to-hit | sim +1: A standing open -> T standing woods (divided line)": 2
-}
+]
 },
 "fire:ac10/woodland_80_146.json.gz:15:0": {
 "n": [
@@ -1453,11 +1446,7 @@
 2,
 0,
 0
-],
-"residual": {
-"fire | value | cover | sim True java False: A standing woods -> T standing open (divided line)": 2,
-"fire | value | to-hit | sim +1: A standing woods -> T standing open (divided line)": 2
-}
+]
 },
 "fire:ac10/woodland_80_151.json.gz:24:0": {
 "n": [
@@ -7304,8 +7293,7 @@
 0
 ],
 "residual": {
-"fire | sim-only | fireability | Java can_fire false, cause not in the record (attacker submerged)": 2,
-"fire | value | to-hit | sim +1: A standing open -> T standing woods (divided line)": 2
+"fire | sim-only | fireability | Java can_fire false, cause not in the record (attacker submerged)": 2
 }
 },
 "fire:topup/downtown_jenner_jenner_s1_4.json.gz:4:1": {
@@ -9851,10 +9839,7 @@
 3,
 2,
 0
-],
-"residual": {
-"fire | value | to-hit | sim +1: A standing woods -> T standing open (divided line)": 3
-}
+]
 },
 "fire:topup/grass_jenner_hbk_s3_1.json.gz:22:0": {
 "n": [
@@ -10046,10 +10031,7 @@
 3,
 2,
 0
-],
-"residual": {
-"fire | value | to-hit | sim +1: A standing open -> T standing open (divided line)": 3
-}
+]
 },
 "fire:topup/grass_locust_jenner_s4_5.json.gz:17:1": {
 "n": [
@@ -10833,11 +10815,7 @@
 3,
 1,
 0
-],
-"residual": {
-"fire | value | fire plan | plan differs with to-hit difference": 1,
-"fire | value | to-hit | sim +1: A standing open -> T standing open (divided line)": 3
-}
+]
 },
 "fire:topup/woodland_hbk_hbk_s1_7.json.gz:21:0": {
 "n": [
@@ -11178,13 +11156,10 @@
 "fire:topup/woodland_locust_locust_s1_1.json.gz:27:1": {
 "n": [
 3,
-0,
+1,
 2,
 0
-],
-"residual": {
-"fire | java-only | los | A standing open -> T standing open (divided line)": 1
-}
+]
 },
 "fire:topup/woodland_locust_locust_s1_3.json.gz:38:0": {
 "n": [
@@ -11376,10 +11351,7 @@
 2,
 0,
 0
-],
-"residual": {
-"fire | value | to-hit | sim +1: A standing open -> T standing open (divided line)": 2
-}
+]
 },
 "fire:topup/woodland_treb_treb_s0_3.json.gz:14:0": {
 "n": [
@@ -23039,7 +23011,7 @@
 "fire java no LOS": 1846,
 "fire java rules out": 1549,
 "fire states": 1398,
-"fire to-hit compared": 1318,
+"fire to-hit compared": 1319,
 "fire weapons": 4726,
 "move java (hex, facing)": 145456,
 "move java variants": 227637,

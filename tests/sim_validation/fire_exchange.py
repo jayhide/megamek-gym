@@ -1305,7 +1305,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         # game-ending round's reports on the terminal observation: the sending
         # client's, and the other client's (``opponent_firing_report``, megamek
         # ``rl-terminal-both-reports``: that client sends nothing after the game
-        # ends; T-531)
+        # ends; docs/experiments/2026-12-16-jumped-target-tohit.md)
         decl_reports = dict(reports)
         if after_obs is not None and terminal is not None and after_obs is terminal.raw_obs:
             for key in ("firing_report", "opponent_firing_report"):
