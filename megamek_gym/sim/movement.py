@@ -1784,9 +1784,15 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
             # gets amnesty, below). Backward movement also caps at walk_mp.
             eff_run_mp_cur = walk_mp if run_blocked and split_rb else eff_run_mp
             new_mp_t = mp if is_js else mp + turn_cost   # turns are free when just stood
+            # on a roof it backed onto no turn (java_bsteps): a turn copies
+            # the backward step's gear (MoveStep.java:1031), and a backward
+            # step needs the source's altitude (the roof) to be the
+            # destination's, a building's floor for a unit that started on
+            # the ground (MoveStep.java:3919-3932, 3975-3988)
+            turns_ok = not (java_bsteps and bwd and bldg_cf[cx][cy] > 0)
 
             # TURN_RIGHT (facing + 1)
-            if eff_last != S_TL and not (eff_last == S_TR and consec >= MAXC):
+            if turns_ok and eff_last != S_TL and not (eff_last == S_TR and consec >= MAXC):
                 if new_mp_t <= eff_run_mp_cur:
                     seq += 1
                     pending.append((
@@ -1797,7 +1803,7 @@ def _facing_bfs_deque(board: Board, start_x: int, start_y: int,
                         path, run_blocked, bwd, bmask))
 
             # TURN_LEFT (facing - 1 = facing + 5)
-            if eff_last != S_TR and not (eff_last == S_TL and consec >= MAXC):
+            if turns_ok and eff_last != S_TR and not (eff_last == S_TL and consec >= MAXC):
                 if new_mp_t <= eff_run_mp_cur:
                     seq += 1
                     pending.append((
@@ -2912,11 +2918,20 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
                           stand_cost: int = 0,
                           occupant: tuple[int, bool] | None = None,
                           start_alt: int | None = None,
+                          collapse_margin: bool = True,
                           ) -> list[dict]:
     """Enumerate jump moves for a unit with jump jets.
 
     *start_alt* (a unit inside a building, ``inside.jump_moves``): the
     altitude the jump MP count from instead of the start hex's roof.
+
+    *collapse_margin* (default on: the RL list): no landing on a building or
+    bridge whose CF is below the unit's weight + 10 (``RLBotClient``'s
+    ``willBuildingCollapse``, RLBotClient.java:1776). Princess's enumerator
+    (``princess_paths``, off) has no such filter: its jumps are
+    ``ShortestPathFinder``'s (PathEnumerator.java:369) kept by ``isMoveLegal``
+    and stacking (:417), and the collapse rule is ``validatePaths``'
+    (PathRanker.java:384, ``princess_paths.will_building_collapse``; T-641).
 
     Jump movement ignores terrain costs — each hex costs 1 MP regardless of
     terrain.  The unit can land on any hex within jump_mp hex distance, choosing
@@ -2956,7 +2971,8 @@ def _enumerate_jump_moves(unit: Unit, board: Board,
 
     # Unit tonnage with 10-ton safety margin, matching Java's
     # willBuildingCollapse() in RLBotClient.java:1371
-    effective_tonnage = unit.template.tonnage + 10
+    # (0: no landing is dropped, *collapse_margin* off)
+    effective_tonnage = unit.template.tonnage + 10 if collapse_margin else 0
 
     # Max jump altitude: start elevation + jump MP
     # Matches Java's MoveStep.isMovementPossible() destination altitude check

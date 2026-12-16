@@ -363,7 +363,7 @@ def candidate_end_states(unit: Unit, board: Board,
             ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                       _END_JUMP if m.get("is_jump") else _END_OTHER)
                      for m in _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy,
-                                                    occupant=occupant)]
+                                                    occupant=occupant, collapse_margin=False)]
     stand_still = (unit.x, unit.y, unit.facing, 0, _END_OTHER)
     if not ends:
         ends = [stand_still]
@@ -672,7 +672,8 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
             moves += _longest_paths(unit, board, enemy_xy, backward=True, occupant=occupant)
         if unit.jump_mp > 0:
             moves += java_jump_order(
-                _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant),
+                _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant,
+                                      collapse_margin=False),
                 unit, board)
     if not moves:
         moves = _stand_still_moves(unit)
@@ -742,7 +743,7 @@ def _inside_paths(unit: Unit, board: Board, occupants: dict | None = None,
     if unit.prone:
         moves += _prone_paths(unit, sprint)
     elif unit.jump_mp > 0:
-        moves += inside.jump_moves(unit, board)
+        moves += inside.jump_moves(unit, board, collapse_margin=False)
     return [m for m in moves if m.get("is_jump") or inside.end_stacking_ok(board, unit, m, occ)]
 
 

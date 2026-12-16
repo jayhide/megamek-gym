@@ -98,7 +98,12 @@ class TestRule:
             assert not _jumps(pp.candidate_paths(u, dt, []))
             assert u.to_obs_dict()["mp_jump"] == u.template.jump_mp
             u.x, u.y = 7, 7
-            assert _jumps(enumerate_moves(u, dt)) == _jumps(pp.candidate_paths(u, dt, [])) != set()
+            rl, hers = _jumps(enumerate_moves(u, dt)), _jumps(pp.candidate_paths(u, dt, []))
+            # hers also land on roofs her weight + 10 would collapse (no
+            # collapse margin in her enumerator: validatePaths cuts them, T-641)
+            assert rl and rl <= hers
+            weak = {(x, y) for x, y, *_ in hers - rl}
+            assert all(0 < dt._bldg_cf[x][y] < u.template.tonnage + 10 for x, y in weak), weak
 
     def test_altitude_from_the_bottom(self):
         """From depth 1 the Jenner's cap is level 0 - 1 + 5 = 4: the level-5
@@ -187,10 +192,10 @@ class TestPrincessAgainstJava:
 
     def test_jump_paths_are_javas(self):
         """Every decision (depth 2, depth 1 and the dry hexes of round 2): her
-        jump paths are Java's legal jump paths, both ways, but Java's jumps
-        into a building the Jenner's weight collapses: her enumerator holds
-        them, and the sim's search does not land there (the cause pinned for
-        walks in test_princess_candidates ``DOWNTOWN_ENUM``). Upstream Java
+        jump paths are Java's legal jump paths, both ways, Java's jumps into a
+        building the Jenner's weight + 10 collapses included (her enumerator
+        has no collapse margin: ``validatePaths`` drops them, T-641,
+        2026-12-16-port-roof-steps; counted here by start hex). Upstream Java
         ranks some of them: Jenner seed 3 round 2, six jumps into (6, 2) (CF
         40), her collapse rule no longer drops them (TODO.md T-338;
         ``RANKED_COLLAPSE``). Depth 1 (7, 7): before the rule the sim held 12
@@ -203,7 +208,7 @@ class TestPrincessAgainstJava:
             java = {v for v in r["legal"] if _jump(v)}
             sim = {v for v in r["sim"] if _jump(v)}
             dropped = {v for v in java if _collapses(v, opp, b)}
-            assert sim == java - dropped, r["id"]
+            assert sim == java, r["id"]
             if dropped & r["jranked"]:
                 ranked[r["id"]] = sorted({(v & 31, v >> 5 & 31) for v in dropped & r["jranked"]})
             if dropped:
@@ -217,9 +222,13 @@ class TestPrincessAgainstJava:
 
 @pytest.mark.parametrize("name", [JENNER, URBIE])
 def test_rl_and_princess_jumps_agree_in_water(name):
-    """The RL list's jumps and her candidates' jumps from the same hex are the
-    same set (one enumeration, ``_enumerate_jump_moves``), wet or dry."""
+    """The RL list's jumps and her candidates' jumps from the same hex are one
+    enumeration (``_enumerate_jump_moves``), wet or dry: the same set but her
+    landings on roofs her weight + 10 would collapse (the RL list's margin,
+    not her enumerator's: T-641)."""
     dt = _board(DOWNTOWN)
     for xy in ((7, 8), (7, 7), (6, 8)):
         u = _unit(name, *xy)
-        assert _jumps(enumerate_moves(u, dt)) == _jumps(pp.candidate_paths(u, dt, []))
+        rl, hers = _jumps(enumerate_moves(u, dt)), _jumps(pp.candidate_paths(u, dt, []))
+        assert rl <= hers
+        assert all(0 < dt._bldg_cf[x][y] < u.template.tonnage + 10 for x, y, _f in hers - rl)

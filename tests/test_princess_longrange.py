@@ -770,7 +770,7 @@ class TestAgainstJava:
         one a unit has in that hex in the sim (``LIVE_NOTES["rl
         elevation"]``): all inside a Downtown building. Her own state is the
         sim's, and the port's stages hold on them: the search on all 37, the
-        long-range list on all 13, behaviour and ranked set on all 79 whose
+        long-range list on all 13, behaviour and ranked set on all 94 whose
         unit paths are Java's."""
         n, terrain = Counter(), Counter()
         for board, unit in CELLS:
@@ -788,7 +788,7 @@ class TestAgainstJava:
                         assert all(_live_compare_list(rec).values()), rec["id"]
                         n["list"] += 1
                 n[_live_compare(rec)] += 1
-        assert dict(n) == {"search": 37, "list": 13, "ok": 79, "unit paths": 21}
+        assert dict(n) == {"search": 37, "list": 13, "ok": 94, "unit paths": 6}
         assert dict(terrain) == {"building": 100}
 
     def test_ranks_and_pick_of_the_long_range_list(self):
@@ -891,7 +891,7 @@ LIVE_LIST: dict = {('BattleForce', 'Hunchback'): (0, 0),
  ('Woodland', 'Trebuchet'): (3, 0),
  ('Woodland', 'UrbanMech'): (0, 0)}
 LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
- ('BattleForce', 'Jenner'): {'ok': 24, 'unit paths': 56},
+ ('BattleForce', 'Jenner'): {'ok': 36, 'unit paths': 44},
  ('BattleForce', 'Locust'): {'ok': 37,
                              'set: long-range list': 2,
                              'set: unit paths ranked': 1,
@@ -905,16 +905,16 @@ LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
  ('Desert', 'Preta'): {'ok': 83},
  ('Desert', 'Trebuchet'): {'ok': 38},
  ('Desert', 'UrbanMech'): {'ok': 79},
- ('Downtown', 'Hunchback'): {'ok': 75, 'unit paths': 6},
- ('Downtown', 'Jenner'): {'ok': 1, 'unit paths': 35},
+ ('Downtown', 'Hunchback'): {'ok': 80, 'unit paths': 1},
+ ('Downtown', 'Jenner'): {'ok': 33, 'set: long-range list': 2, 'unit paths': 1},
  ('Downtown', 'Locust'): {'behavior': 5,
-                          'ok': 6,
-                          'set: long-range list': 3,
-                          'set: unit paths ranked': 7,
-                          'unit paths': 55},
- ('Downtown', 'Preta'): {'ok': 103, 'unit paths': 24},
- ('Downtown', 'Trebuchet'): {'behavior': 1, 'ok': 72, 'set: long-range list': 2, 'unit paths': 24},
- ('Downtown', 'UrbanMech'): {'ok': 3, 'unit paths': 45},
+                          'ok': 46,
+                          'set: long-range list': 4,
+                          'set: unit paths ranked': 14,
+                          'unit paths': 7},
+ ('Downtown', 'Preta'): {'ok': 126, 'unit paths': 1},
+ ('Downtown', 'Trebuchet'): {'behavior': 1, 'ok': 94, 'set: long-range list': 2, 'unit paths': 2},
+ ('Downtown', 'UrbanMech'): {'ok': 45, 'set: unit paths ranked': 2, 'unit paths': 1},
  ('Woodland', 'Hunchback'): {'ok': 31, 'unit paths': 1},
  ('Woodland', 'Jenner'): {'ok': 32, 'unit paths': 1},
  ('Woodland', 'Locust'): {'ok': 54, 'unit paths': 1},
@@ -935,23 +935,37 @@ LIVE_DECO_TERRAIN: dict = {
 # The end-to-end outcomes other than ok / unit paths, with owner: the Locust
 # on BattleForce 2's bridge (T-601); Downtown ranked sets with equal unit
 # paths (T-338), the RL unit at (0, 5) beside the 2-level building (T-521),
-# the unmoved RL unit's end positions (T-451); open-board residuals (T-604).
+# the unmoved RL unit's end positions (T-451); open-board residuals (T-604);
+# reached since Princess's roof turns and weak-roof jumps are Java's
+# (2026-12-16-port-roof-steps): the Locust mirror's seed 2, a building that
+# fell (T-009), the UrbanMech on the roof at (2, 7) whose paths Java ranks and
+# the sim's collapse rule drops (T-642), the Jenner's decorated lists (T-522).
 LIVE_KNOWN: dict = {
     ("BattleForce", "Locust", 0, 5, 0): ("set: long-range list", "T-601"),
     ("BattleForce", "Locust", 0, 6, 0): ("set: unit paths ranked", "T-601"),
     ("BattleForce", "Locust", 3, 3, 0): ("set: long-range list", "T-604"),
     ("Desert", "Jenner", 3, 16, 0): ("set: long-range list", "T-604"),
+    ("Downtown", "Jenner", 1, 5, 0): ("set: long-range list", "T-522"),
+    ("Downtown", "Jenner", 3, 7, 0): ("set: long-range list", "T-522"),
     ("Downtown", "Locust", 0, 12, 0): ("set: unit paths ranked", "T-338"),
     ("Downtown", "Locust", 2, 9, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 10, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 12, 0): ("set: unit paths ranked", "T-338"),
     ("Downtown", "Locust", 2, 15, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 16, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 17, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 19, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 20, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 21, 0): ("set: long-range list", "T-338"),
     ("Downtown", "Locust", 2, 22, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 23, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 24, 0): ("set: unit paths ranked", "T-338"),
     ("Downtown", "Locust", 2, 26, 0): ("behavior", "T-338"),
     ("Downtown", "Locust", 2, 28, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 29, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 30, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "Locust", 2, 31, 0): ("set: unit paths ranked", "T-009"),
+    ("Downtown", "Locust", 2, 32, 0): ("set: long-range list", "T-009"),
     ("Downtown", "Locust", 3, 8, 0): ("behavior", "T-338"),
     ("Downtown", "Locust", 4, 7, 0): ("set: unit paths ranked", "T-521"),
     ("Downtown", "Locust", 4, 8, 0): ("set: long-range list", "T-521"),
@@ -959,15 +973,24 @@ LIVE_KNOWN: dict = {
     ("Downtown", "Trebuchet", 2, 12, 0): ("behavior", "T-451"),
     ("Downtown", "Trebuchet", 2, 17, 0): ("set: long-range list", "T-338"),
     ("Downtown", "Trebuchet", 2, 26, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "UrbanMech", 3, 13, 0): ("set: unit paths ranked", "T-642"),
+    ("Downtown", "UrbanMech", 3, 14, 0): ("set: unit paths ranked", "T-642"),
 }
 # test_ranks_and_pick_of_the_long_range_list
-LIVE_RANKS: dict = {"decisions": 144, "exact": 137, "stored paths": 2655, "no valid unit path": 0,
-                    "stored units later than the decision": 1,
+LIVE_RANKS: dict = {"decisions": 164, "exact": 152, "stored paths": 2931, "no valid unit path": 0,
+                    "stored units later than the decision": 2,
                     "a stored path is not in the sim's list": 5}
 # BattleForce 2 Locust seed 3 round 3: a sim-only long-range path is first
 # (LIVE_KNOWN); Downtown Preta seed 0 round 8: expected damage off
-# (test_princess_unmoved FOUR_BOARD_OFF)
+# (test_princess_unmoved FOUR_BOARD_OFF); the Locust mirror's seed 2 (a
+# building fell, T-009) and seed 3 (rounds 9 / 10: paths onto the roof
+# (13, 14) 0.67 off, T-038's building hazard; round 16: a stored end state
+# listed more often than in the sim's list, T-650)
 LIVE_RANKS_BAD: dict = {("BattleForce", "Locust", 3, 3, 0): ("pick", "T-604"),
+                        ("Downtown", "Locust", 2, 11, 0): ("ranks", "T-009"),
+                        ("Downtown", "Locust", 3, 9, 0): ("ranks", "T-038"),
+                        ("Downtown", "Locust", 3, 10, 0): ("ranks", "T-038"),
+                        ("Downtown", "Locust", 3, 16, 0): ("ranks", "T-650"),
                         ("Downtown", "Preta", 0, 8, 0): ("ranks", "T-451")}
 # Her damage at range 1 off the sim's (Java's, the sim's): a replay artifact,
 # the stored weapons are the after-move observation's (RL unit moving second:

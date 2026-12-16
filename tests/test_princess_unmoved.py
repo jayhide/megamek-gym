@@ -80,27 +80,27 @@ HERDING_FILTER = {"kept": 785, "RL moved or immobile": 915, "not Engaged": 141,
 CHOICE = {"pick first": 783, "a stored rank not Java's": 1, "sim path above Java's stored ranks": 1}
 # Expected damage of every stored path, path fixture, unmoved decisions
 # What test_expected_damage_on_four_boards compares of the path fixture's
-# 1,408 decisions: 686 unmoved decisions (13,225 stored paths); dropped: the
+# 1,408 decisions: 686 unmoved decisions (13,227 stored paths); dropped: the
 # RL unit moved or immobile, her unit already moved / a stale list, her MP
 # not Java's (jets: ``_sim_lists`` matches them), and the stored paths that are
 # not among her unit paths: in MoveToContact decisions her long-range paths
 # (this test scores the unit-path list; her long-range list:
-# tests/test_princess_longrange.py), in 5 others the candidate gaps of
-# test_princess_candidates (Downtown T-640 / T-641 / T-522, T-602); two
+# tests/test_princess_longrange.py), in 4 others the candidate gaps of
+# test_princess_candidates (T-602, Downtown's remaining); two
 # decisions keep none. (The shared replay wakes her crew: 3 Woodland
 # decisions stored with ``crew_unconscious`` are scored.)
-FOUR_BOARD_FILTER = {"stored paths compared": 13225, "RL moved or immobile": 700,
+FOUR_BOARD_FILTER = {"stored paths compared": 13227, "RL moved or immobile": 700,
                      "her unit moved / stale list": 20,
-                     "stored paths not sim candidates": 225,
-                     "of them: not MoveToContact (decisions)": 5,
+                     "stored paths not sim candidates": 223,
+                     "of them: not MoveToContact (decisions)": 4,
                      "no stored path a sim candidate": 2}
-# Exact per board; Downtown off on 11 decisions (FOUR_BOARD_OFF): the unmoved
+# Exact per board; Downtown off on 10 decisions (FOUR_BOARD_OFF): the unmoved
 # RL unit's potential end positions off Java's in Downtown (TODO.md T-451),
 # which move her fire estimate's range to its area
-EXPECTED_DAMAGE = {"Woodland": 234, "Desert": 246, "BattleForce": 91, "Downtown": 104}
+EXPECTED_DAMAGE = {"Woodland": 234, "Desert": 246, "BattleForce": 91, "Downtown": 105}
 FOUR_BOARD_OFF = {("Downtown", "Hunchback", 0, r, 0) for r in (15, 17, 20, 22, 24, 25, 26)} | {
     ("Downtown", "Hunchback", 2, 25, 0), ("Downtown", "Preta", 0, 8, 0),
-    ("Downtown", "Trebuchet", 2, 12, 0), ("Downtown", "UrbanMech", 1, 5, 0)}
+    ("Downtown", "Trebuchet", 2, 12, 0)}
 SCORING_MEMO_SAMPLE = {"unmoved": 65, "moved": 52, "paths": 27908}
 
 

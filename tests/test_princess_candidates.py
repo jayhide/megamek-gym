@@ -222,7 +222,7 @@ def _pick_cases() -> tuple[dict, list]:
 
 
 # _pick_cases: decisions compared per board
-PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 112, "BattleForce": 85}
+PICK_FIRST = {"Woodland": 276, "Desert": 218, "Downtown": 117, "BattleForce": 85}
 
 
 class TestAgainstJava:
@@ -377,19 +377,16 @@ class TestAgainstJava:
 
     # BattleForce 2: enumerations that differ, all at the bridge hex (2,6)
     # (PathEnumerator / adjustPathsForBridges not ported; docs/TODO.md
-    # T-601): Java holds paths that end on it the sim lacks, the sim paths
-    # that end on it or run over it Java lacks (Jenner seed 0 round 4 / 1, 4
-    # / 2, 9 and Locust seed 2 round 5 also hexes beside it, each path
-    # crossing (2,6)).
-    BF2_ENUM = {("BattleForce", "Jenner", 0, 3, 0), ("BattleForce", "Jenner", 0, 4, 0),
-                ("BattleForce", "Jenner", 1, 3, 0), ("BattleForce", "Jenner", 1, 4, 0),
+    # T-601): the sim's paths that end on it or run over it Java lacks
+    # (Jenner seed 0 round 4 / 1, 4 / 2, 9 and Locust seed 2 round 5 also
+    # hexes beside it, each path crossing (2,6)). Java's jumps onto the
+    # bridge (CF 40, below the Jenner's 35 t + 10) are the sim's since its
+    # jump list has no collapse margin (T-641, 2026-12-16-port-roof-steps).
+    BF2_ENUM = {("BattleForce", "Jenner", 0, 4, 0), ("BattleForce", "Jenner", 1, 4, 0),
                 ("BattleForce", "Jenner", 1, 5, 0), ("BattleForce", "Jenner", 2, 3, 0),
-                ("BattleForce", "Jenner", 2, 4, 0), ("BattleForce", "Jenner", 2, 5, 0),
-                ("BattleForce", "Jenner", 2, 7, 0), ("BattleForce", "Jenner", 2, 8, 0),
-                ("BattleForce", "Jenner", 2, 9, 0), ("BattleForce", "Jenner", 2, 12, 0),
-                ("BattleForce", "Jenner", 2, 16, 0), ("BattleForce", "Locust", 2, 5, 0),
-                ("BattleForce", "Preta", 0, 5, 0), ("BattleForce", "Preta", 0, 6, 0),
-                ("BattleForce", "UrbanMech", 2, 12, 0)}
+                ("BattleForce", "Jenner", 2, 9, 0), ("BattleForce", "Jenner", 2, 16, 0),
+                ("BattleForce", "Locust", 2, 5, 0), ("BattleForce", "Preta", 0, 5, 0),
+                ("BattleForce", "Preta", 0, 6, 0), ("BattleForce", "UrbanMech", 2, 12, 0)}
     # BattleForce 2: ranked sets that differ (T-601): UrbanMech seed 2 round
     # 12 (one of the bridge enumerations above: the sim's extra run onto
     # (2,6)) and the Locust standing on the bridge hex (2,6), seed 0 rounds
@@ -398,31 +395,26 @@ class TestAgainstJava:
     # round 6 Java ranks runs the sim does not.
     BF2_RANKED = {("BattleForce", "UrbanMech", 2, 12, 0), ("BattleForce", "Locust", 0, 5, 0),
                   ("BattleForce", "Locust", 0, 6, 0)}
-    # City (Downtown): enumerations that differ both ways since the upstream
-    # Princess (on the old Java's fixture Java held paths the sim lacked,
-    # never the reverse: light buildings her enumerator entered): decisions by
-    # direction, and by cause (a decision can have several; the replay is the
-    # rank-term one, ``_sim_lists``):
-    # Java's jumps onto roofs the sim's jump list lacks (37, none ranked;
-    # docs/TODO.md T-641), Java's ground paths the sim lacks (13: 1-hex walks
-    # into 2-level buildings, T-522), the sim's backward-pass paths onto low
-    # roofs Java's list lacks (80, T-640) and the sim's forward-pass extras
-    # (6: the RL Locust inside the building at (6, 11), T-521; Hunchback
-    # seed 2 round 16, T-643).
-    DOWNTOWN_ENUM = {"sim extra": 56, "java extra": 22, "both": 27}
-    DOWNTOWN_CAUSES = {"java jump": 37, "java ground": 13, "sim backward": 80, "sim forward": 6}
+    # City (Downtown): enumerations that differ (the replay is the rank-term
+    # one, ``_sim_lists``), by direction and by cause (a decision can have
+    # several): the sim's forward-pass extras (6: the RL Locust inside the
+    # building at (6, 11), T-521, whose round 5 also has a backward-pass
+    # extra; Hunchback seed 2 round 16, T-643, with one Java ground path the
+    # sim lacks). Java's jumps onto weak roofs (T-641) and the backward pass's
+    # turns on a roof (T-640) are ported (2026-12-16-port-roof-steps).
+    DOWNTOWN_ENUM = {"sim extra": 5, "both": 1}
+    DOWNTOWN_CAUSES = {"java ground": 1, "sim backward": 1, "sim forward": 6}
     DOWNTOWN_SIM_FORWARD = {("Downtown", "Locust", 2, r, 0) for r in range(3, 8)} | {
         ("Downtown", "Hunchback", 2, 16, 0)}
-    # Ranked sets that differ: all the Locust mirror's seeds 0 and 2, both
-    # games with a building that fell (the replay collapses it: rubble entry
-    # rolls absent, T-009), her paths from a roof that the sim's collapse rule
-    # drops (T-642) and building entries the sim ranks and Java cuts (T-640,
-    # T-643). The ones whose enumeration is Java's:
-    DOWNTOWN_RANKED = ({("Downtown", "Locust", 0, r, 0) for r in (7, 8, 10, 11, 12)}
-                       | {("Downtown", "Locust", 2, r, 0) for r in (9, 10, 12, 13, 15, 16, 17, 18, 19, 20,
-                                                                    22, 23, 24, 25, 26, 27, 28, 29, 31)})
-    DOWNTOWN_RANKED_ENUM_EXACT = {("Downtown", "Locust", 0, 12, 0)} | {
-        ("Downtown", "Locust", 2, r, 0) for r in (9, 12, 15, 19, 22, 24, 26, 28)}
+    # Ranked sets that differ, every one with an enumeration Java's: all the
+    # Locust mirror's seeds 0 and 2, both games with a building that fell
+    # (the replay collapses it: rubble entry rolls absent, T-009), her paths
+    # from a roof that the sim's collapse rule drops (T-642) and building
+    # entries the sim ranks and Java cuts (T-643).
+    DOWNTOWN_RANKED = ({("Downtown", "Locust", 0, 12, 0)}
+                       | {("Downtown", "Locust", 2, r, 0) for r in (9, 10, 12, 15, 16, 17, 19, 20,
+                                                                    22, 23, 24, 26, 28, 29, 31)})
+    DOWNTOWN_RANKED_ENUM_EXACT = DOWNTOWN_RANKED
 
     def test_water_and_city_boards_are_not_exact(self):
         """BattleForce 2 (water, a bridge, the paved road) and City (Downtown):
@@ -466,12 +458,12 @@ class TestAgainstJava:
                     ranked.setdefault(b, set()).add(r["id"])
         assert n == {"BattleForce": 138, "Downtown": 251}
         assert n_ranked == {"BattleForce": 125, "Downtown": 197}
-        assert enum["BattleForce"] == self.BF2_ENUM                     # 121 / 138 equal
-        assert dt == self.DOWNTOWN_ENUM                                  # 146 / 251 equal
+        assert enum["BattleForce"] == self.BF2_ENUM                     # 128 / 138 equal
+        assert dt == self.DOWNTOWN_ENUM                                  # 245 / 251 equal
         assert dt_causes == self.DOWNTOWN_CAUSES
         assert sim_forward == self.DOWNTOWN_SIM_FORWARD
         assert ranked["BattleForce"] == self.BF2_RANKED                 # 122 / 125 equal
-        assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 173 / 197 equal
+        assert ranked["Downtown"] == self.DOWNTOWN_RANKED               # 181 / 197 equal
         assert ranked["Downtown"] - enum["Downtown"] == self.DOWNTOWN_RANKED_ENUM_EXACT
 
     def test_move_to_contact_decisions_and_her_pick_among_unit_paths(self):

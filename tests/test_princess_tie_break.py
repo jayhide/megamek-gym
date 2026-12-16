@@ -357,7 +357,7 @@ class TestJumpSearchDepth:
         assert sum(dt.hex_distance(7, 7, x, y) == 4 for x, y, _f in javas) == 72
         assert set(jump_only) < set(javas)
         moves = [m for m in pp.candidate_paths(u, dt, []) if m.get("is_jump")]
-        assert len(moves) == 156
+        assert len(moves) == 162     # 27 landing hexes, one a weak roof (T-641)
         assert max(dt.hex_distance(7, 7, m["dest_x"], m["dest_y"]) for m in moves) == 3
         got = [(m["dest_x"], m["dest_y"], m["facing"]) for m in moves]
         assert got == sorted(got, key=javas.__getitem__)
