@@ -102,16 +102,21 @@ class TestFireExchange:
     def test_every_declared_shot_is_compared(self, results):
         """T-017: the (weapon, location, to-hit number) of every declared shot,
         hits and misses, against Java's plan (``fire_exchange.java_declared``;
-        ``test_phase_resolves_as_in_java`` holds them equal). Unchecked: the
-        game-ending round's unit without a firing report."""
+        ``test_phase_resolves_as_in_java`` holds them equal). None unchecked:
+        the game-ending round's second report is on the terminal observation
+        (``opponent_firing_report``, megamek ``rl-terminal-both-reports``; 49
+        shots of 11 duels went unchecked without it, T-531 in
+        docs/experiments/2026-12-16-jumped-target-tohit.md)."""
         total = lambda attr: sum(getattr(r, attr) for r in results.values())  # noqa: E731
         assert total("declared_checked") >= 407
         assert total("declared_misses") >= 139
-        assert total("declared_unchecked") <= 32
+        assert total("declared_unchecked") == 0
         # a prone Trebuchet's plan fires both arms: the second arm's lasers are
         # impossible when Java resolves them (Compute.java:2449-2464), the sim
-        # never declares them
-        assert results["psr_bare_trebuchet_b"].declared_impossible == 2
+        # never declares them. psr_ct3_trebuchet_gyro round 8 (the left arm's
+        # two Medium Lasers); psr_bare_trebuchet_b (seed 3) has none on the new
+        # Java's dice (T-531 entry)
+        assert results["psr_ct3_trebuchet_gyro"].declared_impossible == 2
         # the roll log's hits of units with a report: their numbers equal the telemetry's
         assert total("telemetry_checked") >= 253
 

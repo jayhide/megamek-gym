@@ -979,7 +979,8 @@ def _compare_declared(res, where: str, reports: dict, id_of: dict, phase,
     """Every shot declared in the phase, hits and misses: the sim's
     (weapon, location, to-hit number) multiset per attacker against Java's
     (``java_declared``), exact (T-017). A unit whose firing report is missing
-    (the game-ending round: only one client sends it) is counted unchecked."""
+    is counted unchecked (the game-ending round on a Java build without the
+    terminal ``opponent_firing_report``, megamek ``rl-terminal-both-reports``)."""
     from collections import Counter
     for o, eid in id_of.items():
         sim = Counter(phase.declared.get(eid, []))
@@ -1271,11 +1272,11 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             if fr and "rl_entity" in fr:
                 assert fr["round"] == rnd, (where, fr["round"])
                 reports.setdefault(fr["rl_entity"]["owner"], fr)
-        # The game-ending round: the terminal observation may carry this round's
-        # report (``firing_report.round``), but only the client that sends it
-        # (one of the two), so the round falls back to the movement state below.
-        # Mixing one report with one rebuilt state would be a small change; not
-        # done, since the fallback already covers these rounds.
+        # The game-ending round: the terminal observation carries this round's
+        # reports (``firing_report`` and, since megamek
+        # ``rl-terminal-both-reports``, ``opponent_firing_report``), read only
+        # for the declared shots below; the state falls back to the movement
+        # state (reading them here too is T-551).
         if len(reports) == 2:
             for o, fr in reports.items():
                 _apply_fire_state(units[o], fr["rl_entity"])
@@ -1301,12 +1302,16 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
                 elif s.action_taken < len(lm):
                     _movement_state(units[me["owner"]], lm[s.action_taken], me["mp_walk"])
         # Java's declared plans (_compare_declared): the reports above, and the
-        # game-ending round's one report on the terminal observation
+        # game-ending round's reports on the terminal observation: the sending
+        # client's, and the other client's (``opponent_firing_report``, megamek
+        # ``rl-terminal-both-reports``: that client sends nothing after the game
+        # ends; T-531)
         decl_reports = dict(reports)
         if after_obs is not None and terminal is not None and after_obs is terminal.raw_obs:
-            fr = after_obs.get("firing_report")
-            if fr and "rl_entity" in fr and fr.get("round") == rnd:
-                decl_reports.setdefault(fr["rl_entity"]["owner"], fr)
+            for key in ("firing_report", "opponent_firing_report"):
+                fr = after_obs.get(key)
+                if fr and "rl_entity" in fr and fr.get("round") == rnd:
+                    decl_reports.setdefault(fr["rl_entity"]["owner"], fr)
 
         first_owner = next(u for u in moves[0].raw_obs["units"]
                            if u["id"] == moves[0].active_entity_id)["owner"]
