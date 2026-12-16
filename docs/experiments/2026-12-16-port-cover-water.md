@@ -94,7 +94,7 @@ Live suites run on the merged Java beside the new files: `test_val_water_jump.py
 `test_val_downtown.py`, `test_val_bridge_fields.py` pass; `test_val_fire_exchange.py` (13),
 `test_val_fire_plan.py` (6) and `test_val_pilot.py` (7) fail identically with the pre-merge rules
 switched back, so not from this port (T-352). Unit suite: `test_heat_capacity.py` Preta fails on
-the merged data with or without the port (T-353).
+the merged data with or without the port (master's T-291).
 
 Whole-game parity gate (`outcome_parity.py gate --workers 4`, tree `c8c1a14599`, 61 cells, 25,000
 games, measured): one MOVED group, none BRANCH.
