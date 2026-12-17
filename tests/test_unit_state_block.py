@@ -36,11 +36,14 @@ from megamek_gym.observation import (
     BOARD_CHANNELS, CONTACT_CHANNELS, DEST_MOVE_CHANNELS, MAX_OPPONENTS, OBS_SIZE, REACH_CHANNELS,
     UNIT_MOVE_FACTS, UNIT_STATE_CHANNELS, UNIT_STATE_FACTS, board_channels_for_jump_mode,
     compute_obs_size_spatial, contact_channel_base, dest_move_channel_base, dest_move_values,
+    planned_movement_type,
     unit_move_facts, unit_state_channel_base, unit_state_facts, unit_state_values,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 WOODLAND = "Map Set 6/16x17 Woodland"
+#: attacker movement modifier by movement type, written out (sprint: 4 = cannot fire)
+ATTACKER_MOD = {"none": 0, "walk": 1, "run": 2, "jump": 3, "skid": 3, "sprint": 4}
 DESERT = "Map Set 3/16x17 Desert Mountain 2"
 HW = 16 * 17
 KEYS = ("unit_state_channels", "dest_move_channels")
@@ -267,18 +270,35 @@ def expected_unit_values(game) -> list[float]:
     return out
 
 
-def expected_dest_values(legal: list, lookup: dict, walk_mp: int) -> dict:
+def expected_dest_values(legal: list, lookup: dict, unit: dict) -> dict:
     """Per hex, from the env's lookup: each facing's executed move, its TMM from the table,
-    the facing with the largest (then fewest MP, then lowest facing)."""
+    the facing with the largest (then fewest MP, then lowest facing). *unit*: the RL unit's
+    record. Movement type written out from the rules: jump; no MP none; up to walk MP walk;
+    sprint (TMM -1, cannot fire); run; a prone unit with 1 run MP that gets up (not a
+    prone turn, not held down by a destroyed gyro) runs (Java MoveStep.compileIllegal)."""
+    walk, run = unit["mp_walk"], unit["mp_run"]
+    gyro_out = unit.get("crit_state", {}).get("gyro_hits", 0) >= 2
     per_hex: dict = {}
     for (x, y, f), i in lookup.items():
         m = legal[i]
+        mp = m.get("mp_used", 0)
         jump = bool(m.get("is_jump"))
-        moved = m.get("mp_used", 0) > 0 or jump
-        tmm = _tw_tmm(m.get("hexes_moved", 0), jump) if moved else 0
-        amm = 3 if jump else 4 if m.get("is_sprint") else (0 if not moved else 2 if m["mp_used"] > walk_mp else 1)
-        per_hex.setdefault((x, y), []).append(((-tmm, m["mp_used"], f),
-                                               (tmm / 6, amm / 4, 1 - m.get("success_probability", 1.0))))
+        if jump:
+            mt = "jump"
+        elif mp <= 0:
+            mt = "none"
+        elif mp <= walk:
+            mt = "walk"
+        else:
+            mt = "sprint" if m.get("is_sprint") else "run"
+        gets_up = unit.get("prone") and not m.get("prone") and not (gyro_out and not (run == 1 and mp == 1))
+        if mt == "walk" and gets_up and run == 1:
+            mt = "run"
+        h = m.get("hexes_moved", 0)
+        tmm = 0 if mt == "none" else _tw_tmm(h, jump) - (mt == "sprint")
+        amm = {"none": 0, "walk": 1, "run": 2, "jump": 3, "sprint": 4}[mt]
+        per_hex.setdefault((x, y), []).append(((-tmm, mp, f),
+                                               (min(tmm, 6) / 6, amm / 4, 1 - m.get("success_probability", 1.0))))
     return {k: min(v)[1] for k, v in per_hex.items()}
 
 
@@ -299,7 +319,7 @@ def check_decision(env, obs, unit_fn=expected_unit_values, dest_fn=expected_dest
                 bad.append(f"unit plane {k}: {plane[0]} != {v}")
     if env._dest_move:
         legal = env._last_raw_obs["legal_moves"]
-        want = dest_fn(legal, env._hex_move_lookup, game.rl_unit.walk_mp)
+        want = dest_fn(legal, env._hex_move_lookup, _rl_unit_dict(env))
         got = np.zeros((3, HW), dtype=np.float32)
         for (x, y), vals in want.items():
             got[:, y * 16 + x] = vals
@@ -339,6 +359,99 @@ CASES = [("UrbanMech UM-R60", WOODLAND, range(1, 7)), ("Jenner JR7-D", WOODLAND,
          ("Hunchback HBK-4G", DESERT, range(1, 5))]
 
 
+def _rl_unit_dict(env) -> dict:
+    rid = env._game.rl_unit.entity_id
+    return next(u for u in env._last_raw_obs["units"] if u.get("id") == rid)
+
+
+def play_realized(cfg, seeds, max_steps=60):
+    """Random play; before each step the planned (TMM, attacker modifier) of the CHOSEN
+    (hex, facing)'s move (``observation.planned_move_facts``, what the destination planes
+    are built from), after it the modifiers the RL unit actually has once its move is
+    executed (``Game._move_rl`` wrapped: the unit's movement_type and moved_hexes right
+    after its move, before the end-of-phase rolls). Moves that fell, skidded, were refused
+    a step or ended in a failed stand-up are excluded: the plan cannot know them."""
+    from megamek_gym.observation import planned_move_facts
+    from megamek_gym.sim.firing import target_movement_modifier, target_movement_type_modifier
+    env = _env(cfg)
+    bad, seen = [], {"n": 0, "excluded": 0, "prone_stand": 0, "stand_run1": 0, "sprint": 0,
+                     "jump": 0, "run": 0, "walk": 0}
+    for seed in seeds:
+        obs, info = env.reset(seed=seed)
+        game = env._game
+        real = {}
+        orig = game._move_rl
+
+        def wrapped(rl_moves, action, _orig=orig, _game=game, _real=real):
+            info, act = _orig(rl_moves, action)
+            u = _game.rl_unit
+            _real.update(info=info or {}, mt=u.movement_type, hexes=u.moved_hexes)
+            return info, act
+        game._move_rl = wrapped
+        rng = random.Random(seed)
+        done, steps = False, 0
+        while not done and steps < max_steps:
+            steps += 1
+            if not env._hex_move_lookup:
+                break
+            key = rng.choice(sorted(env._hex_move_lookup))
+            m = env._last_raw_obs["legal_moves"][env._hex_move_lookup[key]]
+            unit = _rl_unit_dict(env)
+            planned = planned_move_facts(m, unit)
+            was_prone = bool(unit.get("prone"))
+            run1 = game.rl_unit.run_mp == 1
+            real.clear()
+            obs, _, te, tr, info = env.step(np.array([key[1] * env.board_width + key[0], key[2]]))
+            done = te or tr
+            if not real:
+                continue
+            mi = real["info"]
+            if (mi.get("fell") or mi.get("skid") or "refused_step" in mi or mi.get("standup_falls")
+                    or real["mt"] == "skid"):
+                seen["excluded"] += 1
+                continue
+            mt, hexes = real["mt"], real["hexes"]
+            tmm = 0 if mt == "none" and hexes <= 0 else (
+                target_movement_modifier(hexes, mt == "jump") + target_movement_type_modifier(mt))
+            got = (tmm, ATTACKER_MOD[mt])
+            seen["n"] += 1
+            seen[mt] = seen.get(mt, 0) + 1
+            if was_prone and m.get("mp_used", 0) > 0 and not game.rl_unit.prone:
+                seen["prone_stand"] += 1
+                seen["stand_run1"] += run1
+            if planned != got:
+                bad.append((seed, key, mt, hexes, planned, got))
+    return bad, seen
+
+
+class TestRealized:
+    """The planned modifiers of the chosen facing's move = the unit's after the move."""
+
+    @pytest.mark.parametrize("unit,board,seeds,kw", [
+        ("Jenner JR7-D", WOODLAND, range(1, 25), {}),
+        ("UrbanMech UM-R60", WOODLAND, range(1, 11), {}),
+        ("Hunchback HBK-4G", DESERT, range(1, 11), {"allow_sprint": True}),
+        ("Locust LCT-1V", WOODLAND, range(1, 25), {"allow_sprint": True}),
+    ])
+    def test_planned_equals_realized(self, unit, board, seeds, kw):
+        cfg = _cfg(unit, board, dest_move_channels=True, **kw)
+        bad, seen = play_realized(cfg, seeds)
+        assert not bad, f"{len(bad)} of {seen['n']}: {bad[:5]}"
+        assert seen["n"] > 80 and seen["walk"] and seen["run"], seen
+        if unit in ("Jenner JR7-D", "UrbanMech UM-R60"):
+            assert seen["jump"], seen
+        if kw.get("allow_sprint"):
+            assert seen["sprint"], seen
+
+    def test_prone_stand_up_with_one_run_mp(self):
+        """Java MoveStep.compileIllegal: a prone mek with 1 run MP stands up as a run
+        (game_movement._stand_movement_type). The reviewer's case: Jenner Woodland seed 1."""
+        bad, seen = play_realized(_cfg("Jenner JR7-D", WOODLAND, dest_move_channels=True),
+                                  range(1, 2), max_steps=200)
+        assert not bad, bad[:5]
+        assert seen["stand_run1"], seen
+
+
 class TestPlayed:
     @pytest.mark.parametrize("unit,board,seeds", CASES)
     def test_planes_match_recomputation(self, unit, board, seeds):
@@ -363,8 +476,8 @@ class TestPlayed:
         obs, _ = env.reset(seed=4)
         legal = env._last_raw_obs["legal_moves"]
         ground = {(k[0], k[1], k[2]): i for k, i in env._hex_move_lookup.items() if k[3] == 0}
-        want = expected_dest_values(legal, ground, env._game.rl_unit.walk_mp)
-        assert dest_move_values(legal, env._hex_move_lookup, env._game.rl_unit.walk_mp) == pytest.approx(want)
+        want = expected_dest_values(legal, ground, _rl_unit_dict(env))
+        assert dest_move_values(legal, env._hex_move_lookup, _rl_unit_dict(env)) == pytest.approx(want)
 
     def test_immobile_enemy(self):
         """An enemy shut down / with its pilot unconscious (injected on a live decision)."""
@@ -567,11 +680,13 @@ class TestStoredJava:
             jobs = P.jobs_from_corpus(o)
             game, od = P.rebuilt_observation(jobs, boards[st["board"]], cfg)
             enc = P.encode(env, game, od)
-            walk = game.rl_unit.walk_mp
-            sim_vals = dest_move_values(od["legal_moves"], enc.lookup, walk)
+            sim_me = next(u for u in od["units"] if u.get("id") == game.rl_unit.entity_id)
+            sim_vals = dest_move_values(od["legal_moves"], enc.lookup, sim_me)
             jmoves = P.as_sim_moves(jobs["legal_moves"])
             jl = P.java_lookup(jobs, cfg.jump_mode)
-            java_vals = dest_move_values(jmoves, jl, walk)
+            jme = next(u for u in jobs["units"] if u["id"] == jobs["active_entity_id"])
+            java_vals = dest_move_values(jmoves, jl, jme)
+
             checked += 1
             if sim_vals != pytest.approx(java_vals):
                 cm = C.compare_moves({**o, "active_entity_id": o["active"]}, boards[st["board"]])
@@ -579,6 +694,45 @@ class TestStoredJava:
                 differ += 1
         print(f"dest planes: {checked} Java states, {differ} differ where the lists differ")
         assert checked > 100
+
+    def test_planned_type_equals_java_movement_type(self):
+        """Stored Java observations whose legal moves carry Java's own movement type
+        (``MovePath.getLastStepMovementType``): ``planned_movement_type`` on Java's move and
+        unit record equals it on every move, prone units' moves included (the building
+        prone scenarios). Java's corpus states carry no per-move type; sprint is checked
+        against the sim's execution in TestRealized."""
+        import gzip
+        from collections import Counter
+        java_type = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
+                     "MOVE_JUMP": "jump", "MOVE_SPRINT": "sprint"}
+
+        def observations(o):
+            if isinstance(o, dict):
+                if isinstance(o.get("legal_moves"), list) and o.get("units") and "active_entity_id" in o:
+                    yield o
+                for v in o.values():
+                    yield from observations(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from observations(v)
+        types: Counter = Counter()
+        prone = 0
+        for name in ("building_fire_states", "building_same_attack_states", "round_end_games"):
+            data = json.load(gzip.open(ROOT / "tests" / "data" / f"{name}.json.gz"))
+            for o in observations(data):
+                me = next((u for u in o["units"] if u.get("id") == o["active_entity_id"]), None)
+                if me is None or "mp_walk" not in me:
+                    continue
+                for m in o["legal_moves"]:
+                    jt = java_type.get(m.get("movement_type"))
+                    if jt is None:
+                        continue
+                    m = dict(m, is_jump=bool(m.get("jumping")), is_sprint=jt == "sprint")
+                    types[(planned_movement_type(m, me), jt)] += 1
+                    prone += bool(me.get("prone"))
+        wrong = {k: v for k, v in types.items() if k[0] != k[1]}
+        assert not wrong, wrong
+        assert {t for _, t in types} >= {"none", "walk", "run", "jump"} and prone > 1000, (types, prone)
 
 
 # ---------------------------------------------------------------- T-083 round trip
@@ -692,47 +846,76 @@ def test_train_and_eval(tmp_path):
 
 # ---------------------------------------------------------------- the prepared queue
 
-def test_queue_configs():
-    """configs/queue_unit_state_1217.yaml: the files are what tools/analysis/unit_state_configs.py
-    writes; every config loads without a warning and differs from its cell's sb1202 config only by
-    exp_name, the 1M length, the entropy anneal, the known-reply block and the arm's keys (written
-    out here); the control is D-030's control recipe; 4 cells x 4 arms x 2 seeds once, longest cells
-    first, evals chained on seeds 1, 2."""
-    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "analysis" / "unit_state_configs.py"),
-                           "--check"], capture_output=True, text=True, timeout=120)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
+#: the recipe's no-contact charge per --no-contact choice, written out (D-030's nc / grace arms)
+NO_CONTACT_KEYS = {"none": {}, "nc": {"no_contact_cost": 0.1},
+                   "grace": {"no_contact_cost": 0.1, "no_contact_grace": 2, "contact_counter_channel": True}}
+
+
+def _check_queue(text: str, read, no_contact: str) -> None:
+    """One queue file (text) and its configs (``read(path) -> text``) for one --no-contact choice."""
+    import re
+    import tempfile
+    assert re.search(r"--no-contact (\w+)", text).group(1) == no_contact
     recipe = {"ent_coef_end": 0.005, "total_timesteps": 1_000_000, "known_reply_channels": True,
-              "known_reply_fill": "zero"}
+              "known_reply_fill": "zero", **NO_CONTACT_KEYS[no_contact]}
     arm_keys = {"ctl": {}, "us": {"unit_state_channels": True}, "dm": {"dest_move_channels": True},
                 "both": {"unit_state_channels": True, "dest_move_channels": True}}
     boards = {"jenner": "woodland", "treb": "desert", "hbk": "woodland", "urbie": "woodland"}
-    q = yaml.safe_load((ROOT / "configs" / "queue_unit_state_1217.yaml").read_text())
+    tag = "" if no_contact == "none" else f"-{no_contact}"
+    q = yaml.safe_load(text)
     seen = []
     for r in q["runs"]:
-        path = ROOT / r["config"]
+        path = Path(r["config"])
         assert path.parent.name == "unit_state_1217"
         s9402 = path.stem.endswith("_s9402")
         cell, arm = path.stem.replace("_s9402", "").split("_")
         board = boards[cell]
         base = yaml.safe_load((ROOT / "configs" / "open_board_retrain_1202" /
                                f"{cell}_{board}{'_s9402' if s9402 else ''}.yaml").read_text())
-        y = yaml.safe_load(path.read_text())
+        body = read(r["config"])
+        y = yaml.safe_load(body)
         delta = {k: v for k, v in y.items() if base.get(k, "<absent>") != v}
-        assert delta.pop("exp_name") == f"cnn-mir-{cell}-{board}-{arm}-kzero-us1217"
+        assert delta.pop("exp_name") == f"cnn-mir-{cell}-{board}-{arm}-kzero{tag}-us1217"
         assert delta == {**recipe, **arm_keys[arm]}, (path, delta)
         assert not set(base) - set(y)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            cfg = MegaMekConfig.load(path)
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as fh:
+            fh.write(body)
+            fh.flush()
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                cfg = MegaMekConfig.load(fh.name)
         assert cfg.max_game_rounds == 40 and cfg.enemy_reach_channels and cfg.cover_requires_los
-        assert cfg.gamma == 0.9 and cfg.ent_coef == 0.05 and cfg.no_contact_cost == 0
+        assert cfg.gamma == 0.9 and cfg.ent_coef == 0.05
+        assert cfg.no_contact_cost == (0 if no_contact == "none" else 0.1)
         assert cfg.seed == (9402 if s9402 else 9401)
+        assert r["name"] == f"us1217{tag}-{cell}-{arm}-s{(9402 if s9402 else 9401) - 9400}"
         assert r["evals"]["seeds"] == [1, 2] and "after" not in r
         seen.append((cell, arm, s9402))
     assert len(seen) == len(set(seen)) == 32
     assert [c for c, _, _ in seen] == [c for c in ("jenner", "treb", "hbk", "urbie") for _ in range(8)]
-    # the Trebuchet control is D-030's control, name aside
-    ctl = yaml.safe_load((ROOT / "configs" / "unit_state_1217" / "treb_ctl.yaml").read_text())
+
+
+def test_queue_configs():
+    """configs/queue_unit_state_1217.yaml: the files on disk are what
+    tools/analysis/unit_state_configs.py writes for the --no-contact named in the queue header;
+    for each of none / nc / grace the generated configs load without a warning and differ from
+    their cell's sb1202 config only by exp_name, the 1M length, the entropy anneal, the
+    known-reply block, the charge's keys and the arm's keys (written out here); 4 cells x 4 arms
+    x 2 seeds once, longest cells first, evals chained on seeds 1, 2. The Trebuchet control's
+    config is D-030's screen control (its runs are not reusable: the sim changed since)."""
+    sys.path.insert(0, str(ROOT / "tools" / "analysis"))
+    import unit_state_configs as usc
+    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "analysis" / "unit_state_configs.py"),
+                           "--check"], capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    on_disk = (ROOT / usc.QUEUE).read_text()
+    import re
+    _check_queue(on_disk, lambda p: (ROOT / p).read_text(), re.search(r"--no-contact (\w+)", on_disk).group(1))
+    for nc in ("none", "nc", "grace"):
+        gen = usc.files(nc)
+        _check_queue(gen[usc.QUEUE], gen.__getitem__, nc)
+    gen = usc.files("none")
+    ctl = yaml.safe_load(gen["configs/unit_state_1217/treb_ctl.yaml"])
     d030 = yaml.safe_load((ROOT / "configs" / "hiding_screen_1217" / "treb_ctl.yaml").read_text())
     ctl.pop("exp_name"), d030.pop("exp_name")
     assert ctl == d030

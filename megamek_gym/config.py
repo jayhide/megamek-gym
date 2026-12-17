@@ -285,10 +285,11 @@ class MegaMekConfig:
                                        # modifier / 6, attacker movement modifier / 4). Rules facts, any
                                        # opponent. Observation layout change. False = no planes. D-010 / D-011
     dest_move_channels: bool = False   # sim only: 3 more board planes, last of all: per destination hex the
-                                       # move the action executes there (the (hex, facing) lookup; the facing
-                                       # with the largest target movement modifier): its target movement
-                                       # modifier / 6, attacker movement modifier / 4 (walk 1, run 2, jump 3,
-                                       # sprint 4) and fall risk. Observation layout change. False = off. D-010
+                                       # best case over its facings (of the moves the (hex, facing) lookup
+                                       # executes, the one with the largest target movement modifier): its
+                                       # target movement modifier / 6, attacker movement modifier / 4 (walk 1,
+                                       # run 2, jump 3, sprint 4) and fall risk. Observation layout change.
+                                       # False = off. D-010
     known_reply_fill: str = "zero"     # pending decisions: "zero" = nothing (the block all zero: known-only);
                                        # "stay" = the planes with the enemy at its current hex, facing, no
                                        # movement (the consequence if it does not move). Needs known_reply_channels

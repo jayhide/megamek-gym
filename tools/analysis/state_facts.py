@@ -83,7 +83,8 @@ def decision_facts(env, obs) -> dict:
         by_hex.setdefault((x, y), []).append(legal[i])
     walk = rl.walk_mp
     from megamek_gym.observation import dest_move_values
-    shown = dest_move_values(legal, lookup, walk)   # what the dest_move block writes
+    me = next(u for u in od["units"] if u.get("id") == rl.entity_id)
+    shown = dest_move_values(legal, lookup, me)   # what the dest_move block writes
     c = Counter()
     for (x, y), ms in by_hex.items():
         idx = y * W + x

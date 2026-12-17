@@ -183,9 +183,11 @@ def channel_specs(cfg: MegaMekConfig) -> list[dict]:
     dest_move = bool(getattr(cfg, "dest_move_channels", False))
     if dest_move:
         g = "Destination move"
-        specs += [ch("executed move TMM", g, "per destination: target movement modifier of the executed move / 6"),
-                  ch("executed move attacker mod", g, "per destination: walk 1, run 2, jump 3, sprint 4, / 4"),
-                  ch("executed move fall risk", g, "per destination: 1 - success probability of the executed move")]
+        specs += [ch("best-facing move TMM", g,
+                     "per destination: largest target movement modifier over the hex's facings' executed moves / 6"),
+                  ch("best-facing move attacker mod", g,
+                     "per destination, that move: walk 1, run 2, jump 3, sprint 4, / 4"),
+                  ch("best-facing move fall risk", g, "per destination, that move: 1 - success probability")]
     n = board_channels_for_jump_mode(
         jump, cfg.princess_reply_channels, cfg.enemy_reach_channels,
         bool(cfg.predicted_reply_channels) or known,

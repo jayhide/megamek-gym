@@ -56,14 +56,16 @@ CONTACT_COUNTER_CAP = 10  # the plane carries min(rounds out of contact, cap) / 
 # unit the rest of the observation does not carry, one constant plane per fact (the destination
 # head reads board planes only).  Per unit slot, in the base block's order (RL, then the enemies
 # by entity id): UNIT_STATE_FACTS planes; then per enemy slot UNIT_MOVE_FACTS planes for its move
-# this round.  An absent, destroyed or (later) unseen unit's planes are zero.
+# this round.  An absent or destroyed unit's planes are zero (so are a healthy enemy's that has not
+# moved yet: an unseen enemy under fog of war would need its own presence plane to be told apart).
 UNIT_STATE_FACTS = 3  # dry damage share, pilot hits / 6, immobile (shut down or pilot unconscious)
 UNIT_MOVE_FACTS = 3   # move done before the RL unit's, its target movement modifier / 6, attacker modifier / 4
 UNIT_STATE_CHANNELS = (1 + MAX_OPPONENTS) * UNIT_STATE_FACTS + MAX_OPPONENTS * UNIT_MOVE_FACTS  # 15
-# Destination-move block (dest_move_channels=true, sim only, D-010): per destination hex, the move
-# the action executes there (the env's (hex, facing) lookup; the one with the largest target
-# movement modifier among the hex's facings): its target movement modifier / 6, its attacker
-# movement modifier / 4 (walk 1, run 2, jump 3, sprint 4 = cannot fire) and its fall risk.
+# Destination-move block (dest_move_channels=true, sim only, D-010): per destination hex, the best
+# case over the hex's facings: of the moves the env's (hex, facing) lookup executes for its facings,
+# the one with the largest target movement modifier: its target movement modifier / 6, its attacker
+# movement modifier / 4 (walk 1, run 2, jump 3, sprint 4 = cannot fire) and its fall risk. Not the
+# move a given action executes: facings can differ, and the planes do not say which gives the value.
 DEST_MOVE_CHANNELS = 3
 
 # Named channel offsets for per-enemy groups (6 channels each)
@@ -691,7 +693,7 @@ def flatten_observation_spatial(
         base = dest_move_channel_base(jump_mode, princess_reply, enemy_reach, predicted_reply,
                                       pred_reply_conf, contact_counter, unit_state)
         encode_dest_move_planes(result, board_offset, base, board_width, board_height,
-                                legal_moves, dest_move_lookup, walk_mp)
+                                legal_moves, dest_move_lookup, rl_unit)
 
     return result
 
@@ -789,56 +791,72 @@ def encode_unit_state_planes(buf: np.ndarray, offset: int, base: int, board_widt
             buf[start:start + hw] = v
 
 
-def _move_attacker_mod(m: dict, walk_mp: int) -> int:
+def planned_movement_type(m: dict, unit: dict) -> str:
+    """Movement type *unit* (its observation record) will have after legal move *m*,
+    as the sim executes it (``game_movement``: jump; none at 0 MP; walk up to walk MP;
+    sprint; run) including the stand-up rule: a prone unit that gets up is typed by
+    ``_stand_movement_type`` (Java MoveStep.compileIllegal, MoveStep.java:2297-2303: a
+    mek with 1 run MP stands up as a run). A prone unit that stays down
+    (``move_stays_down``: a prone turn, or a destroyed gyro but the run-MP-1 get-up)
+    keeps the MP rule."""
     if m.get("is_jump") or m.get("jumping"):
-        return 3
-    if m.get("is_sprint") or m.get("movement_type") == "MOVE_SPRINT":
-        return 4
+        return "jump"
     mp = m.get("mp_used", 0)
-    if mp <= 0:
-        return 0
-    return 2 if mp > walk_mp else 1
-
-
-def _move_tmm(m: dict, walk_mp: int) -> int:
-    jump = bool(m.get("is_jump") or m.get("jumping"))
+    walk = unit.get("mp_walk", 0)
     sprint = bool(m.get("is_sprint") or m.get("movement_type") == "MOVE_SPRINT")
-    mt = "jump" if jump else "sprint" if sprint else ("none" if m.get("mp_used", 0) <= 0 else "walk")
-    return _tmm_of(int(m.get("hexes_moved", 0) or 0), mt)
+    if mp <= 0:
+        return "none"
+    mt = "walk" if mp <= walk else "sprint" if sprint else "run"
+    if unit.get("prone") and mt in ("walk", "run"):
+        run = unit.get("mp_run", 0)
+        gyro = (unit.get("crit_state") or {}).get("gyro_hits", 0)
+        stays_down = bool(m.get("prone")) or (gyro >= 2 and not (run == 1 and mp == 1))
+        if not stays_down and run == 1:
+            mt = "run"
+    return mt
 
 
-def dest_move_values(legal_moves: list, lookup: dict, walk_mp: int
+def planned_move_facts(m: dict, unit: dict) -> tuple[int, int]:
+    """(TMM, attacker modifier) *unit* will have after legal move *m*
+    (``planned_movement_type``; falls and skids aside)."""
+    mt = planned_movement_type(m, unit)
+    return _tmm_of(int(m.get("hexes_moved", 0) or 0), mt), _ATTACKER_MOD[mt]
+
+
+def dest_move_values(legal_moves: list, lookup: dict, unit: dict
                      ) -> dict[tuple[int, int], tuple[float, float, float]]:
-    """``{(x, y): (TMM / 6, attacker modifier / 4, fall risk)}`` of the move the
-    action executes at each destination hex: of the executed moves of the hex's
-    facings (``lookup``; with ``jump_mode: action`` the ground mode's), the one
-    with the largest target movement modifier, then the fewest MP, then the
-    lowest facing.  Fall risk = 1 - its ``success_probability``."""
+    """``{(x, y): (TMM / 6, attacker modifier / 4, fall risk)}`` per destination hex:
+    the best case over the hex's facings. Of the moves the lookup executes for the
+    hex's facings (with ``jump_mode: action`` the ground mode's), the one with the
+    largest target movement modifier, then the fewest MP, then the lowest facing; its
+    modifiers (``planned_move_facts`` for the RL *unit*'s record) and fall risk
+    (1 - its ``success_probability``). Facings can differ (52 % of Jenner Woodland
+    hexes on TMM): the planes do not say which facing gives the value."""
     best: dict[tuple[int, int], tuple] = {}
     for key, idx in lookup.items():
         if len(key) == 4 and key[3] != 0:
             continue
         x, y, f = key[0], key[1], key[2]
         m = legal_moves[idx]
-        tmm = _move_tmm(m, walk_mp)
+        tmm, amm = planned_move_facts(m, unit)
         rank = (-tmm, m.get("mp_used", 0), f)
         cur = best.get((x, y))
         if cur is None or rank < cur[0]:
-            best[(x, y)] = (rank, m, tmm)
+            best[(x, y)] = (rank, m, tmm, amm)
     out = {}
-    for xy, (_, m, tmm) in best.items():
-        out[xy] = (min(tmm, 6) / 6.0, _move_attacker_mod(m, walk_mp) / 4.0,
+    for xy, (_, m, tmm, amm) in best.items():
+        out[xy] = (min(tmm, 6) / 6.0, amm / 4.0,
                    1.0 - float(m.get("success_probability", 1.0)))
     return out
 
 
 def encode_dest_move_planes(buf: np.ndarray, offset: int, base: int, board_width: int,
                             board_height: int, legal_moves: list, lookup: dict,
-                            walk_mp: int) -> None:
+                            unit: dict) -> None:
     """Write the destination-move block (``dest_move_values``) at board channel
     ``base``; zero off the destinations."""
     hw = board_height * board_width
-    for (x, y), vals in dest_move_values(legal_moves, lookup, walk_mp).items():
+    for (x, y), vals in dest_move_values(legal_moves, lookup, unit or {}).items():
         if not (0 <= x < board_width and 0 <= y < board_height):
             continue
         idx = y * board_width + x

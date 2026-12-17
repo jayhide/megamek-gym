@@ -41,6 +41,8 @@ from megamek_gym.sim.env import MegaMekSimEnv
 from tests.sim_validation import policy_inputs as P
 
 WOODLAND = "Map Set 6/16x17 Woodland"
+#: attacker movement modifier by movement type, written out (sprint: 4 = cannot fire)
+ATTACKER_MOD = {"none": 0, "walk": 1, "run": 2, "jump": 3, "skid": 3, "sprint": 4}
 DESERT = "Map Set 3/16x17 Desert Mountain 2"
 
 #: (unit, board, block keys, episode seeds): the configs of the checkpoints the
@@ -202,6 +204,108 @@ def test_input_segments_cover_the_input():
     assert segs[0][1] == 0 and all(e == s for (_, _, e), s in zip(segs, ends[:-1]))
     assert segs[-1][2] == env.observation_space.shape[0]
     assert len({n for n, _, _ in segs}) == len(segs)
+
+
+def _blocks_config(unit="UrbanMech UM-R60", board=WOODLAND) -> MegaMekConfig:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return MegaMekConfig(rl_unit=unit, opponent_unit=unit, board=board,
+                             randomize_start=True, max_game_rounds=40, enemy_reach_channels=True,
+                             known_reply_channels=True, known_reply_flag=True, contact_counter_channel=True,
+                             unit_state_channels=True, dest_move_channels=True)
+
+
+def _named_planes_match(env, game, od, obs, lookup, segs) -> tuple[list[str], set[str]]:
+    """Each named plane of the known flag, the contact counter and the two D-010 blocks
+    against its fact read from the game (written out here, not through the names):
+    (differences, names seen nonzero)."""
+    from megamek_gym.observation import dest_move_values, unit_state_facts
+    from megamek_gym.sim.firing import target_movement_modifier, target_movement_type_modifier
+    W = env.board_width
+    seg = {n: obs[a:b] for n, a, b in segs}
+    rl, opp = game.rl_unit, game.opp_units[0]
+    recs = {u["id"]: u for u in od["units"]}
+    moves_first = bool(od.get("rl_moves_first", False))
+    want: dict[str, float] = {"contact_counter": min(env._no_contact_rounds, 10) / 10}
+    for slot, u in (("rl", rl), ("enemy1", opp)):
+        alive = not u.destroyed
+        want[f"unit_state.{slot}.dry_share"] = unit_state_facts(recs[u.entity_id])[0] if alive else 0.0
+        want[f"unit_state.{slot}.pilot_hits"] = min(u.pilot_hits, 6) / 6 if alive else 0.0
+        want[f"unit_state.{slot}.immobile"] = float(alive and (u.shutdown or u.unconscious))
+    for k in ("dry_share", "pilot_hits", "immobile", "moved", "tmm", "attacker_mod"):
+        want[f"unit_state.enemy2.{k}"] = 0.0
+    shown = not moves_first and not opp.destroyed
+    mt, h = opp.movement_type, opp.moved_hexes
+    tmm = 0 if (mt == "none" and h <= 0) else target_movement_modifier(h, mt == "jump") + target_movement_type_modifier(mt)
+    want["unit_state.enemy1.moved"] = float(shown)
+    want["unit_state.enemy1.tmm"] = min(tmm, 6) / 6 if shown else 0.0
+    want["unit_state.enemy1.attacker_mod"] = ATTACKER_MOD[mt] / 4 if shown else 0.0
+    bad, nonzero = [], set()
+    for name, v in want.items():
+        if not np.allclose(seg[name], v, atol=1e-6):
+            bad.append(f"{name}: {seg[name].max()} != {v}")
+        if v:
+            nonzero.add(name)
+    dests = dest_move_values(od["legal_moves"], lookup, recs[rl.entity_id])
+    flag = seg["known_reply.flag"]
+    # known: the enemy has no move left before the firing phase (moved already, or immobile)
+    known = not moves_first or opp.shutdown or opp.unconscious
+    for (x, y), vals in dests.items():
+        i = y * W + x
+        if flag[i] != float(known):
+            bad.append(f"known_reply.flag at {(x, y)}: {flag[i]}")
+        for name, v in zip(("dest_move.tmm", "dest_move.attacker_mod", "dest_move.fall_risk"), vals):
+            if abs(seg[name][i] - v) > 1e-6:
+                bad.append(f"{name} at {(x, y)}: {seg[name][i]} != {v}")
+            if v:
+                nonzero.add(name)
+    if dests and known:
+        nonzero.add("known_reply.flag")
+    return bad, nonzero
+
+
+def test_input_segments_name_the_new_planes():
+    """The names ``input_segments`` gives the known flag, the contact counter and the D-010
+    unit-state / destination-move planes are the planes' own: each named plane equals its
+    fact read from the game, on random UrbanMech Woodland play (dry weapons, pilot hits,
+    the enemy's move) and on an injected immobile enemy and immobile RL unit (a swap of
+    two names is a difference once both planes have been nonzero)."""
+    bad, nonzero = [], set()
+    # the Jenner on BattleForce 2: destinations with a fall risk (none on Woodland's UrbanMech)
+    for cfg, seeds in ((_blocks_config("Jenner JR7-D", "Map Set 6/16x17 BattleForce 2"), range(1, 3)),
+                       (_blocks_config(), range(1, 7))):
+        env = MegaMekSimEnv(config=cfg)
+        segs = P.input_segments(cfg, env.board_width, env.board_height)
+        assert segs[-1][2] == env.observation_space.shape[0]
+        for seed in seeds:
+            obs, _ = env.reset(seed=seed)
+            rng = random.Random(seed)
+            done = False
+            while not done:
+                b, nz = _named_planes_match(env, env._game, env._last_raw_obs, obs, env._hex_move_lookup,
+                                            segs)
+                bad += b
+                nonzero |= nz
+                key = rng.choice(sorted(env._hex_move_lookup))
+                obs, _, te, tr, _ = env.step(np.array([key[1] * env.board_width + key[0], key[2]]))
+                done = te or tr
+    env.reset(seed=3)
+    game = env._game
+    for unit in (game.opp_units[0], game.rl_unit):
+        unit.unconscious = True
+        od = game._build_observation()
+        enc = env.encode_game(game, od)
+        b, nz = _named_planes_match(env, game, od, enc.obs, enc.lookup, segs)
+        bad += b
+        nonzero |= nz
+        unit.unconscious = False
+    assert not bad, bad[:6]
+    need = {"contact_counter", "known_reply.flag", "dest_move.tmm", "dest_move.attacker_mod",
+            "dest_move.fall_risk", "unit_state.enemy1.moved", "unit_state.enemy1.tmm",
+            "unit_state.enemy1.attacker_mod", "unit_state.rl.immobile", "unit_state.enemy1.immobile",
+            "unit_state.rl.dry_share", "unit_state.enemy1.dry_share",
+            "unit_state.rl.pilot_hits", "unit_state.enemy1.pilot_hits"}
+    assert need <= nonzero, need - nonzero
 
 
 def _fixture_move_states():
