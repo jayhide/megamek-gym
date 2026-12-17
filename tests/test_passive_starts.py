@@ -521,7 +521,7 @@ class TestMeasurement:
         The file was measured before T-880: the units deployed facing each
         other, no deployment initiative rolled. That deployment is put back
         here (the counts it gives are the file's provenance); the sim's own
-        since T-880 moves them (TODO.md T-882)."""
+        deployment moves them (re-measure: TODO.md T-882)."""
         from megamek_gym.reward import hex_bearing
         from megamek_gym.sim import game as game_mod
 

@@ -106,7 +106,11 @@ def _replay(cell, reference, n):
     return got
 
 
-#: Recorded whole on branch t012-round-end, megamek_gym last changed in
+#: Recorded whole on branch t880-deploy-facings, megamek_gym last changed in
+#: 56c2767: Java's deployment facings and deployment initiative roll (T-880);
+#: every game moves (the extra dice); with the roll on a side stream exactly
+#: the 181 / 320 and 52 / 88 games whose start facings changed differ.
+#: Before that recorded whole on branch t012-round-end, megamek_gym last changed in
 #: 9cdb2d3 (recorded as 14f7e0f, the same sim tree before a rebase onto
 #: master 2afd8ae; header fields set to 9cdb2d3, check IDENTICAL after): a
 #: unit destroyed in the movement phase no longer ends the game, the round is
@@ -183,7 +187,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "9cdb2d3"
+REFERENCE_SIM = "56c2767"
 
 
 def test_reference_covers_the_cells(reference):
