@@ -22,7 +22,7 @@ Last updated: 2026-12-17.
 
 ## State of master
 
-- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581). After the 2026-12-17 merges (`parity-nowake` included): unit 4,740, validation 361, integration 26, stochastic seeds 1-20 pass. In progress: `t083-full` (checkpoints in Java), `validator-audit` (which checks compare nothing), `t760-step-search-all` (Downtown lists as Java everywhere), `t023-obs-cover` (cover inputs, T-023 / T-683).
+- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581). After the 2026-12-17 merges (`parity-nowake` included): unit 4,740, validation 361, integration 26, stochastic seeds 1-20 pass. In progress: `t083-full` (checkpoints in Java), `java-only-validators` (T-930 to T-933), `t760-step-search-all` (Downtown lists as Java everywhere), `t023-obs-cover` (cover inputs, T-023 / T-683).
 - Checkpoints trained before `66c6f3b` face a different Princess. The box runs `ff46b4e`; deploy between queues only.
 
 ## In flight and held branches
