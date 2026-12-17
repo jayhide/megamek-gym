@@ -19,8 +19,8 @@ location the ranker read and the combat posture Java resolved
   water-entry fall probability, ``standing_hazard`` for the empty path;
   upstream's ``waterHazard``, T-334 / T-351) -- the rule itself,
   whatever the sim enumerates; ``COVERAGE``: the cases the stored paths hold;
-* ``test_the_building_term_is_not_ported``: on the paths with a step in a
-  building hex Java's value is above the water term (``calcBuildingHazard``);
+* ``test_the_building_term``: on the paths with a step in a building hex
+  Java's value is the water term plus ``calcBuildingHazard`` (ported);
 * ``test_hazard_and_rank_of_the_sims_paths``: the sim's own decision for the
   stored state (``princess_longrange.ranked_list`` as ``Game._opponent_moves``
   calls it: her unit paths or her long-range list): ``path_hazard`` of every
@@ -713,20 +713,30 @@ class TestAgainstJava:
         assert dict(n) == JAVA_PATHS
         assert dict(_coverage()) == COVERAGE
 
-    def test_the_building_term_is_not_ported(self):
+    def test_the_building_term(self):
         """A non-jump step in a building hex adds ``calcBuildingHazard``
-        (current CF / 10 x the odds of failing the piloting roll,
-        BasicPathRanker.java:1531-1556) in Java; the sim has the water term
-        only (docs/sim-status.md)."""
+        (BasicPathRanker.java:2948-2973: current CF / 10 x (1 - oddsAbove(raw
+        piloting) / 100), per hex of the step list as the water term counts
+        them): on every stored path with a building step Java's value is the
+        water term plus the sim's ``building_hazard`` on Java's own steps, at
+        the board file's CF (this fixture stores no building state, T-682:
+        none of these decisions has a damaged building hex on her paths)."""
         n = 0
         for i, d in _decisions():
             b, bare = _board(d["board"]), _bare(d)
             _START[:] = [(d["opp"]["x"], d["opp"]["y"]), d["path_prone"]]
+            fail = ph.building_fail(int(d["opp"]["piloting"]))
             for _packed, _rank, hz, seq, jump, building in _java_paths(d):
-                if building:
-                    n += 1
-                    assert d["board"] == DOWNTOWN
-                    assert hz > _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)), _ident(d)
+                if not building:
+                    continue
+                n += 1
+                assert d["board"] == DOWNTOWN
+                want, prev = _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)), None
+                for h, _prone, _t in seq:
+                    if h != prev:
+                        want += ph.building_hazard(b, h[0], h[1], fail)
+                    prev = h
+                assert want == pytest.approx(hz, abs=1e-12), (_ident(d), seq, hz, want)
         assert n == JAVA_PATHS["paths with a building step"]
 
     def test_hazard_and_rank_of_the_sims_paths(self):

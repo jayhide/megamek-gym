@@ -69,9 +69,10 @@ Residues before → after, per test set (rules on):
 
 T-624 (the sprint set's BattleForce 2 unit paths) had this cause: every one is Java's now; what is left on those
 cells is T-572's. T-410 (the unmoved RL unit's end positions at the bridge), T-481 (the Locust's two rolls off the
-deck) and T-642 (her paths from a Downtown roof) are gone too. One readiness residue (deep Locust s2 r16, T-623)
-compares 59 end states instead of 13, none exact either way. One long-range rank residue became comparable and is
-off (Downtown Locust s2 r30, a building that fell, T-009).
+deck) and T-642 (her paths from a Downtown roof) are gone too. One readiness residue (deep Locust s2 r16: Downtown,
+her unit on a roof, not the bridge) compares 59 end states instead of 13, none exact on the branch; the integration
+below traces it. One long-range rank residue became comparable and was off (Downtown Locust s2 r30, a building that
+fell); exact after the integration's building hazard.
 
 Controls (`tests/test_princess_bridges.py`), each rule switched off against the stored decisions, bring back exactly:
 
@@ -79,20 +80,75 @@ Controls (`tests/test_princess_bridges.py`), each rule switched off against the 
   4 hazard rank residues (north Locust s3 r9, pond Locust s1 r2, pondarm / pondrt Locust s2 r4);
 - long-range bridge run: Preta s4 r4's decoration;
 - collapse counting her twice: BF2 Locust s0 r5 / r6 and Downtown Locust s0 r12, s2 r15 / r19 / r24 / r26 ranked sets;
-- no climb marks: north Locust s2 r15's hazard (the former T-620 entry), nothing in the candidate sets.
+- no climb marks: north Locust s2 r15's hazard (the former T-620 entry), nothing in the candidate sets. The marker
+  puts a `CLIMB_MODE_ON` step on her start hex of every unit path over a bridge that carries her, so T-620's open
+  question (her start hex's water, counted by the sim, on a long-range path's `CLIMB_MODE_ON`) now reaches unit
+  paths too; north Locust s2 r15 is the one stored decision that pins it (T-620's line says so).
 
 ## Game hashes and the parity gate
 
-Game hashes (`game_hash.py check`, master `fec49ef` IDENTICAL): 60 / 320 and 21 / 88 games move, all on BattleForce 2
-(every BF2 cell) and Downtown (locust_downtown 2, urbie_downtown 1, urbie_downtown_rlphys 1; long: locust 6, urbie 1,
-rlphys 1). Downtown moves by change 3 only (it has no bridge). Woodland, Desert and the other boards are unchanged.
-References re-recorded on this branch (compiled = pure Python).
+Game hashes, as first written here, overstated the moved games: `game_hash` folds `repr(move dict)` (game_hash.py:253),
+so change 4's new `climb_start` key alone changes a digest without changing the game. Counted on the merged tree
+(`integ-1217a`, sim `b849aff`, below) against master `14e5c70`'s references: 62 / 320 and 21 / 88 games differ,
+BattleForce 2 56 and 13, Downtown 6 and 8; with the key stripped from unit-path records before folding (long-range
+paths keep theirs, as before), 50 / 320 and 19 / 88, BattleForce 2 44 (of 80) and 11, `urbie_bf2` unmoved. Of those
+the building hazard (integration) moves 2 (`locust_downtown`), the branch's rules the rest; Downtown moves by change
+3, it has no bridge. Woodland, Desert and the other boards are unchanged. References re-recorded on the merged tree,
+compiled = pure Python.
 
 Outcome parity gate (`outcome_parity.py gate --workers 4`, 25,000 sim games): the same 12 groups flagged on master
 `fec49ef` and on this branch (6 BRANCH, 6 MOVED; Woodland's three among them on master too), each with the same
 status, so no group moves relative to master. Values shift only in Princess cells with a building or the bridge:
 Downtown Locust (win gap -4.5 → -4.0, draw +5.8 → +2.8), UrbanMech (-9.0 → -7.8), Preta / Trebuchet / Hunchback
 by 0.1-0.4, BattleForce 2 Locust (+1.5 → +1.8, ok). The accepted table is not re-recorded here.
+
+## Integration (`integ-1217a`, 2026-12-17)
+
+Merged onto master `9f0a436` (P4 rules: T-213 / T-660 / T-661; master's T-670 replaces T-213 in the Downtown pins).
+Review follow-ups:
+
+- **deep Locust s2 r16 traced, and her building hazard ported.** Java's stored hazard (`checkPathForHazards`) of
+  every one of the 59 paths is exactly Java - sim of its rank: the sim had no building term. `calcBuildingHazard`
+  (BasicPathRanker.java:2948-2973) adds, per building hex a non-jump path steps in (her start hex when a step is
+  there), the building's current CF / 10 × (1 - oddsAbove(piloting) / 100), on a roof as well as inside; a jump landing
+  adds none. Ported in `princess_hazard` (`building_hazard`, `TestBuildingTerm`); on Java's own steps it gives
+  Java's stored hazard on all 79 hazard-set paths with a building step (`test_the_building_term`). What is left is the fixture: Java's
+  CF at (6,2) was 36, the board file's 40 (the readiness / hazard sets store no `bstate`, T-682); with 36 imposed all
+  59 end states are rank-exact, without the term none (`TestDeepLocust`). The 46 paths the collapse change admitted
+  start on her roof at (5,2), not on the bridge deck. Moves (each pin re-recorded): Downtown rank terms
+  `damageExpectedPath` 40 / 33 → 2 / 2 decisions (moved / unmoved; left: T-453, T-570), `damageExpectedTotal`
+  41 / 49 → 5 / 18, `braveryMod` 50 / 52 → 13 / 21, `positionQuality` 8 / 17 → 0 / 11 (T-451), `utility` 50 / 56 →
+  13 / 23, her pick 13 → 3 (T-451, T-521, T-541); long-range terms `damageExpectedPath` 3 → 0, total / bravery
+  4 → 1 (Jenner s3 r8, T-456); long-range ranks 156 → 159 of 167 exact (Locust s2 r30 and s3 r9 / r10); candidates'
+  pick first on Downtown 119 → 124; sprint `c1_dt_eng` one rank more exact; readiness 7,382 → 7,386 end states
+  exact. T-038 keeps the rubble term (`calcRubbleHazard`, :3645-3675).
+- **Readiness control** (`test_princess_bridges.test_readiness_control`): with the collapse rule counting her twice,
+  deep Locust s2 r16 compares 19 end states (0 exact) instead of 59 (4); nothing else moves.
+- **Game hashes**: corrected above (the `climb_start` key in the digest).
+- **Other seeded pin moved**: `test_passive_starts` re-measures two Downtown Jenner start hexes under the data
+  file's old rules; with the building hazard (12, 16) plays 102 games of one count, not 101, so the test switches the
+  term off with the file's other pre-merge rules (the file is re-measured on `recollect-p6`).
+- **T-620 on unit paths**: under change 4 above; T-620's line says so.
+- **Behaviour changes not listed before**: her ranking on BattleForce 2 and Downtown moves, and with it the RL unit's
+  potential end positions her unmoved estimate reads; so `princess_reply_channels` and its diagnostics
+  (`reply.predict_replies`) change there, which `docs/observations-and-rewards.md` now lists among the ports after
+  which reply-block checkpoints see shifted inputs. The predicted- and known-reply planes of a given state do not
+  move (`pred_reply` ranks no Princess path); the games leading to them do.
+- Nits: `_bridge_run_refused` cites MoveStep.java:3189-3195 (the cascade), `will_building_collapse` PathRanker.java:
+  885-950 (:904 / :942), `princess_longrange`'s bridge-run comment the entry; `megamek_gym/sim/CLAUDE.md` no longer
+  calls her lists exact on boards without buildings (BattleForce 2: T-681's 7 ranked sets).
+
+Parity gate on the merged tree (`outcome_parity.py gate --workers 4`, `581f10b`, 61 cells, 25,000 sim games, 674 s):
+the same 12 groups as master's run (`integ-1216d`, sim `14e5c70`), each with the same verdict:
+
+- BRANCH (6): Princess City (Downtown) Locust, Preta, Trebuchet, UrbanMech; Princess Woodland Preta, UrbanMech.
+- MOVED (6): dual Jenner BattleForce 2; Princess Downtown Hunchback; Princess Jenner BattleForce 2 `park3-13`; Princess
+  Jenner Woodland `park6-5`; Princess Trebuchet Woodland; Princess UrbanMech BattleForce 2.
+
+Cause of all 12: TODO.md T-581 (the accepted table's cells are old-Java references while the sim carries the Princess
+ports; 2026-12-16-recollect-p4-fire-melee-sets "Parity gate"); the accepted table is not re-recorded here. What the
+merge moves, win gap against master's run: Downtown Locust -4.6 → -3.8 (draw +5.8 → +3.8), Downtown UrbanMech -9.0 →
+-8.7, Downtown Jenner -3.3 → -4.2 (`ok`), BattleForce 2 Locust +1.3 → +1.7 (`ok`); every other cell within 0.2.
 
 ## Conclusion
 
@@ -105,3 +161,4 @@ every stored decision.
 - T-338 (rewritten): the Jenner's ranked jumps into (6,2) and 12 Downtown ranked sets.
 - T-680: Downtown Trebuchet s2 r17 / r26 long-range lists (formerly filed under T-338).
 - T-681: the 7 BattleForce 2 water ranked sets left in the rank-term set.
+- T-682: store `bstate` in the readiness / hazard sets (deep Locust s2 r16's CF at (6,2)).
