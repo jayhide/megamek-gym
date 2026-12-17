@@ -37,6 +37,7 @@ usage: python tools/validation/obs_cover_states.py OUT.json.gz IN [IN2 ...]
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import sys
@@ -186,8 +187,12 @@ def collect(paths: list[str]) -> dict:
             "hits": sorted(hits.values(), key=order)}
 
 
-def main() -> None:
-    out, paths = sys.argv[1], sys.argv[2:]
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("out", help="the fixture to write (.json.gz)")
+    ap.add_argument("inputs", nargs="+", help="raw Java state-corpus games (*.json.gz)")
+    a = ap.parse_args(argv)
+    out, paths = a.out, a.inputs
     res = collect(paths)
 
     def _src(p: str) -> str:

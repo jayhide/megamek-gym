@@ -434,7 +434,7 @@ def with_destroyed_enemies(jobs: dict, last_seen: dict[int, dict]) -> dict:
 
 
 def rebuild_game(jobs: dict, board, *, max_rounds: int, allow_sprint: bool = False,
-                 obs_los_rule: bool = False):
+                 obs_los_rule: bool = False, obs_divided_java: bool = False):
     """A sim ``Game`` at the RL unit's movement turn of the Java observation
     *jobs*, on (a snapshot of) the pristine sim *board*: the units rebuilt
     (``rebuild_unit``), the round, the turn order, Princess's post-movement
@@ -454,6 +454,7 @@ def rebuild_game(jobs: dict, board, *, max_rounds: int, allow_sprint: bool = Fal
         u.standup_attempts = standup_attempts_this_round(jobs, u.entity_id)
         u.fell = fell_this_round(jobs, u.entity_id)
     game.obs_los_rule = obs_los_rule
+    game.obs_divided_java = obs_divided_java
     game.round = jobs["round"]
     game.rl_moves_first = bool(jobs["rl_moves_first"])
     n = len(game.opp_units)
@@ -468,7 +469,8 @@ def rebuilt_observation(jobs: dict, board, cfg):
     of it (``Game._build_observation``: the sim's legal moves, line of sight
     and cover for the rebuilt position)."""
     game = rebuild_game(jobs, board, max_rounds=cfg.max_game_rounds,
-                        allow_sprint=cfg.allow_sprint, obs_los_rule=cfg.obs_los_rule)
+                        allow_sprint=cfg.allow_sprint, obs_los_rule=cfg.obs_los_rule,
+                        obs_divided_java=cfg.obs_divided_java)
     return game, game._build_observation()
 
 

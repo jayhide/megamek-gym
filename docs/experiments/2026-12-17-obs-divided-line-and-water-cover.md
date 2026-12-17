@@ -127,7 +127,8 @@ A decision counts when any value differs, usually a few hexes of a cover plane.
 - With `obs_divided_java` forced off (a wrapper, not in the repo): both IDENTICAL.
 - With the observation bytes left out of the game digest (a wrapper, not in the repo; actions, masks, move enumerations, round log, outcome and the reward digest kept), the tree with the key on equals the tree with it off: both cell sets IDENTICAL, rewards included.
 - So the digests change only through the observation bytes. Princess's moves, the dice, the masks and the rewards of these games are unchanged.
-- The references need re-recording at integration. That is the reviewer's step: `record` on the integrated tree.
+- The references are not re-recorded on this branch, so `tests/test_game_hash.py` fails on 30 tests that read them. With the key's default off, all 39 pass.
+- Re-record at integration, on the integrated tree: `game_hash.py record --out tests/data/game_hashes.json` and the same with `--long` for `game_hashes_long.json`.
 
 **Parity gate:** not run. Rules, Princess and dice are unchanged. The game-hash comparison above covers whole seeded games including Princess's enumerations, and `tests/test_self_consistency.py` pins the rule pairs.
 
@@ -160,7 +161,8 @@ Her line of sight on divided lines is therefore probably the same rule. The port
 5. `test_self_consistency.py`: the `rule_fire` and `obs_fire` T-023 classes are now 0 under the default. The `java_los` class is relabelled T-079: `los_effects` is the table's and Princess's line.
 6. `test_java_corpus.py` `F-divided` (12, the fire path's corpus residue) is re-cited as unverified, not T-023.
 7. `obs_los_gap.py` and `test_obs_los_rule.py` read the observation's table (`Game.obs_los_table`) as their truth. The legacy reading is kept in `test_obs_los_gap.py`.
-8. The LOS table cache fingerprint changes (`los.py` edited), so each board's table is rebuilt once. Its values are unchanged.
+8. `test_eval_seeding.py` and `test_melee_variants.py` pin games of a random-weight policy, so their checkpoints now save `obs_divided_java: false`: those are the games they were pinned on. `policy_inputs.rebuild_game` takes the key from the config, as it takes `obs_los_rule`.
+9. The LOS table cache fingerprint changes (`los.py` edited), so each board's table is rebuilt once. Its values are unchanged.
 
 ## Recipe lines
 

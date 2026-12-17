@@ -964,6 +964,7 @@ def _seed_obs_line(mp):
 
 def _seed_table(mp):
     mp.setattr(L.LosTable, "has_los", _flip(L.LosTable.has_los, 3))
+    mp.setattr(L.JavaSideLos, "has_los", _flip(L.JavaSideLos.has_los, 3))   # the observation's view
 
 
 def _seed_gate(mp):
