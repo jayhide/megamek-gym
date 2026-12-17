@@ -244,13 +244,20 @@ class MovementPhaseMixin:
         the RL list on a board with buildings from a street or roof start,
         ``inside.rl_moves``, T-741) and is played with them, in
         ``MovePathHandler``'s order as ``_inside_move_steps`` plays a move
-        from inside: the basement roll of a building hex entered on the
-        ground (:2464-2474), the skid check, the water-entry roll (a fall
+        from inside (MovePathHandler.java at megamek 6463b6e96d): the
+        basement roll of a building hex entered on the ground (:3610-3619),
+        the skid check (:3727), the water-entry roll (:4233-4246; a fall
         from the step's elevations, ``moving_fall_from``), "moving backwards
-        over an elevation change" (:3460-3498, a fall that ends the move),
+        over an elevation change" (:4749-4773, a fall that ends the move),
         ``passBuildingWall`` for a step that ends below the roof
-        (:3500-3548), the collapse check of a roof step (:3561-3566); the
+        (:4775-4823), the collapse check of a roof step (:4828-4853); the
         step's MP from ``inside.step_cost`` where a building is involved.
+        One order differs: Java sets the step's exposure
+        (``setLocationsExposure``, :4277) before the backward, wall and
+        collapse rolls, the sim after them. It matters only for a step that
+        takes one of those rolls in water deep enough to expose a location
+        that has no armor left (a breach before the roll in Java, after it
+        here); no record has one (T-770).
         Everything else (the recovery after a water fall, a hull breach, a
         bridge) as for any move; the unit is left where the caller puts it
         (``end_elevation``).
@@ -327,7 +334,7 @@ class MovementPhaseMixin:
             e = elevs[step_i] if elevs is not None else 0
             if elevs is not None and bldg[hx][hy] > 0 and e < 1:
                 # entering a building hex on the ground: its basement, if
-                # unknown (MovePathHandler.java:2464-2474)
+                # unknown (MovePathHandler.java:3610-3619)
                 rec = self._roll_basement(hx, hy)
                 if rec is not None:
                     events["basements"].append(dict(rec, hex=(hx, hy)))
@@ -547,7 +554,7 @@ class MovementPhaseMixin:
             if elevs is not None:
                 b = self.board
                 if step_bwd and b._elev[prev_x][prev_y] + prev_e != b._elev[hx][hy] + e:
-                    # "moving backwards over an elevation change" (:3460-3498;
+                    # "moving backwards over an elevation change" (:4749-4773;
                     # as _inside_move_steps: the fall ends the move)
                     passed, target, roll = self._roll_psr(unit)
                     if not passed:
@@ -569,7 +576,7 @@ class MovementPhaseMixin:
                         return info
                 if bldg[hx][hy] > 0 and e < b._bldg_elev[hx][hy]:
                     # a step that ends inside the building: passBuildingWall
-                    # (:3500-3548), no fall; a unit it destroys stops
+                    # (:4775-4823), no fall; a unit it destroys stops
                     rec = self._pass_building_wall(unit, (hx, hy), step_bwd,
                                                    distance=hexes_moved)
                     events["walls"].append(dict(rec, hex=(hx, hy), distance=hexes_moved))
@@ -580,7 +587,7 @@ class MovementPhaseMixin:
                                 "hexes_moved": hexes_moved, "destroyed_by_wall": True}
                 if bldg[hx][hy] > 0 and e == b._bldg_elev[hx][hy]:
                     # a roof step: the building's collapse check with the
-                    # unit on it (:3561-3566)
+                    # unit on it (:4828-4853)
                     unit.place(hx, hy, e)
                     rec = self._check_for_collapse(hx, hy, True)
                     if len(rec) > 1:
