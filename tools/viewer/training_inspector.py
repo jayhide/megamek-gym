@@ -159,11 +159,15 @@ def channel_specs(cfg: MegaMekConfig) -> list[dict]:
         if cfg.known_reply_flag:
             specs.append(ch("known reply: known", "Known reply",
                             "1 when the enemy's firing-phase hex is known (it has moved or cannot move)"))
+    contact = bool(getattr(cfg, "contact_counter_channel", False))
+    if contact:
+        specs.append(ch("rounds out of contact", "Contact",
+                        "consecutive played rounds that ended out of contact, min(n, 10) / 10 on every hex"))
     n = board_channels_for_jump_mode(
         jump, cfg.princess_reply_channels, cfg.enemy_reach_channels,
         bool(cfg.predicted_reply_channels) or known,
         (bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
-        or (known and bool(cfg.known_reply_flag)))
+        or (known and bool(cfg.known_reply_flag)), contact)
     assert len(specs) == n, (len(specs), n)
     return specs
 
