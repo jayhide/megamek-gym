@@ -232,6 +232,113 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
    `ssh box 'cd megamek-gym/runs/queue_inbox && mv .99zf-hiding-screen.yaml 99zf-hiding-screen.yaml'`.
 5. Confirm pickup with `box_watch.py --until-event`; record the launch time and queue dir below.
 
+## Next files (prepared before the results)
+
+Written on branch `d030-next` (from master `e51e6d7`) while the screen ran, with none of its outcomes read (only
+the `progress` / timestamp fields of its `run.json` and eval records, for the rates below); the decision rule
+above is unchanged. The rule leads to at most one of these files:
+
+| Rule outcome | Queue file (inbox name) | Runs (3M steps, seeds 9405 / 9406, 2 × 1,000 evals chained) | Lane-h | Wall, 8 lanes |
+|---|---|---|---|---|
+| step 1 **S** | `configs/queue_hiding_next_1217_s3m.yaml` (`99zg-hiding-3m.yaml`) | Hunchback, UrbanMech × `ctl` `nc` `grace` `fade` × 2: 16 + 32 evals | 61.5 (70.6) | 7.8 h (9.0) |
+| step 4 chose **grace** | `configs/queue_hiding_next_1217_grace.yaml` (`99zg-hiding-confirm-grace.yaml`) | `ctl`, `grace` on the four cells × 2, plus `nc` on the Trebuchet × 2: 18 + 36 | 95.2 (109.3) | 12.9 h (14.8) |
+| step 4 chose **fade** | `configs/queue_hiding_next_1217_fade.yaml` (`99zg-hiding-confirm-fade.yaml`) | `ctl`, `fade` on the four cells × 2, plus `nc` on the Trebuchet × 2: 18 + 36 | 95.2 (109.3) | 12.9 h (14.8) |
+| step 4 chose **nc** | `configs/queue_hiding_next_1217_nc.yaml` (`99zg-hiding-confirm-nc.yaml`) | `ctl`, `nc` on the four cells × 2: 16 + 32 | 84.8 (97.4) | 12.5 h (14.3) |
+| step 1 **N**, or step 5 (no arm) | none | — | — | — |
+
+In brackets: every run 15 % slower. All four files come from `tools/analysis/hiding_next_configs.py` (`--check`,
+`--estimate`), pinned by `tests/test_no_contact_grace.py::test_hiding_next_queue_configs`; one config set
+(`configs/hiding_next_1217/<cell>_<arm>_s<seed>.yaml`, 32 files) serves all four.
+
+- **Configs.** Each is the screen's config of its cell and arm with three keys changed: `total_timesteps`
+  3,000,000 (616 updates), `seed` 9405 / 9406, `exp_name` `...-kzero-hs3m` (screen: `-hs1217`). Nothing else
+  scales: the entropy and learning-rate anneals run over the whole run, and the fade's keys are fractions of
+  training, so the 3M `fade` is charged at full weight to 600k steps, faded to 0 at 1.5M and uncharged for the last
+  1.5M (the length the screen "cannot" test, above). Reply block: the screen's (`kzero`, read from its queue header).
+- **Seeds.** 9401 / 9402 are the screen's and every older Desert run's, 9403 a Locust Desert `b6m` run: the files
+  use fresh 9405 / 9406, so a confirmation does not re-test the training draws its arm was chosen on. Run names
+  `hs3m-<cell>-<arm>-s5|s6`; run dirs `cnn-mir-<cell>-desert-<arm>-kzero-hs3m__<seed>__<time>`, the pattern the
+  screen's event-file extractor reads.
+- **Order.** Longest cells first (Locust, Trebuchet, Hunchback, UrbanMech), each control beside its arm.
+- **Evals as the rule reads them.** Each run chains `eval.py --deterministic` 2 × 1,000 on eval seeds 1, 2 (as the
+  screen). The rest of a reading is close-out work on the workstation: `loss_anatomy.py run --arm base` on env seeds
+  1–1,000 (s, W / L / D) for both files, plus 1,001–3,000 for the confirmation's pooled 5,000-game Trebuchet guard
+  (12-09 rule), from a clean worktree **at the deploy head** with the compiled pathfinder. The screen's own
+  checkpoints are read at `b08f455`, not at the new master: T-880 changes every seeded game.
+- **Rates** (`--estimate`; box wall h per 1M steps, start-up included, 8 lanes busy, from the screen's `run.json`
+  on `b08f455`): Locust 2.75, Trebuchet 1.72, Hunchback 1.25 (charged arms within 3 % of `ctl` on these three);
+  UrbanMech had only begun: 1.20 for `ctl` from its first updates, × 1.13 for the charged arms (the old `nc01` /
+  `sb1202` ratio). A 3M run: Locust 8.2 h, Trebuchet 5.1, Hunchback 3.7, UrbanMech 3.5 / 3.9; evals 3–9 min. D-028's
+  3M Desert runs give the same per-step rate as the screen (Hunchback kzero 1.33 h/M, Trebuchet 1.68). Master's
+  speed-up since `b08f455` is on Downtown only (step search in buildings); Desert has no buildings or water. Replace
+  the UrbanMech constants with the screen's measured hours before dispatch if they differ by more than 10 %.
+
+**Dispatch** (after the screen's queue drains and its close-out names the branch; nothing to do for N or step 5):
+
+1. Review and merge `d030-next` into master; `tests/test_no_contact_grace.py` on master.
+2. **Deploy first**: master has moved since `b08f455` (T-012 round played out after a movement-phase kill; T-880
+   start facings and deployment roll as Java; T-772 compiled step search, new pathfinder fingerprint; the pytest
+   plugin never collects from `runs/`). With the inbox drained: `git push box master`, then on the box
+   `docker compose build queue` (`poetry.lock`, `Dockerfile`, `compose.yaml` unchanged since `b08f455`: expect a
+   cache hit; confirm it builds) and `docker compose up -d queue` (or `restart queue`): the container start rebuilds
+   the pathfinder (`tools/build_pathfind.py --build-lib /tmp/pathfind`, `MEGAMEK_EXPECT_COMPILED_PATHFIND=1`).
+3. **Verify before dropping the file**, as D-028 and the screen were:
+   - the image builds and the daemon is up on the pushed head (`docker compose ps`, its log);
+   - the compiled pathfinder loads: the log's fingerprint is the deployed head's (`build_pathfind.fingerprint()`;
+     `01c7b9d41b523feb` at `e51e6d7`, was `d7c9b24c4bdd4180`);
+   - both game-hash references IDENTICAL in the image, compiled: `docker compose run --rm queue sh -c "python
+     tools/build_pathfind.py --build-lib /tmp/pathfind && python tools/validation/game_hash.py check
+     tests/data/game_hashes.json --jobs 4 && python tools/validation/game_hash.py check
+     tests/data/game_hashes_long.json --jobs 4"` (both recorded after T-880, `352e14c`);
+   - a smoke run: `configs/docker_smoke.yaml` through the inbox (dotted name, then rename) completes, its `run.json`
+     on the deployed head, clean, `pathfind.form: compiled`.
+4. Drop the file: `scp configs/queue_hiding_next_1217_<branch>.yaml
+   box:megamek-gym/runs/queue_inbox/.99zg-hiding-<name>.yaml`, then
+   `ssh box 'cd megamek-gym/runs/queue_inbox && mv .99zg-hiding-<name>.yaml 99zg-hiding-<name>.yaml'` (the inbox
+   names in the table).
+5. Confirm pickup with `box_watch.py --until-event`; check the first `run.json`: deployed head, compiled, the new
+   fingerprint, `deploy_zones` hash. Record launch time and queue dir in this entry.
+
+**What the sim changes mean for the comparisons.** On Desert two of the changes since `b08f455` reach the games:
+T-880 (a deployment initiative roll and Java's start facings: every seeded game differs, 57 % of the gate's env
+starts face otherwise) and T-012 (a movement-phase kill plays the round out: one more decision against a dead enemy,
+WinLoss one step, one γ = 0.9 factor, later; outcomes almost never change). T-741 and T-772 do not (no buildings;
+the compiled search gives the same games). The gate has no Desert cell, so the size of the shift on Desert is
+unmeasured. Hence:
+
+- **3M file vs the screen's 1M runs:** different sim, length (own anneals) and seeds. No 3M number (s, W − L, Δ) is
+  set against a 1M number as a measured difference; "the confirmation holds" means the chosen arm passes the rule
+  against its own 3M `ctl`, never "3M arm − 1M arm".
+- **vs D-028's 3M runs (`f75a1c2`):** besides the two changes above, D-028 had constant entropy (no
+  `ent_coef_end`), reply planes before T-780 (cluster racks) and before the 18+ hex TMM fix, and seeds 9401 / 9402.
+  A different recipe on a different sim: reported beside, never a baseline. The 12-09 runs (old Princess) likewise:
+  the −3.5 Trebuchet tax is carried as the precedent only.
+- **The same-file control covers every decision the rule takes from a 3M file:** arm and `ctl` share deploy head,
+  sim, seeds, length and evals, so Δ(W − L), the s thresholds and the Trebuchet guard are within-file. It does not
+  cover: the cross-file comparisons above; whether the screen would have ranked the arms the same on the new sim (an
+  arm × facing interaction is possible, unmeasured; the confirmation tests the chosen arm on the new sim directly,
+  so its verdict stands on its own, but a different ranking cannot be ruled out); the S file's readings pooled with
+  the 1M screen's (they are not: S carries its own `ctl` per cell).
+
+## Confirmation file (written after the 1M screen's decision, before any 3M run)
+
+The rule's literal outcome is **nc** (step 4, the only arm through step 2). `grace` failed step 2 on one seed of one
+cell by one game (Hunchback 9401: s 5.1 %, 51 of 1,000 games, limit 5 %) with the larger mean Δ(W − L) on the hiding
+cells, and by the tie rule it would have ranked first had it passed. The step-2 limit cannot tell 5.1 % from 5.0 %, so the
+director adds `grace` to the `nc` file as a **secondary arm**: `configs/queue_hiding_next_1217_nc_grace.yaml`
+(`99zg-hiding-confirm-nc-grace.yaml`), `ctl` / `nc` / `grace` × four cells × seeds 9405 / 9406 at 3M, 24 runs + 48
+evals, about 125 lane-h, 17 h wall (the `nc` file alone: 84 lane-h, 12 h). This is a choice made after reading the
+screen, not part of the rule. It changes neither the screen's verdict nor how `nc` is judged.
+
+Reading, fixed before the launch:
+
+1. `nc` against `ctl` exactly as step 4 says (the 12-09 rule, the Trebuchet guard on pooled 5,000-game readings).
+2. `grace` against `ctl` by the same rule, the same limits, no allowance for the near miss.
+3. If both hold, the one with the higher mean Δ(W − L) over UrbanMech, Hunchback and Trebuchet is proposed for the
+   recipe; within one standard error (step 4's formula) it is `grace`, as the screen's tie rule ranks them. If one
+   holds, that one; if neither, step 5.
+4. The 3M runs alone decide; the 1M screen's games are not pooled in.
+
 ## Runs
 
 - 2026-12-17 09:30 UTC: master `b08f455` deployed after D-028 drained (no cell "hurts", so the files keep known reply);
