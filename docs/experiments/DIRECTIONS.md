@@ -20,6 +20,8 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
+- **D-030** Does the new recipe (known reply + entropy anneal) at 3M make 6M unnecessary on Desert? 6M gained where 3M ends in hiding: Locust still leaving a draw plateau, Preta / Hunchback gains that known reply matched or beat at 3M (old Princess). *Next:* four Desert mirrors, 3M vs 6M, 2 seeds, ~105 lane-h. [2026-12-04](2026-12-04-budget-6m.md) [2026-12-08](2026-12-08-known-reply.md)
+
 
 ## Candidate
 
@@ -62,7 +64,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Firing control
 
-- **D-019** Jenner co-trained with RL-side cool heat rule: Frozen Jenner movers gain +3.7 from cool; co-training predicted +3 to +8. *Next:* RL-side heat switch + five 3M Jenner runs, ~30 lane-h. [2026-11-28](2026-11-28-heat-tolerance-all-units.md) [B-129](BACKLOG-archive.md#b-129)
+- **D-019** Jenner co-trained with RL-side cool heat rule: Frozen Jenner movers gain +3.7 from cool; co-training predicted +3 to +8. *Next:* with firing control (user, 2026-12-16), where the agent can learn it. [2026-11-28](2026-11-28-heat-tolerance-all-units.md) [B-129](BACKLOG-archive.md#b-129)
 
 ### Observation
 

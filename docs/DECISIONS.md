@@ -4,6 +4,10 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-16 | The batch retrain's recipe takes the linear entropy anneal (`ent_coef_end: 0.005`), no constant twin | [entry](experiments/2026-12-16-ent-anneal-new-princess.md) |
+| 2026-12-16 | Known reply (zero fill) joins the retrain recipe **if D-028 agrees** on the new Princess | [entry](experiments/2026-12-16-known-reply-new-princess.md) |
+| 2026-12-16 | Observation LOS / cover and the Cover reward follow Java's one-sided rule on divided lines, from the batch retrain on | [T-023](TODO.md) |
+| 2026-12-16 | Depth-1 water leg cover becomes an agent input; the Jenner's cool heat rule waits for firing control; static weapon damage in the reward is measured (no training) before any change | [T-683](TODO.md), [D-019, D-025](experiments/DIRECTIONS.md) |
 | 2026-12-16 | Downtown opponent starts: leave out every start from which Java's Princess is shown to park, without the 0.3 margin between start groups (the rule exists to deal with that behaviour). The list is written after the re-measure on the sim with the bridge port | [T-400](TODO.md) |
 | 2026-12-15 | At most one Fable agent at a time (was two): the usage window ran out with two running. With only Opus agents running, up to three at once | — |
 | 2026-12-15 | Workstation resource plan phase 1 approved on its recommendations: 22 GB job budget with 6 GB reserved and no swap for jobs, unit suite default `-n 6`, a project hook denying `pkill -f` / `killall`, the memory-pressure reaper stays on, `.wslconfig` unchanged | [plan](workstation-resource-plan.md) |
