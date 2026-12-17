@@ -448,7 +448,7 @@ class TestMeasurement:
         hazard (``princess_hazard.building_hazard``, integ-1217a): switched off
         here, with it (12, 16) holds 102 games of one count, not 101."""
         from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True,
+        pre_merge_rules(monkeypatch, unmoved=True, posture=True,
                         bsteps=True)
         from megamek_gym.sim import princess_hazard
         monkeypatch.setattr(princess_hazard, "building_hazard", lambda *a: 0.0)
@@ -474,7 +474,7 @@ class TestMeasurement:
         142, 124 for 123 (measured 2026-12-16): the ``bsteps`` switch is
         load-bearing."""
         from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
+        pre_merge_rules(monkeypatch, unmoved=True, posture=True)
         from tests.sim_validation.pre_merge import pre_merge_longrange
         pre_merge_longrange(monkeypatch)
         from tests.sim_validation.pre_tie_port import old_tie_rule
