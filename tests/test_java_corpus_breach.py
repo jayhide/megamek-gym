@@ -97,7 +97,9 @@ def _strip(st: dict) -> dict:
         u.pop("jj_br", None)
     if st["k"] == "fire":
         for e in ("rl_entity", "opp_entity"):
-            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached"):
+            # ammo_shots: the volley's usable rounds leave a breached bin out
+            # already (``corpus.fire_units`` takes them since T-703)
+            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached", "ammo_shots"):
                 st["fr"][e].pop(k, None)
     return st
 
@@ -262,7 +264,7 @@ class TestControls:
             return "skip" not in rec["res"] and rec["res"]["n_to_hit"] > 0
         st = self._fire_state(fires_one)
         before = C.state_record(st)["res"]
-        me = C.fire_units(st["units"], st["fr"])[0]
+        me = C.fire_units(st["units"], st["fr"], st["su"])[0]
         java = [w for w in st["fr"]["rl_weapons"] if w["weapon_name"] != "Anti-Missile System"]
         wi = next(wi for jw, wi in zip(java, me.template.weapon_fire_order)
                   if jw.get("can_fire") and not jw.get("impossible"))

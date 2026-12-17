@@ -127,11 +127,16 @@ def _dice(log: dict):
         if kind == "hit" and e["table"] in ("kick", "punch"):
             out.append(e["roll"])
             continue
-        if kind == "psr" and e["roll"] < 0:
+        if kind == "psr":
+            # an automatic failure rolls no dice but still falls; a failed
+            # roll that is not a fall roll (fall_facing -1) rolls no direction
+            # (as tests/test_skid_unit.py's ``_dice``, T-705)
+            if e["roll"] >= 0:
+                out += _split(e["roll"])
+            if not e["passed"] and e["fall_facing"] >= 0:
+                out.append(("fall", e["entity_id"], e["fall_facing"]))
             continue
         out += _split(e["roll"])
-        if kind == "psr" and not e["passed"]:
-            out.append(("fall", e["entity_id"], e["fall_facing"]))
     return out
 
 

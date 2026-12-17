@@ -26,8 +26,8 @@ Last updated: 2026-12-16.
 
 ## In flight and held branches
 
-- `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
-- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). `fix-p3-residues` (`bd6f291`, in review): T-703 and T-705 fixed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends.
+- `recollect-p6` (`74d9b0a`, in review): 21 Downtown starts on the default strip are left out where Java's Princess parks in two thirds of at least 3 games (was 12); starts that split in half stay in.
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` (in progress): T-070, T-073, the T-012 count.
 - `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
