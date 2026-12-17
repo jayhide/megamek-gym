@@ -17,6 +17,7 @@ Newest first. **Generated** from each entry's three-line Bottom line block: neve
 <!-- index:begin -->
 | Date | Entry | Kind | Verdict | Bottom line |
 |---|---|---|---|---|
+| 2026-12-17 | [Validator audit: blind checks and seeded sim errors](2026-12-17-validator-audit.md) | validation | measured | No other check compares zero items; 21 trace validators check Java only with Java. 8 of 14 seeded errors run, all caught; a sink-hit error by one probe, a tie error by sim-only tests. Heat check given a sim leg. |
 | 2026-12-17 | [Unit-state / destination-move observation blocks (D-010, D-011)](2026-12-17-unit-state-block.md) | experiment | prepared | Prepared, not dispatched: 2 x 2 factorial on four mirrors x two seeds at 1M (32 runs, ~63 lane-h, ~8 h on 8 lanes), queue `configs/queue_unit_state_1217.yaml`. |
 | 2026-12-17 | [Movement-phase kill: play the round out, as Java (T-012)](2026-12-17-t012-round-end.md) | sim-port | ported | Ported: 5,028 of 25,000 gate games ended in movement; played out, 8 become DRAWs (6 LOSS, 2 WIN), +711 decisions (0.19 %), no round count moves, speed within noise (+0.9 % min-to-min). Gate groups as on master. |
 | 2026-12-17 | [Parity gate on the auto-wake-off Java reference](2026-12-17-parity-nowake-gate.md) | validation | measured | Yes, within chance: 0 of 33 groups flagged (2 before), Princess arm mean gap at its chance value. 3 dual groups stay 5-6 points off at z 2.2-2.5 on 5,000 sim games: unresolved, Java-limited. |
