@@ -6,7 +6,7 @@
 Needs setuptools and a C compiler with the Python headers (``CC`` / ``CFLAGS`` /
 ``LDFLAGS`` are honoured, e.g. for a sanitizer build). The module records the
 fingerprint of the sources it was built from (``_pathfind.c``, ``movement.py``,
-``board.py``: ``megamek_gym/sim/pathfind_source.py``) and the tree it was built
+``board.py``, ``inside.py``: ``megamek_gym/sim/pathfind_source.py``) and the tree it was built
 in; ``movement`` uses it only when the fingerprint matches the files beside it,
 and runs the Python body of ``_facing_bfs_deque`` otherwise (with a warning) or
 with MEGAMEK_PURE_PYTHON_PATHFIND=1. Both give the same games
