@@ -431,11 +431,15 @@ def cmd_java(args) -> int:
 def _write_meta(out: Path, arm: str, args, policy: Policy) -> None:
     import subprocess
     from megamek_gym.sim import movement
-    git = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=10", "HEAD"],
-                         capture_output=True, text=True).stdout.strip()
-    dirty = bool(subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--",
-                                 "megamek_gym", "tests/sim_validation", "tools/validation"],
-                                capture_output=True, text=True).stdout.strip())
+    pin = REPO / "PINNED_COMMIT"     # a code copy pinned at a commit (no .git)
+    if pin.exists():
+        git, dirty = pin.read_text().strip(), False
+    else:
+        git = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--short=10", "HEAD"],
+                             capture_output=True, text=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "-C", str(REPO), "status", "--porcelain", "--",
+                                     "megamek_gym", "tests/sim_validation", "tools/validation"],
+                                    capture_output=True, text=True).stdout.strip())
     meta_path = out / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     entry = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "argv": sys.argv[1:], "git": git,
