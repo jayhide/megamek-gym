@@ -234,6 +234,12 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
 
 ## Runs
 
+- 2026-12-17 09:30 UTC: master `b08f455` deployed after D-028 drained (no cell "hurts", so the files keep known reply);
+  daemon restarted, compiled pathfinder `d7c9b24c4bdd4180`, both game-hash references IDENTICAL in the image; smoke
+  `docker-smoke__614731393__20261217_093108` completed on that commit.
+- 2026-12-17 09:31 UTC: dispatched as `99zf-hiding-screen.yaml`, queue `runs/queue__20261217_093144`; the eight Locust
+  runs first, every `run.json` on `b08f455` (clean), compiled. At update 1: 100-104 SPS, ETA ~2 h 40.
+
 ## Results
 
 ## Conclusion
