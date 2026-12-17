@@ -85,7 +85,7 @@ pytestmark = pytest.mark.skipif(
 def _downtown_game():
     cfg = MegaMekConfig(backend="sim", board=DOWNTOWN, rl_unit="Locust LCT-1V",
                         opponent_unit=["Hunchback HBK-4G"], randomize_start=True,
-                        max_game_rounds=30, enemy_reach_channels=True, seed=3)
+                        max_game_rounds=30, enemy_reach_channels=True, seed=3, max_bv_ratio=0)
     cfg.megamek_dir = "../megamek"
     env = MegaMekSimEnv(config=cfg)
     env.reset(seed=3)

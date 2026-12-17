@@ -223,9 +223,9 @@ def enemy_legal_moves(game) -> list[dict]:
     opp = game.opp_unit
     if opp.destroyed or not opp.deployed or not game.rl_moves_first or opp.immobile:
         return []
-    # the default search on a board with buildings (step_search off): T-760
-    return enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint,
-                           step_search=False)
+    # the enemy's RL list (on a board with buildings Java's step search, as
+    # the RL unit's: tests/test_other_unit_lists_java.py)
+    return enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
 
 
 def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredictor,
