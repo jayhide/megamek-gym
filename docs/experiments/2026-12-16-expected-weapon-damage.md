@@ -1,11 +1,11 @@
 # ExpectedDamage reward with each weapon's expected damage on a hit (D-025)
 
-> **Bottom line** — *ExpectedDamage reward: static vs expected weapon damage* · kind `diagnostic` · verdict `in-progress`
+> **Bottom line** — *ExpectedDamage reward: static vs expected weapon damage* · kind `diagnostic` · verdict `measured`
 > **Q:** How far does the expected-damage reward term move if each weapon's full-rack / short-range damage becomes its expected damage on a hit?
-> **A:** Running.
+> **A:** A per-unit rescale, not a reorder: term x0.79 Trebuchet, x0.93 Jenner, >=0.995 Preta and controls; candidate argmax moves on <=1.9 % of decisions. Rule: user decision (unit factors differ).
 
-Date: 2026-12-16 · Status: in-progress
-Git: megamek-gym `8afd64c` (branch `d025-weapon-damage`, measured from a clean worktree), megamek not used (no JVM)
+Date: 2026-12-16 · Status: concluded 2026-12-16
+Git: megamek-gym `8afd64c` (sim; design committed `e70ddc8` before any number was read; branch `d025-weapon-damage`, measured from a clean worktree), megamek not used (no JVM)
 
 ## Background
 
@@ -101,8 +101,86 @@ the cell's (one-sided by range).
 
 ## Runs
 
+All measured on 2026-12-16 from the worktree at `8afd64c` (compiled pathfinder, fingerprint `d7c9b24c`), as
+workstation jobs (`ws.py run --label d025`, two at a time, ~2-3 min per cell). Records:
+`runs/analysis/d025/<cell>.jsonl` (per game: every step's terms by side and weapon kind, the candidate
+terms of the ordering games), `<cell>.log`, `summary.json` (`expected_damage_probe.py summarize`). 100
+games per cell, env seeds 1-100, greedy; ordering in games 1-20. The script's static term equalled
+`ExpectedDamageReward.compute` on every step (it raises otherwise). The Desert cells failed once on the
+board lookup (no `--megamek-dir`; option added) and were rerun; no other failure.
+
 ## Results
+
+Term = the reward component as paid (damage / 20). Δ = expected-damage term - static term. c = least-squares
+factor through the origin, resid = mean |expected - c x static| / mean |static|. Ordering: decisions with
+static terms of the candidates more than 0.01 apart ("qual."); argmax changed = the static argmax is no longer
+an argmax of the expected term; flips = share of candidate pairs (static gap > 0.01) whose order reverses.
+
+| Cell | steps | mean \|static\| | mean Δ | mean \|Δ\| | c | resid | episode sum static -> expected | qual. decisions | argmax changed | flips | Kendall τ p10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Trebuchet mirror, Woodland | 1,020 | 0.435 | -0.082 | 0.090 | 0.793 | 1.9 % | 4.09 -> 3.25 | 186 | 1 (0.5 %) | 0.75 % | 0.94 |
+| Trebuchet mirror, Desert | 1,212 | 0.268 | -0.050 | 0.056 | 0.794 | 2.3 % | 2.95 -> 2.34 | 216 | 4 (1.9 %) | 1.00 % | 0.96 |
+| Jenner mirror, Woodland | 968 | 0.227 | -0.004 | 0.023 | 0.933 | **10.7 %** | 1.58 -> 1.55 | 200 | 3 (1.5 %) | 0.78 % | 0.92 |
+| Preta mirror, Woodland (new Princess) | 1,529 | 0.262 | -0.000 | 0.000 | 0.999 | 0.2 % | 3.07 -> 3.06 | 316 | 2 (0.6 %) | 0.02 % | 1.00 |
+| Preta mirror, Desert | 2,159 | 0.093 | -0.000 | 0.000 | 0.999 | 0.4 % | 1.25 -> 1.25 | 354 | 2 (0.6 %) | 0.14 % | 1.00 |
+| Preta vs Hunchback, Woodland | 1,882 | 0.281 | -0.002 | 0.002 | 0.995 | 1.1 % | 5.05 -> 5.01 | 415 | 3 (0.7 %) | 0.17 % | 1.00 |
+| Hunchback vs Preta, Woodland | 1,008 | 0.388 | +0.003 | 0.003 | 0.998 | 0.9 % | 3.07 -> 3.11 | 205 | 0 | 0.06 % | 1.00 |
+| Hunchback mirror, Woodland (control) | 1,004 | 0.391 | 0.000 | 0.000 | 1.000 | 0.0 % | 3.58 -> 3.58 | 167 | 0 | 0.00 % | 1.00 |
+
+By side, damage points per firing step (P(hit)-weighted, static -> expected):
+
+| Cell | RL -> enemy | enemy -> RL |
+|---|---|---|
+| Trebuchet Woodland | 12.36 -> 9.87 (0.799) | 4.22 -> 3.37 (0.799) |
+| Trebuchet Desert | 9.49 -> 7.57 (0.798) | 4.58 -> 3.66 (0.799) |
+| Jenner Woodland | 6.64 -> 6.33 (0.953) | 2.89 -> 2.65 (0.917) |
+| Preta Woodland | 7.43 -> 7.42 | 2.90 -> 2.89 |
+| Preta Desert | 4.47 -> 4.46 | 3.30 -> 3.29 |
+| Preta vs Hunchback | 6.55 -> 6.51 | 1.18 -> 1.18 |
+| Hunchback vs Preta | 9.55 -> 9.55 | 2.85 -> 2.79 |
+| Hunchback mirror | 11.54 -> 11.54 | 4.37 -> 4.37 |
+
+- **Trebuchet: a clean 0.80 rescale of both sides.** Its SRM 6s make up ~60 % of each side's static expectation
+  (Woodland: cluster 7.46 of 12.36 RL, 2.54 of 4.22 enemy) and share the Medium Lasers' range brackets, so the
+  whole term scales by the cluster factor 0.667 on that share; the residual is 2 %. Every range band moves the same
+  way (Woodland Δ term -0.10 / -0.14 / -0.06 at 1-3 / 4-6 / 7-9 hexes, 0 beyond 9 where nothing fires).
+- **Jenner: small, but not a pure rescale.** Its SRM 4 is 14 % of its own side's static expectation and 24 % of
+  the enemy's (the RL unit's fire plan leaves the SRM out more often), so the two sides shrink by different
+  factors (0.953 / 0.917) and the residual is 10.7 % of a small term (mean |Δ| 0.023 per step, 0.17 per
+  episode).
+- **Preta: only beyond 9 hexes, where little fires.** The Snub-Nose PPC's 8 / 5 applies at 10-13 / 14+ hexes:
+  83 of 1,529 Woodland steps and 167 of 2,159 Desert steps, with Δ term -0.006 and -0.000 there. In the
+  asymmetric pairings the change is one-sided, as expected: only the Preta's side moves (Preta vs Hunchback 10-13
+  hexes: -0.50 points of the RL's own damage, Δ term -0.025 on 135 steps; Hunchback vs Preta: +0.013 there).
+- **Range: no band points the other way** to its cell's mean Δ.
+- **Ordering:** at most 1.9 % of decisions (Trebuchet Desert, 4 of 216) have a different best candidate by the
+  term, at most 1.0 % of candidate pairs reverse, Kendall τ median 1.00 in every cell.
+- **AMS not exercised**: no trained pairing fires SRMs at the Preta; there the expected term would also take the
+  AMS's -4 on one missile attack.
 
 ## Conclusion
 
+The correction is a **per-unit rescale of the term, not a reordering**: x0.79 for the Trebuchet, x0.93 (with a
+10.7 % non-rescale residual on a small term) for the Jenner, x0.995-1.0 for the Preta and the controls; the term's
+preferred move changes on at most 1.9 % of decisions. The hypothesis held (predicted ~0.80 / ~0.90 / ~1.0, argmax
+unchanged on >= 95 %).
+
+Decision rule: no cell is ordering-material, but the **user-decision branch fires** on two of its clauses: the
+factors differ across units by 0.21 (> 0.15: Trebuchet 0.79 against 1.0 on the Preta / Hunchback cells) and the
+Jenner's residual is 10.7 % (> 10 %). Both read as size, not direction: each specialist trains on its own
+pairing, so a per-unit factor acts as a change of that unit's normalizer (Trebuchet 20 -> ~25), i.e. a ~20 %
+lighter damage term against win / loss, cover and location destruction for the Trebuchet only. The reward-shaping
+entry found that shifting weight toward win / loss hurts monotonically
+([2026-09-02](2026-09-02-reward-shaping.md)), so the uncorrected rescale is not known to be harmless.
+
+For the user: (a) **keep the reward as it is** (the static field is what Java's observation carries; the term's
+preferred moves barely change), or (b) **adopt the expected damage with the next retrain** as a correctness
+change of the reward, which by these numbers is mostly a Trebuchet reweighting; a training arm on the Trebuchet
+mirror would be the only way to see whether that reweighting matters. Recommendation: (a) for now; if (b), fold
+it into the batched retrain rather than giving it its own arm, since the ordering-level change (<= 2 % of
+decisions) is below what a 2-seed arm can resolve.
+
 ## Next steps
+
+- None queued. If the user picks (b): one switch (`expected_damage_on_hit` or similar) in `reward.py`, sim-first,
+  and the AMS case (the target's AMS on one cluster attack) worked out with it.
