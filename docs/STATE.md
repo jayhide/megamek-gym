@@ -7,11 +7,11 @@ Last updated: 2026-12-16.
 ## Box
 
 - Running D-028 since 2026-12-16 21:03 UTC on master `f75a1c2` (deployed 21:01, compiled pathfinder, smoke ok): `99ze-known-reply-np.yaml`, `runs/queue__20261216_210309`, known reply (kzero) vs reach on Locust / Preta Woodland, Trebuchet Desert and the Hunchback Desert anchor × 2 seeds against the new Princess, 16 runs + 32 chained evals, 8 lanes. First SPS: Locust kzero 85, Preta reach 140; ETA ≈ 11:00–11:30 UTC 2026-12-17. Close-out: apply the decision rule in the [entry](experiments/2026-12-16-known-reply-new-princess.md). The director session of 2026-12-16 watches it; if that session is gone, check `box_status.py --brief` by hand.
-- **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
+- **RAID rebuilding:** the failed `nvme0n1` was replaced on 2026-12-17 (01:57 UTC), the queue resumed by itself, the user added the new disk at 02:04 UTC; `md2` is whole about 04:40 UTC. `nvme1n1` SMART is clean. Then `runs/BOX_ALERT.txt` on the box can be deleted.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box file: D-030 (no-contact cost on the new recipe, six Desert mirrors), after D-028 closes.
+- Nothing for the box. Next box file: D-030 as a screen of short parallel runs (no-contact cost variants on the new recipe, Desert mirrors; user, 2026-12-16: short and parallel before long runs), the winner confirmed at 3M, after D-028 closes.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -27,7 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
-- `recollect-p3`: corpora, breach, building, skid, water and physical sets from the new Java; in progress, needs a review if sim code changes.
+- `recollect-p3`: 12 of 13 sets from the new Java, tests and data only (nothing under `megamek_gym/`); done, under independent review. Its five open differences are listed in its own TODO.
 - `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
@@ -37,13 +37,8 @@ Last updated: 2026-12-16.
 
 ## Waiting on the user
 
-2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
-3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
-4. Expected-melee charge on a firing-phase kill. Recommend: keep, i.e. no change (the user's argument, 2026-12-16: an expected reward charges what was likely before the dice; dropping it lets the fire's dice back in). No training run ever compared the two.
-5. `target_kl` reads the last minibatch (recommend: keep).
-6. The 6M training budget: the user prefers discouraging hiding to longer training (2026-12-16); stays 3M, D-030 tests the no-contact cost on the new recipe.
+Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
+
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
-8. Roadmap after melee; Downtown retrain timing.
-12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
