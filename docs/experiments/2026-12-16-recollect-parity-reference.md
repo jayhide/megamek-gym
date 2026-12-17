@@ -140,6 +140,54 @@ start command, `runs/outcome_parity/javaref-6463b6e96d/start.sh [lanes]` (defaul
 game, every `jvm_check` ok, forced-withdrawal-off lines in all 145 games then stored. Expected: the 12 flagged groups
 by about 18:10, everything by about 23:40 on an otherwise quiet workstation.
 
+## Finished: the data checks (23:16, before any use)
+
+13,200 / 13,200 games in 8.09 h, `progress.log` without a FAILED line, 0 jvm-check failures. Checked over every record
+(`scratchpad/parity/check_data.py`, read-only on the run directory):
+
+- **Games per cell**: all 61 cells hold exactly seeds 0..N-1 of `plan.json`'s count (400 / 200 / 100), no seed twice
+  in a file, no `error` record, every record `backend` java.
+- **Commit and switches**: all 16 `meta.json` runs say megamek `6463b6e96d`, driver `945e949`, `forced_withdrawal`
+  false, "Total Warfare", no `--java-forced-withdrawal` in an argv; every record's `jvm_check` ok with
+  `tw_game_start` 1, `princess_joined` 1 in all 9,600 Princess games and 0 in all 3,600 dual games, a
+  forced-withdrawal-off line in every Princess game; every `collected` stamp inside 15:10-23:17 of 2026-12-16.
+- **Terminal outcomes**: outcomes WIN 4,367 / LOSS 7,155 / DRAW 1,678, `reported_outcome` equal to `outcome` in all;
+  1,513 capped games, all ending in round 40 (as the old Java's capped games); every uncapped WIN has the opponent
+  out and the RL unit alive, every LOSS the reverse, every uncapped DRAW both out.
+- **Repeated game contents**: 307 records share their whole trace / sides / rolls with another seed of the same
+  file, 271 of them one-round games: the RL unit running from (13,0) on Downtown, failing its pavement PSR and
+  skidding off the board (`pushed`), the same in old Java (`destroyed_other` there: 8-25 per old cell); 14 are
+  capped games without a shot. Not copies: 5 contents repeat across files (Princess and dual arm, same skid).
+
+## How a group is judged (written before the gate ran on the new reference)
+
+- The gate's own rule, unchanged: per group and quantity (WIN / LOSS / DRAW / CAP) the gap sim - Java in points,
+  start pairs pooled with equal weights, **flagged** at |z| >= 2.58 and |gap| >= 3; MOVED at |gap - accepted| >= 5.
+  The verdicts against `parity_accepted.json` stay old-Java readings until it is re-recorded (not here): what this
+  entry reads is the flag against the **new** Java.
+- Uncertainty: the SE of a gap is |gap| / |z| (the gate's variance); a Java move (new - old Java share) has
+  SE sqrt(var_old + var_new) and counts at |z| >= 2.58.
+- Both references are read on the same tree and the same sim seeds (the gate run twice, `--out` kept; the old one
+  only for this comparison).
+- A group flagged against the new Java is **explained** only when an open `docs/TODO.md` line names a mechanism, the
+  per-game quantities (ending class, rounds, falls, pushes off the board, damage before the last round) put the
+  difference where that mechanism acts, and the size it could move is at least the gap; otherwise
+  **unexplained**, ranked by size.
+
+**Predictions** (from the old-Java gate on 30bc6b6a2a and the cause recorded for each move: the sim's Princess /
+fire-control ports follow the new Java, so the new Java should have moved the same way):
+
+1. Princess Downtown Preta and Trebuchet (DRAW / CAP +12 to +15 against old Java): the new Java caps more often
+   too; DRAW / CAP gaps fall below 7 points. Of all 12, these two are the likeliest to stay flagged (Downtown has
+   the open RL-list gaps T-741 / T-008 / T-234).
+2. Princess Downtown Locust, UrbanMech; Woodland Preta, UrbanMech: not flagged.
+3. Dual Jenner BattleForce 2 (WIN +10.2): the new Java's fire control has T-212 / T-340 too; WIN gap below 5, not
+   flagged.
+4. The other five MOVED groups (Downtown Hunchback, both parking cells, Woodland Trebuchet, BattleForce 2 UrbanMech):
+   not flagged.
+5. Overall: at least 9 of the 12 not flagged against the new Java; 0 to 3 of the other 21 groups become flagged
+   (upstream Princess changes not ported yet, T-330..T-340 open lines).
+
 ## Next (not in this entry's scope)
 
 1. When `status` shows 13,200 / 13,200 and `progress.log` no FAILED line (otherwise restart to fill the gaps):
