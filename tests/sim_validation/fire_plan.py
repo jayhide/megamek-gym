@@ -330,6 +330,9 @@ def _compare_to_hit(result: PlanResult, where: str, fr: dict, me, en, board, los
     java = [w for w in fr.get("rl_weapons", []) if w["weapon_name"] != "Anti-Missile System"]
     order = me.template.weapon_fire_order
     if len(java) != len(order):
+        # (validator audit 2026-12-17: was a silent return, never taken)
+        result.tn_errors.append(f"{where}: Java reports {len(java)} weapons, the sim's "
+                                f"fire order has {len(order)}")
         return
     for jw, wi in zip(java, order):
         if not jw.get("can_fire") or jw.get("impossible"):
@@ -337,6 +340,11 @@ def _compare_to_hit(result: PlanResult, where: str, fr: dict, me, en, board, los
         w = me.template.weapons[wi]
         sim_tn = firing.compute_to_hit(me, en, w, board, los_table)
         if sim_tn is None:
+            # Java can fire it; the sim tries every twist, so it must too
+            # (validator audit 2026-12-17: was a silent skip, never taken)
+            result.tn_errors.append(
+                f"{where}: {w.name} ({me.x},{me.y})->({en.x},{en.y}) impossible in the sim, "
+                f"Java to-hit {jw['to_hit_value']} [{jw.get('to_hit_desc', '')}]")
             continue
         result.tn_compared += 1
         if sim_tn != jw["to_hit_value"]:
