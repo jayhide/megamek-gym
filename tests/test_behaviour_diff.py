@@ -242,7 +242,8 @@ def test_cli_no_op(tmp_path):
     report): HEAD's sim against itself on one cell, two families: nothing changes,
     exit 0. Skipped when the working tree's sim differs from HEAD's."""
     dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--",
-                            "megamek_gym", "tests/sim_validation"],
+                            "megamek_gym", "tests/sim_validation",
+                            ":(exclude)*.swp"],     # an editor's swap file is no sim change
                            capture_output=True, text=True).stdout.strip()
     if dirty:
         pytest.skip("uncommitted sim changes: HEAD is not the working tree")
