@@ -40,8 +40,9 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Observation
 
-- **D-010** Unit-state and executed-move planes (`unit_state_channels`, `dest_move_channels`): obs hides dry weapons, immobile, the enemy's finished move and the executed move's TMM / fall risk. *Next:* dispatch the prepared 2 x 2 factorial `configs/queue_unit_state_1217.yaml` (32 x 1M, ~63 lane-h) after merging `d010-state-block`. [entry](2026-12-17-unit-state-block.md)
+- **D-010** Unit-state and destination-move planes (`unit_state_channels`, `dest_move_channels`): obs hides dry weapons, immobile, the enemy's finished move and each destination's best TMM over its facings. *Next:* dispatch the prepared 2 x 2 factorial `configs/queue_unit_state_1217.yaml` (32 x 1M, ~63 lane-h) after merging `d010-state-block`. [entry](2026-12-17-unit-state-block.md)
 - **D-011** Pilot hits and unconscious per unit in the observation: built as part of D-010's `unit_state_channels` (pilot hits / 6, immobile). *Next:* read with D-010's factorial; close with it. [entry](2026-12-17-unit-state-block.md)
+- **D-032** Per-facing destination planes: `dest_move_channels` shows each hex's best TMM over its facings (facings disagree on 5-57 % of hexes) and nothing tells the facing head which facing gets it. *Next:* if D-010 adopts or mixes `dm`, one per-facing arm on Jenner Woodland x two seeds at 1M (~6 lane-h). [entry](2026-12-17-unit-state-block.md)
 
 ### Reward
 

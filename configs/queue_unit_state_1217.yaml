@@ -1,5 +1,5 @@
 # D-010 / D-011 unit-state factorial (docs/experiments/2026-12-17-unit-state-block.md). Inbox name 99zh-unit-state.yaml.
-# Written by tools/analysis/unit_state_configs.py: do not edit by hand.
+# Written by tools/analysis/unit_state_configs.py --no-contact none: do not edit by hand.
 # 4 mirrors x 4 arms (ctl, us, dm, both) x seeds 9401 / 9402 = 32 runs of 1,000,000 steps,
 # each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 96 commands, longest cells first.
 runs:

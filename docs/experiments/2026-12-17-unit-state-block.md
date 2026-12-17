@@ -1,7 +1,7 @@
 # Unit-state and destination-move blocks: does the policy play better shown the unit facts the observation leaves out?
 
 > **Bottom line** — *Unit-state / destination-move observation blocks (D-010, D-011)* · kind `experiment` · verdict `prepared`
-> **Q:** Do 15 unit-state planes (dry weapons, pilot hits, immobile, enemy move) and 3 executed-move planes (TMM, attack mod, fall risk) raise W − L at 1M?
+> **Q:** Do 15 unit-state planes (dry weapons, pilot hits, immobile, enemy move) and 3 destination planes (best TMM over facings, attack mod, fall risk) raise W − L?
 > **A:** Prepared, not dispatched: 2 x 2 factorial on four mirrors x two seeds at 1M (32 runs, ~63 lane-h, ~8 h on 8 lanes), queue `configs/queue_unit_state_1217.yaml`.
 
 Date: 2026-12-17 · Status: prepared, not dispatched (branch `d010-state-block`)
@@ -13,8 +13,8 @@ observation is byte-identical, below); megamek unchanged (no Java).
 Directions D-010 and D-011 (merged here: one observation-layout bump). The observation leaves out unit facts the
 rules make decisive: which weapons are out of ammunition, whether a unit is shut down or its pilot unconscious,
 how many pilot hits it has, and, on rounds where the enemy moved first, how it moved (its target movement modifier
-and whether it can still fire). Per destination it shows the cheapest move's MP and the worst move's fall risk,
-not the move the action actually executes. **Does the policy play better when shown these facts as board planes?**
+and whether it can still fire). Per destination it shows the cheapest move's MP and the worst move's fall risk
+over every move to the hex, executed or not, and no attacker modifier. **Does the policy play better when shown these facts as board planes?**
 All are rules facts that hold against any opponent; none encodes Princess's decision procedure.
 
 Not a "no change" prediction: the UrbanMech runs dry in 44–53 % of its decisions on three boards and the network
@@ -55,10 +55,10 @@ choice decision. Ranges over each unit's cells (% of choice decisions unless "ga
 | of which shutdown | 0–0.2 | 0–0.1 | 0–0.1 | 0.1–0.2 | 0 | 0–0.1 |
 | enemy moved before RL (% of moves-second) | 23–48 | 34–51 | 89–98 | 96–97 | 90–95 | 53–76 |
 | ... and jumped | 10–24 | 0 | 7–29 | 0 | 0 | 0 |
-| dest: executed TMM ≠ TMM of the hex's min-MP | 91–94 | 49–77 | 74–86 | 70–82 | 54–89 | 53–88 |
-| dest: executed TMM ≠ TMM of straight-line distance | 91–94 | 5–13 | 57–75 | 54–62 | 21–40 | 13–35 |
+| dest: plane TMM (best over facings) ≠ TMM of the hex's min-MP | 91–94 | 49–77 | 74–86 | 70–82 | 54–89 | 53–88 |
+| dest: plane TMM ≠ TMM of straight-line distance | 91–94 | 5–13 | 57–75 | 54–62 | 21–40 | 13–35 |
 | dest: TMM varies across the hex's facings | 21–46 | 5–13 | 40–57 | 50–56 | 20–38 | 13–35 |
-| dest: executed move is a jump | 91–94 | 0 | 20–48 | 0 | 0 | 0 |
+| dest: some facing's executed move is a jump | 91–94 | 0 | 20–48 | 0 | 0 | 0 |
 | dest: fall risk ≠ ch 30 | 0 | 0–0.1 | 0.4–5.8 | 0.1–8.6 | 0–1.6 | 0–0.7 |
 
 Moves-second decisions are 47–51 % everywhere (moves-first decisions carry no enemy move facts by design).
@@ -86,28 +86,39 @@ is a constant on all hexes (the destination head reads per-hex features only).
 | 9–11 | enemy 1 | moved before the RL unit this round (1), its TMM / 6 (hexes moved, jump +1, skid +2, sprint −1), its attacker modifier / 4 (walk 1, run 2, jump / skid 3, sprint 4 = cannot fire) |
 | 12–14 | enemy 2 | the same |
 
-An absent or destroyed slot is all zero; moves-first decisions leave 9–14 zero. Zero means "nothing known", so an
-unseen enemy (fog of war, Future Goal 8) is a zero slot without a layout change.
+An absent or destroyed slot is all zero; moves-first decisions leave 9–14 zero. An unseen enemy (fog of war, Future
+Goal 8) could be written as a zero slot without a layout change, **but a zero slot cannot be told from a healthy enemy
+with full ammunition and no pilot hits that has not moved yet**: fog of war needs a presence / staleness plane per
+slot (or the location planes' own absence) to separate "unknown" from "known to be zero".
 
-`dest_move_channels` (3; `observation.dest_move_values`): per destination hex, of the moves the env's (hex, facing)
-lookup executes there (`build_hex_move_lookup`; with `jump_mode: action` the ground mode's) the one with the largest
-TMM, then fewest MP, then lowest facing: its TMM / 6, attacker modifier / 4 (stand 0, walk 1, run 2, jump 3, sprint
-4), fall risk (1 − success probability). Zero off the reachable set.
+`dest_move_channels` (3; `observation.dest_move_values`): per destination hex, **the best case over the hex's
+facings**, not the move a given action executes: of the moves the env's (hex, facing) lookup executes for the hex's
+six facings (`build_hex_move_lookup`; with `jump_mode: action` the ground mode's) the one with the largest TMM, then
+fewest MP, then lowest facing: its TMM / 6, attacker modifier / 4 (stand 0, walk 1, run 2, jump 3, sprint 4), fall
+risk (1 − success probability). The facings disagree on TMM on 5–57 % of hexes (sizing; Jenner Woodland 52–55 %), and
+the planes do not say which facing gives the value. Each facing's own values are the modifiers its move leaves the
+unit with (`observation.planned_move_facts`; the realized-move test below), stand-up rule included: a prone unit with
+1 run MP that gets up moves as a run (`game_movement._stand_movement_type`, Java `MoveStep.compileIllegal`). Zero off
+the reachable set.
 
 ### Design decisions and rejected alternatives
 
 - **Board planes, not base scalars:** a base scalar never reaches the destination head (above).
 - **Damage share, not per-weapon dry flags** (7 x 3 more planes): what the fight depends on is how much of the
   unit's firepower is gone; weapon identity is already in the base block.
-- **Executed move, one per hex, not per-facing planes** (6 x): 6 x the planes for a fact that varies across facings
-  on 5–57 % of hexes; the hex's best executed TMM is what the destination choice needs, the facing head sees the rest.
+- **Best case per hex, not per-facing planes** (6 x): 6 x the planes; the hex's best TMM over its facings is what
+  the destination head can use. The cost: on the hexes where facings disagree the chosen facing may not get that
+  TMM, and nothing in the facing head's input varies by facing (`agent.py:168-170`: encoder features at the chosen
+  hex, the base features and the mode), so the per-facing difference is not shown anywhere. A per-facing variant is
+  follow-up D-032.
 - **Largest-TMM representative, not min-MP** (what ch 14 does): min-MP hides the hex's best defensive option;
   a seeded min-MP variant is caught by the tests.
 - **`range_quality` left as is** (dry weapons still count): making it ammo-aware changes a reward-shared function and
-  every existing checkpoint's channels 19 / 25 / 28; the new plane adds the fact without moving anything. T-886.
-- **No "seen" plane:** zero is "nothing known", the location planes say where a unit is.
+  every existing checkpoint's channels 19 / 25 / 28; the new plane adds the fact without moving anything. T-889.
+- **No "seen" plane yet:** in today's fully observed game every slot is known; the plane fog of war needs (above)
+  is left to that goal.
 - **Reply planes untouched:** `reply.representative_moves` (facing to the enemy, ground over jump, lowest MP) is not
-  the executed lookup move either (T-887); changing it would change kzero's values.
+  the executed lookup move either (T-890); changing it would change kzero's values.
 
 ### Incidental behaviour changes
 
@@ -120,19 +131,33 @@ TMM, then fewest MP, then lowest facing: its TMM / 6, attacker modifier / 4 (sta
   Hunchback Desert, default Jenner, jump-action Jenner, Locust 1v2 BattleForce 2); `game_hash.py check` IDENTICAL on
   both reference files (320 + 88 games).
 
-## Tests (`tests/test_unit_state_block.py`, 45)
+## Tests (`tests/test_unit_state_block.py`, 51; `tests/test_policy_inputs.py` +1)
 
 Written before the encoder. Config / legacy / YAML; layout and the prefix property (blocks on = the old
 observation plus planes); the fact functions on records; seeded games (UrbanMech, Jenner Woodland, Hunchback
-Desert) against an independent recomputation (Total Warfare TMM table written out, executed move per facing from
-the env lookup) with coverage floors (moves-first and moves-second decisions; enemy jumped and executed jumps on the Jenner; RL dry, enemy dry and enemy pilot hit on the UrbanMech) and seeded-error
+Desert) against an independent recomputation (Total Warfare TMM table written out, each facing's executed move from
+the env lookup, best case per hex) with coverage floors (moves-first and moves-second decisions; enemy jumped and executed jumps on the Jenner; RL dry, enemy dry and enemy pilot hit on the UrbanMech) and seeded-error
 controls (jump bonus dropped, min-MP representative, move state leaking into moves-first, slots swapped: each
 caught); stored Java records: unit facts from `java_corpus_states` (Java weapons matched by name + location, dry from
 the template's bin order, since Java has no per-weapon flag), enemy move facts from the stored physical and sprint
 games (`moved` read as movement type), destination planes from Java's legal list vs the sim's on 288 states (equal
 wherever the corpus comparator calls the lists equal); T-083 round trip with the blocks; off values change nothing;
 the blocks change neither play nor reward; speed (env rollout ≤ 1.15 x, measured 1.0–1.1 x; PPO minibatch 0.36 s
-at 40 / 55 / 58 channels); a train + eval subprocess; the prepared queue.
+at 40 / 55 / 58 channels); a train + eval subprocess; the prepared queue for each `--no-contact` choice.
+
+Added after review: **realized moves** (`TestRealized`): random play, for the chosen (hex, facing) the planned TMM /
+attacker modifier against the unit's own after its move is executed (`Game._move_rl` wrapped; falls, skids, refused
+steps and failed stand-ups excluded), Jenner and UrbanMech Woodland, Hunchback Desert and Locust Woodland with
+`allow_sprint` (sprint coverage floor), and the reviewer's Jenner seed 1 prone stand-up with 1 run MP (floor on that
+case). Before the fix it failed on that case (planned walk, realized run: `(9, 3, 3)`) and one more stand-up; after,
+none. **Java movement types** (`test_planned_type_equals_java_movement_type`): `planned_movement_type` on Java's own
+moves equals Java's `getLastStepMovementType` on every move of the stored building and round-end observations
+(11,377 moves, 2,241 of a prone unit; no sprint in them: sprint is checked by the realized test). **Plane names**
+(`test_policy_inputs.py::test_input_segments_name_the_new_planes`): each name `input_segments` gives the known flag,
+the contact counter and the new blocks equals its fact read from the game, with each 1v1 plane nonzero at least once
+(fall risk from Jenner BattleForce 2 games, immobile by injection on each side in turn). Seeded errors now caught:
+sprint attacker modifier 4 -> 2, sprint TMM −1 dropped, sprint typed as run, the stand-up rule removed, five
+unit-state name swaps and a destination name swap.
 
 ## Experiment (prepared, not dispatched)
 
@@ -148,16 +173,22 @@ pinned by `test_queue_configs`):
 | `both` | both | 58 |
 
 **Known reply:** on (zero fill), because the retrain recipe of 2026-12-16 carries it (`STATE.md`, T-260 lean keep) and
-the blocks are measured on top of what they would join; the Trebuchet `ctl` is D-030's `ctl` config (test-pinned),
-so a recipe change there moves both screens alike.
+the blocks are measured on top of what they would join. The Trebuchet `ctl` has D-030's screen `ctl` config
+(test-pinned), but **its D-030 runs cannot stand in for it**: the sim changed since that screen's commit `b08f455`.
+
+**No-contact charge:** D-030's 3M confirmation (on the box) decides whether `nc` or `grace` joins the recipe.
+`unit_state_configs.py --no-contact none | nc | grace` rewrites every config and the queue file with that charge in
+every arm (D-030's own keys, imported from `hiding_screen_configs.ARMS`; the tag is in every run name and the queue
+header; `--check` and the queue test follow the header). Committed as `none`. With `grace` every arm gets one more
+plane (the contact counter, before the unit-state block). The rule below is read the same way whichever charge is in.
 
 **Cells** (from the sizing): **UrbanMech Woodland** (dry weapons both sides, executed jump on 94 % of hexes: both blocks'
-largest case), **Jenner Woodland** (executed TMM ≠ min-MP TMM 86 %, jump on 48 %, enemy jumps), **Hunchback Woodland**
+largest case), **Jenner Woodland** (plane TMM ≠ min-MP TMM 86 %, a jump executed on 48 % of hexes, enemy jumps), **Hunchback Woodland**
 (dry 5–7 %, enemy pilot hits 32 %), **Trebuchet Desert** (no dry weapons, enemy pilot hits 36 % / 72 % of games:
 pilot facts alone, and the null check for the dry-weapon planes). Seeds 9401 / 9402. 4 x 4 x 2 = **32 runs + 64
 chained evals** (2 x 1,000 greedy games, eval seeds 1 / 2), longest cells first.
 
-**Cost:** 62.6 lane-h, ~7.8 h wall on 8 lanes (`unit_state_configs.py --estimate`). Hours per 1M: Trebuchet Desert
+**Cost** (no charge; `nc` the same, `grace` + one plane): 62.6 lane-h, ~7.8 h wall on 8 lanes (`unit_state_configs.py --estimate`). Hours per 1M: Trebuchet Desert
 1.72 (D-030 ctl kzero, measured); Woodland cells from the `sb1202` 3M hours / 3 x the new-Princess + kzero factor D-030
 measured on Desert for the same unit (Hunchback 1.18, UrbanMech 1.62) or the four-unit mean (Jenner 1.58):
 Jenner 2.66, Hunchback 1.22, UrbanMech 1.20; arm slowdown 5–8 %; evals 3–6 min. The Woodland rates are
@@ -183,20 +214,30 @@ change of input, not of objective). If the screen is inconclusive the step is 3M
 
 W − L per run pooled over its two 1,000-game evals. Main effect of a key = mean of the 16 runs with it − mean of the
 16 without (pooled over cells, equal weight); per-cell effect = the same over that cell's 8 runs. Expected noise:
-training-seed spread ≈ 3.1 W − L per run (`sb1202` seed pairs; D-030 quotes ±2.4 on the Trebuchet, larger on the hiding cells), so SE ≈ 1.1 for a main effect, ≈ 2.2 for a
-cell effect.
+**per-run SD ≈ 2.5 W − L** between training seeds: the reviewer's RMS difference of the 24 `sb1202` seed pairs is 3.5,
+the difference of two runs, so one run's SD is 3.5 / √2 ≈ 2.5 (the 3.1 first written here was taken as a per-run SD
+but is closer to a pair difference). So SE ≈ 0.9 for a main effect (2.5 · √(2/16)), ≈ 1.8 for a cell effect
+(2.5 · √(2/8)). *Pre-run change after review (2026-12-17, no result exists): the SD corrected, the cell guard
+re-derived from it (−4.4 -> −3.5, two cell SEs), the rule made exhaustive, step 2's wording.*
 
 0. **Validity.** 205 updates per run, deploy commit and compiled pathfinder in every `run.json`, 1,000 episodes per
    eval. A failed run is rerun before its cell is read.
-1. **Adopt a key** (recommend it as a recipe default to the user) if its main effect ≥ +2.0 (≈ 1.8 SE) and no cell
-   effect ≤ −4.4 (2 SE below zero).
-2. **Reject** if its main effect ≤ 0: the key stays opt-in, the direction closes.
-3. **Inconclusive** between: not adopted; if one or two cells carry ≥ +4, those cells x {ctl, key} x two seeds at
-   3M (≈ 15–25 lane-h) is the follow-up; otherwise closed as no measurable effect at this budget.
-4. **Interaction.** If `both` − (`us` + `dm` − `ctl`) ≤ −3 pooled (the blocks hurt together), adopt only the key with
-   the larger main effect.
-5. A key adopted on `both`'s strength only, i.e. its main effect passes step 1 only with `both` included and its
-   single arm vs `ctl` is ≤ 0 pooled, is reported as inconclusive (step 3) instead.
+
+Each key is read on its own, by its main effect E and its worst cell effect C (most negative of the four):
+
+1. **Adopt** (recommend it as a recipe default to the user): E ≥ +2.0 (≈ 2.3 SE) and C > −3.5.
+2. **Mixed:** E ≥ +2.0 and C ≤ −3.5. Not adopted; the follow-up is the cell(s) with C ≤ −3.5 and the best cell x
+   {ctl, key} x two seeds at 3M, read by steps 1–4 on those cells.
+3. **Inconclusive:** 0 < E < +2.0. Not adopted; if one or two cells carry ≥ +4, those cells x {ctl, key} x two seeds
+   at 3M (≈ 15–25 lane-h) is the follow-up; otherwise closed as no measurable effect at this budget.
+4. **Reject:** E ≤ 0. The key stays opt-in, closed at this budget (1M, these cells).
+
+Steps 1–4 cover every (E, C). Two overrides, applied after them, can only move a key from 1 to 3:
+
+5. **Interaction.** If `both` − (`us` + `dm` − `ctl`) ≤ −3 pooled (the blocks hurt together) and both keys reached
+   step 1, only the key with the larger E is adopted; the other is read as step 3.
+6. **Not on `both` alone.** A key at step 1 whose single arm against `ctl` (pooled over cells) is ≤ 0 is read as
+   step 3.
 
 ## Runs
 
@@ -205,7 +246,10 @@ Not dispatched.
 ## Next steps
 
 - Dispatch `configs/queue_unit_state_1217.yaml` (inbox name `99zh-unit-state.yaml`) after merging the branch and
-  deploying it to the box.
-- T-886: `reward.range_quality` counts dry weapons as usable (affects reward shaping and planes 19 / 25 / 28).
-- T-887: the reply / known-reply ghosts use `reply.representative_moves`, not the move the action executes.
-- T-888: ch 14 / ch 30 report the cheapest MP / worst risk over moves the lookup never executes (B-177(4)).
+  deploying it to the box; first `unit_state_configs.py --no-contact <D-030's choice>` if it adds a charge.
+- T-889: `reward.range_quality` counts dry weapons as usable (affects reward shaping and planes 19 / 25 / 28).
+- T-890: the reply / known-reply ghosts use `reply.representative_moves`, not the move the action executes.
+- T-891: ch 14 / ch 30 report the cheapest MP / worst risk over moves the lookup never executes (B-177(4)).
+- D-032: per-facing destination planes (TMM / attacker modifier / fall risk of each facing's executed move, 6 x 3
+  planes, or a facing-dependent input to the facing head) if `dm` is adopted or mixed: the best case per hex hides
+  which facing gets it on 5–57 % of hexes. Cheapest step: one arm on Jenner Woodland x two seeds at 1M (≈ 6 lane-h).
