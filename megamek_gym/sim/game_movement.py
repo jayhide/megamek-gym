@@ -1954,6 +1954,17 @@ class MovementPhaseMixin:
                     "fell": True,
                     **stand_info,
                 }
+            # Up: Java's GET_UP step sets the entity not prone before the
+            # rest of the path is processed (``entity.setProne(false)``,
+            # MovePathHandler.java:3135), so a later step sees a standing
+            # unit and the move ends early only on a fall (``!wasProne &&
+            # entity.isProne()``, :5188-5194). Until T-950 the flag stayed
+            # set to the end of the move: a roof step's collapse check took
+            # the unit for a fallen one and stopped it there, prone.
+            unit.prone = False
+            stood_up = True
+        else:
+            stood_up = False
 
         if is_jump:
             # Jump moves: no mid-movement PSR (unit flies over terrain).
@@ -2041,9 +2052,12 @@ class MovementPhaseMixin:
                 mp = unit.mp_used
                 unit.movement_type = ("none" if mp == 0 else "walk" if mp <= mp_before[0]
                                       else "run")
-                if unit.prone and refused["stood"] and not stays_down:
-                    unit.prone = False
-                    unit.movement_type = _stand_movement_type(unit, mp, mp_before)
+                if stood_up and not unit.prone:
+                    if refused["stood"]:
+                        unit.movement_type = _stand_movement_type(unit, mp, mp_before)
+                    else:
+                        # stopped before its GET_UP step: still down
+                        unit.prone = True
             return {
                 "entity_id": unit.entity_id,
                 "owner": unit.owner,
@@ -2091,8 +2105,7 @@ class MovementPhaseMixin:
         else:
             unit.movement_type = "run"
 
-        if unit.prone and unit.mp_used > 0 and not stays_down:
-            unit.prone = False
+        if stood_up and unit.mp_used > 0:
             if not move.get("is_sprint"):
                 unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
