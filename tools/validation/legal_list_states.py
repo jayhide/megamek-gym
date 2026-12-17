@@ -260,7 +260,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("build")
-    p.add_argument("--games", default=str(REPO / "runs" / "java_corpus" / "ce1c938d5f" / "games"))
+    p.add_argument("--games", default="/home/jhyde/projects/megamek-gym/runs/java_corpus/6463b6e96d/games",
+                   help="the corpus games (megamek 6463b6e96d since T-208 P3; ce1c938d5f before)")
     p.add_argument("--out", default=str(OUT))
     args = ap.parse_args(argv)
     return {"build": cmd_build}[args.cmd](args)
