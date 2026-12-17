@@ -1,11 +1,13 @@
-# T-208 parity part: re-collecting the parity gate's Java cells on the merged Java
+# T-208 parity part / T-581: the gate's Java cells re-collected on the merged Java, and read
 
-> **Bottom line** — *T-208 parity: the gate's 61 Java cells re-collected on 6463b6e96d* · kind `validation` · verdict `in-progress`
-> **Q:** Can the whole-game parity gate's Java reference be rebuilt on megamek 6463b6e96d, at a resolution that serves the gate, in one unattended run?
-> **A:** Running.
+> **Bottom line** — *Parity gate rebuilt on megamek 6463b6e96d: 2 groups differ* · kind `validation` · verdict `measured`
+> **Q:** Rebuilt on the merged Java, which whole-game parity groups still differ from current Java, and why?
+> **A:** 13,200 Java games, all checks pass. 11 of the 12 old-Java flags vanish; 2 of 33 groups flagged: Princess Trebuchet Downtown, dual UrbanMech BF2 (LOSS -8 each), mostly Java's auto-wake get-up loop (T-361, T-800).
 
-Date: 2026-12-16 · Status: in-progress (collection running)
-Git: megamek-gym `recollect-parity` (base `9f0a436`), driver pinned at `945e949`; megamek `6463b6e96d` (upstream `1ead294a6b` + RL bridge, Total Warfare pinned; read-only during the run)
+Date: 2026-12-16 / 17 · Status: concluded (accepted table not re-recorded: after review, on the integrated tree)
+Git: megamek-gym `recollect-parity` (collection base `9f0a436`, driver pinned at `945e949`; reference built and
+gate read at `f22eca2`, master `a8299a1` merged); megamek `6463b6e96d` (upstream `1ead294a6b` + RL bridge, Total
+Warfare pinned; read-only)
 
 ## Why
 
@@ -143,7 +145,7 @@ by about 18:10, everything by about 23:40 on an otherwise quiet workstation.
 ## Finished: the data checks (23:16, before any use)
 
 13,200 / 13,200 games in 8.09 h, `progress.log` without a FAILED line, 0 jvm-check failures. Checked over every record
-(`scratchpad/parity/check_data.py`, read-only on the run directory):
+(`runs/outcome_parity/gate-6463b6e96d/check_data.py`, read-only on the run directory):
 
 - **Games per cell**: all 61 cells hold exactly seeds 0..N-1 of `plan.json`'s count (400 / 200 / 100), no seed twice
   in a file, no `error` record, every record `backend` java.
@@ -188,12 +190,164 @@ fire-control ports follow the new Java, so the new Java should have moved the sa
 5. Overall: at least 9 of the 12 not flagged against the new Java; 0 to 3 of the other 21 groups become flagged
    (upstream Princess changes not ported yet, T-330..T-340 open lines).
 
-## Next (not in this entry's scope)
+## The reference and the gate (what was run)
 
-1. When `status` shows 13,200 / 13,200 and `progress.log` no FAILED line (otherwise restart to fill the gaps):
-   `parity_sources.json` gets `6463b6e96d` in `megamek_ok` and the new set directories in `sets` (one per
-   board / start pair / policy, arms and units from `plan.json`); the old sets move to `excluded` (old Java). Do not
-   list old and new sets together: the first set listed wins per seed, so a cell would mix old- and new-Java games.
-   A partial reference (the 12 flagged groups only) is possible by listing only their units per set.
-2. `outcome_parity.py reference build`, then, on a tree with the bridge port merged, the gate and, after review,
-   `gate --record --causes` (T-581).
+- `parity_sources.json`: `6463b6e96d` added to `megamek_ok` (the old fork's three commits kept, marked), the 10 set
+  entries of `javaref-6463b6e96d` listed, every old set moved to `excluded` (with the two timing samples).
+  `outcome_parity.py reference build`: 61 cells, 33 groups, 13,200 Java games, every source on `6463b6e96d`; the gate
+  plays 27,200 sim games. `merge_crew` is now false in every cell (every new record tells pilot from cockpit).
+- The gate, `--workers 4`, compiled pathfinder built from these sources, twice on tree `f22eca2`: on the old
+  reference (25,000 games, 699 s; the reading of 30bc6b6a2a again: the same 12 groups) and on the new one (27,200
+  games, 683 s). Output, per-game records and the analysis scripts (`compare.py`, `split.py`, `split2.py`,
+  `replay1.py`, `falls_probe.py`) in `runs/outcome_parity/gate-6463b6e96d/`.
+- Verdicts against `parity_accepted.json` (still recorded on the old reference, so `MOVED` / `BRANCH` there read
+  old-Java gaps): 2 BRANCH (dual UrbanMech BattleForce 2, Princess Trebuchet Downtown), 7 MOVED (dual Hunchback /
+  Jenner / Preta / Trebuchet Downtown, dual Trebuchet BattleForce 2, Princess Hunchback / Preta BattleForce 2: each
+  a move of the *Java* side, none flagged against the new Java), 24 ok.
+
+## Results: every group, sim - Java in points (SE)
+
+Old = the old fork's Java, new = `6463b6e96d`; same tree, same sim seeds (the old reference plays fewer seeds in
+some cells). Gap (SE); flagged in bold (old: against the old Java, new: against the new); "Java move" = new - old
+Java share (! at |z| >= 2.58).
+
+| group | WIN gap old -> new | LOSS gap old -> new | DRAW gap old -> new | Java move (W / L / D) | verdict |
+|---|---|---|---|---|---|
+| dual Hunchback BF2 | -6.7 (4.6) -> -1.2 (3.0) | +4.5 (4.5) -> +2.4 (3.0) | +2.2 (2.5) -> -1.1 (1.8) | -5.2 / +2.2 / +2.9 | ok |
+| dual Hunchback Downtown | +0.8 (4.3) -> -3.0 (2.9) | +2.8 (4.4) -> +1.8 (3.0) | -3.7 (4.2) -> +1.2 (2.7) | +3.5 / +0.7 / -4.2 | ok |
+| dual Jenner BF2 * | +10.2 (4.5) -> +2.0 (3.1) | -11.3 (4.5) -> -2.2 (3.0) | +1.2 (1.8) -> +0.2 (1.3) | +8.6 / -9.5 / +0.9 | ok |
+| dual Jenner Downtown | -2.5 (4.5) -> -7.2 (3.0) | +4.0 (4.5) -> +3.9 (3.0) | -1.5 (3.0) -> +3.4 (1.8) | +5.1 / -1.3 / -3.8 | ok |
+| dual Locust BF2 | +8.7 (4.4) -> +4.8 (3.0) | -6.7 (4.6) -> -6.0 (3.1) | -2.0 (2.8) -> +1.2 (1.7) | +4.7 / -2.2 / -2.4 | ok |
+| dual Locust Downtown | -1.0 (2.4) -> -2.6 (2.8) | -0.2 (2.5) -> -1.2 (2.9) | +1.2 (2.0) -> +3.8 (2.2) | +1.6 / +1.1 / -2.7 | ok |
+| dual Preta BF2 | -1.3 (2.5) -> +1.4 (3.1) | +0.9 (2.5) -> -2.1 (3.1) | +0.4 (0.8) -> +0.8 (0.9) | -2.8 / +3.4 / -0.6 | ok |
+| dual Preta Downtown | +7.2 (3.9) -> -1.9 (2.8) | -3.8 (4.5) -> +0.6 (3.0) | -3.3 (4.0) -> +1.2 (2.6) | +10.2 / -6.3 / -3.9 | ok |
+| dual Trebuchet BF2 | +4.7 (4.6) -> +0.1 (3.1) | -5.5 (4.6) -> +0.4 (3.0) | +0.8 (1.9) -> -0.5 (1.3) | +3.8 / -4.8 / +1.0 | ok |
+| dual Trebuchet Downtown | +0.8 (4.3) -> +0.0 (2.8) | +4.5 (4.5) -> -3.0 (3.0) | -5.3 (4.1) -> +3.0 (2.6) | -0.2 / +7.4 / -7.2 | ok |
+| dual UrbanMech BF2 | +0.6 (2.3) -> +3.2 (2.8) | +2.0 (2.4) -> **-8.2 (3.0)** | -2.6 (2.4) -> +5.0 (2.8) | -3.6 / +10.3! / -6.8 | **flagged** |
+| dual UrbanMech Downtown | -0.3 (2.3) -> -1.6 (2.8) | -1.4 (2.3) -> -1.0 (2.8) | +1.8 (2.4) -> +2.6 (3.0) | +2.1 / -0.8 / -1.2 | ok |
+| dual UrbanMech Woodland | +1.7 (2.8) -> +0.5 (2.8) | +3.8 (2.7) -> +0.8 (2.8) | -5.5 (3.0) -> -1.2 (3.0) | +1.2 / +3.0 / -4.2 | ok |
+| Princess Hunchback BF2 | -3.7 (3.5) -> +6.4 (2.9) | +4.2 (3.5) -> -6.9 (3.0) | -0.5 (1.3) -> +0.5 (1.0) | -10.8! / +11.7! / -0.8 | ok |
+| Princess Hunchback Downtown * | +0.7 (3.1) -> -4.1 (2.7) | -6.3 (3.4) -> +3.5 (3.0) | +5.7 (2.3) -> +0.6 (2.3) | +3.1 / -9.3 / +6.2 | ok |
+| Princess Hunchback Woodland | +1.2 (2.8) -> -1.5 (2.9) | -1.6 (2.9) -> -0.4 (2.9) | +0.4 (1.3) -> +1.9 (1.2) | +2.8 / -1.3 / -1.5 | ok |
+| Princess Jenner BF2 | +1.2 (3.2) -> -2.5 (2.8) | -1.0 (3.3) -> +2.2 (2.9) | -0.2 (1.4) -> +0.2 (1.2) | +2.6 / -2.1 / -0.5 | ok |
+| Princess Jenner BF2 park3-13 * | +8.5 (4.1) -> -1.5 (2.8) | -7.5 (4.0) -> +0.7 (2.8) | -1.0 (1.7) -> +0.8 (1.1) | +8.2 / -7.0 / -1.2 | ok |
+| Princess Jenner Downtown | -4.2 (2.9) -> -3.2 (2.5) | +4.3 (3.1) -> +6.4 (2.7) | -0.2 (1.4) -> -3.1 (1.5) | -1.1 / -1.9 / +3.0 | ok |
+| Princess Jenner Woodland | +1.5 (2.1) -> +0.1 (2.6) | -1.7 (2.1) -> -1.1 (2.7) | +0.1 (0.8) -> +1.0 (0.8) | +1.4 / -0.5 / -0.9 | ok |
+| Princess Jenner Woodland park6-5 * | -0.2 (3.7) -> -0.5 (2.6) | -2.8 (3.6) -> +0.2 (2.4) | +3.0 (1.5) -> +0.2 (1.2) | +2.2 / -4.0 / +1.8 | ok |
+| Princess Locust BF2 | +2.0 (2.6) -> +0.4 (2.2) | -2.3 (2.8) -> -2.1 (2.4) | +0.3 (1.3) -> +1.8 (1.0) | +0.8 / +0.3 / -1.1 | ok |
+| Princess Locust Downtown * | **-3.8 (1.3)** -> -0.6 (2.0) | +0.0 (1.6) -> +0.5 (2.7) | **+3.8 (1.3)** -> +0.1 (2.2) | -3.6 / +0.0 / +3.6 | ok |
+| Princess Locust Woodland | +0.0 (1.6) -> +2.2 (1.9) | -0.7 (1.7) -> -2.0 (2.1) | +0.7 (0.6) -> -0.2 (0.9) | -2.2 / +1.3 / +1.0 | ok |
+| Princess Preta BF2 | +0.0 (3.2) -> -2.0 (2.8) | -1.2 (3.2) -> +2.9 (2.9) | +1.2 (0.9) -> -0.9 (1.0) | +1.9 / -3.9 / +2.0 | ok |
+| Princess Preta Downtown * | -0.7 (2.2) -> +0.0 (1.8) | **-13.8 (3.4)** -> -1.4 (2.9) | **+14.5 (3.1)** -> +1.4 (2.8) | -0.7 / -12.5! / +13.2! | ok |
+| Princess Preta Woodland * | +5.2 (2.4) -> -1.2 (2.6) | **-6.5 (2.4)** -> +1.5 (2.6) | +1.3 (0.6) -> -0.2 (0.9) | +6.5 / -8.0! / +1.5 | ok |
+| Princess Trebuchet BF2 | -0.7 (3.5) -> +0.8 (3.0) | +0.5 (3.5) -> -1.4 (3.0) | +0.2 (1.4) -> +0.6 (1.2) | -2.5 / +2.7 / -0.2 | ok |
+| Princess Trebuchet Downtown * | +2.7 (3.0) -> +5.2 (2.5) | **-14.7 (3.4)** -> **-8.0 (3.0)** | **+12.0 (2.6)** -> +2.8 (2.5) | -3.8 / -7.2 / +11.1! | **flagged** |
+| Princess Trebuchet Woodland * | -1.0 (2.4) -> +4.5 (2.9) | +0.9 (2.4) -> -5.1 (3.0) | +0.1 (0.9) -> +0.6 (1.1) | -5.5 / +6.0 / -0.5 | ok |
+| Princess UrbanMech BF2 * | -6.0 (3.1) -> +2.5 (2.5) | +1.3 (3.4) -> -5.4 (2.9) | +4.7 (2.3) -> +2.9 (2.1) | -7.5 / +5.0 / +2.5 | ok |
+| Princess UrbanMech Downtown * | **-8.7 (3.2)** -> -2.5 (2.6) | **+11.8 (3.5)** -> +2.6 (3.0) | -3.2 (3.0) -> -0.1 (2.5) | -7.2 / +11.0! / -3.8 | ok |
+| Princess UrbanMech Woodland * | **-6.6 (2.1)** -> +1.6 (2.5) | **+7.1 (2.4)** -> +1.2 (2.9) | -0.5 (1.7) -> -2.9 (2.2) | -8.3! / +5.9 / +2.4 | ok |
+
+(* = one of the 12 groups flagged or moved against old Java; dual Hunchback Downtown, dual Jenner Downtown, dual
+Preta Downtown, dual Trebuchet BF2 / Downtown, Princess Hunchback / Preta BF2 now print MOVED against the old table.
+CAP follows DRAW in every group; per-cell rows, CAP and the panel in `gate-newref.log`, all quantities in
+`compare.txt`.)
+
+**Against the predictions.** (1) Preta / Trebuchet Downtown: the new Java caps as often (DRAW / CAP +13 / +11 points
+against old Java), DRAW gaps +1.4 / +2.8: right; Trebuchet Downtown stays flagged, but on LOSS (-8.0), not on
+DRAW. (2) Locust / UrbanMech Downtown, Preta / UrbanMech Woodland: not flagged, right. (3) Dual Jenner BF2: WIN gap
++2.0, right (the new Java's WIN moved +8.6, the T-212 / T-340 fire-control ports' direction). (4) The five other
+MOVED groups: not flagged, right. (5) 11 of the 12 not flagged (predicted at least 9); 1 of the other 21 became
+flagged (predicted 0-3). Every one of the 12 moves of 2026-12-16 was the Java side moving the same way.
+
+## Reading the two flagged groups
+
+**Princess Trebuchet Downtown, LOSS -8.0 (3.0); WIN +5.2, DRAW +2.8.** By ending class (pooled, sim / Java):
+LOSS:pilot 0.6 / 5.8, LOSS:pushed 13.6 / 18.0, LOSS:ammo + cockpit 29.3 / 27.4 (the two backends' catch-alls for
+"destroyed otherwise", T-804), the rest within 1. By the RL unit's highest pilot-hit count (`split2.py`):
+
+| cell | RL pilot hits | games sim / Java | LOSS sim / Java (points of all games) |
+|---|---|---|---|
+| (8,1)/(8,16) | 0 / 1 / 2+ | 43.5 / 23.2 / 33.2 vs 36.5 / 23.5 / 40.0 | 8.5 / 5.5 / 25.8 vs 9.5 / 4.5 / 34.5 |
+| (13,0)/(5,15) | 0 / 1 / 2+ | 36.0 / 21.8 / 42.2 vs 37.0 / 21.0 / 42.0 | 16.0 / 8.0 / 35.8 vs 20.5 / 10.0 / 36.5 |
+
+- (8,1): the whole gap (-8.7 of -8.8) sits in games with 2+ RL pilot hits, where a pilot can be knocked out, and Java
+  has 7 points more of them. That is T-361's shape: the bridge runs with `auto_wake_pilot` on
+  (`outcome_parity.JavaLane` passes `True`, outcome_parity.py:613), so Java's RL unit with its pilot out is offered
+  a get-up, plays it at IMPOSSIBLE, falls, takes a pilot hit, and with upstream's continued turn after a failed
+  get-up tries again: of the 839 Java pilot deaths, 806 are in games with 3+ "getting up" rolls (either unit) and
+  296 lost 3+ hits in their last round. RL-client units die of pilot hits in 4.7 % of Princess games and 4.1 % of
+  dual sides; Princess's own units (no auto-wake) in 0.5 %; the sim's units in 1.2 % (RL, both arms) and 0.5 %
+  (Princess). The sim's RL unit lies prone instead (6.8 prone rounds in its
+  pilot-hit games against Java's 3.8).
+- (13,0): the gap (-7.2) sits in games without a pilot hit (-4.5) and is pushes: the RL unit skids off the board
+  from that start in 16.8 % of sim games and 24.5 % of Java's (round 1 alone: 11.8 / 16.0). Its first move is a run
+  with a turn on pavement; which runs the RL list carries and whether their path rolls the skid are T-741 (the RL
+  list from Java's step search on Downtown, "~2,900 path / probability residues") and T-157.
+- Explained by known lines, by size: T-361 about -4.4 pooled, the (13,0) pushes about -2.3 to -3.9 pooled.
+
+**Dual UrbanMech BattleForce 2, LOSS -8.2 (3.0), from (0,0)/(7,16): -12.0; WIN +3.2, DRAW +5.0.** The Java side moved
+(LOSS +10.3 against the old Java, z 3.3), the sim did not (its old-reference gap was +2.0).
+
+| cell | RL pilot hits | games sim / Java | LOSS sim / Java |
+|---|---|---|---|
+| (0,0)/(7,16) | 0 / 1 / 2+ | 64.5 / 14.8 / 20.8 vs 56.0 / 17.5 / 26.5 | 12.2 / 3.0 / 16.2 vs 12.0 / 8.0 / 23.5 |
+| (8,1)/(8,16) | 0 / 1 / 2+ | 58.5 / 12.8 / 28.8 vs 54.5 / 15.5 / 30.0 | 12.8 / 3.5 / 23.8 vs 13.0 / 4.0 / 27.5 |
+
+- Games without an RL pilot hit agree (+0.2, -0.2). The 2+ bucket (-7.3, -3.7: T-361's shape, about -5.5 pooled) is
+  the larger part; the 1-hit bucket of (0,0) (-5.0, about 2.4 SE) and Java's 8.5 points more games with any RL pilot
+  hit there (2.0 SE) are not T-361's: a get-up loop needs a pilot already out. Rounds 22.3 / 20.5; RL falls 0.52 /
+  0.57, heat and ammunition panel rows within noise.
+- Reading: partly T-361 (up to ~5.5), about 3 points unexplained (T-801).
+
+## Unflagged differences found on the way (ranked by size)
+
+1. **Dual-arm opponent falls** (T-802): the sim's scripted opponent falls less than Java's second RL client in 22 of
+   27 dual cells (summed z -12.9; dual Jenner Downtown (8,1): 0.84 vs 1.30 a game), while the RL side's falls agree
+   everywhere (summed z +0.5). Not a counting artifact alone: 100 sim games of that cell (`falls_probe.py`) have
+   1.41 fall events for the opponent against 1.66 for the RL unit, and 0.83 / 1.23 prone transitions at the RL's
+   turn (the record's measure); Java's opponent shows 1.30 against its RL unit's 1.18. Both sides choose from the
+   same enumerator (`enumerate_moves`) with the same policy code, so the difference is in what happens to the
+   opponent's move. No outcome group is flagged by it.
+2. **Hunchback Downtown first-move skid-offs from (13,0)** (T-803): 11.5 % (Princess) / 13.2 % (dual) of sim games
+   end in round 1 with the RL Hunchback skidded off the board, none of Java's 200 + 200 (nor of the old Java's
+   150 + 75); the same start gives the Trebuchet 11.8 / 16.0 and the Princess Locust (11,1) 12.0 / 27.0. Masked in
+   the groups by the other start pair. RL list / path identity on pavement (T-741, T-157) is the likeliest owner.
+3. **Ending labels** (T-804): a destroyed unit without another cause is `cockpit` in the sim (`end_cause`'s sim
+   branch) and `ammo` in Java (its Java branch). On Downtown that class is mostly a unit crushed in its basement
+   when the building collapses (310 of the 332 sim RL "cockpit" losses there followed a skid into a building): sim
+   LOSS:cockpit 5-7 % against Java's ~0.3 % on Preta / Trebuchet Downtown, Java LOSS:ammo 6.5 % for the Preta, which
+   carries no ammunition. Outcome shares are unaffected; ending comparisons are misread.
+
+## Conclusion
+
+The re-collected reference is sound (every check of the plan passes) and replaces the old fork's cell for cell.
+Against current Java, the sim plays 31 of the 33 groups within the gate's thresholds; every move the integrated
+tree showed against the old Java was Java's own change, followed by the ports. The two flagged groups are
+mostly T-361 (a harness setting of the Java side: auto-wake, which the user decided to turn off by default) plus,
+on Downtown's (13,0) start, the RL list on pavement (T-741 / T-157). About 3 points of dual UrbanMech BF2's
+LOSS gap are unexplained.
+
+What the coming branches can change:
+- **t741-step-search** (the RL unit's legal moves on Downtown): every Downtown cell's sim side. Most exposed:
+  the Trebuchet Downtown reading (its (13,0) push part), T-803 (the Hunchback's first-move skids), and the
+  ending-class rows on Downtown. Not the dual UrbanMech BF2 reading (BattleForce 2).
+- **T-012** (play the round out after a movement-phase kill): turns sim WIN / LOSS into DRAW where the survivor dies
+  in the rest of the round; in 1v1 nothing is left to shoot it, so only its own move (a skid off, a fall) or heat
+  can, which is common only on Downtown's pavement. It can lower the sim's LOSS / WIN on Downtown by a point or two,
+  which would widen Trebuchet Downtown's LOSS gap, not close it.
+- **T-361 / T-800** (auto-wake off on the Java side): the reference itself; both flagged readings depend on it.
+
+## Next steps
+
+1. After review, on the integrated tree: `outcome_parity.py gate --record --causes` with the two flagged groups'
+   causes (T-581). Until then `test_parity_gate.py::TestCheckedIn::test_accepted_table_covers_the_reference_and_names_every_known_gap`
+   fails by design (the accepted table names the old reference's sha256).
+2. T-800: the Java side of the gate with `auto_wake_pilot` off (T-361's decision), then re-collect: first the two
+   flagged groups (1,200 games, ~45 min at 4 lanes), the rest when the 8 h are free; rebuild, re-read.
+3. T-801 / T-802 / T-803 / T-804 as ranked above.
+
+## Not done
+
+- No `--record` (by instruction). No JVM was started: the Java side is the stored collection only. No sim rule changed.
+- T-361's mechanism in the flagged groups is shown by its signature in the stored records (pilot deaths by side and
+  controller, get-up rolls, the 2+-hit bucket, prone rounds), not by a Java game replayed with auto-wake off.
