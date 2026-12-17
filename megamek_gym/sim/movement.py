@@ -250,6 +250,13 @@ _NO_WATER_ROLL = -10
 #: whose success probability is under it (``enumerate_moves``).
 _RL_FALL_TOLERANCE = 0.3
 
+#: The RL list on a board with buildings comes from Java's step search with
+#: each step's elevation (``inside.rl_moves`` / ``jump_moves``) for every
+#: start -- street, roof or inside (T-741). Always True in play; the
+#: seeded-error controls of tests/test_java_corpus.py switch it off to bring
+#: back the default search from a street or roof start.
+_building_step_search = True
+
 
 def skid_modifier(hexes_before: int) -> int:
     """Java ``Entity.getMovementBeforeSkidPSRModifier`` (Entity.java:8937-8960):
@@ -1030,11 +1037,25 @@ def _apply_move_legality_filter(moves: list[dict], unit: Unit) -> list[dict]:
 
 def enumerate_moves(unit: Unit, board: Board,
                     enemy: Unit | list[Unit] | None = None,
-                    allow_sprint: bool = False) -> list[dict]:
-    """Enumerate legal moves for a unit.
+                    allow_sprint: bool = False,
+                    step_search: bool = True) -> list[dict]:
+    """Enumerate legal moves for a unit: Java's RL legal-move list
+    (``RLBotClient.enumerateLegalMoves``).
 
     *enemy* can be a single Unit or a list of Units. All non-destroyed,
     deployed enemy hexes are blocked during pathfinding.
+
+    On a board with buildings the ground moves and jumps come from Java's
+    step search with each step's elevation (``inside.rl_moves`` /
+    ``inside.jump_moves``: the floor rule, the walls, weak buildings searched
+    and dropped by the collapse filter, a jump from the unit's own elevation)
+    for every start; each such move carries ``elevations`` /
+    ``end_elevation`` and is played with them
+    (``Game._resolve_movement_psrs``). Elsewhere the default search, which
+    puts a unit on every roof it reaches (T-741). *step_search* False keeps
+    the default search for a unit that is not inside a building: the readers
+    that ask for another unit's moves and have not followed yet (enemy
+    reach, the reply blocks, a scripted opponent's list; docs/TODO.md).
     """
     if unit.destroyed or not unit.deployed:
         return []
@@ -1082,17 +1103,17 @@ def enumerate_moves(unit: Unit, board: Board,
     # sprint to a prone unit.
     sprint_mp = unit.sprint_mp if allow_sprint else None
 
-    inside = board.has_any_building and _is_inside(unit, board)
+    inside = board.has_any_building and (
+        (step_search and _building_step_search) or _is_inside(unit, board))
     if inside:
-        # no sprint tier: ``_inside.rl_moves`` searches to run MP (docs/TODO.md
-        # T-048, "Sprint from inside a building")
-        # a unit inside a building (buildings step B3): Java's searches with
-        # the steps' elevations (``megamek_gym.sim.inside``), the end checked
-        # for stacking with them; its jumps (below) start from its elevation
+        # a board with buildings (T-741; a unit inside one since buildings
+        # step B3): Java's searches with the steps' elevations
+        # (``megamek_gym.sim.inside``), the end checked for stacking with
+        # them; its jumps (below) start from its elevation
         from megamek_gym.sim import inside as _inside
         enemies = ([] if enemy is None else enemy if isinstance(enemy, list) else [enemy])
         occ_levels = _inside.enemy_levels(board, enemies)
-        moves = [m for m in _inside.rl_moves(unit, board, enemies)
+        moves = [m for m in _inside.rl_moves(unit, board, enemies, sprint_mp=sprint_mp)
                  if _inside.end_stacking_ok(board, unit, m, occ_levels)]
         if unit.jump_mp > 0:
             stand_cost = (1 if unit.run_mp == 1 else 2) if unit.prone else 0
@@ -3360,7 +3381,8 @@ def reachable_closure(template, board: Board,
         nxt = []
         for hx, hy in frontier:
             probe.x, probe.y = hx, hy
-            for m in enumerate_moves(probe, board):
+            # the default search on a board with buildings: T-762
+            for m in enumerate_moves(probe, board, step_search=False):
                 d = (m["dest_x"], m["dest_y"])
                 if d not in seen:
                     seen.add(d)

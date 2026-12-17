@@ -216,7 +216,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     # the ghost variant guesses her movement state from her legal moves, as
     # the predicted-reply block does (pred_reply.enemy_legal_moves)
     by_hex = cheapest_moves_by_hex(
-        enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint)
+        enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint,
+                        step_search=False)     # T-760
     ) if (ghost and predict) else {}
 
     out: dict[tuple[int, int], Reply] = {}
