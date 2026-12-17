@@ -12,7 +12,8 @@ Phase 2 adds validators for the remaining roll types:
 - crits: crit-determination roll → num_crits mapping, blow-off markers
 - psrs: roll vs TN vs passed consistency, fall facing attachment
 - heat_checks: exact TN formula recompute from the record's own heat value
-- initiative: 2d6 pairs with tie-reroll structure
+- initiative: 2d6 pairs with tie-reroll structure, and the sim's initiative
+  replayed on Java's dice (who moves first)
 - physical_attacks: roll vs TN vs hit, hit table + full kick/punch damage
 """
 
@@ -176,6 +177,11 @@ class Phase2ValidationResult:
     errors: list[str] = field(default_factory=list)
     # Extra observations surfaced for wrapper tests (e.g. PSR trigger strings)
     seen: set = field(default_factory=set)
+    # Sim legs (validate_initiative_trace): records replayed through the sim,
+    # first movers compared, records without a later movement decision
+    sim_dice: int = 0
+    sim_order: int = 0
+    no_order: int = 0
 
 
 def _iter_roll_log_steps(steps):
@@ -551,11 +557,101 @@ def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
     return result
 
 
+def _dice_for(total: int) -> list[int]:
+    """Two d6 faces summing to a recorded 2d6 *total* (the sim reads only the sum)."""
+    first = min(6, total - 1)
+    return [first, total - first]
+
+
+def sim_initiative(rolls: list[dict]) -> tuple[int, tuple[int, int], int]:
+    """The sim's ``Game._roll_initiative`` on Java's initiative dice.
+
+    *rolls*: a roll log ``initiative.rolls`` list, Java's draws in order (each
+    pair: the first player Java rolls for, then the other). The sim draws the
+    RL unit's 2d6 first, then the opponent's, and rerolls ties; Java rolls in
+    player-id order, and every collector's RL player is player 0, so the sim's
+    RL roll is Java's first roll of each pair. Returns (the player id the sim
+    lets move first, the sim's final (first player's, second player's) pair,
+    the number of d6 the sim drew)."""
+    from types import SimpleNamespace
+
+    from megamek_gym.sim.game import Game
+    from megamek_gym.sim.replay_rng import ReplayRng
+
+    dice = [d for r in rolls for d in _dice_for(r["roll"])]
+    stub = SimpleNamespace(rng=ReplayRng(dice))
+    Game._roll_initiative(stub)
+    p_first, p_second = rolls[0]["player_id"], rolls[1]["player_id"]
+    last = stub._last_initiative
+    first = p_first if stub.rl_moves_first else p_second
+    return first, (last["rl_roll"], last["opp_roll"]), stub.rng.consumed
+
+
+def java_first_mover(obs: dict, rolls: list[dict]) -> int | None:
+    """The player Java let move first this round, read from a movement
+    decision's observation: ``rl_moves_first`` is ``getTurnIndex() == 0`` for
+    the client whose unit is active (ObservationBuilder.java:194), so the first
+    mover is that unit's owner when it is set and the other player when not
+    (Princess games and dual-bot games alike). None when the observation is not
+    a movement decision (no ``rl_moves_first`` / ``active_entity_id``)."""
+    if "rl_moves_first" not in obs or "active_entity_id" not in obs:
+        return None
+    if obs.get("phase") not in (None, "MOVEMENT"):
+        return None
+    owners = {u["id"]: u["owner"] for u in (obs.get("units") or obs.get("final_units") or [])}
+    active = owners.get(obs["active_entity_id"])
+    if active is None:
+        return None
+    if obs["rl_moves_first"]:
+        return active
+    others = {r["player_id"] for r in rolls} - {active}
+    return others.pop() if len(others) == 1 else None
+
+
+def compare_initiative(rolls: list[dict], first_mover: int | None, where: str,
+                       result: "Phase2ValidationResult") -> None:
+    """Sim leg of one initiative record: the sim's ``_roll_initiative`` on
+    Java's dice must draw every die Java rolled (a tie rerolled, the last pair
+    untied), end on Java's last pair, and let Java's first mover move first.
+    Counts ``sim_dice`` (records replayed) and ``sim_order`` (first movers
+    compared)."""
+    try:
+        first, pair, used = sim_initiative(rolls)
+    except (IndexError, ValueError) as e:
+        result.errors.append(f"{where}: the sim's initiative does not replay Java's rolls ({e})")
+        return
+    result.sim_dice += 1
+    java_pair = (rolls[-2]["roll"], rolls[-1]["roll"])
+    if used != 2 * len(rolls) or pair != java_pair:
+        result.errors.append(
+            f"{where}: sim drew {used} of Java's {2 * len(rolls)} dice, last pair "
+            f"{pair}, Java's {java_pair}")
+    if first_mover is not None:
+        result.sim_order += 1
+        if first != first_mover:
+            result.errors.append(
+                f"{where}: rolls {[r['roll'] for r in rolls]}: sim moves player "
+                f"{first} first, Java player {first_mover}")
+
+
 def validate_initiative_trace(steps) -> Phase2ValidationResult:
-    """Validate initiative roll structure: 2d6 pairs, tie → reroll pair follows,
-    final pair untied (matching sim _roll_initiative's reroll-on-tie loop)."""
+    """Initiative: Java's record checked for structure (2d6 pairs, a tie
+    followed by a reroll pair, the final pair untied) and, as the sim leg, the
+    sim's ``Game._roll_initiative`` replayed on Java's dice
+    (``compare_initiative``): the dice it draws, its final pair and who moves
+    first, Java's first mover read from the round's first movement decision
+    (``java_first_mover``; an initiative record on an ``INITIATIVE_REPORT``
+    observation takes it from the next movement observation of the round).
+    ``result.sim_dice`` counts the records replayed, ``result.sim_order`` the
+    first movers compared; a record without a later movement decision in its
+    round (the trace's last observation, an ``INITIATIVE_REPORT`` of a game cut
+    at its round limit) is counted in ``result.no_order``."""
     result = Phase2ValidationResult()
-    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+    steps = list(steps)
+    for k, (step_idx, obs, roll_log) in enumerate(
+            (s.step_idx, s.raw_obs, extract_roll_log(s.raw_obs)) for s in steps):
+        if roll_log is None:
+            continue
         initiative = roll_log.get("initiative")
         if not initiative:
             continue
@@ -567,22 +663,41 @@ def validate_initiative_trace(steps) -> Phase2ValidationResult:
             result.errors.append(f"{where}: {len(rolls)} rolls (expected 2 per round)")
             continue
         pairs = [(rolls[j], rolls[j + 1]) for j in range(0, len(rolls), 2)]
-        for k, (a, b) in enumerate(pairs):
+        bad = False
+        for k2, (a, b) in enumerate(pairs):
             for entry in (a, b):
                 if not (2 <= entry["roll"] <= 12):
                     result.errors.append(
-                        f"{where}: pair {k} roll {entry['roll']} outside 2d6 range"
+                        f"{where}: pair {k2} roll {entry['roll']} outside 2d6 range"
                     )
+                    bad = True
+            if (a["player_id"], b["player_id"]) != (rolls[0]["player_id"], rolls[1]["player_id"]):
+                result.errors.append(f"{where}: pair {k2} players out of Java's roll order")
+                bad = True
             if a["player_id"] == b["player_id"]:
-                result.errors.append(f"{where}: pair {k} has duplicate player ids")
+                result.errors.append(f"{where}: pair {k2} has duplicate player ids")
+                bad = True
             tied = a["roll"] == b["roll"]
-            is_last = k == len(pairs) - 1
+            is_last = k2 == len(pairs) - 1
             if tied and is_last:
                 result.errors.append(f"{where}: final pair tied at {a['roll']}")
             if not tied and not is_last:
                 result.errors.append(
-                    f"{where}: pair {k} untied but reroll pair follows"
+                    f"{where}: pair {k2} untied but reroll pair follows"
                 )
+        if bad:
+            continue
+        first_mover = None
+        for later in steps[k:]:
+            lo = later.raw_obs
+            if lo.get("round") != obs.get("round"):
+                break
+            first_mover = java_first_mover(lo, rolls)
+            if first_mover is not None:
+                break
+        if first_mover is None:
+            result.no_order += 1
+        compare_initiative(rolls, first_mover, where, result)
     return result
 
 

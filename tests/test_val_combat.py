@@ -447,21 +447,34 @@ class TestRollLog:
             f"{len(all_errors)} crit errors:\n" + "\n".join(all_errors[:10])
         )
 
-    def test_roll_log_initiative(self, roll_log_trace):
-        """Validate initiative roll pairs (2d6 range, tie-reroll structure)."""
+    def test_roll_log_initiative(self, roll_log_trace, melee_trace):
+        """Initiative records: Java's structure (2d6 pairs, tie-reroll) and the
+        sim's ``_roll_initiative`` replayed on Java's dice: every die drawn,
+        Java's last pair, Java's first mover (``validate_initiative_trace``).
+        The stored-record counterpart: tests/test_initiative_java.py."""
         from tests.sim_validation.test_roll_log import validate_initiative_trace
 
-        result = validate_initiative_trace(roll_log_trace.steps)
-        print(f"\nInitiative: {result.total} rounds validated")
+        total = dice = order = 0
+        errors = []
+        for name, trace in [("roll_log", roll_log_trace), ("melee", melee_trace)]:
+            result = validate_initiative_trace(trace.steps)
+            print(f"\nInitiative ({name}): {result.total} records, {result.sim_dice} "
+                  f"replayed in the sim, {result.sim_order} first movers compared, "
+                  f"{result.no_order} without a later movement decision")
+            total += result.total
+            dice += result.sim_dice
+            order += result.sim_order
+            errors.extend(result.errors)
 
-        assert result.total > 0, (
+        assert total > 0, (
             "No initiative records — check TWGameManager.rollInitiative "
             "instrumentation"
         )
-        assert not result.errors, (
-            f"{len(result.errors)} initiative errors:\n"
-            + "\n".join(result.errors[:10])
+        assert not errors, (
+            f"{len(errors)} initiative errors:\n" + "\n".join(errors[:10])
         )
+        assert dice == total, f"{dice} of {total} initiative records replayed in the sim"
+        assert order > 0, "no first mover compared with the sim"
 
 
 @pytest.mark.stochastic
