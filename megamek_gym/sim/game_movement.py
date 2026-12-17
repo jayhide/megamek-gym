@@ -2293,8 +2293,9 @@ class MovementPhaseMixin:
             all_opp_hexes.add((opp.x, opp.y))
             if opp_move_info is not None and opp_move_info.get("skid_units"):
                 all_opp_hexes = {(o.x, o.y) for _, _, o in alive_opps if not o.destroyed}
-            if self._check_game_end():
-                return opp_move_infos
+            # no game end here (T-012): the units still to move move, as in
+            # Java, which checks victory only in the END phase
+            # (TWPhaseEndManager.java:341-367)
         return opp_move_infos
 
     # Where the opponent's moves come from (``_opponent_moves``): "princess",

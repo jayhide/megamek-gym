@@ -805,7 +805,12 @@ class TestOracleHex:
         # 316 valid, 27 with a fall
         # the 2026-12-16 upstream-port integration (new trajectories): 421
         # valid, 19 with a fall, 392 of the 402 without one hit
-        assert (n_valid, n_fell) == (421, 19) and n_clean + n_fell == n_valid
+        # T-012 (2026-12-17, the round played out after a movement-phase
+        # kill): 423 valid, 21 with a fall; the two more are rounds in which
+        # the RL unit (moving first) died in a fall, which ended the game
+        # before Princess moved; she moves now, so the round has a reply to
+        # check and a fall (no game changed before its last round)
+        assert (n_valid, n_fell) == (423, 21) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged
