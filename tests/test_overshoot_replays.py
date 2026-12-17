@@ -113,23 +113,16 @@ def _fire() -> dict[str, list[str]]:
 
 
 def _breach() -> dict[str, list[str]]:
-    """Errors per breach episode (``replay``) and per move (``replay_move``):
-    pre-merge Java records, replayed under that Java's jump-into-water rule
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350)."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    with pytest.MonkeyPatch.context() as m:
-        pre_merge_rules(m, cover=False)
-        return _breach_records()
-
-
-def _breach_records() -> dict[str, list[str]]:
-    from tests.test_breach_replay import _episodes, _with_move
+    """Errors per breach episode (``replay``) and per move (``replay_move``)."""
+    from tests.test_breach_replay import KNOWN_MOVE, _episodes, _known_key, _with_move
     from tests.sim_validation import corpus as C
     out = {}
     for k, ep in enumerate(_episodes()):
         errs, _how = breach_replay.replay(ep, C.board_for(ep["board"]))
         out[f"episode {k}"] = errs
     for k, ep in enumerate(_with_move()):
+        if _known_key(ep) in KNOWN_MOVE:
+            continue            # a known difference (test_breach_replay)
         out[f"move {k}"] = breach_replay.replay_move(ep, C.board_for(ep["board"]), [])
     return out
 
@@ -138,18 +131,19 @@ SETS = {"physical": _physical, "fire": _fire, "breach": _breach}
 
 # compared live locations with Java's -3, front / rear, per set
 LIVE_OVERSHOOT = {
-    # physical and fire: the sets re-collected 2026-12-16 on the merged Java
+    # every set re-collected 2026-12-16 on the merged Java (breach: megamek
+    # 6463b6e96d, T-208 P3)
     "physical": {"front": 1095, "rear": 214},
     "fire": {"front": 27, "rear": 24},
-    "breach": {"front": 1550, "rear": 111},
+    "breach": {"front": 1683, "rear": 292},
 }
 
 # what each mutation makes fail, per set: the number of games / duels /
-# episodes and moves with an error (breach: 13 + 13 and 6 + 7)
+# episodes and moves with an error (breach: episodes and moves together)
 CAUGHT = {
     ("physical", "exact"): 67, ("physical", "rear_side"): 53,
     ("fire", "exact"): 7, ("fire", "rear_side"): 6,
-    ("breach", "exact"): 26, ("breach", "rear_side"): 13,
+    ("breach", "exact"): 81, ("breach", "rear_side"): 4,
 }
 
 

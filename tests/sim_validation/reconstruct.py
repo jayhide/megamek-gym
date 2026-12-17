@@ -220,7 +220,8 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
     if exposure and has_breach_fields(java_unit_dict):
         apply_exposure(unit, [a.get("exposure", 0) for a in java_unit_dict["armor"]
                               if a["location"] in LOC_NAMES],
-                       (crit or {}).get("heat_sinks_breached", 0))
+                       (crit or {}).get("heat_sinks_breached", 0),
+                       (crit or {}).get("crit_slots"))
 
     # A sim record lists no AMS among its weapons (Java's does: read above);
     # it carries ``ams_ready``. Not ready with its location intact and dry:
@@ -320,7 +321,8 @@ def arms_lost_with_torso(unit: Unit, java_unit_dict: dict) -> None:
             unit.lower_arm_destroyed[i] = unit.hand_destroyed[i] = False
 
 
-def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> None:
+def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0,
+                   slots: dict | None = None) -> None:
     """Put Java's location statuses (``ILocationExposureStatus`` per location,
     index = location: the unit observation's ``armor[].exposure`` or the
     firing report's ``exposure``) on a rebuilt unit in the form the sim's own
@@ -331,8 +333,10 @@ def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> 
     * jump jets still counted in a breached location are breached jets;
     * *sinks_breached* (Java's count of sinks breached and not destroyed,
       ``heat_sinks_breached``) is taken as given: a rebuilt unit does not know
-      which sink of a location an earlier critical hit destroyed. No sink slot
-      of a breached location counts for the water bonus.
+      which sink of a location an earlier critical hit destroyed. With
+      Java's slot table (*slots*) the count is put in the locations whose
+      slots show it; otherwise all in the first breached location with
+      sinks. No sink slot of a breached location counts for the water bonus.
 
     The critical-slot flags of a breached location (hip, leg and arm
     actuators, engine slots) are not touched: Java's ``crit_state`` counts a
@@ -356,7 +360,27 @@ def apply_exposure(unit: Unit, exposure: list[int], sinks_breached: int = 0) -> 
                 first = loc
     unit.breached_sinks = {}
     if sinks_breached:
-        unit.breached_sinks[first if first is not None else Location.CT] = sinks_breached
+        per_loc = _breached_sinks_by_slot(unit, slots) if slots else {}
+        if sum(per_loc.values()) == sinks_breached:
+            unit.breached_sinks = {loc: n for loc, n in per_loc.items() if n}
+        else:
+            unit.breached_sinks[first if first is not None else Location.CT] = sinks_breached
+
+
+def _breached_sinks_by_slot(unit, slots: dict) -> dict:
+    """Sinks breached and not destroyed per location, from Java's slot table
+    (``crit_state.crit_slots``: a breached sink slot still hittable belongs to
+    a sink no critical hit destroyed; a double sink counts once its every slot
+    is, the leftovers of a destroyed one being fewer)."""
+    dhs = unit.template.dhs_slots
+    out = {}
+    for loc in Location:
+        if unit.loc_destroyed[loc] or unit.loc_status[loc] >= 0:
+            continue
+        n = sum(1 for sl in slots.get(LOC_NAMES[loc], [])
+                if "Heat Sink" in sl.get("name", "") and sl.get("breached") and sl.get("hittable"))
+        out[loc] = n // dhs
+    return out
 
 
 def breached_locations(java_unit_dict: dict) -> list[str]:
