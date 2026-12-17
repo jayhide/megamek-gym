@@ -59,7 +59,7 @@ from megamek_gym.sim.movement import enumerate_moves  # noqa: E402
 from tests.sim_validation import corpus as C  # noqa: E402
 
 FIXTURE = REPO / "tests" / "data" / "rl_list_legality.json.gz"
-CORPUS_ROOT = Path("/home/jhyde/projects/megamek-gym/runs/java_corpus")
+CORPUS_ROOT = C.main_checkout(REPO) / "runs" / "java_corpus"
 
 
 def classpath(megamek_dir: Path) -> str:
@@ -70,7 +70,7 @@ def classpath(megamek_dir: Path) -> str:
         return own.read_text().strip()
     main = REPO.parent / "megamek"
     if not (main / "megamek" / "rl_classpath.txt").exists():
-        main = Path("/home/jhyde/projects/megamek")
+        main = C.main_checkout(REPO).parent / "megamek"
     cp = (main / "megamek" / "rl_classpath.txt").read_text().strip()
     return cp.replace(str(main / "megamek" / "build"), str(megamek_dir / "megamek" / "build"))
 

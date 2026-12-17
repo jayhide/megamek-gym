@@ -4,19 +4,10 @@ stored records collected from it (docs/experiments/2026-12-16-port-cover-water.m
 A fixture collected from the Java before the upstream merge (T-208) records
 that Java's rules. Until it is re-collected from the merged Java, a test that
 replays it applies ``pre_merge_rules`` (a ``monkeypatch``): every other rule
-stays the sim's, so the record still checks all of them exactly. The merged
-Java's rules are pinned live (``tests/test_val_water_cover.py``,
-``tests/test_val_building_cover.py``, ``tests/test_val_water_jump.py``,
-``tests/test_val_basement.py``; T-350). Remove a switch with the re-collection of the
-records that use it.
-
-* ``cover`` (T-210): no +1 for the depth-1 water a mek stands in; short-building
-  cover for a standing mek on the ground floor of any building
-  (``relHeight() == 1``); the hit tables inside one building from the
-  attacker's firing height (1 standing, 0 prone).
-* ``jump_water`` (T-211): a jump landing in water takes the walking table
-  (depth 1 -1, 2 0, 3+ +1).
-* ``pre_merge_basement`` (T-211): a basement roll of 9 is no basement.
+stays the sim's, so the record still checks all of them exactly (T-350).
+Remove a switch with the re-collection of the records that use it. The cover,
+jump-into-water and basement switches went with the corpus re-collection
+(T-208 P3, docs/experiments/2026-12-16-recollect-p3-corpus-sets.md).
 * ``closing`` (T-214): Princess's path rank without the closing incentive
   (``princess.close_range_incentive`` 0, so no square-up: the old facing rule
   on every path). Every stored Princess decision set from the old Java replays
@@ -76,9 +67,8 @@ records that use it.
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_combat, game_movement, movement, princess, princess_hazard, princess_hold, princess_paths
+from megamek_gym.sim import firing, game_combat, game_movement, princess, princess_hazard, princess_hold, princess_paths
 from megamek_gym.sim import princess_physical as pp
-from megamek_gym.sim.elevation import unit_elevation
 
 # The sim's own functions (the merged Java's rules), resolved at use
 # (``_own``): a name -> (the object holding it, the attribute, the module that
@@ -87,13 +77,6 @@ from megamek_gym.sim.elevation import unit_elevation
 # this module is first imported (or a switch already applied) is never taken
 # for the sim's rule; the first genuine sighting is kept.
 _OWN_SPEC = {
-    "NEW_SHORT_COVER": (firing, "short_building_cover", firing.__name__, "short_building_cover"),
-    "NEW_INSIDE_TABLE": (firing, "inside_hit_table", firing.__name__, "inside_hit_table"),
-    "NEW_WATER_PLUS": (firing, "water_cover_plus", firing.__name__, "water_cover_plus"),
-    "NEW_JUMP_WATER": (movement, "jump_water_psr_modifier", movement.__name__,
-                       "jump_water_psr_modifier"),
-    "NEW_ROLL_BASEMENT": (game_movement.MovementPhaseMixin, "_roll_basement",
-                          game_movement.__name__, "MovementPhaseMixin._roll_basement"),
     "NEW_CLOSING": (princess, "close_range_incentive", princess.__name__, "close_range_incentive"),
     "NEW_MOVE_DISCOUNT": (princess, "attacker_movement_damage_discount", princess.__name__,
                           "attacker_movement_damage_discount"),
@@ -171,21 +154,6 @@ def __getattr__(name: str):
 
 for _key in _OWN_SPEC:      # seen at import when in place (a later patch is then told apart)
     _in_force(_key)
-
-
-def old_short_building_cover(t, b) -> bool:
-    """The pre-merge ``targetInShortCoverBuilding``: ``relHeight() == 1``."""
-    return not t.prone and b._bldg_cf[t.x][t.y] > 0 and unit_elevation(t, b) == 0
-
-
-def old_inside_hit_table(a, t, b, thru: int) -> str:
-    """The pre-merge table: the attacker's firing height (1 standing, 0 prone)."""
-    if thru < 0 or firing.short_building_cover(t, b):
-        return "normal"
-    a_elev, t_elev = (0 if a.prone else 1), unit_elevation(t, b)
-    if a_elev == t_elev:
-        return "normal"
-    return "above" if a_elev > t_elev else "below"
 
 
 def old_close_range_incentive(unit_obs, dist, melee, mine):
@@ -338,7 +306,7 @@ def old_ground_start(board, x: int, y: int) -> bool:
     return False
 
 
-def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: bool = True,
+def pre_merge_rules(m, closing: bool = True,
                     unmoved: bool = False, physical: bool = True, posture: bool = False,
                     hold: bool = True, water: bool = True, fire_control: bool = True,
                     bsteps: bool = False) -> None:
@@ -381,28 +349,11 @@ def pre_merge_rules(m, cover: bool = True, jump_water: bool = True, closing: boo
                       old_attacker_movement_damage_discount)
         if _in_force("NEW_TERRAIN_DISCOUNT"):
             m.setattr(princess, "incoming_fire_terrain_discount", old_incoming_fire_terrain_discount)
-    if cover:
-        if _in_force("NEW_SHORT_COVER"):
-            m.setattr(firing, "short_building_cover", old_short_building_cover)
-        if _in_force("NEW_INSIDE_TABLE"):
-            m.setattr(firing, "inside_hit_table", old_inside_hit_table)
-        if _in_force("NEW_WATER_PLUS"):
-            m.setattr(firing, "water_cover_plus", lambda *a, **k: False)
-    if jump_water and _in_force("NEW_JUMP_WATER"):
-        old = movement.water_psr_modifier
-        m.setattr(movement, "jump_water_psr_modifier", old)
-        m.setattr(game_movement, "jump_water_psr_modifier", old)
-        m.setattr(princess_paths, "jump_water_psr_modifier", old)
 
 
 def merged_rules(m) -> None:
     """Undo ``pre_merge_rules`` with the ``monkeypatch`` *m*: the sim's own
     (the merged Java's) rules."""
-    m.setattr(firing, "short_building_cover", _own("NEW_SHORT_COVER"))
-    m.setattr(firing, "inside_hit_table", _own("NEW_INSIDE_TABLE"))
-    m.setattr(firing, "water_cover_plus", _own("NEW_WATER_PLUS"))
-    for mod in (movement, game_movement, princess_paths):
-        m.setattr(mod, "jump_water_psr_modifier", _own("NEW_JUMP_WATER"))
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
     merged_unmoved(m)
     merged_physical(m)
@@ -466,28 +417,6 @@ def merged_closing(m) -> None:
     with the ``monkeypatch`` *m*: the old-record tests' control that the
     ``closing`` switch is load-bearing (T-214)."""
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
-
-
-def _old_roll_basement(self, x: int, y: int):
-    """The pre-merge ``basementTypeForRoll``: a 9 is no basement."""
-    from megamek_gym.sim import board as B
-    from megamek_gym.sim.firing import d6
-    b = self.board
-    if b._bldg_basement[x][y] != B.BASEMENT_UNKNOWN:
-        return None
-    roll = d6(2, self.rng)
-    kind = {2: B.BASEMENT_TWO_DEEP_FEET, 3: B.BASEMENT_ONE_DEEP_FEET,
-            4: B.BASEMENT_ONE_DEEP_NORMAL, 10: B.BASEMENT_ONE_DEEP_NORMAL,
-            11: B.BASEMENT_ONE_DEEP_HEAD, 12: B.BASEMENT_TWO_DEEP_HEAD}.get(roll, B.BASEMENT_NONE)
-    b._bldg_basement[x][y] = kind
-    return {"roll": roll, "basement": B.BASEMENT_NAMES[kind]}
-
-
-def pre_merge_basement(m) -> None:
-    """The pre-merge basement table (a 9 is none, T-211) with the
-    ``monkeypatch`` *m*."""
-    if _in_force("NEW_ROLL_BASEMENT"):
-        m.setattr(game_movement.MovementPhaseMixin, "_roll_basement", _old_roll_basement)
 
 
 # ---------------------------------------------------------------------------

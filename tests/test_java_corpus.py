@@ -67,29 +67,6 @@ def _expected() -> dict:
 state_id, summarize_state = C.state_id, C.summarize_state
 
 
-@pytest.fixture(autouse=True)
-def _pre_merge_java(monkeypatch):
-    """The corpus is the pre-merge Java's (T-208): replayed under that Java's
-    water / building cover and jump-into-water rules
-    (``tests/sim_validation/pre_merge.py``; T-210, T-211) until it is
-    re-collected. A test's own patch of the same function stays."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch)
-
-
-def test_the_merged_rules_differ_on_the_record(monkeypatch):
-    """Under the merged Java's rules the pre-merge records differ in the fire
-    states with a mek in depth-1 water (the +1 "(water)") and the move states
-    with a jump into water (the flat 0), nowhere else; exact counts."""
-    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
-    merged_rules(monkeypatch)
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)   # fire control: below
-    exp = _expected()["states"]
-    got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if summarize_state(st) != exp[state_id(st)])
-    assert got == {"fire": 32, "move": 65}, got
-
-
 def _chunks() -> list[list[int]]:
     """State indices in N_CHUNKS groups, states of one board together (a
     worker builds few line-of-sight tables)."""
@@ -116,148 +93,47 @@ def _chunks() -> list[list[int]]:
 # the entry's residual table); "unverified" = a lead; "known" = an open
 # docs/TODO.md / sim-status row from before this corpus.
 # PINNED-BEGIN
+# The slice of the megamek 6463b6e96d corpus (the merged Java, re-collected
+# 2026-12-16, T-208 P3: docs/experiments/2026-12-16-recollect-p3-corpus-sets.md);
+# the totals of the ce1c938d5f slice and their history: git and
+# docs/experiments/2026-11-29-java-state-corpus.md.
 PINNED: dict[str, tuple[str, int]] = {
     # --- RL legal-move list -------------------------------------------------
     # RLBotClient.java:549-552 wakes the client's copy of an unconscious pilot
-    "M-pilot-out": ("verified", 10053),
-    # M-gyro2 (143 on the slice until 2026-11-29) is gone: computePaths starts a prone unit
-    # with GET_UP (RLBotClient.java:1614-1616), illegal with a destroyed gyro
-    # (MoveStep.java:2256-2262) but for a unit with run MP 1 (:2299-2304); the sim lists
-    # the same (tests/test_legal_list_fixes.py::TestGyroProne). No allowance left.
-    # willBuildingCollapse (RLBotClient.java:1705-1737) adds the mass of every unit in
-    # the hex, the mover included (BotClient.java:753-770); a bridge is a building
-    # (Board.java:429-435) -- ported 2026-11-29 (movement._rl_will_building_collapse;
-    # tests/test_legal_list_fixes.py::TestStructureMass). M-deck 5204 and M-roof 1567 before.
-    # Left on the deck: steps off it into the water ahead of a unit facing off the bridge's
-    # exits, which Java's search does not return within walk MP (unverified), and the path
-    # a move carries (Java filters the one path it keeps per end state: a turn first in the
-    # start hex drops the end state on one side and not the other, both ways).
-    # 91 until 2026-12-01: the steps off the deck into the water ahead are Java's
-    # deck-to-water rule (Entity.calcElevation, Entity.java:2459-2476, leaves the unit
-    # at elevation 0 in the water; isElevationValid, MoveStep.java:3726; dropped in the
-    # search, MovePathLegalityFilter.java:79-80) -- ported (movement._deck_water_steps;
-    # tests/test_rl_list_legality.py). Left: the path a move carries.
-    "M-deck": ("verified (mass and deck-to-water ported; path identity known)", 7),
-    # Left on a roof: the path a move carries, as on the deck
-    "M-roof": ("known (path identity under the ported collapse filter)", 55),    # 153 before the level-aware stacking check (B2 review L2: no step onto an occupied roof)
-    # split from M-roof 2026-11-29: jumps off a roof Java rules out (altitude, cascade) or
-    # does not enumerate; needs the unit's elevation and Java's one jump path per landing hex
-    "M-roof-jump": ("unverified", 84),
-    # 3589 before the prone unit's jump (2026-11-29): a prone unit inside a building is
-    # on the roof to the sim, which now lists its jumps from there (+104 on the slice)
-    # ... and 3693 before the collapse filter's mass term, which applies to a unit inside too
-    # 2405 before buildings step B2 (2026-12-01): the reconstruction seats Java's
-    # elevation and a unit inside gets the moves that stay in its hex
-    # (movement.inside_moves): the sim-only roof moves of 8 decisions are gone;
-    # what is left is Java's moves out of the building (B3)
-    # 2138 before buildings step B3 (2026-12-01): the moves out of a building are
-    # Java's (megamek_gym.sim.inside); 6 of the 13 states inside are now exact. The 662
-    # left are in 7 states whose list depends on building state this corpus does not
-    # keep (ce1c938d5f: no basement types, no CF; the comparator reads the board file):
-    # 2 fit Java's list exactly with a one-deep basement under the unit, 1
-    # (skid/dt_locust_1:15) is exact in tests/data/building_states.json.gz, which
-    # carries Java's building state; with it all 286 compared decisions inside and all
-    # 2,660 inside probes are exact (tests/test_buildings_inside.py)
-    # 633 since buildings step B4 (2026-12-01): its 662 were 611 move + 51 fire entries;
-    # line of sight from each unit's own elevation (inside, in a basement) took the
-    # fire part to 22 (-41 toward Java, +12 new): the 12 are 4 states whose record lacks
-    # what the comparator needs -- a unit "standing inside" on a hex Java shows as rubble
-    # in its 4df46c5cb8 re-collection (this slice keeps no building state: the sim adds
-    # the short-building cover / same-building +1 Java has not) and one volley elevation
-    # the record does not carry (the unit moved before the next observation: the sim
-    # reads the roof, Java had it inside); every such state of the 4df46c5cb8 corpus,
-    # which carries both, is exact (docs/experiments/2026-12-01-buildings-b4.md)
-    # Verified since T-016 (2026-12-15) on the 4df46c5cb8 corpus, whose records carry
-    # Java's building state and which the comparator reads (corpus.board_with_buildings):
-    # M-inside 64,975 -> 0 there, 2,946 of its 2,947 inside move states variant-exact
-    # (tests/test_java_corpus_buildings.py). This slice's records carry none: the 633 stay.
-    "M-inside": ("verified (this slice keeps no building state: basements, CF, rubble; some volley elevations)", 633),
-    # F-roof (27 on the slice until 2026-12-01) is gone: buildings step B4 draws a mek on
-    # a roof on the roof (firing.unit_top: level + elevation + height, Java's
-    # LosEffects.calculateLOS, LosEffects.java:642-653). No allowance left.
-    # 3051 before the collapse filter's mass term (Java counts a unit under the bridge too)
-    # ... 1244 before the deck-to-water rule (2026-12-01): the sim's unit on the bridge
-    # hex is on the deck, so its steps into the water beside it are now refused; Java's
-    # unit is under the bridge, and Java's list has no step into the water there either:
-    # the cause is the Java-order search's tie order plus the own-mass collapse filter
-    # (+12: Java-only (hex, facing) 8 fewer, 8 more Java-only and 10 more sim-only
-    # variants at shared end states, 2 sim-only (hex, facing)) -- the declared boundary;
-    # and B2 (-10): the reconstruction seats Java's elevation under the bridge; the line
-    # of sight of 2 BattleForce 2 fire states then agrees with Java (no game puts a unit
-    # there: BattleForce 2 game hashes unchanged). 1256 on batch-1201, 1234 on buildings-b4
-    "M-under-bridge": ("partly verified (how play gets there unverified)", 1246),
-    # RLBotClient.java:1504-1512: GET_UP + START_JUMP -- ported 2026-11-29 (6414 before;
-    # tests/test_legal_list_fixes.py::TestProneJump). Left: one state, the six facings of
-    # the hex of an enemy lying in depth-1 water (the M-enemy-hex rule in a prone state)
-    "M-prone-jump": ("unverified (jump onto the enemy's hex, as M-enemy-hex)", 6),
-    # 1106 before the bridge rule; 1107 before the water-run / deck-to-water rules (2026-12-01)
-    "M-variant": ("known (path identity, sim-status 'Skidding')", 1033),
-    # 510 before the prone unit's jump: +66 in three prone states whose rebuilt unit has more
-    # jump MP than Java's (the unit comparator's mp_jump difference: F-breach / U-other)
-    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 576),
-    # The rule: "can't run into water unless ... first step, using a bridge" (MoveStep.java:
-    # 3455-3475) -- a step onto the bridge hex is a pavement step only from the road at one of
-    # its exits (Compute.canMoveOnPavement, Compute.java:6204-6243), so from any other side a
-    # run may not make it. Ported 2026-11-29 (movement._runs_onto_bridge_off_pavement;
-    # tests/test_legal_list_fixes.py::TestBridgeEntry); 93 before. Left under this class
-    # label ("via/to bridge"): end states Java's one path per node loses to a run-prohibited
-    # path through the water beside the bridge (the M-superset cause), steps off the deck
-    # ... 79 before the water-run / deck-to-water rules (2026-12-01)
-    "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 65),
-    "M-building": ("unverified", 470),          # 482 before the collapse filter's mass term
-    "M-enemy-hex": ("unverified", 18),
-    # LongestPathFinder.java:160-232 relaxes on MP and hexes only; run prohibition is
-    # inherited along the path (MoveStep.java:677-706, 900) and makes it illegal past walk MP
-    # 663 before the prone start's success probability (below): +2, a damaged prone unit's
-    # run into depth-2 water that the sim's 0.3 filter dropped and Java's run prohibition drops
-    # ... 668 with the bridge rule (+3: other paths of states it changed)
-    # ... 608 since the water-run rule (2026-12-01): the default search gave its
-    # first-step amnesty to a first hex step after turns (Java: the path's first step
-    # only, MoveStep.java:824-840 / 2329-2338) -- the RL list's runs into water are
-    # gone (movement._runs_into_water; tests/test_rl_list_legality.py)
-    "M-superset": ("verified", 608),
-    # 24 before it: -2, moves through water Java keeps for a damaged prone unit
-    "M-java-only": ("unverified", 22),
-    # M-prone-water-roll (660 on the slice until 2026-11-29) is gone: Mek.canFall() is false
-    # while prone (Mek.java:1365-1367), so checkWaterMove (Entity.java:8598-8617) adds no roll
-    # to a prone unit's path; the sim's number is Java's
-    # (tests/test_legal_list_fixes.py::TestProneWaterRoll). No allowance left.
-    # M-prob / M-path: 2497 / 10291 before it: 4 variants the sim carries on another path
-    # than Java now have Java's probability (M-prob -> M-path); M-variant 1107 before it
-    # 2493 before the bridge rule, 2491 / 10205 before the water-run / deck-to-water rules
-    # (2026-12-01: the Java-order search no longer queues the deck-to-water steps Java's
-    # legality filter never queues; more of the sim's paths are Java's)
-    "M-prob": ("known (path identity, sim-status 'Skidding')", 2256),
-    # 10295 before the collapse filter's mass term; 10205 before the level-aware stacking
-    # check (B2 review L2) and the water-run / deck-to-water rules; 9807 on batch-1201,
-    # 10229 on buildings-b4 (10195 before B3: +34, variants of the 7 M-inside states above,
-    # now shared, on another path under the board file's building state)
-    "M-path": ("known (path identity)", 9831),
-    # --- fire -----------------------------------------------------------------
-    # Hull breach, verified as the cause on the records that carry Java's breach state
-    # (megamek rl-building-fields: docs/experiments/2026-11-29-bridge-fields-and-breach.md) and
-    # ported 2026-11-29 (tests/test_java_corpus_breach.py: 1,125 -> 6 on that slice). This
-    # slice's records (ce1c938d5f) have no breach state, so the rebuilt units cannot carry it
-    # and the 160 stay: an allowance for the record, not for the sim.
-    "F-breach": ("verified cause (hull breach, ported); this slice's records carry no breach state", 160),
-    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 20),
-    "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 9),
-    # 25 until the fire line took the side Java takes (unit_fire_los; docs/experiments/
-    # 2026-12-16-jumped-target-tohit.md): left, a Downtown line Java draws and the sim does not
-    "F-divided": ("known (TODO.md T-023, divided lines)", 2),
-    # 73 before B2: the plans of the 2 under-bridge fire states above
-    # 71 before B4: 23 plans of the roof / inside states above follow Java's now
-    # 48 before the divided-line fire rule (one plan followed a divided-line to-hit)
-    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 47),
-    "F-plan": ("unverified", 1),
-    "F-other": ("unverified", 18),
-    # --- unit -------------------------------------------------------------------
-    # U-doomed (6 until 2026-12-09) is gone: Java's internal -2 (ARMOR_DOOMED, a leg
-    # lost this phase) is rebuilt as the sim's ``locs_lost_this_phase``
-    # (reconstruct_unit), and BipedMek.getWalkMP counts the leg only once
-    # isLocationBad (after Entity.applyDamage), as the sim's ``leg_bad``
-    # (TestControls.test_units_doomed_leg). No allowance left.
-    "U-other": ("unverified", 3),
+    "M-pilot-out": ("verified", 9195),
+    # the path a move carries on a deck / roof (Java filters the one path it keeps
+    # per end state); mass and deck-to-water ported
+    "M-deck": ("verified (mass and deck-to-water ported; path identity known)", 87),
+    "M-roof": ("known (path identity under the ported collapse filter)", 124),
+    # jumps off a roof Java rules out (altitude, cascade) or does not enumerate
+    "M-roof-jump": ("unverified", 60),
+    # verified on the 4df46c5cb8 corpus (T-016, tests/test_java_corpus_buildings.py);
+    # these records carry Java's building state
+    "M-inside": ("verified cause (T-016); the 10 of this slice unverified", 10),
+    # a building hex collapsed to rubble in Java (the rubble roll, T-009)
+    "M-rubble": ("known (TODO.md T-009)", 252),
+    "M-variant": ("known (path identity, sim-status 'Skidding')", 1236),
+    "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 60),
+    "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 79),
+    "M-building": ("unverified", 446),
+    "M-enemy-hex": ("unverified", 12),
+    "M-superset": ("verified", 873),
+    "M-java-only": ("unverified", 13),
+    "M-prob": ("known (path identity, sim-status 'Skidding')", 2453),
+    "M-path": ("known (path identity)", 11067),
+    # --- fire ---------------------------------------------------------------
+    "F-breach": ("verified cause (hull breach, ported)", 2),
+    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 18),
+    "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 7),
+    "F-divided": ("known (TODO.md T-023, divided lines)", 12),
+    "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 13),
+    "F-plan": ("unverified (TODO.md T-703)", 16),
+    "F-other": ("unverified", 12),
+    # --- unit ---------------------------------------------------------------
+    # a location lost this phase is doomed in Java (isLocationBad false until
+    # applyDamage): MP and Mek.isCrippled count it after the phase
+    "U-doomed": ("verified (Entity.java:4792-4796)", 3),
+    "U-other": ("unverified", 2),
 }
 # PINNED-END
 
@@ -266,7 +142,7 @@ class TestSlice:
     def test_fixture_meta(self):
         fx = _fixture()
         meta = fx["meta"]
-        assert meta["megamek"] == "ce1c938d5f"
+        assert meta["megamek"] == "6463b6e96d"
         # every game of the slice: forced withdrawal off (the harness default)
         assert all(g["forced_withdrawal"] is False for g in meta["game_meta"].values())
         assert meta["n"] == dict(Counter(s["k"] for s in fx["states"]))
@@ -488,11 +364,12 @@ class TestControls:
         ``reconstruct_unit`` marks it ``locs_lost_this_phase``) leaves the MP
         as it was until ``Entity.applyDamage`` (BipedMek.getWalkMP reads
         ``isLocationBad``). Seeded error: the leg's MP loss applied at once
-        brings the walk / run differences back (U-doomed, 6 before the mark)."""
+        brings the walk / run differences back (U-doomed, 6 before the mark).
+        The 6463b6e96d slice holds one such state (three or more before)."""
         states = [st for st in _fixture()["states"]
                   if any(a.get("internal") == -2 and a.get("location") in ("RL", "LL")
                          for u in st["units"] for a in u.get("armor", []))]
-        assert len(states) >= 3
+        assert len(states) >= 1
 
         def diffs():
             c = Counter()
@@ -503,7 +380,7 @@ class TestControls:
         assert diffs() == Counter()
         monkeypatch.setattr(Unit, "leg_bad", lambda self, i: self.loc_destroyed[(Location.RL, Location.LL)[i]])
         seeded = diffs()
-        assert seeded[("mp_walk", "doomed")] >= 3 and seeded[("mp_run", "doomed")] >= 3, seeded
+        assert seeded[("mp_walk", "doomed")] >= 1 and seeded[("mp_run", "doomed")] >= 1, seeded
 
     def test_fire_plan(self, monkeypatch):
         """A sim plan that never fires differs from every Java plan that does."""
@@ -519,18 +396,41 @@ class TestControls:
         assert n_diff() == len(states) > base
 
 
-def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
-    """The merged Java's fire control alone (T-212 heat tolerance, T-339 plan
-    valuation and ammunition, T-340 spot; 2026-12-16-port-fire-control), the
-    pre-merge cover and jump rules kept: the fire states whose plan moves;
-    exact count."""
-    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
-    merged_rules(monkeypatch)
-    pre_merge_rules(monkeypatch, fire_control=False)
+#: rule -> the states each pre-merge rule moves on the slice: by kind, and
+#: which ones (sha256 of the sorted state ids, one per line)
+OLD_RULE_STATES = {
+    "water": ({"fire": 24}, "80a01a5781c7fe2a6f7c38fc360a71c5af68364c46ce0e36ca1c918365acf816"),
+    "jump_water": ({"move": 79}, "caa7583079cb7ac30089c9d3d3ea7bd34b319dcb70a42d5145692aeb15406326"),
+    "fire_control": ({"fire": 34}, "a802ac2738d462e11f6b8f736482947fe5387e62d0433cfd09618e3429171619"),
+}
+
+
+def _old_rule(monkeypatch, rule: str) -> None:
+    """The pre-merge Java's rule *rule* (T-208), as a seeded error: ``water``
+    no +1 for the depth-1 water a mek stands in (T-210); ``jump_water`` a jump
+    into water on the walking table (T-211); ``fire_control`` the pre-merge
+    fire control (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``)."""
+    from megamek_gym.sim import firing, game_movement, movement, princess_paths
+    if rule == "water":
+        monkeypatch.setattr(firing, "water_cover_plus", lambda *a, **k: False)
+    elif rule == "jump_water":
+        for mod in (movement, game_movement, princess_paths):
+            monkeypatch.setattr(mod, "jump_water_psr_modifier", movement.water_psr_modifier)
+    else:
+        from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL, pre_merge_fire_control
+        pre_merge_fire_control(monkeypatch, *PRE_MERGE_FIRE_CONTROL)
+
+
+@pytest.mark.parametrize("rule, want", OLD_RULE_STATES.items())
+def test_the_old_rule_differs_on_the_record(monkeypatch, rule, want):
+    """Seeded-error control: each pre-merge rule the slice was once replayed
+    under (``pre_merge``'s switches, removed with the re-collection on the
+    merged Java, T-208 P3) moves states of the record; exact counts and the
+    states themselves."""
+    counts, digest = want
+    _old_rule(monkeypatch, rule)
     exp = _expected()["states"]
     ids = sorted(state_id(st) for st in _fixture()["states"]
                  if summarize_state(st) != exp[state_id(st)])
-    # 42 / 0d4e85bd... before the divided-line fire rule re-pinned 11 fire states
-    assert Counter(i.split(":")[0] for i in ids) == {"fire": 43}, ids
-    # which states, not only how many: sha256 of the sorted ids, one per line
-    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "0f1abf23073f4795c29eff8932857c8b0f7e3d30062568f98917051db329232e", ids
+    assert dict(Counter(i.split(":")[0] for i in ids)) == counts, ids
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest, ids

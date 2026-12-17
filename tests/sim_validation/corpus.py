@@ -46,6 +46,19 @@ from tests.sim_validation.reconstruct import (
 
 REPO = Path(__file__).resolve().parents[2]
 
+
+def main_checkout(repo: Path = REPO) -> Path:
+    """The main checkout of *repo*'s git repository (the repository itself
+    outside a worktree): where ``runs/`` lives when a tool runs from a worktree."""
+    import subprocess
+    try:
+        common = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        common = ""
+    return Path(common).parent if common else repo
+
 # ---------------------------------------------------------------------------
 # Slim observation format
 # ---------------------------------------------------------------------------
@@ -785,13 +798,23 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
             out["java_only"].append((w.name, jw["to_hit_value"], desc[:100]))
             continue
         out["n_to_hit"] += 1
-        java_cover = "target has partial cover" in desc
-        out["java_cover"] += java_cover
+        # the line's cover; the water's own +1 "(water)" (the depth-1 water the
+        # target stands in when the line gives none, ComputeTerrainMods.java:
+        # 256-295; the merged Java's, T-210) is compared on its own
+        java_water = _WATER_COVER in desc
+        java_cover = "target has partial cover" in desc.replace(_WATER_COVER, "")
+        out["java_cover"] += java_cover or java_water
         if tn != jw["to_hit_value"]:
             out["to_hit"].append((w.name, tn, jw["to_hit_value"], desc))
         if java_cover != bool(sim_cover):
             out["cover"].append((w.name, bool(sim_cover), java_cover, desc))
+        sim_water = not sim_cover and firing.water_cover_plus(me, en, w, board)
+        if java_water != sim_water:
+            out["cover"].append((w.name + " (water)", sim_water, java_water, desc))
     return out
+
+
+_WATER_COVER = "target has partial cover (water)"
 
 
 def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
@@ -1079,7 +1102,10 @@ def unit_classes(rec: dict) -> Counter:
     out: Counter = Counter()
     for _id, field, s, j, flags, wet in rec["res"]["diff"]:
         if field == "crippled":
-            cls = f"crippled: sim {s} java {j} (unit {','.join(wet) or 'never in water'})"
+            # a side torso lost this phase is doomed in Java: isLocationBad
+            # false, Mek.isCrippled does not count it yet (U-doomed)
+            cls = (f"crippled: sim {s} java {j}" + (" (doomed)" if "doomed" in flags else "")
+                   + f" (unit {','.join(wet) or 'never in water'})")
         else:
             cls = (f"{field}: sim {'higher' if s > j else 'lower'}" + (f" ({flags.strip()})" if flags else "")
                    + f" (unit {','.join(wet) or 'never in water'})")
@@ -1303,7 +1329,8 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("F-plan", "fire plan differs, nothing else does",
      (("fire | value | fire plan",),)),
     ("F-other", "fire, other", (("fire |",),)),
-    ("U-doomed", "MP with a location lost in the current phase (Java counts it after the phase)",
+    ("U-doomed", "MP / crippled flag with a location lost in the current phase (Java counts it "
+     "after the phase)",
      (("unit |", "(doomed"),)),
     ("U-crippled-upstream", "old-Java record: an engine hit with a destroyed gyro is crippling "
      "upstream (Mek.java:6975, T-301 ported; re-collect with T-208)",
