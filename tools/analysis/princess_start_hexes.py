@@ -41,12 +41,12 @@ its start whose opposite strip holds its stationary hex (a corner start lies on
 two strips).  ``java_plan`` asks Java about (a) every (unit, strip, start) that
 already has a Java game, filled to the three hexes of ``spread(opposite, 3)``
 (seed 1); (b) every one whose sim no-contact share is at least one half
-(``SIM_ASK``), the same three games; (c) every one whose first three games are
-within one game of the threshold with fewer than ``JAVA_SETTLED`` (6) games
-(``java_split``: a 1- or 2-of-3 start, a corner start at 3 of 4 or 5) three more
-on the same hexes, seed 2, then 3, ... until it has 6 (seeded real-Princess
-games are not reproducible from JVM to JVM, so a repeat is a new sample).  ``java`` plays the plan until it is empty (resumable: a game on disk
-is not played again).
+(``SIM_ASK``), the same three games; (c) every one within one game of the
+threshold with fewer than ``JAVA_SETTLED`` (6) games (``java_split``: a 1- or
+2-of-3 start, a corner start at 3 of 4 or 5) three more on the same hexes,
+seed 2, then 3, ... until it has 6 (seeded real-Princess games are not
+reproducible from JVM to JVM, so a repeat is a new sample).  ``java`` plays
+the plan until it is empty (resumable: a game on disk is not played again).
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
 hex is cut out of the opponent's zone for that strip when Java's Princess is
