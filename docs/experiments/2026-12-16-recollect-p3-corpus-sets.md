@@ -39,7 +39,7 @@ the trigger "jumping into depth N water" (a flat 0 target), "landing with damage
 (roll -1), an infantry-only basement fall that rolls nothing (BuildingCollapseHandler.java:308-311), a doomed location
 (internal -2) not yet `isLocationBad` in Java's counts (Entity.java:4792: U-doomed, the breach replay's sink and side-torso
 skips), like weapons of one location compared as a count, and breached sinks placed by Java's slot table.
-`java_corpus.py` gained `collect --cells water` and `probe --board`; `skid_states.py` a `skid_unit` field.
+`java_corpus.py` gained `collect --cells water` and `probe --board`; `skid_states.py` a `skid_unit` field. The merged Java lists an ejected MechWarrior as its own off-board unit (chassis "Pilot", one corpus state): readers that rebuild every unit skip it. Other readers of the corpus slice re-pinned: `test_armor_overshoot` (1,434 / 146), `test_buildings_fire`'s legacy-heights control (10 -> 40).
 
 ## Switches
 
