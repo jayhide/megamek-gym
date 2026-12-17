@@ -2,6 +2,14 @@
 
 Infers what happened from consecutive Java observations and validates
 that the state transitions are consistent with BattleTech damage rules.
+
+Harness check (T-931): every function here compares Java's records with Java's
+(or with arithmetic in the test), so a sim error cannot fail it. The sim's
+damage rules are compared with Java on Java's dice by the stored replays:
+``test_continued_turn`` / ``test_breach_replay`` / ``test_overshoot_replays`` /
+``test_physical_replay_games`` and the fire / physical exchange duels (seeded
+errors: rear armor for the center torso only, a destroyed arm passing damage
+to the CT, both caught there; docs/experiments/2026-12-17-validator-audit.md).
 """
 
 from __future__ import annotations

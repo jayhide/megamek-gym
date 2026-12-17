@@ -49,6 +49,10 @@ def validate_heat_trace(trace_steps: list, rl_owner_id: int,
     2. Heat dissipation per round doesn't exceed heat_sinks
     3. Running adds exactly +2 heat (when we can isolate it)
     4. Heat is bounded by game rules
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     result = HeatValidationResult()
 
@@ -103,6 +107,10 @@ def validate_initial_heat(obs: dict, owner_id: int,
 
     Used to verify inject_state applied correctly and that Java's MP
     formula matches: walk_mp = base_mp - heat // 5.
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     errors = []
     unit = extract_unit_state(obs, owner_id)
@@ -471,6 +479,10 @@ def validate_shutdown_consistency(trace_steps: list,
 
     Iterates consecutive observations, detects shutdown state transitions,
     and verifies they are consistent with heat levels.
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     result = ShutdownValidationResult()
     prev_shutdown: bool | None = None

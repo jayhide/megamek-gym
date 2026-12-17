@@ -384,6 +384,10 @@ def validate_crits_trace(steps) -> Phase2ValidationResult:
     blow-off (marked "<LOC>_blown_off" with num_crits=0). roll=-1 means crits
     were applied without a determination roll (rollNumber=false paths).
     crits_applied may be shorter than num_crits when hittable slots run out.
+
+    Harness check (T-931): Java's critical rolls against the critical table typed
+    here; the sim's roll -> number of hits is compared with Java on Java's dice
+    by the stored replays (seeded: a 10 giving 1 hit, 56 failures in 12 files).
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
@@ -437,6 +441,11 @@ def validate_psrs_trace(steps) -> Phase2ValidationResult:
     Normal rolls: passed == (roll >= target_number). fall_facing is the
     absolute post-fall facing (0-5) attached when the entity actually falls;
     -1 when passed or when failure didn't cause a fall.
+
+    Harness check (T-931): Java's records against Java's; the sim's PSR target
+    numbers are compared with Java's per roll by the fire exchange
+    (``fire_exchange`` "roll target sim ... java ..."), the physical exchange
+    (``_compare_phase_psrs``) and the breach replay.
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
@@ -812,7 +821,14 @@ def validate_initiative_trace(steps) -> Phase2ValidationResult:
 
 def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
     """Validate physical attack rolls: hit ↔ roll >= TN, hit table membership,
-    full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR."""
+    full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR.
+
+    Harness check (T-931): damage from ``tons / 5`` typed here; the sim's punch
+    and kick damage (``melee.punch_damage`` / ``kick_damage``) is compared with
+    Java's per decision by ``test_princess_melee::test_damage_and_threat_arc``
+    (seeded: punch damage tons / 10, caught there) and resolved on Java's dice
+    by ``test_physical_replay_games`` and the physical exchange.
+    """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
         entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
