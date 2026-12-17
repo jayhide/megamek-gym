@@ -10970,12 +10970,7 @@
 327,
 116,
 116
-],
-"residual": {
-"move | value | path | another path, same success probability": 10,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 11,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 10
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:135": {
 "n": [
@@ -10984,76 +10979,43 @@
 337,
 263,
 263
-],
-"residual": {
-"move | value | path | another path, same success probability": 21,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 8,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 11
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:147": {
 "n": [
 629,
-630,
+629,
 629,
 286,
 286
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 16,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 17,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 11
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:150": {
 "n": [
 807,
-808,
+807,
 807,
 353,
 353
-],
-"residual": {
-"move | sim-only | mode | standing on dry, run via/to dry; Java: building_collapse | illegal: run-prohibited(backward)": 1,
-"move | value | path | another path, same success probability": 29,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 27,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 73
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:162": {
 "n": [
 301,
-357,
+301,
 301,
 238,
-265
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 1,
-"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 27,
-"move | sim-only | mode | state on-roof": 21,
-"move | sim-only | mode | state on-roof, jump [jump start at the group roof]": 3,
-"move | sim-only | variant | state on-roof": 4,
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 1
-}
+238
+]
 },
 "move:probe/Jenner_Downtown.json.gz:176": {
 "n": [
 243,
-260,
-242,
+243,
+243,
 156,
-174
-],
-"residual": {
-"move | java-only | mode | state on-roof": 1,
-"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 18,
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 3
-}
+156
+]
 },
 "move:probe/Jenner_Downtown.json.gz:34": {
 "n": [
@@ -11062,29 +11024,16 @@
 431,
 166,
 166
-],
-"residual": {
-"move | value | path | another path, same success probability": 16,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 15,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 16
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:4": {
 "n": [
 249,
-272,
-248,
+249,
+249,
 136,
 136
-],
-"residual": {
-"move | java-only | variant | state on-roof": 1,
-"move | sim-only | mode | state on-roof": 19,
-"move | sim-only | variant | state on-roof": 5,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 2,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 4
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:58": {
 "n": [
@@ -11093,42 +11042,25 @@
 429,
 324,
 324
-],
-"residual": {
-"move | value | path | another path, same success probability": 8
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:76": {
 "n": [
 289,
-296,
-288,
+289,
+289,
 189,
 189
-],
-"residual": {
-"move | java-only | mode | state on-roof": 1,
-"move | sim-only | mode | state on-roof": 6,
-"move | sim-only | variant | state on-roof": 2,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 6,
-"move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 1
-}
+]
 },
 "move:probe/Jenner_Downtown.json.gz:99": {
 "n": [
 619,
-624,
+619,
 619,
 299,
 299
-],
-"residual": {
-"move | sim-only | mode | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | value | path | another path, same success probability": 17,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 17,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 8
-}
+]
 },
 "move:probe/Locust_2.json.gz:146": {
 "n": [
@@ -11217,62 +11149,29 @@
 "move:probe/Locust_Downtown.json.gz:116": {
 "n": [
 508,
-597,
-503,
+508,
+508,
 295,
-357
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 26,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 17,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 12,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: building_collapse [weak building in Java's search]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 31,
-"move | value | path | another path, same success probability": 20,
-"move | value | path | same hexes, other backward steps": 3,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 18,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
-}
+295
+]
 },
 "move:probe/Locust_Downtown.json.gz:117": {
 "n": [
 624,
-646,
-622,
+624,
+624,
 350,
-365
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 12,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: run-prohibited(backward) [weak building in Java's search]": 2,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 9,
-"move | value | path | another path, same success probability": 36,
-"move | value | path | same hexes, other backward steps": 1,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 55,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 13
-}
+350
+]
 },
 "move:probe/Locust_Downtown.json.gz:119": {
 "n": [
 465,
-466,
+465,
 465,
 332,
-333
-],
-"residual": {
-"move | sim-only | mask | standing on water1, run via/to dry; Java: building_collapse": 1,
-"move | value | path | another path, same success probability": 23,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 18,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 12
-}
+332
+]
 },
 "move:probe/Locust_Downtown.json.gz:25": {
 "n": [
@@ -11281,79 +11180,34 @@
 115,
 42,
 42
-],
-"residual": {
-"move | value | path | another path, same success probability": 4
-}
+]
 },
 "move:probe/Locust_Downtown.json.gz:251": {
 "n": [
 373,
-388,
-369,
+373,
+373,
 188,
-202
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 8,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | value | path | another path, same success probability": 37,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 17,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 14
-}
+188
+]
 },
 "move:probe/Locust_Downtown.json.gz:82": {
 "n": [
 459,
-516,
-452,
+459,
+459,
 283,
-337
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 7,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 47,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 6,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | value | path | another path, same success probability": 14,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 8,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 30
-}
+283
+]
 },
 "move:probe/Locust_Downtown.json.gz:99": {
 "n": [
 582,
-622,
-573,
+582,
+582,
 342,
-370
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 9,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 22,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 2,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 8,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 11,
-"move | value | path | another path, same success probability": 30,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 22,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 10
-}
+342
+]
 },
 "move:probe/Trebuchet_2.json.gz:190": {
 "n": [
@@ -11412,38 +11266,25 @@
 157,
 140,
 140
-],
-"residual": {
-"move | value | path | another path, same success probability": 4
-}
+]
 },
 "move:probe/Trebuchet_Downtown.json.gz:247": {
 "n": [
 12,
-14,
 12,
 12,
-14
-],
-"residual": {
-"move | sim-only | mask | state on-roof": 2
-}
+12,
+12
+]
 },
 "move:probe/Trebuchet_Downtown.json.gz:32": {
 "n": [
 142,
-141,
-141,
+142,
+142,
 91,
 91
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 2,
-"move | value | path | same hexes, other backward steps": 1,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 5
-}
+]
 },
 "move:probe/UrbanMech_Downtown.json.gz:119": {
 "n": [
@@ -11457,14 +11298,11 @@
 "move:probe/UrbanMech_Downtown.json.gz:156": {
 "n": [
 112,
-124,
+112,
 112,
 102,
-114
-],
-"residual": {
-"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 12
-}
+102
+]
 },
 "move:skid/bf2_jenner_0.json.gz:14": {
 "n": [
@@ -11604,27 +11442,16 @@
 474,
 220,
 220
-],
-"residual": {
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 7,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 7
-}
+]
 },
 "move:skid/dt_jenner_2.json.gz:4": {
 "n": [
 807,
-808,
+807,
 807,
 353,
 353
-],
-"residual": {
-"move | sim-only | mode | standing on dry, run via/to dry; Java: building_collapse | illegal: run-prohibited(backward)": 1,
-"move | value | path | another path, same success probability": 29,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 27,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 73
-}
+]
 },
 "move:skid/dt_locust_0.json.gz:13": {
 "n": [
@@ -11646,89 +11473,43 @@
 436,
 316,
 316
-],
-"residual": {
-"move | value | path | another path, same success probability": 14,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 9,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 11
-}
+]
 },
 "move:skid/dt_locust_3.json.gz:10": {
 "n": [
 495,
-503,
-491,
+495,
+495,
 262,
-274
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed | illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 6,
-"move | value | path | another path, same success probability": 23,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 14
-}
+262
+]
 },
 "move:skid/dt_locust_3.json.gz:2": {
 "n": [
 626,
-635,
+626,
 626,
 369,
-376
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 6,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | value | path | another path, same success probability": 23,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 31,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 13
-}
+369
+]
 },
 "move:skid/dt_locust_3.json.gz:20": {
 "n": [
 522,
-557,
-514,
+522,
+522,
 317,
-352
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 8,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 33,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
-"move | value | path | another path, same success probability": 18,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 16,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 21
-}
+317
+]
 },
 "move:skid/dt_locust_3.json.gz:8": {
 "n": [
 512,
-546,
-502,
+512,
+512,
 298,
-333
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 30,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 8,
-"move | value | path | another path, same success probability": 13,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 15,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 6
-}
+298
+]
 },
 "move:skid/dt_locust_4.json.gz:3": {
 "n": [
@@ -11742,35 +11523,20 @@
 "move:skid/dt_locust_5.json.gz:4": {
 "n": [
 607,
-612,
+607,
 607,
 344,
-348
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 23,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 33,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 26
-}
+344
+]
 },
 "move:skid/dt_locust_5.json.gz:5": {
 "n": [
 359,
-389,
-354,
+359,
+359,
 215,
-250
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java [floor rule]": 35,
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 7
-}
+215
+]
 },
 "move:skid/dt_preta_0.json.gz:22": {
 "n": [
@@ -11779,11 +11545,7 @@
 155,
 94,
 94
-],
-"residual": {
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 3
-}
+]
 },
 "move:skid/dt_preta_1.json.gz:10": {
 "n": [
@@ -11792,28 +11554,16 @@
 208,
 170,
 170
-],
-"residual": {
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 1
-}
+]
 },
 "move:skid/dt_preta_1.json.gz:14": {
 "n": [
 277,
-281,
+277,
 277,
 165,
-168
-],
-"residual": {
-"move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse": 2,
-"move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 8,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
-}
+165
+]
 },
 "move:skid/dt_preta_3.json.gz:10": {
 "n": [
@@ -11822,12 +11572,7 @@
 296,
 181,
 181
-],
-"residual": {
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
-}
+]
 },
 "move:skid/dt_treb_1.json.gz:11": {
 "n": [
@@ -11836,10 +11581,7 @@
 131,
 75,
 75
-],
-"residual": {
-"move | value | path | another path, same success probability": 4
-}
+]
 },
 "move:skid/dt_treb_3.json.gz:17": {
 "n": [
@@ -11848,12 +11590,7 @@
 205,
 128,
 128
-],
-"residual": {
-"move | value | path | another path, same success probability": 9,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 2,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
-}
+]
 },
 "move:topup/bf2_hbk_hbk_s0_0.json.gz:10": {
 "n": [
@@ -15976,14 +15713,11 @@
 "move:topup/downtown_hbk_hbk_s0_1.json.gz:7": {
 "n": [
 29,
-30,
+29,
 29,
 18,
 18
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1
-}
+]
 },
 "move:topup/downtown_hbk_hbk_s0_3.json.gz:17": {
 "n": [
@@ -16036,7 +15770,6 @@
 23
 ],
 "residual": {
-"move | value | path | another path, same success probability": 2,
 "move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 1
 }
 },
@@ -16056,10 +15789,7 @@
 77,
 65,
 65
-],
-"residual": {
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_hbk_hbk_s0_4.json.gz:35": {
 "n": [
@@ -16068,10 +15798,7 @@
 86,
 68,
 68
-],
-"residual": {
-"move | value | path | another path, same success probability": 2
-}
+]
 },
 "move:topup/downtown_hbk_hbk_s1_0.json.gz:6": {
 "n": [
@@ -16098,11 +15825,7 @@
 131,
 100,
 100
-],
-"residual": {
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_hbk_hbk_s1_2.json.gz:15": {
 "n": [
@@ -16156,22 +15879,16 @@
 139,
 125,
 125
-],
-"residual": {
-"move | value | path | another path, same success probability": 2
-}
+]
 },
 "move:topup/downtown_hbk_treb_s6_4.json.gz:29": {
 "n": [
 85,
-86,
+85,
 85,
 84,
-85
-],
-"residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 1
-}
+84
+]
 },
 "move:topup/downtown_hbk_treb_s6_4.json.gz:35": {
 "n": [
@@ -16185,19 +15902,11 @@
 "move:topup/downtown_jenner_hbk_s3_1.json.gz:10": {
 "n": [
 228,
-237,
+228,
 228,
 91,
-92
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mode | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mode | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 2,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 5
-}
+91
+]
 },
 "move:topup/downtown_jenner_hbk_s3_1.json.gz:13": {
 "n": [
@@ -16229,16 +15938,11 @@
 "move:topup/downtown_jenner_hbk_s3_4.json.gz:12": {
 "n": [
 296,
-299,
+296,
 296,
 151,
 151
-],
-"residual": {
-"move | sim-only | mode | prone on dry, run via/to dry; Java: building_collapse": 2,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 4
-}
+]
 },
 "move:topup/downtown_jenner_hbk_s3_4.json.gz:16": {
 "n": [
@@ -16247,12 +15951,7 @@
 324,
 130,
 130
-],
-"residual": {
-"move | value | path | another path, same success probability": 11,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 5,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 4
-}
+]
 },
 "move:topup/downtown_jenner_hbk_s3_4.json.gz:18": {
 "n": [
@@ -16261,28 +15960,16 @@
 386,
 198,
 198
-],
-"residual": {
-"move | value | path | another path, same success probability": 12,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 5
-}
+]
 },
 "move:topup/downtown_jenner_hbk_s3_4.json.gz:22": {
 "n": [
 559,
-561,
+559,
 559,
 275,
 275
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | value | path | another path, same success probability": 5,
-"move | value | path | same hexes, other backward steps": 1,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
-}
+]
 },
 "move:topup/downtown_jenner_hbk_s3_5.json.gz:24": {
 "n": [
@@ -16291,24 +15978,16 @@
 263,
 126,
 126
-],
-"residual": {
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s0_1.json.gz:14": {
 "n": [
 158,
-163,
+158,
 158,
 86,
-88
-],
-"residual": {
-"move | sim-only | mask | prone on dry, run via/to dry; Java: psr": 2,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 3
-}
+86
+]
 },
 "move:topup/downtown_jenner_jenner_s0_6.json.gz:15": {
 "n": [
@@ -16371,17 +16050,11 @@
 "move:topup/downtown_jenner_jenner_s0_7.json.gz:13": {
 "n": [
 270,
-271,
+270,
 270,
 128,
 128
-],
-"residual": {
-"move | sim-only | mode | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 4,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s0_7.json.gz:15": {
 "n": [
@@ -16390,12 +16063,7 @@
 247,
 117,
 117
-],
-"residual": {
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s0_7.json.gz:16": {
 "n": [
@@ -16413,12 +16081,7 @@
 412,
 209,
 209
-],
-"residual": {
-"move | value | path | another path, same success probability": 18,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 16,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 8
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s0_7.json.gz:18": {
 "n": [
@@ -16476,17 +16139,11 @@
 "move:topup/downtown_jenner_jenner_s1_2.json.gz:8": {
 "n": [
 500,
-501,
+500,
 500,
 236,
 236
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 13,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 18,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 7
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s1_5.json.gz:17": {
 "n": [
@@ -16495,12 +16152,7 @@
 468,
 264,
 264
-],
-"residual": {
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 6
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s1_5.json.gz:36": {
 "n": [
@@ -16518,10 +16170,7 @@
 177,
 116,
 116
-],
-"residual": {
-"move | value | path | another path, same success probability": 2
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s1_6.json.gz:31": {
 "n": [
@@ -16530,10 +16179,7 @@
 209,
 174,
 174
-],
-"residual": {
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s1_6.json.gz:33": {
 "n": [
@@ -16542,11 +16188,7 @@
 216,
 144,
 144
-],
-"residual": {
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_jenner_jenner_s1_6.json.gz:35": {
 "n": [
@@ -16591,12 +16233,7 @@
 191,
 88,
 88
-],
-"residual": {
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_locust_jenner_s4_1.json.gz:24": {
 "n": [
@@ -16610,168 +16247,92 @@
 "move:topup/downtown_locust_jenner_s4_1.json.gz:8": {
 "n": [
 577,
-580,
+577,
 577,
 322,
 322
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | value | path | another path, same success probability": 22,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 19,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 11
-}
+]
 },
 "move:topup/downtown_locust_jenner_s4_3.json.gz:11": {
 "n": [
 253,
-274,
+253,
 253,
 212,
-228
-],
-"residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 16,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2
-}
+212
+]
 },
 "move:topup/downtown_locust_jenner_s4_5.json.gz:4": {
 "n": [
 218,
-216,
-216,
+218,
+218,
 108,
-106
-],
-"residual": {
-"move | java-only | mask | standing on dry, walk via/to building [floor rule]": 2,
-"move | value | path | another path, same success probability": 20,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 5,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 9
-}
+108
+]
 },
 "move:topup/downtown_locust_locust_s0_2.json.gz:12": {
 "n": [
 366,
-389,
-362,
+366,
+366,
 213,
-240
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java [floor rule]": 27,
-"move | value | path | another path, same success probability": 16,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
-}
+213
+]
 },
 "move:topup/downtown_locust_locust_s0_2.json.gz:26": {
 "n": [
 36,
-50,
-35,
+36,
+36,
 18,
 18
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 15
-}
+]
 },
 "move:topup/downtown_locust_locust_s0_3.json.gz:31": {
 "n": [
 208,
-205,
-195,
+208,
+208,
 171,
-166
-],
-"residual": {
-"move | java-only | mask | state on-roof": 12,
-"move | java-only | variant | state on-roof": 1,
-"move | sim-only | mask | state on-roof": 7,
-"move | sim-only | variant | state on-roof": 3,
-"move | value | path | another path, same success probability": 13,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 2
-}
+171
+]
 },
 "move:topup/downtown_locust_locust_s1_1.json.gz:11": {
 "n": [
 534,
-561,
-523,
+534,
+534,
 296,
-324
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 11,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 25,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 9,
-"move | value | path | another path, same success probability": 27,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 25,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 12
-}
+296
+]
 },
 "move:topup/downtown_locust_locust_s1_1.json.gz:14": {
 "n": [
 498,
-533,
-488,
+498,
+498,
 291,
-327
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 30,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 8,
-"move | value | path | another path, same success probability": 12,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 13,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 6
-}
+291
+]
 },
 "move:topup/downtown_locust_locust_s1_1.json.gz:17": {
 "n": [
 331,
-348,
-330,
+331,
+331,
 182,
-200
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 18,
-"move | value | path | another path, same success probability": 18,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 20,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
-}
+182
+]
 },
 "move:topup/downtown_locust_locust_s1_1.json.gz:2": {
 "n": [
 345,
-350,
+345,
 345,
 267,
-268
-],
-"residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 9,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
-}
+267
+]
 },
 "move:topup/downtown_locust_locust_s1_1.json.gz:27": {
 "n": [
@@ -16795,17 +16356,10 @@
 "n": [
 156,
 156,
-149,
+156,
 138,
-137
-],
-"residual": {
-"move | java-only | mask | state on-roof": 5,
-"move | java-only | variant | state on-roof": 2,
-"move | sim-only | mask | state on-roof": 4,
-"move | sim-only | variant | state on-roof": 3,
-"move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 4
-}
+138
+]
 },
 "move:topup/downtown_locust_locust_s1_4.json.gz:13": {
 "n": [
@@ -16819,33 +16373,20 @@
 "move:topup/downtown_locust_locust_s1_7.json.gz:12": {
 "n": [
 275,
-308,
-272,
+275,
+275,
 136,
-149
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | prone on dry, run via/to dry; Java: illegal: cascade | psr": 13,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 23,
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 10,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
-}
+136
+]
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:16": {
 "n": [
 125,
-147,
+125,
 125,
 86,
-90
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade | psr": 4,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 18,
-"move | value | path | another path, same success probability": 15
-}
+86
+]
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:18": {
 "n": [
@@ -16854,42 +16395,25 @@
 124,
 89,
 89
-],
-"residual": {
-"move | value | path | another path, same success probability": 6
-}
+]
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:2": {
 "n": [
 621,
-625,
+621,
 621,
 357,
-360
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 22,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 33,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 24
-}
+357
+]
 },
 "move:topup/downtown_locust_locust_s1_7.json.gz:4": {
 "n": [
 563,
-564,
+563,
 563,
 315,
-316
-],
-"residual": {
-"move | sim-only | mask | prone on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 1,
-"move | value | path | another path, same success probability": 18,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 17,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 42
-}
+315
+]
 },
 "move:topup/downtown_preta_hbk_s2_0.json.gz:12": {
 "n": [
@@ -16898,10 +16422,7 @@
 53,
 45,
 45
-],
-"residual": {
-"move | value | prob | another path, success probability sim lower (standing start, state on-rubble)": 1
-}
+]
 },
 "move:topup/downtown_preta_hbk_s2_0.json.gz:6": {
 "n": [
@@ -16910,11 +16431,7 @@
 206,
 128,
 128
-],
-"residual": {
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim higher (prone start, state on-rubble)": 2
-}
+]
 },
 "move:topup/downtown_preta_hbk_s2_0.json.gz:8": {
 "n": [
@@ -16940,14 +16457,11 @@
 "move:topup/downtown_preta_hbk_s2_2.json.gz:21": {
 "n": [
 31,
-32,
 31,
 31,
-32
-],
-"residual": {
-"move | sim-only | mask | standing on water1, run via/to dry; Java: psr": 1
-}
+31,
+31
+]
 },
 "move:topup/downtown_preta_hbk_s2_2.json.gz:27": {
 "n": [
@@ -16961,14 +16475,11 @@
 "move:topup/downtown_preta_hbk_s2_2.json.gz:32": {
 "n": [
 47,
-50,
+47,
 47,
 44,
-47
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: psr": 3
-}
+44
+]
 },
 "move:topup/downtown_preta_hbk_s2_2.json.gz:41": {
 "n": [
@@ -16990,10 +16501,7 @@
 133,
 87,
 87
-],
-"residual": {
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_preta_hbk_s2_5.json.gz:6": {
 "n": [
@@ -17002,11 +16510,7 @@
 198,
 160,
 160
-],
-"residual": {
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:19": {
 "n": [
@@ -17015,12 +16519,7 @@
 285,
 170,
 170
-],
-"residual": {
-"move | value | path | another path, same success probability": 20,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:27": {
 "n": [
@@ -17029,11 +16528,7 @@
 91,
 49,
 49
-],
-"residual": {
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:29": {
 "n": [
@@ -17042,10 +16537,7 @@
 130,
 85,
 85
-],
-"residual": {
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 6
-}
+]
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:35": {
 "n": [
@@ -17056,8 +16548,7 @@
 74
 ],
 "residual": {
-"move | value | prob | another path, success probability sim higher (standing start, state on-rubble)": 2,
-"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 80
+"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 82
 }
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:37": {
@@ -17069,9 +16560,8 @@
 98
 ],
 "residual": {
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim higher (standing start, state on-rubble)": 14,
-"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 127
+"move | value | prob | another path, success probability sim higher (standing start, state on-rubble)": 1,
+"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 140
 }
 },
 "move:topup/downtown_preta_preta_s0_3.json.gz:5": {
@@ -17081,11 +16571,7 @@
 180,
 120,
 120
-],
-"residual": {
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_preta_preta_s0_6.json.gz:22": {
 "n": [
@@ -17094,10 +16580,7 @@
 45,
 18,
 18
-],
-"residual": {
-"move | value | path | another path, same success probability": 5
-}
+]
 },
 "move:topup/downtown_preta_preta_s1_0.json.gz:10": {
 "n": [
@@ -17124,11 +16607,7 @@
 258,
 149,
 149
-],
-"residual": {
-"move | value | path | another path, same success probability": 9,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_preta_preta_s1_1.json.gz:19": {
 "n": [
@@ -17137,11 +16616,7 @@
 167,
 96,
 96
-],
-"residual": {
-"move | value | prob | another path, success probability sim higher (prone start, state on-rubble)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, state on-rubble)": 3
-}
+]
 },
 "move:topup/downtown_preta_preta_s1_1.json.gz:22": {
 "n": [
@@ -17153,7 +16628,6 @@
 ],
 "residual": {
 "move | sim-only | mask | standing on dry, run via/to building; Java: psr [rubble roll]": 1,
-"move | value | path | another path, same success probability": 1,
 "move | value | prob | same path, success probability sim higher (standing start, paved board)": 11
 }
 },
@@ -17198,11 +16672,7 @@
 126,
 69,
 69
-],
-"residual": {
-"move | value | path | another path, same success probability": 4,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
-}
+]
 },
 "move:topup/downtown_preta_preta_s1_2.json.gz:27": {
 "n": [
@@ -17216,29 +16686,20 @@
 "move:topup/downtown_preta_preta_s1_2.json.gz:30": {
 "n": [
 47,
-52,
+47,
 47,
 43,
-48
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade | psr": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: psr": 2
-}
+43
+]
 },
 "move:topup/downtown_preta_preta_s1_2.json.gz:33": {
 "n": [
 48,
-51,
+48,
 48,
 44,
-47
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade | psr": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: run-prohibited(backward)": 2
-}
+44
+]
 },
 "move:topup/downtown_preta_preta_s1_2.json.gz:36": {
 "n": [
@@ -17256,41 +16717,25 @@
 231,
 143,
 143
-],
-"residual": {
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 4
-}
+]
 },
 "move:topup/downtown_preta_preta_s1_5.json.gz:27": {
 "n": [
 257,
-258,
+257,
 257,
 159,
-160
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | value | path | another path, same success probability": 8,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 5,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 4
-}
+159
+]
 },
 "move:topup/downtown_preta_preta_s1_5.json.gz:3": {
 "n": [
 139,
-142,
+139,
 139,
 125,
-128
-],
-"residual": {
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: cascade": 2,
-"move | sim-only | mask | prone on water2+, run via/to dry; Java: illegal: run-prohibited(water)": 1,
-"move | value | path | another path, same success probability": 1
-}
+125
+]
 },
 "move:topup/downtown_preta_preta_s1_6.json.gz:27": {
 "n": [
@@ -17304,19 +16749,11 @@
 "move:topup/downtown_preta_preta_s1_7.json.gz:20": {
 "n": [
 262,
-266,
+262,
 262,
 159,
-162
-],
-"residual": {
-"move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse": 2,
-"move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 6,
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 8
-}
+159
+]
 },
 "move:topup/downtown_treb_treb_s0_0.json.gz:22": {
 "n": [
@@ -17330,17 +16767,15 @@
 "move:topup/downtown_treb_treb_s0_0.json.gz:24": {
 "n": [
 79,
-94,
+91,
 79,
 56,
-65
+64
 ],
 "residual": {
 "move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [rubble roll]": 2,
 "move | sim-only | mask | standing on dry, run via/to building; Java: psr [rubble roll]": 6,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: psr": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
-"move | value | path | another path, same success probability": 1,
+"move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
 "move | value | prob | same path, success probability sim higher (standing start, paved board)": 10
 }
 },
@@ -17366,45 +16801,34 @@
 "n": [
 48,
 48,
-47,
+48,
 24,
 24
 ],
 "residual": {
-"move | java-only | variant | state on-rubble": 1,
-"move | sim-only | variant | state on-rubble": 1,
-"move | value | path | another path, same success probability": 5,
 "move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 4
 }
 },
 "move:topup/downtown_treb_treb_s0_2.json.gz:31": {
 "n": [
 91,
-92,
+91,
 91,
 48,
 48
 ],
 "residual": {
-"move | sim-only | variant | state on-rubble": 1,
-"move | value | path | another path, same success probability": 5,
-"move | value | prob | another path, success probability sim higher (standing start, state on-rubble)": 1,
-"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 12
+"move | value | prob | same path, success probability sim higher (standing start, state on-rubble)": 13
 }
 },
 "move:topup/downtown_treb_treb_s0_2.json.gz:37": {
 "n": [
 188,
-191,
+188,
 188,
 128,
-131
-],
-"residual": {
-"move | sim-only | mask | prone on dry, run via/to dry; Java: building_collapse": 3,
-"move | value | path | another path, same success probability": 1,
-"move | value | prob | another path, success probability sim lower (prone start, paved board)": 1
-}
+128
+]
 },
 "move:topup/downtown_treb_treb_s0_4.json.gz:17": {
 "n": [
@@ -17413,10 +16837,7 @@
 157,
 105,
 105
-],
-"residual": {
-"move | value | path | another path, same success probability": 4
-}
+]
 },
 "move:topup/downtown_treb_treb_s0_6.json.gz:6": {
 "n": [
@@ -17438,10 +16859,7 @@
 92,
 63,
 63
-],
-"residual": {
-"move | value | prob | another path, success probability sim higher (prone start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_treb_treb_s1_1.json.gz:20": {
 "n": [
@@ -17481,25 +16899,16 @@
 111,
 88,
 88
-],
-"residual": {
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_treb_treb_s1_4.json.gz:34": {
 "n": [
 190,
-191,
+190,
 190,
 130,
 130
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | value | path | another path, same success probability": 9,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_treb_treb_s1_5.json.gz:15": {
 "n": [
@@ -17508,25 +16917,16 @@
 132,
 75,
 75
-],
-"residual": {
-"move | value | path | another path, same success probability": 1
-}
+]
 },
 "move:topup/downtown_treb_treb_s1_5.json.gz:18": {
 "n": [
 85,
-88,
+85,
 85,
 48,
-51
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade | psr": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: psr": 1,
-"move | value | path | another path, same success probability": 2
-}
+48
+]
 },
 "move:topup/downtown_treb_treb_s1_5.json.gz:2": {
 "n": [
@@ -17549,30 +16949,20 @@
 "move:topup/downtown_treb_treb_s1_5.json.gz:4": {
 "n": [
 66,
-67,
+66,
 66,
 63,
-64
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade | psr": 1
-}
+63
+]
 },
 "move:topup/downtown_treb_treb_s1_5.json.gz:8": {
 "n": [
 113,
-123,
-110,
+113,
+113,
 76,
-79
-],
-"residual": {
-"move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 2,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: run-prohibited(backward) | psr": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | value | path | another path, same success probability": 2
-}
+76
+]
 },
 "move:topup/downtown_treb_treb_s1_7.json.gz:6": {
 "n": [
@@ -17598,34 +16988,20 @@
 "move:topup/downtown_treb_urbie_s5_5.json.gz:26": {
 "n": [
 93,
-103,
+93,
 93,
 89,
-99
-],
-"residual": {
-"move | sim-only | mask | standing on water2+, run via/to dry; Java: illegal: cascade": 8,
-"move | sim-only | mask | standing on water2+, run via/to dry; Java: illegal: run-prohibited(water)": 2
-}
+89
+]
 },
 "move:topup/downtown_urbie_locust_s7_0.json.gz:1": {
 "n": [
 290,
-302,
+290,
 290,
 169,
-174
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 3,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to dry; Java: building_collapse": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
-"move | value | path | another path, same success probability": 12,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 9,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 6
-}
+169
+]
 },
 "move:topup/downtown_urbie_locust_s7_0.json.gz:10": {
 "n": [
@@ -17643,11 +17019,7 @@
 153,
 100,
 100
-],
-"residual": {
-"move | value | path | another path, same success probability": 3,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 2
-}
+]
 },
 "move:topup/downtown_urbie_locust_s7_0.json.gz:12": {
 "n": [
@@ -17679,53 +17051,29 @@
 "move:topup/downtown_urbie_locust_s7_0.json.gz:5": {
 "n": [
 176,
-178,
+176,
 176,
 87,
 87
-],
-"residual": {
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 1
-}
+]
 },
 "move:topup/downtown_urbie_locust_s7_0.json.gz:7": {
 "n": [
 178,
-205,
+178,
 178,
 119,
-122
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 2,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 24,
-"move | value | path | another path, same success probability": 3,
-"move | value | path | same hexes, other backward steps": 2,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 2
-}
+119
+]
 },
 "move:topup/downtown_urbie_locust_s7_1.json.gz:0": {
 "n": [
 287,
-303,
+287,
 287,
 170,
-175
-],
-"residual": {
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 3,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to dry; Java: building_collapse": 1,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | value | path | another path, same success probability": 11,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 10,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 5
-}
+170
+]
 },
 "move:topup/downtown_urbie_locust_s7_3.json.gz:16": {
 "n": [
@@ -17760,23 +17108,11 @@
 "move:topup/downtown_urbie_locust_s7_3.json.gz:4": {
 "n": [
 585,
-605,
-581,
+585,
+585,
 340,
-360
-],
-"residual": {
-"move | java-only | mask | standing on dry, walk via/to building [floor rule]": 1,
-"move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 9,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | value | path | another path, same success probability": 17,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 32,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 25
-}
+340
+]
 },
 "move:topup/downtown_urbie_urbie_s1_1.json.gz:9": {
 "n": [
@@ -21246,17 +20582,11 @@
 "move:water/water_depth2_depth1.json.gz:0": {
 "n": [
 378,
-379,
+378,
 378,
 285,
-286
-],
-"residual": {
-"move | sim-only | mask | standing on water2+, run via/to dry; Java: building_collapse": 1,
-"move | value | path | another path, same success probability": 2,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 23,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 10
-}
+285
+]
 },
 "move:water/water_depth2_depth1.json.gz:8": {
 "n": [
@@ -21265,12 +20595,7 @@
 367,
 280,
 280
-],
-"residual": {
-"move | value | path | another path, same success probability": 8,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 22,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 19
-}
+]
 },
 "move:water/water_depth2_depth1.json.gz:9": {
 "n": [
@@ -21279,28 +20604,16 @@
 644,
 318,
 318
-],
-"residual": {
-"move | value | path | another path, same success probability": 9,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 11,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 15
-}
+]
 },
 "move:water/water_depth2_street.json.gz:0": {
 "n": [
 333,
-354,
+333,
 333,
 242,
-258
-],
-"residual": {
-"move | sim-only | mask | standing on water2+, run via/to dry; Java: illegal: cascade": 16,
-"move | sim-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | value | path | another path, same success probability": 10,
-"move | value | prob | another path, success probability sim higher (standing start, paved board)": 6,
-"move | value | prob | another path, success probability sim lower (standing start, paved board)": 16
-}
+242
+]
 },
 "move:water/water_from_bank.json.gz:10": {
 "n": [
@@ -21376,9 +20689,9 @@
 "fire weapons": 4261,
 "move java (hex, facing)": 142141,
 "move java variants": 223016,
-"move shared variants": 213633,
-"move sim (hex, facing)": 137152,
-"move sim variants": 216412,
+"move shared variants": 213751,
+"move sim (hex, facing)": 136555,
+"move sim variants": 215565,
 "move states": 966,
 "unit states": 5,
 "unit units": 10

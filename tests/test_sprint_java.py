@@ -42,7 +42,7 @@ from megamek_gym.sim.heat import apply_heat
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.unit import LOC_NAMES, Location, Unit
 from tests.sim_validation.fire_exchange import java_blows_limb_off
-from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
+from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, as_rl_list_move, reconstruct_unit
 from tests.test_skid import _JavaDice, _split
 from tests.test_skid_unit import _java_crits
 from tools.validation.sprint_states import FIXTURE, load_fixture
@@ -177,7 +177,9 @@ def replay(rec, megamek_dir, rng=None, errors=None):
             standing.pop()
     game.piloting_target = recording_target
     game._stand_up = recording_stand_up
-    move = dict(rec["move"], path=tuple(map(tuple, rec["move"]["path"])), is_sprint=True)
+    # (a Downtown street / roof sprint with its step elevations, as the RL
+    # list carries it since T-741)
+    move = dict(as_rl_list_move(rec["move"], me, board), is_sprint=True)
     game.rng = rng = _JavaDice(_dice(rec), me) if rng is None else rng
     errors = [] if errors is None else errors
     # a 12 on a limb: the sim's outcome against Java's rule

@@ -46,6 +46,9 @@ inside a building (``elevation.in_building``).
 """
 from __future__ import annotations
 
+import itertools
+from heapq import heappush as push
+
 from megamek_gym.sim.board import Board
 from megamek_gym.sim.elevation import _LEVEL_NONE, calc_elevation
 
@@ -157,6 +160,9 @@ def turn_possible_at(board: Board, cx: int, cy: int, elev: int, own: int, bwd: b
     return True
 
 
+_TURN_POSSIBLE_AT = turn_possible_at
+
+
 def judge_steps(board: Board, sx: int, sy: int, sf: int, own: int, steps: str,
                 occupants: dict | None = None, judge_from: int = 0) -> tuple[int, int]:
     """How Java compiles the steps of a forward ground path from (sx, sy,
@@ -253,28 +259,46 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
     eff_run_mp = run_mp
     has_just_stood = prone_stand_cost > 0
     initial_step = S_FWD if has_just_stood else _STEP_NONE
+    # the board side of each hex step, without the enemy meks (kept across
+    # searches on the same board state, ``_step_memo``); a step into a hex
+    # with one is worked out here (``Compute.isEnemyIn`` only refuses)
+    shared = _step_memo(board, own, backward, mover_height)
     memo: dict = {}
 
     def board_step(cx, cy, cf, elev):
         key = (cx, cy, cf, elev)
-        got = memo.get(key, memo)
-        if got is not memo:
-            return got
-        step_backward = False
-        move_dir = cf
-        if backward:
-            rear = (cf + 3) % 6
-            step_backward = nb_table[cx][cy][rear][0] >= 0
-            move_dir = rear if step_backward else cf
-        nx, ny = nb_table[cx][cy][move_dir]
-        out = None
-        if nx >= 0:
-            s = step(board, cx, cy, elev, nx, ny, own, step_backward, mover_height,
-                     occupants.get((nx, ny), ()))
-            if s is not None:
-                out = (nx, ny, step_backward) + s
+        out = shared.get(key, shared)
+        if out is shared:
+            step_backward = False
+            move_dir = cf
+            if backward:
+                rear = (cf + 3) % 6
+                step_backward = nb_table[cx][cy][rear][0] >= 0
+                move_dir = rear if step_backward else cf
+            nx, ny = nb_table[cx][cy][move_dir]
+            out = None
+            if nx >= 0:
+                s = step(board, cx, cy, elev, nx, ny, own, step_backward, mover_height, ())
+                if s is not None:
+                    out = (nx, ny, step_backward) + s
+            shared[key] = out
+        if out is not None and occupants:
+            occ = occupants.get((out[0], out[1]))
+            if occ:
+                ne = out[3]
+                for o_low, o_h in occ:
+                    if ne <= o_low + o_h and ne + mover_height >= o_low:
+                        out = None                  # Compute.isEnemyIn
+                        break
         memo[key] = out
         return out
+
+    # ``turn_possible_at`` inlined: with the entity's own elevation 0 a turn
+    # in a building hex is judged at its floor (*floor_hex*: building, no bridge)
+    turn_floor = own == 0 and _turn_floor_check and turn_possible_at is _TURN_POSSIBLE_AT
+    floor_hex = [[board._bldg_cf[x][y] > 0 and board._bridge_cf[x][y] <= 0
+                  for y in range(height)] for x in range(board.width)] if turn_floor else None
+    depth_t = board._depth
 
     def turn_possible(cx, cy, elev, bwd):
         return turn_possible_at(board, cx, cy, elev, own, bwd)
@@ -285,14 +309,18 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
         mp0, st0 = -prone_stand_cost, S_PRONE
     else:
         mp0, st0 = 0, _STEP_NONE
-    # (key, mp, hm, x, y, f, psr, last step, consec, path, run blocked,
+    # java.util.PriorityQueue.offer (siftUpUsingComparator) is heapq.heappush
+    # on (key, sequence number, ...): a new entry's number is above every
+    # other's, so on an equal key it stays below its parent, as Java's
+    # ``key >= parent key: break``
+    # (key, seq, mp, hm, x, y, f, psr, last step, consec, path, run blocked,
     #  last hex step backwards, backward mask, elevation, illegal, elevations)
-    heap: list = [(mp0 * 1024, mp0, 0, sx, sy, sf, 1.0, st0, 0, (), False, False, 0,
+    seq = itertools.count().__next__
+    heap: list = [(mp0 * 1024, seq(), mp0, 0, sx, sy, sf, 1.0, st0, 0, (), False, False, 0,
                    own, False, ())]
     tops: dict = {}
     prone_top: set = set()
     accepted: dict = {}
-    pending: list = []
     while heap:
         # java.util.PriorityQueue.poll (siftDownUsingComparator)
         entry = heap[0]
@@ -314,7 +342,7 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
                 heap[k] = c
                 k = child
             heap[k] = item
-        (_k, mp, hm, cx, cy, cf, psr, last_step, consec, path, run_blocked, bwd, bmask,
+        (_k, _seq, mp, hm, cx, cy, cf, psr, last_step, consec, path, run_blocked, bwd, bmask,
          elev, illegal, elevs) = entry
         node = (cx * height + cy) * 6 + ((cf + 3) % 6 if bwd else cf)
         top = tops.get(node)
@@ -325,17 +353,17 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
             prone_top.add(node)
             if last_step != S_PTL and not (last_step == S_PTR and consec >= MAXC):
                 if mp + 1 <= eff_run_mp:
-                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 1) % 6, psr, S_PTR,
+                    push(heap, ((mp + 1) * 1024, seq(), mp + 1, 0, cx, cy, (cf + 1) % 6, psr, S_PTR,
                                     consec + 1 if last_step == S_PTR else 1, (), False, False, 0,
                                     elev, illegal, ()))
             if last_step != S_PTR and not (last_step == S_PTL and consec >= MAXC):
                 if mp + 1 <= eff_run_mp:
-                    pending.append(((mp + 1) * 1024, mp + 1, 0, cx, cy, (cf + 5) % 6, psr, S_PTL,
+                    push(heap, ((mp + 1) * 1024, seq(), mp + 1, 0, cx, cy, (cf + 5) % 6, psr, S_PTL,
                                     consec + 1 if last_step == S_PTL else 1, (), False, False, 0,
                                     elev, illegal, ()))
             if mp + prone_stand_cost <= eff_run_mp:
                 m2 = mp + prone_stand_cost
-                pending.append((m2 * 1024, m2, 0, cx, cy, cf, psr, initial_step, 0, (), False,
+                push(heap, (m2 * 1024, seq(), m2, 0, cx, cy, cf, psr, initial_step, 0, (), False,
                                 False, 0, elev, illegal, ()))
         else:
             if top is None:
@@ -366,20 +394,31 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
             new_mp_t = mp if is_js else mp + 1
             # a turn is a step in its hex: ``isMovementPossible`` with the
             # hex as source and destination (``turn_possible``)
-            t_ok = turn_possible(cx, cy, elev, bwd)
+            if turn_floor:
+                if floor_hex[cx][cy]:
+                    d = elev + depth_t[cx][cy]
+                    t_ok = d == 0 if bwd else -_MAX_CHANGE <= d <= _MAX_CHANGE
+                else:
+                    t_ok = True
+            elif own == 0 or turn_possible_at is not _TURN_POSSIBLE_AT:
+                t_ok = turn_possible(cx, cy, elev, bwd)
+            else:
+                t_ok = True                     # (own != 0: no floor rule)
             if t_ok and eff_last != S_TL and not (eff_last == S_TR and consec >= MAXC):
                 if new_mp_t <= eff_run_mp:
-                    pending.append((new_mp_t * 1024 - hm, new_mp_t, hm, cx, cy, (cf + 1) % 6, psr,
+                    push(heap, (new_mp_t * 1024 - hm, seq(), new_mp_t, hm, cx, cy, (cf + 1) % 6, psr,
                                     S_JSR if is_js else S_TR,
                                     (consec + 1) if eff_last == S_TR else 1,
                                     path, run_blocked, bwd, bmask, elev, illegal, elevs))
             if t_ok and eff_last != S_TR and not (eff_last == S_TL and consec >= MAXC):
                 if new_mp_t <= eff_run_mp:
-                    pending.append((new_mp_t * 1024 - hm, new_mp_t, hm, cx, cy, (cf + 5) % 6, psr,
+                    push(heap, (new_mp_t * 1024 - hm, seq(), new_mp_t, hm, cx, cy, (cf + 5) % 6, psr,
                                     S_JSL if is_js else S_TL,
                                     (consec + 1) if eff_last == S_TL else 1,
                                     path, run_blocked, bwd, bmask, elev, illegal, elevs))
-            st = board_step(cx, cy, cf, elev)
+            st = memo.get((cx, cy, cf, elev), memo)
+            if st is memo:
+                st = board_step(cx, cy, cf, elev)
             if st is not None:
                 nx, ny, step_backward, ne, cost, wet, ill, in_bldg, bwd_roll = st
                 new_mp_f = mp + cost
@@ -392,28 +431,45 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
                         p *= probs.get(piloting, 0.0)
                     if in_bldg:
                         p *= probs.get(building_roll_target(board, piloting, nx, ny, new_hm), 0.0)
-                    pending.append((new_mp_f * 1024 - new_hm, new_mp_f, new_hm, nx, ny, cf, p,
+                    push(heap, (new_mp_f * 1024 - new_hm, seq(), new_mp_f, new_hm, nx, ny, cf, p,
                                     S_FWD, 0, path + ((nx, ny),),
                                     run_blocked or wet or step_backward,
                                     step_backward,
                                     (bmask | (1 << len(path))) if step_backward else bmask,
                                     ne, illegal or ill, elevs + (ne,)))
-        if pending:
-            # java.util.PriorityQueue.offer (siftUpUsingComparator)
-            for item in pending:
-                xk = item[0]
-                k = len(heap)
-                heap.append(item)
-                while k > 0:
-                    parent = (k - 1) >> 1
-                    e = heap[parent]
-                    if xk >= e[0]:
-                        break
-                    heap[k] = e
-                    k = parent
-                heap[k] = item
-            pending.clear()
     return accepted
+
+
+#: ``search``'s hex steps per board state: {(board fingerprint, own elevation,
+#: backward, mover height): {(x, y, facing, elevation): step}}
+_STEP_MEMOS: dict = {}
+
+
+def _board_fingerprint(board: Board) -> tuple:
+    """Everything of *board* that ``step`` reads (levels, water, buildings
+    standing or not, their heights, types and basements, bridges, terrain),
+    so that a cached step is never read after the board changed (a collapse,
+    a rolled basement, a test that edits the arrays)."""
+    def t(a):
+        return tuple(map(tuple, a))
+    return (board.width, board.height, t(board._elev), t(board._depth), t(board._terr),
+            t(board._rough_level), t(board._bldg_elev), t(board._bldg_type),
+            t(board._bldg_basement), t(board._bldg_basement_collapsed),
+            tuple(tuple(v > 0 for v in row) for row in board._bldg_cf),
+            tuple(tuple(v > 0 for v in row) for row in board._bridge_cf), t(board._bridge_elev))
+
+
+def _step_memo(board: Board, own: int, backward: bool, mover_height: int) -> dict:
+    # (the rule switches and the functions themselves too: a seeded-error
+    # control that replaces one gets its own memo)
+    key = (_board_fingerprint(board), own, backward, mover_height, _floor_rule, step,
+           step_cost, calc_elevation)
+    memo = _STEP_MEMOS.get(key)
+    if memo is None:
+        if len(_STEP_MEMOS) >= 64:
+            _STEP_MEMOS.clear()
+        memo = _STEP_MEMOS[key] = {}
+    return memo
 
 
 def enemy_levels(board: Board, enemies) -> dict:
@@ -442,15 +498,21 @@ def best_paths(board: Board, accepted: dict, walk_mp: int, start: tuple, pilotin
     checks (``movement.skid_probability``). Values ``(MP, hexes, probability,
     path, backward mask, illegal, elevations)``. *first_cost*: the MP of the
     first step straight ahead (the run-prohibition amnesty), None prone."""
-    from megamek_gym.sim.movement import _java_node_order, skid_probability
+    from megamek_gym.sim.movement import _java_node_order
     sx, sy, sf = start
-    paved = board.has_any_pavement
+    skid = _skid_factors(board, start, piloting, just_stood)
     best_walk: dict = {}
     best_run: dict = {}
+    # a run's skid factor is worked out only where a tie needs it and for the
+    # path kept (``unskidded``: kept runs whose factor is not in yet)
+    unskidded: set = set()
     for jkey in _java_node_order(accepted):
         for x, y, f, mp, hm, psr, path, bmask, run_blocked, illegal, elevs in accepted[jkey]:
+            key = (x, y, f)
             if mp > walk_mp:
-                best = best_run
+                kept = best_run.get(key)
+                if kept is not None and hm < kept[1]:
+                    continue                    # not better whatever its odds
                 # MoveStep: a run-prohibited step beyond walk MP is illegal (a
                 # step into water), but for the path's first step when it is a
                 # forward step (the amnesty, as movement._search_outputs;
@@ -458,15 +520,43 @@ def best_paths(board: Board, accepted: dict, walk_mp: int, start: tuple, pilotin
                 if run_blocked and not (len(path) == 1 and f == sf and bmask == 0
                                         and mp == first_cost):
                     illegal = True
-                if paved and path:
-                    psr *= skid_probability(board, sx, sy, sf, path, bmask, piloting, just_stood)
+                if skid is None or not path:
+                    lazy = False
+                elif kept is None or hm > kept[1]:
+                    lazy = True                 # kept whatever its odds
+                else:
+                    lazy = False
+                    psr *= skid(path, bmask)
+                    if key in unskidded:
+                        unskidded.discard(key)
+                        kept = kept[:2] + (kept[2] * skid(kept[3], kept[4]),) + kept[3:]
+                if kept is None or hm > kept[1] or (hm == kept[1] and psr > kept[2]):
+                    best_run[key] = (mp, hm, psr, path, bmask, illegal, elevs)
+                    if lazy:
+                        unskidded.add(key)
+                    else:
+                        unskidded.discard(key)
+                elif kept is not best_run[key]:
+                    best_run[key] = kept        # its factor worked out above
             else:
-                best = best_walk
-            key = (x, y, f)
-            kept = best.get(key)
-            if kept is None or hm > kept[1] or (hm == kept[1] and psr > kept[2]):
-                best[key] = (mp, hm, psr, path, bmask, illegal, elevs)
+                kept = best_walk.get(key)
+                if kept is None or hm > kept[1] or (hm == kept[1] and psr > kept[2]):
+                    best_walk[key] = (mp, hm, psr, path, bmask, illegal, elevs)
+    for key in unskidded:
+        kept = best_run[key]
+        best_run[key] = kept[:2] + (kept[2] * skid(kept[3], kept[4]),) + kept[3:]
     return best_walk, best_run
+
+
+def _skid_factors(board: Board, start: tuple, piloting: int, just_stood: bool):
+    """``movement.skid_probability`` of the paths from *start*, memoised by
+    path (``movement._SkidFactors``, bit-identical); None on a board without
+    pavement (no check)."""
+    if not board.has_any_pavement:
+        return None
+    from megamek_gym.sim.movement import _SkidFactors, _board_move_sets
+    return _SkidFactors(board, start[0], start[1], start[2], piloting, just_stood,
+                        _board_move_sets(board)[1])
 
 
 def _move(x, y, f, mp, data, bfs_pass) -> dict:
@@ -496,7 +586,8 @@ def levels_from_occupants(board: Board, occupants: dict) -> dict:
     return out
 
 
-def _passes(unit, board: Board, enemies, princess: bool = False, occ: dict | None = None):
+def _passes(unit, board: Board, enemies, princess: bool = False, occ: dict | None = None,
+            sprint_mp: int | None = None):
     """The forward and backward passes of a mek inside a building: ``(pass,
     accepted, walk MP, stand cost, first cost)`` (``search``). Prone: the get-up
     step's MP come first (2, 1 with run MP 1; ``GetUpStep``); a unit that
@@ -533,37 +624,98 @@ def _passes(unit, board: Board, enemies, princess: bool = False, occ: dict | Non
                      backward=backward, prone_stand_cost=stand, mover_height=height,
                      from_get_up=not princess,
                      occupants=occ)
-        out.append(("backward" if backward else "forward", acc, walk, stand, first_cost))
+        sprint = None
+        if not backward and sprint_mp is not None and sprint_mp > unit.run_mp:
+            # the sprint tier's own search to sprint MP (``addSprintPaths``,
+            # RLBotClient.java:1719-1722), every roll at +2
+            from megamek_gym.sim.movement import sprint_piloting
+            sp = sprint_piloting(piloting)
+            sprint = search(board, unit.x, unit.y, unit.facing, own, walk, sprint_mp - stand,
+                            sp, water if unit.prone else sp, backward=False,
+                            prone_stand_cost=stand, mover_height=height, from_get_up=True,
+                            occupants=occ)
+        out.append(("backward" if backward else "forward", acc, walk, stand, first_cost)
+                   + ((sprint,) if sprint_mp is not None else ()))
     return out
 
 
-def rl_moves(unit, board: Board, enemies) -> list[dict]:
-    """The RL list's ground moves of a mek inside a building, before the
-    filters ``movement.enumerate_moves`` applies to every list (damage rules,
-    stacking, the collapse filter, the fall tolerance): the stay (the empty
-    path), then per pass the walk and run paths ``best_paths`` keeps, a run
-    only when it moves more hexes than the walk (``addWalkAndRunPaths``), an
-    illegal kept path dropped (``isMoveLegal``). Each move carries
-    ``elevations`` (of its hex steps) and ``end_elevation``. A prone unit's
-    paths start with the get-up step, whose MP are in ``mp_used``."""
+def sprint_paths(board: Board, accepted: dict, run_mp: int, start: tuple, piloting: int,
+                 just_stood: bool, first_cost: int | None) -> dict:
+    """The sprint tier of Java's RL list (``RLBotClient.addSprintPaths``,
+    RLBotClient.java:1918-1948) over one pass of the search to sprint MP:
+    per end hex and facing the path of movement type ``MOVE_SPRINT`` -- past
+    *run_mp* (counted as the search counts, after a get-up) and legal: an
+    illegal path, a compile-time one or a run-prohibited one past walk MP, is
+    ``MOVE_ILLEGAL`` and does not compete (``getLastStepMovementType``) --
+    with the most hexes, then the higher success probability (the skid
+    checks of the run in it, *piloting* the sprint's), ties to the first read
+    in the path map's order (``isBetterPath``). Values as ``best_paths``'."""
+    from megamek_gym.sim.movement import _java_node_order
+    sx, sy, sf = start
+    skid = _skid_factors(board, start, piloting, just_stood)
+    best: dict = {}
+    for jkey in _java_node_order(accepted):
+        for x, y, f, mp, hm, psr, path, bmask, run_blocked, illegal, elevs in accepted[jkey]:
+            if mp <= run_mp or illegal:
+                continue
+            if run_blocked and not (len(path) == 1 and f == sf and bmask == 0
+                                    and mp == first_cost):
+                continue
+            key = (x, y, f)
+            kept = best.get(key)
+            if kept is not None and hm < kept[1]:
+                continue
+            if skid is not None and path:
+                psr *= skid(path, bmask)
+            if kept is None or hm > kept[1] or (hm == kept[1] and psr > kept[2]):
+                best[key] = (mp, hm, psr, path, bmask, False, elevs)
+    return best
+
+
+def rl_moves(unit, board: Board, enemies, sprint_mp: int | None = None) -> list[dict]:
+    """The RL list's ground moves of a mek on a board with buildings (a
+    street or roof start since T-741, inside a building since buildings step
+    B3), before the filters ``movement.enumerate_moves`` applies to every
+    list (damage rules, stacking, the collapse filter, the fall tolerance):
+    the stay (the empty path), then per pass the walk and run paths
+    ``best_paths`` keeps, a run only when it moves more hexes than the walk
+    (``addWalkAndRunPaths``), an illegal kept path dropped (``isMoveLegal``).
+    *sprint_mp* (TacOps sprinting): the forward pass's sprint tier
+    (``sprint_paths``) after each end state's walk and run, a sprint only
+    when it moves more hexes than the forward pass's walk and run kept there
+    (``addSprintPaths``: illegal ones counted, the filter comes after), with
+    ``is_sprint``. Each move carries ``elevations`` (of its hex steps) and
+    ``end_elevation``. A prone unit's paths start with the get-up step, whose
+    MP are in ``mp_used``."""
     moves = [{"dest_x": unit.x, "dest_y": unit.y, "facing": unit.facing, "mp_used": 0,
               "hexes_moved": 0, "success_probability": 1.0, "path": ()}]
     piloting = unit.base_piloting_target()
     start = (unit.x, unit.y, unit.facing)
-    for bfs_pass, acc, walk, stand, first_cost in _passes(unit, board, enemies):
+    for bfs_pass, acc, walk, stand, first_cost, *sprint in _passes(unit, board, enemies,
+                                                                   sprint_mp=sprint_mp):
         w, r = best_paths(board, acc, walk, start, piloting, stand > 0, first_cost)
-        for key in sorted(set(w) | set(r)):
+        s = {}
+        if sprint and sprint[0] is not None:
+            from megamek_gym.sim.movement import sprint_piloting
+            s = sprint_paths(board, sprint[0], unit.run_mp - stand, start,
+                             sprint_piloting(piloting), stand > 0, first_cost)
+        for key in sorted(set(w) | set(r) | set(s)):
             x, y, f = key
-            wd, rd = w.get(key), r.get(key)
+            wd, rd, sd = w.get(key), r.get(key), s.get(key)
+            if sd is not None and sd[1] <= max(wd[1] if wd else -1, rd[1] if rd else -1):
+                sd = None
             if wd is not None and rd is not None and rd[1] <= wd[1]:
                 rd = None
-            for data in (wd, rd):
+            for data in (wd, rd, sd):
                 if data is None or data[5]:
                     continue
                 mp = data[0] + stand
                 if mp == 0 and key == start:
                     continue                    # the empty path, listed once
-                moves.append(_move(x, y, f, mp, data, bfs_pass))
+                m = _move(x, y, f, mp, data, bfs_pass)
+                if data is sd:
+                    m["is_sprint"] = True
+                moves.append(m)
     return moves
 
 
