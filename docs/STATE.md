@@ -6,12 +6,12 @@ Last updated: 2026-12-17.
 
 ## Box
 
-- Running the D-030 confirmation since 2026-12-17 17:27 UTC on `1b7f6a9` (compiled pathfinder `01c7b9d41b523feb`, reference games IDENTICAL in the image): `99zg-hiding-confirm-nc-grace.yaml`, `runs/queue__20261217_172747`, 24 runs at 3M + 48 evals, about 17-20 h (Fri 2026-12-18 about 02:30-05:30 PST). The 1M screen (32 runs, `b08f455`) chose the constant charge `nc`; `grace` missed by one game and runs as a declared secondary arm. Reading: the [entry](experiments/2026-12-17-hiding-screen.md) "Confirmation file"; the screen's close-out is on branch `d030-closeout`.
+- Running the D-030 confirmation since 2026-12-17 17:27 UTC on `1b7f6a9` (compiled pathfinder `01c7b9d41b523feb`, reference games IDENTICAL in the image): `99zg-hiding-confirm-nc-grace.yaml`, `runs/queue__20261217_172747`, 24 runs at 3M + 48 evals, about 17-20 h (Fri 2026-12-18 about 02:30-05:30 PST). The 1M screen (32 runs, `b08f455`) chose the constant charge `nc`; `grace` missed by one game and runs as a declared secondary arm. Reading: the [entry](experiments/2026-12-17-hiding-screen.md) "Confirmation file"; the screen is closed and merged. Also report `cap_class` S-fight / S-idle for UrbanMech and Hunchback (entry, "UrbanMech in-sight draws"); readings at `1b7f6a9`.
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- D-010 / D-011 (missing unit state as observation planes), branch `d010-state-block`, in review: `99zh-unit-state.yaml`, 32 runs at 1M, about 63 lane-h, 8 h wall; next box file after the confirmation; needs a merge and a deploy first.
+- D-010 / D-011 (missing unit state as observation planes), merged 2026-12-17 (reviewed): `99zh-unit-state.yaml`, 32 runs at 1M, about 63 lane-h, 8 h wall; next box file after the confirmation. If `nc` or `grace` joins the recipe, first run `tools/analysis/unit_state_configs.py --no-contact nc|grace` and commit; needs a deploy. [entry](experiments/2026-12-17-unit-state-block.md)
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
@@ -22,7 +22,7 @@ Last updated: 2026-12-17.
 
 ## State of master
 
-- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581). After the 2026-12-17 merges (T-012, T-772, T-880): unit 4,672, validation 361, integration 26 passed. In progress: `parity-nowake` (the gate on the new 13,200 Java games, T-581), `t083-full` (checkpoints in Java), `d010-state-block` (missing state features, next box candidate).
+- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581). After the 2026-12-17 merges (T-012, T-772, T-880): unit 4,672, validation 361, integration 26 passed. In progress: `parity-nowake` (the gate on the new 13,200 Java games, T-581), `t083-full` (checkpoints in Java).
 - Checkpoints trained before `66c6f3b` face a different Princess. The box runs `ff46b4e`; deploy between queues only.
 
 ## In flight and held branches

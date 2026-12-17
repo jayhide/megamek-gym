@@ -1,0 +1,229 @@
+# D-010 / D-011 unit-state factorial (docs/experiments/2026-12-17-unit-state-block.md). Inbox name 99zh-unit-state.yaml.
+# Written by tools/analysis/unit_state_configs.py --no-contact none: do not edit by hand.
+# 4 mirrors x 4 arms (ctl, us, dm, both) x seeds 9401 / 9402 = 32 runs of 1,000,000 steps,
+# each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 96 commands, longest cells first.
+runs:
+- name: us1217-jenner-ctl-s1
+  config: configs/unit_state_1217/jenner_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland ctl kzero | seed 9401
+- name: us1217-jenner-ctl-s2
+  config: configs/unit_state_1217/jenner_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland ctl kzero | seed 9402
+- name: us1217-jenner-us-s1
+  config: configs/unit_state_1217/jenner_us.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland us kzero | seed 9401
+- name: us1217-jenner-us-s2
+  config: configs/unit_state_1217/jenner_us_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland us kzero | seed 9402
+- name: us1217-jenner-dm-s1
+  config: configs/unit_state_1217/jenner_dm.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland dm kzero | seed 9401
+- name: us1217-jenner-dm-s2
+  config: configs/unit_state_1217/jenner_dm_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland dm kzero | seed 9402
+- name: us1217-jenner-both-s1
+  config: configs/unit_state_1217/jenner_both.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland both kzero | seed 9401
+- name: us1217-jenner-both-s2
+  config: configs/unit_state_1217/jenner_both_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Jenner woodland both kzero | seed 9402
+- name: us1217-treb-ctl-s1
+  config: configs/unit_state_1217/treb_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert ctl kzero | seed 9401
+- name: us1217-treb-ctl-s2
+  config: configs/unit_state_1217/treb_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert ctl kzero | seed 9402
+- name: us1217-treb-us-s1
+  config: configs/unit_state_1217/treb_us.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert us kzero | seed 9401
+- name: us1217-treb-us-s2
+  config: configs/unit_state_1217/treb_us_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert us kzero | seed 9402
+- name: us1217-treb-dm-s1
+  config: configs/unit_state_1217/treb_dm.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert dm kzero | seed 9401
+- name: us1217-treb-dm-s2
+  config: configs/unit_state_1217/treb_dm_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert dm kzero | seed 9402
+- name: us1217-treb-both-s1
+  config: configs/unit_state_1217/treb_both.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert both kzero | seed 9401
+- name: us1217-treb-both-s2
+  config: configs/unit_state_1217/treb_both_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Trebuchet desert both kzero | seed 9402
+- name: us1217-hbk-ctl-s1
+  config: configs/unit_state_1217/hbk_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland ctl kzero | seed 9401
+- name: us1217-hbk-ctl-s2
+  config: configs/unit_state_1217/hbk_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland ctl kzero | seed 9402
+- name: us1217-hbk-us-s1
+  config: configs/unit_state_1217/hbk_us.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland us kzero | seed 9401
+- name: us1217-hbk-us-s2
+  config: configs/unit_state_1217/hbk_us_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland us kzero | seed 9402
+- name: us1217-hbk-dm-s1
+  config: configs/unit_state_1217/hbk_dm.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland dm kzero | seed 9401
+- name: us1217-hbk-dm-s2
+  config: configs/unit_state_1217/hbk_dm_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland dm kzero | seed 9402
+- name: us1217-hbk-both-s1
+  config: configs/unit_state_1217/hbk_both.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland both kzero | seed 9401
+- name: us1217-hbk-both-s2
+  config: configs/unit_state_1217/hbk_both_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | Hunchback woodland both kzero | seed 9402
+- name: us1217-urbie-ctl-s1
+  config: configs/unit_state_1217/urbie_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland ctl kzero | seed 9401
+- name: us1217-urbie-ctl-s2
+  config: configs/unit_state_1217/urbie_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland ctl kzero | seed 9402
+- name: us1217-urbie-us-s1
+  config: configs/unit_state_1217/urbie_us.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland us kzero | seed 9401
+- name: us1217-urbie-us-s2
+  config: configs/unit_state_1217/urbie_us_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland us kzero | seed 9402
+- name: us1217-urbie-dm-s1
+  config: configs/unit_state_1217/urbie_dm.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland dm kzero | seed 9401
+- name: us1217-urbie-dm-s2
+  config: configs/unit_state_1217/urbie_dm_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland dm kzero | seed 9402
+- name: us1217-urbie-both-s1
+  config: configs/unit_state_1217/urbie_both.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland both kzero | seed 9401
+- name: us1217-urbie-both-s2
+  config: configs/unit_state_1217/urbie_both_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: unit state 2026-12 | UrbanMech woodland both kzero | seed 9402

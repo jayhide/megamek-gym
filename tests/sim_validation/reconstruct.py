@@ -144,9 +144,10 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         unit.sensor_hits = crit.get("sensor_hits", 0)
         unit.life_support_hits = crit.get("life_support_hits", 0)
         # Pilot (sim crew rules since 2026-11-26). Java's units carry no
-        # consciousness flag unless the bridge adds ``crew_unconscious``; the
-        # RL client's own copy is auto-woken (RLBotClient.continueMovementFor),
-        # so the firing report's ``immobile`` is the server's state.
+        # consciousness flag unless the bridge adds ``crew_unconscious``; with
+        # ``auto_wake_pilot`` on, the RL client's own copy is woken
+        # (RLBotClient.continueMovementFor), so the firing report's
+        # ``immobile`` is the server's state.
         unit.pilot_hits = crit.get("pilot_hits", 0)
         unit.cockpit_hits = crit.get("cockpit_hits", 0)
 

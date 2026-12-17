@@ -77,8 +77,8 @@ A *standoff* is a game that reaches the round cap with the units out of each oth
 - By user decision the standoff is nonetheless a failure to be fixed, and the scoreboard reports W − L and the parked share without accepting it ([decisions](../DECISIONS.md)).
 - A flat per-round cost (`time_cost` 0.2) solves the UrbanMech and Hunchback (s 29.7 → 2.1, 27.0 → 1.3, the draws becoming an even fight), does nothing for the Preta, and taxes units that never stall: Jenner −9.1, Trebuchet −5.7 W − L. Not a recipe value ([scope](2026-12-06-desert-standoff-scope.md)).
 - A cost charged only on rounds that end without line of sight (`no_contact_cost`) solves the UrbanMech and Hunchback as well (0.1: s → 1.2 / 2.5, W − L +0.4 / +3.0), solves the Preta at 0.2 (19.6 → 0.2, +5.4) and turns the Jenner's tax into a gain of 7 to 9.
-- The Trebuchet pays what `time_cost` cost it (−3.6): −3.5 W − L at 0.1 (CI −5.7 to −1.3), −5.7 at 0.2 ([no-contact cost](2026-12-09-no-contact-cost.md), [spread](2026-12-14-treb-desert-nc-spread.md)). It approaches faster, but that is not the lever: the control's approach in the frozen `nc01` recovers none of the tax ([swap](2026-12-14-treb-approach-swap.md)).
-- The candidate refinement is a grace period (charge only after a few rounds out of sight): three rounds would spare the controls' short disengagements and keep 78 to 80 % of the charge on the stalling units; not predicted to lift the Trebuchet's tax. It needs an observation feature and is with the user ([pre-reading](2026-12-08-no-contact-prereading.md), [design note](../no-contact-cost-design.md)).
+- The Trebuchet pays what `time_cost` cost it (−3.6): −3.5 W − L at 0.1 (CI −5.7 to −1.3), −5.7 at 0.2 ([no-contact cost](2026-12-09-no-contact-cost.md), [spread](2026-12-14-treb-desert-nc-spread.md)). Its faster approach is not the lever: the control's, in the frozen `nc01`, recovers none of the tax ([swap](2026-12-14-treb-approach-swap.md)).
+- On the new recipe and Princess (1M screen) the 0.1 charge still ends both stands (s 49 → 3, 19 → 2; W − L +2.0, +3.9) at −2.6 on the Trebuchet, inside the noise; a 2-round grace matched it but for one seed at 5.1 %. In 3M confirmation ([screen](2026-12-17-hiding-screen.md)).
 - The three stands differ. The UrbanMech and Hunchback stands are the north-west pocket starts (s 87 to 100 % there). The Preta's is a retreat after losing its main gun (96 to 100 % of its standoffs), which a cost prices into a fight it is under-armed for ([UrbanMech stand](2026-12-07-urbie-standoff-pred.md), [Preta stand](2026-12-08-preta-desert-stand.md)).
 - The reply blocks also remove the stand without any cost, for the Preta and Hunchback: predicted reply takes s from 19.6 to 4.4 and 26.9 to 5.2 with the draws going to wins. The UrbanMech does not follow, although standing in the open is worth as much to it (W − L +18.8) ([standoff vs reply](2026-12-07-desert-standoff-pred.md), [open position](2026-12-07-urbie-open-position.md)).
 - Downtown's standoffs had the same cause plus set-up errors, since fixed: sealed start pockets, a cover reward paid out of sight (now paid only under enemy line of sight), and start hexes from which Java's Princess parks (now cut from her zone) ([draw cause](2026-11-16-downtown-draw-cause.md), [P6 starts](2026-12-16-recollect-p6-passive-starts.md)).
@@ -143,6 +143,7 @@ Do not re-propose without new evidence. Numbers are from the simulator of the da
 | Board pool at 3M as a recipe | Inconclusive: 42 to 49 % of the specialist gap; a budget effect at 6M | [entry](2026-11-14-multi-board-training.md) |
 | `time_cost` as a recipe value | Solves two Desert stands, taxes non-stalling units 5 to 9 W − L | [entry](2026-12-06-desert-standoff-scope.md) |
 | `draw_penalty` 1.0 with `gamma` 0.99 on Desert | Partial on two cells, no effect on the third | [entry](2026-12-06-desert-standoff-scope.md) |
+| No-contact charge faded to 0 by half-way | The UrbanMech hides again once it is gone (s 26.5 %) | [entry](2026-12-17-hiding-screen.md) |
 | Scripted engaging of the parked Princess on Desert | Adds wins and more losses: W − L −9.9 / −12.8 | [entry](2026-12-04-desert-engage-value.md) |
 | Scripted early opening from the UrbanMech pocket | Inconclusive: control failed, the policy walks back when handed the game | [entry](2026-12-07-pocket-opening-handback.md) |
 | Forbidding disengagement after contact | Jenner: not the lever (−6.5 net of the push); Trebuchet inconclusive | [entry](2026-12-08-disengage-value.md) |
@@ -160,7 +161,7 @@ Roadmap order, by user decision: melee as a learned step, then firing control, s
 Main open questions:
 
 - Does known reply (+2.5 mean on the new Princess at 1.3 times a reach run) become the default recipe's reply block? The user's decision.
-- Can a stall price (no-contact cost with a grace period) end the Desert standoffs without taxing the Trebuchet?
+- Does the constant no-contact charge (or grace) end the Desert standoffs at 3M without taxing the Trebuchet?
 - What does a learned melee step add once movement trains with it, given that per-state choice adds nothing?
 - Is firing control still the right second step, with headroom shown on one unit only?
 - Is the win rate specific to Princess? Movement headroom on the mirrors and opponent dependence are unmeasured.
