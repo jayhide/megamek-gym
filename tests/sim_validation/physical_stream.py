@@ -161,6 +161,9 @@ class StreamResult:
     # placement, those that reproduce Java's record)
     windows: dict = field(default_factory=dict)
     searchlight: dict = field(default_factory=dict)   # where -> the target's searchlight in the best placement, if not up
+    # where -> the stretch [start, end) the best placement gives a placed phase
+    # (tests/sim_validation/crit_slot_stream.py reads the starts in it)
+    placed_window: dict = field(default_factory=dict)
 
     def summary(self) -> str:
         return (f"placed {dict(self.placed)} of {dict(self.phases)} ({self.chains} initiative "
@@ -352,6 +355,7 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
     cache: dict = {}
     best: set = set()
     best_lights: dict = {}
+    best_chain: dict = {}
     for chain in chains:
         placed, light, lights = set(), {}, {}
         for k in sorted(unseen):
@@ -374,7 +378,7 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
                 if (iters[e] > 0 or e in destroyed) and light.get(e, True) is not False:
                     light[e] = None
         if len(placed) > len(best):
-            best, best_lights = placed, lights
+            best, best_lights, best_chain = placed, lights, chain
     bounded = {k for k in phases if any(k in c for c in chains)}
     for k, ph in sorted(phases.items()):
         if k not in bounded:
@@ -387,6 +391,7 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
             out.searchlight[ph.where] = best_lights[k]
         if k in best:
             out.placed[ph.kind] += 1
+            out.placed_window[ph.where] = best_chain[k]
         else:
             out.unplaced.append((ph.where, ph.kind))
     out.chains = len(chains)
