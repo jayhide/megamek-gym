@@ -106,8 +106,10 @@ PINNED: dict[str, tuple[str, int]] = {
     # per end state); mass and deck-to-water ported
     "M-deck": ("verified (mass and deck-to-water ported; path identity known)", 87),
     "M-roof": ("known (path identity under the ported collapse filter)", 124),
-    # jumps off a roof Java rules out (altitude, cascade) or does not enumerate
-    "M-roof-jump": ("unverified", 60),
+    # jumps off a roof: the sim's jump starts at the building group's highest
+    # roof, Java's at the entity's own elevation (MovePath.java:569-582,
+    # MoveStep.java:641-645); TestBuildingCauses -- a sim error, T-740
+    "M-roof-jump-alt": ("verified (T-740, sim error, not fixed)", 60),
     # verified on the 4df46c5cb8 corpus (T-016, tests/test_java_corpus_buildings.py);
     # these records carry Java's building state
     "M-inside": ("verified cause (T-016); the 10 of this slice unverified", 10),
@@ -116,7 +118,16 @@ PINNED: dict[str, tuple[str, int]] = {
     "M-variant": ("known (path identity, sim-status 'Skidding')", 1236),
     "M-jump-path": ("partly verified (RLBotClient.java:1504-1512, MoveStep.java:3524-3533; which path Java keeps unverified)", 60),
     "M-bridge-entry": ("verified and ported; the rest is M-superset's cause on paths over the bridge", 79),
-    "M-building": ("unverified", 446),
+    # moves around buildings from the street, by checked cause
+    # corpus.building_causes, TestBuildingCauses;
+    # docs/experiments/2026-12-16-t720-building-moves.md): Java's floor rule
+    # (MoveStep.java:3932-3935, 3976-3991, 4120-4135; T-008), a weak building
+    # Java's search goes through and its collapse filter drops
+    # (RLBotClient.java:1776, 1862-1869; T-234), the rubble roll
+    # (Entity.java:9563-9592; T-009) -- sim errors, not fixed
+    "M-building-floor": ("verified (T-008, sim error, not fixed)", 377),
+    "M-building-weak": ("verified (T-234, sim error, not fixed)", 60),
+    "M-building-rubble": ("verified (T-009, sim error, not fixed)", 9),
     "M-enemy-hex": ("unverified", 12),
     "M-superset": ("verified", 873),
     "M-java-only": ("unverified", 13),
@@ -553,3 +564,139 @@ def test_the_old_rule_differs_on_the_record(monkeypatch, rule, want):
                  if summarize_state(st) != exp[state_id(st)])
     assert dict(Counter(i.split(":")[0] for i in ids)) == counts, ids
     assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest, ids
+
+
+# ---------------------------------------------------------------------------
+# The checked causes of the moves around buildings (M-building-*,
+# M-roof-jump-alt; corpus.building_causes). Each test switches the rule the
+# tag names and finds exactly the tagged moves, nothing else.
+# ---------------------------------------------------------------------------
+
+def _diffs(st: dict) -> tuple[set, dict]:
+    """({(side, variant)} sim-only / Java-only, {(side, variant): cause tag})."""
+    o = {"units": st["units"], "active_entity_id": st["active"], "moves": st["moves"],
+         "pre": st.get("pre"), "bld": st.get("bld")}
+    res = C.compare_moves(o, C.board_for(st["board"]))
+    if "skip" in res:
+        return set(), {}
+    return ({("S", v) for v, _l, _p in res["sim_only"]} | {("J", v) for v, _p in res["java_only"]},
+            res["cause"])
+
+
+def _tagged_states() -> list[dict]:
+    return [st for st in _fixture()["states"] if st["k"] == "move" and _diffs(st)[1]]
+
+
+class TestBuildingCauses:
+    def test_tags(self):
+        tags = Counter()
+        for st in _tagged_states():
+            tags.update(_diffs(st)[1].values())
+        assert dict(tags) == {C.CAUSE_FLOOR: 377, C.CAUSE_WEAK: 60, C.CAUSE_RUBBLE: 9,
+                              C.CAUSE_ROOF_JUMP: 60}
+
+    def test_javas_step_search_closes_them(self, monkeypatch):
+        """Java's own search with the steps' elevations (``inside.rl_moves`` /
+        ``jump_moves``, exact on the 2,660 inside probes) for every start, the
+        unit on the street or on a roof: every floor-rule, weak-building and
+        roof-jump move closes, and the 21 states holding them are exact
+        (no sim-only or Java-only move left)."""
+        from megamek_gym.sim import movement
+        states = [st for st in _tagged_states()
+                  if set(_diffs(st)[1].values()) - {C.CAUSE_RUBBLE}]
+        before = {C.state_id(st): _diffs(st)[1] for st in states}
+        monkeypatch.setattr(movement, "_is_inside", lambda unit, board: True)
+        left = {C.state_id(st): _diffs(st)[0] for st in states}
+        assert len(states) == 21
+        assert sum(len(t) for t in before.values()) == 497
+        assert all(not d for d in left.values()), {k: len(v) for k, v in left.items() if v}
+
+    def test_floor_rule_switch(self, monkeypatch):
+        """Seeded error: Java's search without the floor rule (inside's
+        switches) offers the floor-tagged moves again, the check tags none."""
+        from megamek_gym.sim import inside, movement
+        states = [st for st in _tagged_states() if C.CAUSE_FLOOR in _diffs(st)[1].values()]
+        floor = {(C.state_id(st), k) for st in states for k, t in _diffs(st)[1].items()
+                 if t == C.CAUSE_FLOOR}
+        monkeypatch.setattr(movement, "_is_inside", lambda unit, board: True)
+        monkeypatch.setattr(inside, "_floor_rule", False)
+        monkeypatch.setattr(inside, "_turn_floor_check", False)
+        back = {(C.state_id(st), k) for st in states for k in _diffs(st)[0]}
+        assert len(floor) == 377 and len(floor & back) == 376, len(floor & back)
+        monkeypatch.undo()
+        monkeypatch.setattr(inside, "_floor_rule", False)
+        monkeypatch.setattr(inside, "_turn_floor_check", False)
+        assert not any(C.CAUSE_FLOOR in _diffs(st)[1].values() for st in states)
+
+    def test_weak_buildings_searched(self, monkeypatch):
+        """The sim's search without its weak-building refusal (``unit_tonnage``
+        0 in the searches, T-234's change): 31 of the 60 weak-building moves
+        close; the other 29 need the floor rule as well (Java's search keeps
+        the weak path at their node only under it; the change alone also
+        reorders ties elsewhere, T-245)."""
+        from megamek_gym.sim import movement
+        states = [st for st in _tagged_states() if C.CAUSE_WEAK in _diffs(st)[1].values()]
+        weak = {(C.state_id(st), k) for st in states for k, t in _diffs(st)[1].items()
+                if t == C.CAUSE_WEAK}
+
+        def no_tonnage(f):
+            def g(*a, **k):
+                k["unit_tonnage"] = 0
+                return f(*a, **k)
+            return g
+        for name in ("_search_outputs", "_facing_bfs_deque"):
+            monkeypatch.setattr(movement, name, no_tonnage(getattr(movement, name)))
+        left = {(C.state_id(st), k) for st in states for k in _diffs(st)[0]}
+        assert len(weak) == 60 and len(weak - left) == 31
+
+    def test_rubble_roll(self, monkeypatch):
+        """Java's rubble roll (base piloting, +0 for rubble below level 6) on
+        every hex step into rubble of a standing unit's ground path: the 9
+        rubble-tagged moves fall under the fall tolerance, nothing new."""
+        from megamek_gym.sim import movement
+        orig = movement._rl_collapse_filter
+
+        def with_rubble(moves, unit, board, others):
+            out = orig(moves, unit, board, others)
+            if unit.prone:
+                return out
+            p = movement._psr_success_prob(unit.base_piloting_target())
+            for m in out:
+                if not m.get("is_jump"):
+                    m["success_probability"] *= p ** sum(
+                        board._terr[x][y] == int(C.Terrain.RUBBLE) for x, y in m.get("path", ()))
+            return out
+        states = [st for st in _fixture()["states"] if st["k"] == "move" and (st.get("bld") or {}).get("r")]
+        before = {C.state_id(st): _diffs(st) for st in states}
+        monkeypatch.setattr(movement, "_rl_collapse_filter", with_rubble)
+        gone, new = Counter(), 0
+        for st in states:
+            d0, tags = before[C.state_id(st)]
+            d1 = _diffs(st)[0]
+            gone.update(tags.get(k, "untagged") for k in d0 - d1)
+            new += len(d1 - d0)
+        assert dict(gone) == {C.CAUSE_RUBBLE: 9, "untagged": 4} and new == 0, (gone, new)
+
+    def test_roof_jump_start_altitude(self, monkeypatch):
+        """A jump off a roof started at the entity's own elevation (Java), not
+        the building group's highest roof: exactly the 60 tagged jumps close
+        on the whole slice, nothing new."""
+        from megamek_gym.sim import movement
+        from megamek_gym.sim.elevation import unit_elevation
+        orig = movement._enumerate_jump_moves
+
+        def own_start(unit, board, *a, **k):
+            if k.get("start_alt") is None and board.has_building(unit.x, unit.y):
+                k["start_alt"] = board._elev[unit.x][unit.y] + unit_elevation(unit, board)
+            return orig(unit, board, *a, **k)
+        states = [st for st in _fixture()["states"] if st["k"] == "move"
+                  and "Downtown" in st["board"]]
+        before = {C.state_id(st): _diffs(st) for st in states}
+        monkeypatch.setattr(movement, "_enumerate_jump_moves", own_start)
+        gone, new = Counter(), 0
+        for st in states:
+            d0, tags = before[C.state_id(st)]
+            d1 = _diffs(st)[0]
+            gone.update(tags.get(k, "untagged") for k in d0 - d1)
+            new += len(d1 - d0)
+        assert dict(gone) == {C.CAUSE_ROOF_JUMP: 60} and new == 0, (gone, new)

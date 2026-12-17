@@ -11031,9 +11031,9 @@
 ],
 "residual": {
 "move | sim-only | mask | state on-roof": 1,
-"move | sim-only | mask | state on-roof, jump": 27,
+"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 27,
 "move | sim-only | mode | state on-roof": 21,
-"move | sim-only | mode | state on-roof, jump": 3,
+"move | sim-only | mode | state on-roof, jump [jump start at the group roof]": 3,
 "move | sim-only | variant | state on-roof": 4,
 "move | value | path | another path, same success probability": 1,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 1
@@ -11049,7 +11049,7 @@
 ],
 "residual": {
 "move | java-only | mode | state on-roof": 1,
-"move | sim-only | mask | state on-roof, jump": 18,
+"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 18,
 "move | value | path | another path, same success probability": 1,
 "move | value | prob | another path, success probability sim higher (standing start, state on-roof)": 1,
 "move | value | prob | another path, success probability sim lower (standing start, state on-roof)": 3
@@ -11224,13 +11224,14 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse": 28,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 17,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 26,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 17,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 12,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: building_collapse": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: building_collapse [weak building in Java's search]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 31,
 "move | value | path | another path, same success probability": 20,
 "move | value | path | same hexes, other backward steps": 3,
@@ -11248,9 +11249,9 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse": 12,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: run-prohibited(backward)": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 12,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: run-prohibited(backward) [weak building in Java's search]": 2,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 9,
 "move | value | path | another path, same success probability": 36,
 "move | value | path | same hexes, other backward steps": 1,
@@ -11295,11 +11296,11 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 8,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 4,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 8,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
 "move | value | path | another path, same success probability": 37,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 17,
@@ -11316,15 +11317,15 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 7,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 47,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 47,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 6,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 6,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 4,
 "move | value | path | another path, same success probability": 14,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 8,
@@ -11341,13 +11342,13 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 9,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 22,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 22,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse | illegal: cascade": 2,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 8,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 8,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 11,
 "move | value | path | another path, same success probability": 30,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 22,
@@ -11462,7 +11463,7 @@
 114
 ],
 "residual": {
-"move | sim-only | mask | state on-roof, jump": 12
+"move | sim-only | mask | state on-roof, jump [jump start at the group roof]": 12
 }
 },
 "move:skid/bf2_jenner_0.json.gz:14": {
@@ -11662,10 +11663,10 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed | illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 6,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 3,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed | illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 6,
 "move | value | path | another path, same success probability": 23,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 3,
 "move | value | prob | another path, success probability sim lower (standing start, paved board)": 14
@@ -11698,10 +11699,10 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 8,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 33,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 33,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
 "move | value | path | another path, same success probability": 18,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 16,
@@ -11718,11 +11719,11 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 30,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 30,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 8,
 "move | value | path | another path, same success probability": 13,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 15,
@@ -11747,8 +11748,8 @@
 348
 ],
 "residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 3,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
 "move | value | path | another path, same success probability": 23,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 33,
@@ -11765,7 +11766,7 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 5,
-"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java": 35,
+"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java [floor rule]": 35,
 "move | value | path | another path, same success probability": 1,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
 "move | value | prob | another path, success probability sim lower (prone start, paved board)": 7
@@ -16646,7 +16647,7 @@
 106
 ],
 "residual": {
-"move | java-only | mask | standing on dry, walk via/to building": 2,
+"move | java-only | mask | standing on dry, walk via/to building [floor rule]": 2,
 "move | value | path | another path, same success probability": 20,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 5,
 "move | value | prob | another path, success probability sim lower (standing start, paved board)": 9
@@ -16662,7 +16663,7 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 4,
-"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java": 27,
+"move | sim-only | mask | prone on dry, run via/to building; Java: not enumerated by Java [floor rule]": 27,
 "move | value | path | another path, same success probability": 16,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 4,
 "move | value | prob | another path, success probability sim lower (prone start, paved board)": 3
@@ -16708,10 +16709,10 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 11,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 25,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 25,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 9,
 "move | value | path | another path, same success probability": 27,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 25,
@@ -16728,12 +16729,12 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 30,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 30,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: building_collapse": 1,
-"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java": 1,
+"move | sim-only | mask | standing on dry, walk via/to building; Java: not enumerated by Java [floor rule]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 8,
 "move | value | path | another path, same success probability": 12,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 13,
@@ -16750,7 +16751,7 @@
 ],
 "residual": {
 "move | java-only | variant | other (MP, hexes) at a shared end state": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 18,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 18,
 "move | value | path | another path, same success probability": 18,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 20,
 "move | value | prob | another path, success probability sim lower (standing start, paved board)": 3
@@ -16867,8 +16868,8 @@
 360
 ],
 "residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse | illegal: cascade [weak building in Java's search]": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 1,
 "move | value | path | another path, same success probability": 22,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 33,
@@ -16884,7 +16885,7 @@
 316
 ],
 "residual": {
-"move | sim-only | mask | prone on dry, run via/to building; Java: building_collapse": 1,
+"move | sim-only | mask | prone on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 1,
 "move | value | path | another path, same success probability": 18,
 "move | value | prob | another path, success probability sim higher (prone start, paved board)": 17,
 "move | value | prob | another path, success probability sim lower (prone start, paved board)": 42
@@ -17151,7 +17152,7 @@
 53
 ],
 "residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: psr": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: psr [rubble roll]": 1,
 "move | value | path | another path, same success probability": 1,
 "move | value | prob | same path, success probability sim higher (standing start, paved board)": 11
 }
@@ -17335,8 +17336,8 @@
 65
 ],
 "residual": {
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade": 2,
-"move | sim-only | mask | standing on dry, run via/to building; Java: psr": 6,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: cascade [rubble roll]": 2,
+"move | sim-only | mask | standing on dry, run via/to building; Java: psr [rubble roll]": 6,
 "move | sim-only | mask | standing on dry, run via/to dry; Java: psr": 1,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 6,
 "move | value | path | another path, same success probability": 1,
@@ -17765,12 +17766,12 @@
 360
 ],
 "residual": {
-"move | java-only | mask | standing on dry, walk via/to building": 1,
+"move | java-only | mask | standing on dry, walk via/to building [floor rule]": 1,
 "move | java-only | variant | other (MP, hexes) at a shared end state": 3,
-"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse": 10,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward)": 1,
-"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java": 9,
+"move | sim-only | mask | standing on dry, run via/to building; Java: building_collapse [weak building in Java's search]": 10,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: mp-classification-failed [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: illegal: run-prohibited(backward) [floor rule]": 1,
+"move | sim-only | mask | standing on dry, run via/to building; Java: not enumerated by Java [floor rule]": 9,
 "move | sim-only | variant | other (MP, hexes) at a shared end state": 3,
 "move | value | path | another path, same success probability": 17,
 "move | value | prob | another path, success probability sim higher (standing start, paved board)": 32,
