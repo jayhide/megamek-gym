@@ -20,7 +20,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-030** No-contact cost 0.1 on top of the new recipe (known reply + entropy anneal) on Desert: the cost removed the stands at 3M (old Princess), only the Trebuchet paid; never run with a reply block, on the Locust, or on the new Princess. The user prefers this to 6M (2026-12-16). *Next:* a screen of short parallel runs (none / constant / 3-round grace / faded cost), then the winner at 3M. [2026-12-09](2026-12-09-no-contact-cost.md) [2026-12-08](2026-12-08-known-reply.md) (prepared: [2026-12-17](2026-12-17-hiding-screen.md), branch `d030-hiding-screen`)
+- **D-030** No-contact charge on Desert, new recipe and Princess: the 1M screen chose the constant `no_contact_cost` 0.1 (hiding cells s 49 / 19 → 3 / 2, Trebuchet −2.6); grace missed by one game, fade let hiding return. *Next:* read the running 3M confirmation (`nc` + `grace` secondary, ~17 h) by the entry's fixed rule. [2026-12-17](2026-12-17-hiding-screen.md)
 
 
 ## Candidate
