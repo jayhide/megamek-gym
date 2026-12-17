@@ -2,8 +2,8 @@
 (buildings step B2).
 
 Reads the full observations of the bridge-fields collections
-(``runs/java_corpus/4df46c5cb8/raw/{topup,skid}``, megamek ``rl-building-fields``
-4df46c5cb8: building state per hex, the unit's ``elevation`` / ``in_building``,
+(``runs/java_corpus/<CORPUS>/raw/{topup,skid}``: megamek 6463b6e96d since T-208
+P3, ``rl-building-fields`` 4df46c5cb8 before; building state per hex, the unit's ``elevation`` / ``in_building``,
 and the roll log's ``building_events`` with ``seq``), City (Downtown) games
 only, and keeps two kinds of record:
 
@@ -27,7 +27,7 @@ whose CF, phase CF or basement differ from the board file; ``rubble``).
     python tools/validation/building_states.py probes [--write]  # tests/data/building_probe_states.json.gz
 
 ``probes`` (buildings step B3) keeps the inside probes of the same collection
-(``runs/java_corpus/4df46c5cb8/games/inside``): Java's legal-move list of a
+(``runs/java_corpus/<CORPUS>/games/inside``): Java's legal-move list of a
 pristine unit placed inside every Downtown building hex (``build_probes``).
 """
 
@@ -49,7 +49,24 @@ if TYPE_CHECKING:
     from megamek_gym.sim.board import Board
 
 FIXTURE = REPO / "tests" / "data" / "building_states.json.gz"
-RAW = REPO / "runs" / "java_corpus" / "4df46c5cb8" / "raw"
+CORPUS = "6463b6e96d"     # the megamek commit of the corpus (T-208 P3; 4df46c5cb8 before)
+
+
+def _main_checkout() -> Path:
+    """The main checkout (this repository outside a worktree), whose ``runs/``
+    holds the raw corpus (as ``corpus.main_checkout``, without its imports)."""
+    import subprocess
+    try:
+        common = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        common = ""
+    return Path(common).parent if common else REPO
+
+
+_RUNS = _main_checkout() / "runs"
+RAW = _RUNS / "java_corpus" / CORPUS / "raw"
 SETS = ("skid", "topup")
 DOWNTOWN = "Map Set 6/16x17 City (Downtown)"
 SKID_TRIGGER = "running & turning on pavement"
@@ -274,7 +291,7 @@ def build(write: bool, megamek_dir: str, raw: Path = RAW) -> list[dict]:
     print(f"{games} Downtown games, {len(records)} records: {dict(sorted(counts.items()))}")
     if write:
         with gzip.open(FIXTURE, "wt", compresslevel=9) as f:
-            json.dump({"source": "runs/java_corpus/4df46c5cb8/raw", "sets": list(SETS), "board": DOWNTOWN,
+            json.dump({"source": f"runs/java_corpus/{raw.parent.name}/raw", "sets": list(SETS), "board": DOWNTOWN,
                        "games": games, "counts": dict(sorted(counts.items())), "records": records},
                       f, separators=(",", ":"), sort_keys=True)
         print(f"wrote {FIXTURE} ({FIXTURE.stat().st_size} bytes)")
@@ -291,7 +308,7 @@ def load_fixture() -> dict:
 # ---------------------------------------------------------------------------
 
 PROBES = REPO / "tests" / "data" / "building_probe_states.json.gz"
-PROBE_GAMES = REPO / "runs" / "java_corpus" / "4df46c5cb8" / "games" / "inside"
+PROBE_GAMES = _RUNS / "java_corpus" / CORPUS / "games" / "inside"
 PROBE_UNITS = ("Jenner", "Locust", "Trebuchet", "UrbanMech")
 
 
@@ -305,11 +322,11 @@ def path_digest(variants) -> str:
 
 def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
     """The inside probes of the bridge-fields collection (``java_corpus.py
-    probe --kind inside``, megamek 4df46c5cb8: a pristine unit placed inside
+    probe --kind inside``, megamek CORPUS: a pristine unit placed inside
     every Downtown building hex, facing 3, in five variants -- standing and
     prone on the ground floor of a hex without a basement or above a one-deep
     one, prone in a collapsed one-deep basement --, the other unit standing
-    at (13, 1)) with Java's legal-move list of each: per unit, rows
+    at (1, 15)) with Java's legal-move list of each: per unit, rows
     ``[x, y, facing, elevation, prone, basement, collapsed, variants, paths]``,
     *variants* the sorted (end hex, facing, jump, MP, hexes moved, success
     probability to 6 places) and *paths* the ``path_digest`` of the ground
@@ -326,7 +343,7 @@ def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
                 continue
             ju = C.active_unit(o)
             others = [x for x in o["units"] if x["id"] != ju["id"]]
-            assert [(x["x"], x["y"], x["prone"]) for x in others] == [(13, 1, False)]
+            assert [(x["x"], x["y"], x["prone"]) for x in others] == [(1, 15, False)]
             assert all(a["armor"] == a["armor_max"] and a["internal"] == a["internal_max"]
                        for a in ju["armor"]) and ju["mp_used"] == 0
             (bx, by, _cf, _pcf, basement, collapsed), = o["bld"]["d"]
@@ -345,8 +362,8 @@ def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
     print(f"{n} inside probes: " + ", ".join(f"{u} {len(r)}" for u, r in out.items()))
     if write:
         with gzip.open(PROBES, "wt", compresslevel=9) as f:
-            json.dump({"source": "runs/java_corpus/4df46c5cb8/games/inside", "board": DOWNTOWN,
-                       "enemy": [13, 1], "probes": out}, f, separators=(",", ":"))
+            json.dump({"source": f"runs/java_corpus/{games.parent.parent.name}/games/inside", "board": DOWNTOWN,
+                       "enemy": [1, 15], "probes": out}, f, separators=(",", ":"))
         print(f"wrote {PROBES} ({PROBES.stat().st_size} bytes)")
     return out
 

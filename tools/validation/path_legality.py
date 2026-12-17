@@ -59,7 +59,7 @@ from megamek_gym.sim.movement import enumerate_moves  # noqa: E402
 from tests.sim_validation import corpus as C  # noqa: E402
 
 FIXTURE = REPO / "tests" / "data" / "rl_list_legality.json.gz"
-CORPUS_ROOT = Path("/home/jhyde/projects/megamek-gym/runs/java_corpus")
+CORPUS_ROOT = C.main_checkout(REPO) / "runs" / "java_corpus"
 
 
 def classpath(megamek_dir: Path) -> str:
@@ -70,7 +70,7 @@ def classpath(megamek_dir: Path) -> str:
         return own.read_text().strip()
     main = REPO.parent / "megamek"
     if not (main / "megamek" / "rl_classpath.txt").exists():
-        main = Path("/home/jhyde/projects/megamek")
+        main = C.main_checkout(REPO).parent / "megamek"
     cp = (main / "megamek" / "rl_classpath.txt").read_text().strip()
     return cp.replace(str(main / "megamek" / "build"), str(megamek_dir / "megamek" / "build"))
 
@@ -85,8 +85,10 @@ def variant_class(res, tags, board, v, lab, path):
     posture = tags[0]
     so_xyf, so_end = set(res["sim_only_xyf"]), set(res["sim_only_end"])
     level = "mask" if v[:3] in so_xyf else ("mode" if v[:4] in so_end else "variant")
+    cause = res.get("cause", {})
+    tag = f" [{cause[('S', v)]}]" if ("S", v) in cause else ""
     if special == "on-roof" and v[3]:
-        cls = "state on-roof, jump"
+        cls = "state on-roof, jump" + tag
     elif special:
         cls = f"state {special}"
     elif level == "variant":
@@ -95,7 +97,7 @@ def variant_class(res, tags, board, v, lab, path):
         where = C._where(board, v, path)
         start = start_terrain if start_terrain not in C._DRY else "dry"
         verdict = lab.replace("variant ", "").replace("end state ", "")
-        cls = f"{posture} on {start}, {C._mode(v, res['mp'])} via/to {where}; Java: {verdict}"
+        cls = f"{posture} on {start}, {C._mode(v, res['mp'])} via/to {where}; Java: {verdict}" + tag
     return level, cls
 
 

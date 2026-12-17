@@ -1,6 +1,6 @@
 # No-contact cost: design options (open design, draft 2026-12-08)
 
-**Status: open design, the user's decision.** Built 2026-12-09 as an opt-in, default-off ablation switch on the leans below (`no_contact_cost`, `no_contact_def: los | los_range`, `no_contact_anneal`; A1 / A2, B1, C1; B2 not built), first arms prepared: [no-contact cost](experiments/2026-12-09-no-contact-cost.md). Origin: branch 2 of the Desert standoff box file 98
+**Status: open design, the user's decision.** Built 2026-12-09 as an opt-in, default-off ablation switch on the leans below (`no_contact_cost`, `no_contact_def: los | los_range`, `no_contact_anneal`; A1 / A2, B1, C1; B2 not built), first arms prepared: [no-contact cost](experiments/2026-12-09-no-contact-cost.md). B2 (`no_contact_grace` with the `contact_counter_channel` input) and a fade of the cost on its own schedule (`no_contact_fade_start` / `_end`) built 2026-12-17 for the [D-030 screen](experiments/2026-12-17-hiding-screen.md); a split discount for the outcome term is a separate note ([split discount](split-discount-design.md)). Origin: branch 2 of the Desert standoff box file 98
 ([scope + close-out](experiments/2026-12-06-desert-standoff-scope.md)). `time_cost 0.2` *solves* the UrbanMech and
 Hunchback Desert standoff (s 29.7 → 2.1 / 27.0 → 1.3, Δ(W − L) +1.3 / −0.3), has *no effect* on the Preta, and costs the
 no-standoff controls W − L (Jenner −9.1, Trebuchet −5.7). The goal is a stall price that keeps the first result without

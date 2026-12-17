@@ -91,7 +91,7 @@ class TestFacingBiasOnJavaStates:
         """Every unit of the stored Java corpus states with a live side
         location at -3: the sim unit rebuilt from it (armor 0 + flag) gets the
         bias Java's own values give; with the armor 0 alone (the sim before the flag)
-        171 of them get another."""
+        146 of them get another (1,575 and 171 on the ce1c938d5f slice)."""
         n = differ_without = 0
         bad = []
         for st, d, name in _java_states():
@@ -105,7 +105,7 @@ class TestFacingBiasOnJavaStates:
                 bad.append((st["g"], st["i"], d["id"]))
             differ_without += princess._armor_bias(u.to_obs_dict()) != java
         assert not bad, bad[:10]
-        assert (n, differ_without) == (1575, 171)
+        assert (n, differ_without) == (1434, 146)
 
 
 class TestNotInTheObservationOrReward:

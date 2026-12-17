@@ -652,7 +652,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         are the ones computed without it.
     hazard: The path's hazard (Java ``checkPathForHazards``, the first part
         of the damage she expects to take, BasicPathRanker.java:851-852;
-        ``princess_hazard.path_hazard``: the water term), when the caller has
+        ``princess_hazard.path_hazard``: the water and building terms), when the caller has
         it (``_order_keys``: one context per decision); computed here when
         not given.
     parts: when given, filled with the score's terms under Java's score-map
@@ -972,8 +972,9 @@ def _order_keys(moves: list[dict], unit_obs: dict, enemy_obs: dict,
     # similar unit paths), and the score reads nothing else of a move (end hex,
     # facing, MP, success probability, sprint / jump / prone, hexes moved, and
     # for a clipped path the end as listed) -- but the path's hazard, which
-    # reads its hexes (0 for every path unless she has a location without
-    # armor on a board with water: ``princess_hazard.hazard_context``)
+    # reads its hexes (0 for every path unless the board has a building, or
+    # she has a location without armor on a board with water:
+    # ``princess_hazard.hazard_context``)
     cache = {"bias": _armor_bias(unit_obs), "mine": {}, "theirs": {}}
     hctx = hazard_context(unit_obs, board) if moves else None
     scored: dict = {}

@@ -160,6 +160,8 @@ Per run: both eval seeds pooled (2,000 games), greedy W / L / D. Per cell and ar
   85–86 SPS, ETA ~9.6 h (table 9.4); Locust reach 107–111, ~7.5 h (6.7); Preta kzero 111, ~7.4 h (7.2); Preta reach
   132–140, ~6.0 h (5.4). Projected drain ≈ 11:00–11:30 UTC 2026-12-17 (~14 h wall).
 
+**Interruption.** The box went down for a disk replacement during the first eight runs (Locust and Preta Woodland, both arms, both seeds) and was back at 01:57 UTC on 2026-12-17. The daemon resumed all eight from `latest.pt`; both arms of each cell were interrupted alike. A resumed run is not bit-identical to an uninterrupted one.
+
 ## Results
 
 ## Conclusion

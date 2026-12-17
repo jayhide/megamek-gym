@@ -19,8 +19,8 @@ location the ranker read and the combat posture Java resolved
   water-entry fall probability, ``standing_hazard`` for the empty path;
   upstream's ``waterHazard``, T-334 / T-351) -- the rule itself,
   whatever the sim enumerates; ``COVERAGE``: the cases the stored paths hold;
-* ``test_the_building_term_is_not_ported``: on the paths with a step in a
-  building hex Java's value is above the water term (``calcBuildingHazard``);
+* ``test_the_building_term``: on the paths with a step in a building hex
+  Java's value is the water term plus ``calcBuildingHazard`` (ported);
 * ``test_hazard_and_rank_of_the_sims_paths``: the sim's own decision for the
   stored state (``princess_longrange.ranked_list`` as ``Game._opponent_moves``
   calls it: her unit paths or her long-range list): ``path_hazard`` of every
@@ -478,13 +478,10 @@ def _compare_decisions(path_hazard=None):
             sim_r.setdefault(key, []).append((k[0], k0[0]))
         java_h: dict = {}
         java_r: dict = {}
-        in_building = set()
-        for packed, rank, hz, _seq, _jump, building in java:
+        for packed, rank, hz, _seq, _jump, _building in java:
             java_h.setdefault(packed, Counter())[hz] += 1
             java_r.setdefault(packed, []).append((rank, hz))
-            if building:
-                in_building.add(packed)
-        common = (set(sim_h) & set(java_h)) - in_building
+        common = set(sim_h) & set(java_h)
         if any(set(sim_h[k]) != set(java_h[k]) for k in common):
             hazard_diff.append(_ident(d))
         elif any(java_h[k] - sim_h[k] for k in common):
@@ -580,16 +577,19 @@ COVERAGE = {'1000 by [0, 1]': 1,
 # a water hazard, scored under the posture Java logged (204 of the 480
 # decisions DEFEND). Rank: per end state Java's bit for bit, or another term
 # of her score is off for the path. Old-Java set under its rules: 136 / 153
-# decisions with every rank exact of 141 / 171 compared.
+# decisions with every rank exact of 141 / 171 compared. Since P6 the end
+# states of Java's 79 paths with a building step are compared too (they
+# were left out): every one rank-exact, Downtown end states with a hazard
+# 2356 -> 2435, rank-exact 2303 -> 2382; NO_TERM_FAULTS 7591 -> 7670.
 SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
                  'compared, unit paths': 198,
                  'decisions': 238,
-                 'decisions with every rank exact': 208,
+                 'decisions with every rank exact': 213,
                  "end state listed more often in Java's list": 11,
                  'end states with a hazard': 5269,
-                 'end states with a hazard: rank exact': 5159,
+                 'end states with a hazard: rank exact': 5196,
                  'end states without a hazard': 36462,
-                 'end states without a hazard: rank exact': 36349,
+                 'end states without a hazard: rank exact': 36364,
                  "not compared: behaviour is not Java's": 1,
                  'not compared: her unit has moved': 3,
                  "not compared: stored units are not the ranker's": 2},
@@ -598,8 +598,8 @@ SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
               'decisions': 151,
               'decisions with every rank exact': 129,
               "end state listed more often in Java's list": 13,
-              'end states with a hazard': 2356,
-              'end states with a hazard: rank exact': 2303,
+              'end states with a hazard': 2435,
+              'end states with a hazard: rank exact': 2382,
               'end states without a hazard': 15013,
               'end states without a hazard: rank exact': 14589,
               "not compared: behaviour is not Java's": 1}}
@@ -615,7 +615,12 @@ SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
 #   are the far edge.
 # (Ten former entries -- T-621's seven, the flank-kick term against an RL
 # Jenner, two T-623, one T-625 -- are exact since Princess's jump list has no
-# collapse margin, T-641; with the margin put back all ten return.)
+# collapse margin, T-641; with the margin put back all ten return. Five more
+# -- north Locust s2 r15 (T-620: a unit path over the bridge whose
+# CLIMB_MODE_ON step puts her start hex's water in, ``_mark_bridge_climbs``),
+# north Locust s3 r9, pond Locust s1 r2 (T-623), pondarm / pondrt Locust s2
+# r4 (T-622) -- are exact since her paths over BattleForce 2's bridge are
+# Java's, 2026-12-16-port-t601-bridges.)
 RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('bridge', 'Hunchback', 0, 3, 0): 'T-620',
  ('bridge', 'Hunchback', 1, 8, 0): 'T-625',
@@ -644,13 +649,9 @@ RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('deepleg', 'UrbanMech', 0, 20, 0): 'T-620',
  ('deeprt', 'Jenner', 1, 3, 0): 'T-625',
  ('deeprt', 'Preta', 3, 11, 0): 'T-623',
- ('north', 'Locust', 2, 15, 0): 'T-620',
- ('north', 'Locust', 3, 9, 0): 'T-623',
- ('pond', 'Locust', 1, 2, 0): 'T-623',
  ('pond', 'Trebuchet', 1, 2, 0): 'T-623',
  ('pond', 'UrbanMech', 2, 20, 0): 'T-625',
  ('pond', 'UrbanMech', 2, 21, 0): 'T-625',
- ('pondarm', 'Locust', 2, 4, 0): 'T-622',
  ('pondarm', 'Preta', 2, 10, 0): 'T-625',
  ('pondleg', 'Locust', 0, 9, 0): 'T-623',
  ('pondleg', 'Locust', 0, 10, 0): 'T-623',
@@ -659,8 +660,7 @@ RANK_OFF = {('bridge', 'Hunchback', 0, 2, 0): 'T-620',
  ('pondlt', 'Locust', 3, 10, 0): 'T-622',
  ('pondlt', 'Preta', 1, 3, 0): 'T-623',
  ('pondlt', 'Trebuchet', 1, 3, 0): 'T-620',
- ('pondrt', 'Hunchback', 3, 5, 0): 'T-625',
- ('pondrt', 'Locust', 2, 4, 0): 'T-622'}
+ ('pondrt', 'Hunchback', 3, 5, 0): 'T-625'}
 # decisions whose hazard values on an end state Java ranked are not Java's
 # (T-620; each is in RANK_OFF)
 HAZARD_DIFFERS = [('bridge', 'Hunchback', 0, 2, 0),
@@ -669,18 +669,16 @@ HAZARD_DIFFERS = [('bridge', 'Hunchback', 0, 2, 0),
  ('deepinlt', 'UrbanMech', 1, 2, 0),
  ('deepleg', 'Preta', 1, 14, 0),
  ('deepleg', 'UrbanMech', 0, 20, 0),
- ('north', 'Locust', 2, 15, 0),
  ('pondlt', 'Hunchback', 3, 5, 0),
  ('pondlt', 'Trebuchet', 1, 3, 0)]
 # decisions with an end state whose rank is off by the term (T-620), and
 # such entries
 FAULT_DECISIONS = [('bridge', 'Hunchback', 0, 2, 0),
- ('bridge', 'Hunchback', 0, 3, 0),
- ('north', 'Locust', 2, 15, 0)]
-FAULTS = 51
+ ('bridge', 'Hunchback', 0, 3, 0)]
+FAULTS = 16
 # test_control_sim_side: with the term out of the score, the end states
 # whose rank is then the term's fault
-NO_TERM_FAULTS = 7589
+NO_TERM_FAULTS = 7670
 
 
 class TestAgainstJava:
@@ -715,20 +713,30 @@ class TestAgainstJava:
         assert dict(n) == JAVA_PATHS
         assert dict(_coverage()) == COVERAGE
 
-    def test_the_building_term_is_not_ported(self):
+    def test_the_building_term(self):
         """A non-jump step in a building hex adds ``calcBuildingHazard``
-        (current CF / 10 x the odds of failing the piloting roll,
-        BasicPathRanker.java:1531-1556) in Java; the sim has the water term
-        only (docs/sim-status.md)."""
+        (BasicPathRanker.java:2948-2973: current CF / 10 x (1 - oddsAbove(raw
+        piloting) / 100), per hex of the step list as the water term counts
+        them): on every stored path with a building step Java's value is the
+        water term plus the sim's ``building_hazard`` on Java's own steps, at
+        the board file's CF (this fixture stores no building state, T-682:
+        none of these decisions has a damaged building hex on her paths)."""
         n = 0
         for i, d in _decisions():
             b, bare = _board(d["board"]), _bare(d)
             _START[:] = [(d["opp"]["x"], d["opp"]["y"]), d["path_prone"]]
+            fail = ph.building_fail(int(d["opp"]["piloting"]))
             for _packed, _rank, hz, seq, jump, building in _java_paths(d):
-                if building:
-                    n += 1
-                    assert d["board"] == DOWNTOWN
-                    assert hz > _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)), _ident(d)
+                if not building:
+                    continue
+                n += 1
+                assert d["board"] == DOWNTOWN
+                want, prev = _hazard_of_java_path(seq, jump, bare, b, _pilot_of(i)), None
+                for h, _prone, _t in seq:
+                    if h != prev:
+                        want += ph.building_hazard(b, h[0], h[1], fail)
+                    prev = h
+                assert want == pytest.approx(hz, abs=1e-12), (_ident(d), seq, hz, want)
         assert n == JAVA_PATHS["paths with a building step"]
 
     def test_hazard_and_rank_of_the_sims_paths(self):
@@ -825,6 +833,51 @@ def _fall(u: Unit, depth: int = 1, jump: bool = False) -> float:
     1 - oddsAbove(base piloting + the walking table, or the jump's 0) / 100."""
     from megamek_gym.sim.movement import _PSR_PROBS, water_psr_modifier
     return 1.0 - _PSR_PROBS[u.base_piloting_target() + (0 if jump else water_psr_modifier(depth))]
+
+
+class TestBuildingTerm:
+    """``calcBuildingHazard`` (BasicPathRanker.java:2948-2973): per hex of a
+    non-jump path's steps holding a building, its current CF / 10 times
+    ``1 - oddsAbove(piloting) / 100``; whatever her armor."""
+
+    def test_odds_are_javas_rounded_table(self):
+        # Java: 1.0 - (oddsAbove(p) / 100), the percent divided as a double
+        assert ph.building_fail(5) == 1.0 - 83.3 / 100
+        assert ph.building_fail(4) == 1.0 - 91.6 / 100
+        assert ph.building_fail(2) == 0.0
+
+    def test_per_hex_of_the_steps(self):
+        dt = _board(DOWNTOWN)
+        bldg = next((x, y) for x in range(dt.width) for y in range(dt.height) if dt.building_cf(x, y) > 0)
+        u = _unit("Locust LCT-1V", x=bldg[0], y=bldg[1], facing=0)    # every location armored
+        ctx = _ctx(u, dt)
+        assert ctx is not None and not ctx.water
+        fail = ph.building_fail(u.template.piloting)
+        cf = lambda h: dt.building_cf(*h) / 10.0 * fail    # noqa: E731
+        seen_start = seen_plain = False
+        for m in _paths(u, dt):
+            if m.get("is_jump"):
+                assert ph.path_hazard(m, ctx) == 0.0                  # a jump landing: none
+                continue
+            prev, want = None, 0.0
+            if pp._starts_with_a_step_on_the_start_hex(m, u, dt):
+                prev, want = bldg, cf(bldg)
+                seen_start = True
+            for h in (tuple(h) for h in m["path"]):
+                if h != prev:
+                    want += cf(h)
+                prev = h
+            seen_plain |= prev != bldg and want > 0
+            assert ph.path_hazard(m, ctx) == pytest.approx(want, abs=1e-12)
+        assert seen_start and seen_plain
+        # the empty path stays: no step, no building term
+        assert ph.path_hazard({"dest_x": bldg[0], "dest_y": bldg[1], "facing": 0, "path": ()}, ctx) == 0.0
+        # the current CF: a damaged building costs less
+        dt2 = dt.snapshot()
+        dt2._bldg_cf[bldg[0]][bldg[1]] = 4
+        assert ph.building_hazard(dt2, *bldg, fail) == pytest.approx(0.4 * fail)
+        # no building on the board, every location armored: no context
+        assert _ctx(_unit("Locust LCT-1V", x=8, y=8), _board(BATTLEFORCE)) is None
 
 
 class TestRules:
@@ -1113,6 +1166,7 @@ class TestRules:
         # leg in the shallow one, and the arm if she falls there
         t = _strip(_unit(x=7, y=9, facing=0), Location.LA, Location.LL)
         tctx = _ctx(t, dt)
+        tctx.bldg_fail = None       # the water term alone (the building term: TestBuildingTerm)
         walks = [m for m in _paths(t, dt) if not m.get("is_jump")]
         seen = set()
         for m in walks:

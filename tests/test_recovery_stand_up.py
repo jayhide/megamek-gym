@@ -12,7 +12,7 @@ Java side: the stored hull-breach games (``tests/data/breach_episodes.json.gz``,
 ``tests/sim_validation/breach_replay.py``). Every pair of one unit's episodes
 in which the first is a standing unit's move with a failed water-entry roll
 and the second, its continued turn, starts with the "getting up" roll is a
-chain: 20 in the fixture, 5 of them a failed get-up. Each chain's move is
+chain: 17 in the fixture, 8 of them a failed get-up. Each chain's move is
 handed to ``Game._execute_move`` with the chain's records in ``seq`` order as
 the dice (``breach_replay._java_dice``: hit locations, breach rolls, critical
 rolls with Java's slots, the pilot's rolls). Checked: the sim's get-up target
@@ -230,33 +230,33 @@ def replay_chain(a: dict, b: dict, residual: list | None = None) -> list[str]:
 class TestAgainstJava:
     def test_chains_in_the_fixture(self):
         got = [_psrs(b)[0]["passed"] for _a, b in chains()]
-        assert (len(got), got.count(False)) == (20, 5)
+        assert (len(got), got.count(False)) == (17, 8)
 
     def test_every_chain_is_javas(self):
         residual: list[str] = []
         errors = [e for a, b in chains() for e in replay_chain(a, b, residual)]
         assert not errors, f"{len(errors)} difference(s):\n  " + "\n  ".join(errors[:20])
-        assert Counter(residual) == {"facing at the get-up after a fall on a step (T-042)": 9,
-                                     "further get-up on the MP of a fall on a step (T-047)": 1}
+        assert Counter(residual) == {"facing at the get-up after a fall on a step (T-042)": 11,
+                                     "further get-up on the MP of a fall on a step (T-047)": 2}
 
     def test_further_get_up_is_javas_turn(self):
-        """The 5 failed get-ups: Java's further turn offered another get-up
-        in 2 (within the walk MP), filtered all of them as
-        ``run-prohibited(water-start)`` in 3 (MoveStep.java:1023-1041); the
+        """The 8 failed get-ups: Java's further turn offered another get-up
+        in 4 (within the walk MP), filtered all of them as
+        ``run-prohibited(water-start)`` in 4 (MoveStep.java:1023-1041); the
         sim's ``water_recovery_get_up`` on Java's MP decides the same
         (``replay_chain`` compares each)."""
         failed = [b for _a, b in chains() if not _psrs(b)[0]["passed"]]
         assert [(b["next_turn"]["get_up_offered"], b["next_turn"]["water_start"] > 0)
-                for b in failed].count((False, True)) == 3
-        assert sum(b["next_turn"]["get_up_offered"] for b in failed) == 2
+                for b in failed].count((False, True)) == 4
+        assert sum(b["next_turn"]["get_up_offered"] for b in failed) == 4
 
     def test_control_further_get_up_on_run_mp(self, monkeypatch):
         """Seeded error: a retry within the run MP (the prone-start rule)
-        fails the 3 chains Java's water start stopped."""
+        fails the 4 chains Java's water start stopped."""
         monkeypatch.setattr(game_movement, "water_recovery_get_up",
                             lambda unit, mp, stand_cost=2: unit.run_mp - mp >= stand_cost)
         bad = [b for a, b in chains() if any("further get-up" in e for e in replay_chain(a, b))]
-        assert len(bad) == 3 and not any(b["next_turn"]["get_up_offered"] for b in bad)
+        assert len(bad) == 4 and not any(b["next_turn"]["get_up_offered"] for b in bad)
 
     def test_control_failed_get_up_without_a_fall(self, monkeypatch):
         """Seeded error: the sim's rule until 2026-12-15 (a failed get-up
@@ -270,4 +270,4 @@ class TestAgainstJava:
             return real(self, unit, x, y, *a, **kw)
         monkeypatch.setattr(PsrMixin, "_apply_fall", no_getup_fall)
         bad = [b for a, b in chains() if replay_chain(a, b)]
-        assert len(bad) == 5 and not any(_psrs(b)[0]["passed"] for b in bad)
+        assert len(bad) == 8 and not any(_psrs(b)[0]["passed"] for b in bad)

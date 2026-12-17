@@ -3,21 +3,21 @@
 ``base_zones`` is the plain rule (the two edge strips of the board, no water or
 building hexes).  ``MegaMekSimEnv`` then drops hexes a unit can never leave
 (``movement.connected_deploy_hexes``) and, by default, the opponent start hexes
-listed in ``passive_opponent_starts.json``: hexes from which the sim's Princess
-never comes to the fight.
+listed in ``passive_opponent_starts.json``: hexes from which Princess never
+comes to the fight.
 
 That file is a measurement, not a hand-picked list
 (``tools/analysis/princess_start_hexes.py``).  Per board, unit, deployment strip
-(north / south / west / east) and start hex, the unit is played by Princess from
-the hex against a copy of itself that stands still on each hex of the opposite
-strip, 40 rounds, and ``measured`` keeps [no-contact games, games, no-contact
-games ending in a Java parking hex] (no contact = no line of sight between the
-units at any firing phase).  ``excluded`` holds the hexes the default rule cuts,
-per strip: share >= 0.5, a margin of 0.3 to every other hex of the strip, and
-Princess parking where Java's was seen to park (only the Downtown cul-de-sac).
-Each opponent zone is filtered with its own strip's list for the *opponent's*
-unit.  User decision 2026-11-25; review fix the same day
-(docs/experiments/2026-11-25-passive-opponent-starts.md, addendum).
+(north / south / west / east) and start hex, the unit is played by the sim's
+Princess from the hex against a copy of itself that stands still on each of K
+hexes of the opposite strip, 40 rounds (``measured``: [no-contact games, games]);
+the starts the sim finds passive are then played by Java's Princess
+(``java``: [parked games, Java games]; parked = 40 rounds without line of sight
+or damage).  ``excluded`` holds, per strip, the hexes with at least 3 Java games,
+two thirds of them parked (user decision 2026-12-16: every City (Downtown)
+start from which Java's Princess is shown to park).  Each opponent zone is
+filtered with its own strip's list for the *opponent's* unit
+(docs/experiments/2026-12-16-recollect-p6-passive-starts.md).
 """
 
 from __future__ import annotations

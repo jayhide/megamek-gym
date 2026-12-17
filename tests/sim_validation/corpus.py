@@ -32,7 +32,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from megamek_gym.sim import firing
+from megamek_gym.sim import firing, heat
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.los import (
     LosTable, _degree, compute_los, compute_partial_cover, compute_terrain_modifier, los_effects,
@@ -45,6 +45,19 @@ from tests.sim_validation.reconstruct import (
 )
 
 REPO = Path(__file__).resolve().parents[2]
+
+
+def main_checkout(repo: Path = REPO) -> Path:
+    """The main checkout of *repo*'s git repository (the repository itself
+    outside a worktree): where ``runs/`` lives when a tool runs from a worktree."""
+    import subprocess
+    try:
+        common = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        common = ""
+    return Path(common).parent if common else repo
 
 # ---------------------------------------------------------------------------
 # Slim observation format
@@ -489,6 +502,50 @@ def fire_states(game: dict):
         yield i, pre["units"], fr
 
 
+#: the last plain description of a get-up roll on rubble: Java logs a roll
+#: under ``roll.getLastPlainDesc()`` (TWGameManager.java:9293), and
+#: ``Entity.checkGetUp`` appends the hex's terrain modifiers after "getting up"
+#: (Entity.java:9142-9143, Terrain.java:372)
+_GET_UP_TERRAIN = ("Rubble", "Ultra Rubble")
+
+
+def standup_attempts(game: dict, rnd: int, entity_id: int) -> int:
+    """Java's get-up rolls of a unit in the movement phase of round *rnd*,
+    counted from the roll log (``psrs``), independently of its heat: every
+    roll the unit made between an observation of round *rnd* and the next
+    one (the corpus games are dual-bot, so every move has its own
+    observation) under the trigger "getting up", or under a terrain
+    modifier's description ("Rubble") while the unit was prone at that
+    observation. Each attempt adds 1 to ``Entity.heatBuildup``
+    (MovePathHandler.java:3123-3134; ``heat.movement_heat``). Not counted: an
+    attempt Java passes without a roll (``AUTOMATIC_SUCCESS``,
+    TWGameManager.java:9273-9275), which only a quad mek with four working
+    legs gets (Entity.java:9119-9125, QuadMek.java:318-320); the sim's
+    units are bipeds."""
+    obs = game["obs"]
+    n = 0
+    for j in range(1, len(obs)):
+        prev = obs[j - 1]
+        if prev.get("round") != rnd:
+            continue
+        for p in obs[j].get("psrs", ()):
+            if p.get("entity_id") != entity_id:
+                continue
+            t = p.get("trigger")
+            if t == "getting up":
+                n += 1
+            elif t in _GET_UP_TERRAIN:
+                u = next((u for u in prev.get("units", ()) if u.get("id") == entity_id), None)
+                n += bool(u and u.get("prone"))
+    return n
+
+
+def fire_standups(game: dict, fr: dict) -> list[int]:
+    """[attacker, target] stand-up attempts in the round a report is on."""
+    return [standup_attempts(game, fr.get("round"), fr[e]["entity_id"])
+            for e in ("rl_entity", "opp_entity")]
+
+
 # ---------------------------------------------------------------------------
 # Comparator: legal moves
 # ---------------------------------------------------------------------------
@@ -547,7 +604,7 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
                if u.get("id") != ju["id"] and u.get("crit_state") is not None
                and unit_name(u) in UNIT_TEMPLATES]
     # the buildings as Java's record has them, where it carries them (T-016)
-    board = board_with_buildings(obs, board)
+    board0, board = board, board_with_buildings(obs, board)
     sim = (enumerate_fn or enumerate_moves)(me, board, enemies or None)
     jm = obs["moves"]
     jv = java_variants(jm)
@@ -605,12 +662,21 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
             prob_diff.append((v, sg, jg))       # the same path, another success probability
         else:
             back_diff.append((v, sg, jg))       # the same hexes, other steps backward
+    java_only_v = [(v, jgroup[v][0][1]) for v in java_only]
+    # (a variant at an end state both sides offer is M-variant's: no tag)
+    causes = building_causes(obs, board0, board, me, enemies, sim, sv,
+                             [t for t in sim_only_v if t[0][:4] not in jend],
+                             [(v, jgroup[v][0][1], jgroup[v][0][2]) for v in java_only
+                              if v[:4] not in send], by_end)
     return {
         "n_java": len(jset), "n_sim": len(sset), "n_shared": len(jset & sset),
         "n_java_end": len(jend), "n_sim_end": len(send),
         "java_dup": len(jv) - len(jset), "sim_dup": len(sv) - len(sset),
         "sim_only": sim_only_v,
-        "java_only": [(v, jgroup[v][0][1]) for v in java_only],
+        "java_only": java_only_v,
+        # the checked cause of a move around a building ({(side, variant): tag},
+        # ``building_causes``)
+        "cause": causes,
         # the action mask: (hex, facing) reachable in any mode
         "n_java_xyf": len(jxyf), "n_sim_xyf": len(sxyf),
         "sim_only_xyf": sorted(sxyf - jxyf), "java_only_xyf": sorted(jxyf - sxyf),
@@ -619,6 +685,149 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
         "start": (ju["x"], ju["y"], ju["facing"]), "mp": (me.walk_mp, me.run_mp, me.jump_mp),
         "prob_diff": prob_diff, "n_path": n_path, "path_diff": path_diff, "back_diff": back_diff,
     }
+
+
+# ---------------------------------------------------------------------------
+# Checked causes of the moves around buildings (2026-12-16-t720-building-moves)
+# ---------------------------------------------------------------------------
+# Each tag is a check on the move that predicts exactly that it differs
+# (docs/experiments/2026-12-16-t720-building-moves.md); a move no check
+# explains keeps no tag and stays in its mechanism's unverified catch-all.
+CAUSE_FLOOR = "floor rule"
+CAUSE_WEAK = "weak building in Java's search"
+CAUSE_RUBBLE = "rubble roll"
+CAUSE_ROOF_JUMP = "jump start at the group roof"
+
+
+def _step_direction(board: Board, a, b) -> int:
+    for d in range(6):
+        if tuple(board.neighbor_table[a[0]][a[1]][d]) == (b[0], b[1]):
+            return d
+    raise ValueError(f"{a} and {b} are not adjacent")
+
+
+def floor_refused(board: Board, start: tuple, path, bmask: int, final_facing: int) -> bool:
+    """A ground path of a mek starting at elevation 0 (on the street) that
+    Java's compile refuses or makes illegal: each hex step judged at the
+    elevation Java compiles it to (``inside.step``: the destination altitude
+    of a building hex is its floor while the entity's own elevation is 0 in
+    climb mode, MoveStep.java:3932-3935; up / down at most 2, :4120-4135; a
+    backward step keeps the altitude, :3976-3991; a climb onto a building of
+    more than 2 levels, ``compileIllegal``), each turn where the facing must
+    change by ``inside.turn_possible_at`` (a turn keeps the step's
+    ``isThisStepBackwards``)."""
+    from megamek_gym.sim import inside
+    x, y, f = start
+    e, bprev = 0, False
+    for i, h in enumerate(path):
+        bwd = bool(bmask >> i & 1)
+        d = _step_direction(board, (x, y), h)
+        need = (d + 3) % 6 if bwd else d
+        if need != f and not inside.turn_possible_at(board, x, y, e, 0, bprev):
+            return True
+        s = inside.step(board, x, y, e, h[0], h[1], 0, bwd, 1, ())
+        if s is None or s[3]:
+            return True
+        x, y, f, e, bprev = h[0], h[1], need, s[0], bwd
+    return final_facing != f and not inside.turn_possible_at(board, x, y, e, 0, bprev)
+
+
+def backward_onto_roof(board: Board, start: tuple, path, bmask: int) -> bool:
+    """A ground path of a mek starting at elevation 0 with a backward step
+    the floor rule keeps level (Java legal, MoveStep.java:3932-3935,
+    3976-3991) across a change of roof height, which the sim's default
+    search refuses (its cost tables put the mek on every roof)."""
+    from megamek_gym.sim import inside
+
+    def roof(a, b):
+        return board._elev[a][b] + (board._bldg_elev[a][b] if board._bldg_cf[a][b] > 0 else 0)
+    x, y = start[:2]
+    e = 0
+    for i, h in enumerate(path):
+        bwd = bool(bmask >> i & 1)
+        s = inside.step(board, x, y, e, h[0], h[1], 0, bwd, 1, ())
+        if s is None:
+            return False
+        if bwd and roof(x, y) != roof(h[0], h[1]):
+            return True
+        x, y, e = h[0], h[1], s[0]
+    return False
+
+
+def building_causes(obs: dict, board0: Board, board: Board, me, enemies, sim, sv, sim_only_v,
+                    java_only_v, by_end: dict) -> dict:
+    """``{("S" | "J", variant): tag}`` for the sim-only / Java-only moves
+    around buildings whose cause a check confirms
+    (docs/experiments/2026-12-16-t720-building-moves.md):
+
+    * ``CAUSE_RUBBLE``: a standing unit's ground path enters a hex that is
+      rubble in Java's record; Java's success probability has the rubble
+      roll (``Entity.checkRubbleMove``, Entity.java:9563-9592, read by
+      SharedUtility.java:319), the sim's none (T-009);
+    * ``CAUSE_FLOOR``: a unit at elevation 0 whose sim path Java's floor
+      rule refuses (``floor_refused``), or a Java path with a backward step
+      onto a roof (``backward_onto_roof``) (T-008);
+    * ``CAUSE_WEAK``: Java dropped the end state as a building collapse, the
+      sim's path at it crosses no building the collapse filter refuses, and
+      every path Java's own search keeps there (``inside.rl_moves``: no
+      building refused while searching, RLBotClient.java:1862-1869, the
+      collapse filter after it, :1776) crosses one: the sim's search refuses
+      weak buildings (``unit_tonnage``) and keeps a path around (T-234);
+    * ``CAUSE_ROOF_JUMP``: a jump from a roof that the jump search does not
+      reach from Java's start altitude, the entity's own elevation
+      (MovePath.java:569-582, MoveStep.java:641-645), where the sim starts
+      it at the building group's highest roof (``_bldg_roof``) (T-740).
+    """
+    out: dict = {}
+    if not board0.has_any_building:
+        return out
+    from megamek_gym.sim import movement
+    from megamek_gym.sim.elevation import unit_elevation
+    own = unit_elevation(me, board)
+    start = (me.x, me.y, me.facing)
+    smove = dict(zip(sv, sim))
+    rubble = {(x, y) for x, y, _lv in (obs.get("bld") or {}).get("r", ())}
+    others: dict = {}
+    for e in enemies:
+        if not e.destroyed and e.deployed:
+            others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+    java_ends = None
+    roof_jumps = None
+    for v, lab, path in sim_only_v:
+        if v[3]:
+            if not (board.has_building(me.x, me.y) and own == board.building_elev(me.x, me.y)):
+                continue
+            if roof_jumps is None:
+                enemy_xy = (enemies[0].x, enemies[0].y) if len(enemies) == 1 else None
+                roof_jumps = {sim_variant(m) for m in movement._enumerate_jump_moves(
+                    me, board, enemy_xy=enemy_xy, start_alt=board._elev[me.x][me.y] + own)}
+            if v not in roof_jumps:
+                out[("S", v)] = CAUSE_ROOF_JUMP
+            continue
+        if _where(board0, v, path) != "building":
+            continue
+        if not me.prone and any(tuple(h) in rubble for h in path):
+            out[("S", v)] = CAUSE_RUBBLE
+        elif own == 0 and floor_refused(board, start, path, smove[v].get("backward_mask", 0), v[2]):
+            out[("S", v)] = CAUSE_FLOOR
+        elif own == 0 and "building_collapse" in by_end.get(v[:4], ()):
+            if movement._rl_will_building_collapse(smove[v], me, board, others):
+                continue
+            if java_ends is None:
+                from megamek_gym.sim import inside
+                java_ends = {}
+                for m in inside.rl_moves(me, board, enemies):
+                    java_ends.setdefault((m["dest_x"], m["dest_y"], m["facing"]), []).append(
+                        movement._rl_will_building_collapse(m, me, board, others))
+            kept = java_ends.get(v[:3], [])
+            if kept and all(kept):
+                out[("S", v)] = CAUSE_WEAK
+    for v, path, bm in java_only_v:
+        if v[3] or own != 0 or _where(board0, v, path) != "building":
+            continue
+        if backward_onto_roof(board, start, path, bm):
+            out[("J", v)] = CAUSE_FLOOR
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -677,8 +886,10 @@ def compare_units(obs: dict, wet: dict | None = None, breach_bins: bool = True) 
 # Comparator: fire (line of sight, fireability, to-hit, cover) and fire plan
 # ---------------------------------------------------------------------------
 
-def fire_units(pre_units: list[dict], fr: dict, elev=None):
+def fire_units(pre_units: list[dict], fr: dict, standup, elev=None):
     """(attacker, target) sim units at the firing phase of a report, or None.
+    *standup*: [attacker, target] stand-up attempts of the round, from Java's
+    get-up rolls (``fire_standups``; a fixture state's ``su``).
     *elev*: Java's elevations of the two at the volley (``fire_elevations``,
     which the caller reads with the observation holding the report); None
     reads them off *pre_units*."""
@@ -692,7 +903,8 @@ def fire_units(pre_units: list[dict], fr: dict, elev=None):
     me, en = rebuild_unit(pm), rebuild_unit(pe)
     if elev is None:
         elev = fire_elevations(fr, pre_units)
-    for unit, ent, e in ((me, fr["rl_entity"], elev[0]), (en, fr["opp_entity"], elev[1])):
+    for unit, ent, e, su in ((me, fr["rl_entity"], elev[0], standup[0]),
+                             (en, fr["opp_entity"], elev[1], standup[1])):
         _apply_fire_state(unit, ent)
         if e is not None:
             # Java's elevation at the volley (the report's own, else the
@@ -707,6 +919,23 @@ def fire_units(pre_units: list[dict], fr: dict, elev=None):
             unit.movement_type = "skid"
         if "crew_unconscious" in ent:
             unit.unconscious = bool(ent["crew_unconscious"])
+        # the stand-up attempts of the round (1 heat each, MovePathHandler.java:
+        # 3133), counted from Java's get-up rolls (``standup_attempts``), not
+        # from its heat: FireControl.calcHeatTolerance reads heatBuildup
+        # (heat.movement_heat; T-703), and compare_plan compares the sim's
+        # movement heat with the report's value
+        unit.standup_attempts = su
+        # the usable rounds per bin at the volley (megamek rl-firectl-dump), as
+        # fire_plan.validate_fire_plan_trace takes them: the observation before
+        # the volley can hold a bin whose location is lost since (doomed then,
+        # destroyed at the volley: its rounds are gone, the weapon it feeds is
+        # crippled in FireControl.getMaxDamageAtRange; T-703)
+        shots = ent.get("ammo_shots")
+        if shots is not None:
+            if len(shots) != len(unit.ammo_remaining):
+                raise ValueError(f"round {fr.get('round')} entity {ent.get('entity_id')}: "
+                                 f"{len(shots)} Java bins, {len(unit.ammo_remaining)} sim bins")
+            unit.ammo_remaining[:] = list(shots)
     return me, en
 
 
@@ -725,7 +954,7 @@ def _java_reason(desc: str) -> str:
     return d[:80]
 
 
-def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
+def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable, standup,
                  to_hit_fn=None, los_fn=None, elev=None) -> dict:
     """One firing report against the sim, weapon by weapon.
 
@@ -737,7 +966,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     ``java_only`` = Java gives a number, the sim rules the weapon out;
     ``los`` = "LOS blocked" on one side only; ``to_hit`` / ``cover`` = values
     differ where both fire."""
-    units = fire_units(pre_units, fr, elev)
+    units = fire_units(pre_units, fr, standup, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
@@ -785,31 +1014,43 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
             out["java_only"].append((w.name, jw["to_hit_value"], desc[:100]))
             continue
         out["n_to_hit"] += 1
-        java_cover = "target has partial cover" in desc
-        out["java_cover"] += java_cover
+        # the line's cover; the water's own +1 "(water)" (the depth-1 water the
+        # target stands in when the line gives none, ComputeTerrainMods.java:
+        # 256-295; the merged Java's, T-210) is compared on its own
+        java_water = _WATER_COVER in desc
+        java_cover = "target has partial cover" in desc.replace(_WATER_COVER, "")
+        out["java_cover"] += java_cover or java_water
         if tn != jw["to_hit_value"]:
             out["to_hit"].append((w.name, tn, jw["to_hit_value"], desc))
         if java_cover != bool(sim_cover):
             out["cover"].append((w.name, bool(sim_cover), java_cover, desc))
+        sim_water = not sim_cover and firing.water_cover_plus(me, en, w, board)
+        if java_water != sim_water:
+            out["cover"].append((w.name + " (water)", sim_water, java_water, desc))
     return out
 
 
-def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
+_WATER_COVER = "target has partial cover (water)"
+
+
+def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable, standup,
                  elev=None) -> dict:
     """``firing.best_firing_plan`` against Java's ``fire_plan`` (target,
     twist, arm flip, weapon set; then the firing order), plus the fire-control
-    inputs the report carries (heat capacity, can twist / flip)."""
+    inputs the report carries (heat capacity, can twist / flip, the heat
+    built up in the movement phase)."""
     jp = java_plan(fr)
     if jp is None:
         return {"skip": "no fire plan in the report"}
-    units = fire_units(pre_units, fr, elev)
+    units = fire_units(pre_units, fr, standup, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
     out = {"plan": None, "order": None, "inputs": []}
     for key, jv, sv in (("heat_capacity", fr["rl_entity"].get("heat_capacity"), me.heat_capacity),
                         ("can_flip_arms", fr["rl_entity"].get("can_flip_arms"), firing.can_flip_arms(me)),
-                        ("can_twist", fr["rl_entity"].get("can_twist"), firing.max_torso_twist(me) > 0)):
+                        ("can_twist", fr["rl_entity"].get("can_twist"), firing.max_torso_twist(me) > 0),
+                        ("heat_buildup", fr["rl_entity"].get("heat_buildup"), heat.movement_heat(me))):
         if jv is not None and jv != sv:
             out["inputs"].append((key, sv, jv))
             if key == "heat_capacity" and "heat_sinks_breached" in fr["rl_entity"]:
@@ -869,7 +1110,7 @@ def move_record(o: dict, board: Board, i: int = -1) -> dict:
             "res": compare_moves(o, board)}
 
 
-def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), i: int = -1,
+def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, standup, wet=(), i: int = -1,
                 kinds=("fire", "plan"), elev=(None, None), collapsed=()) -> dict:
     a, t = fr["rl_entity"], fr["opp_entity"]
     rec = {"kind": "fire", "i": i, "round": fr.get("round"),
@@ -881,9 +1122,9 @@ def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), 
            "divided": _degree(a["x"], a["y"], t["x"], t["y"]) % 60 == 30,
            "wet": tuple(wet)}
     if "fire" in kinds:
-        rec["res"] = compare_fire(pre, fr, board, los, elev=list(elev))
+        rec["res"] = compare_fire(pre, fr, board, los, standup, elev=list(elev))
     if "plan" in kinds:
-        rec["plan"] = compare_plan(pre, fr, board, los, elev=list(elev))
+        rec["plan"] = compare_plan(pre, fr, board, los, standup, elev=list(elev))
     return rec
 
 
@@ -927,7 +1168,8 @@ def compare_game(game: dict, kinds=("move", "unit", "fire", "plan")) -> list[dic
     if "fire" in kinds or "plan" in kinds:
         los = los_for(name)
         for i, pre, fr in fire_states(game):
-            out.append(fire_record(pre, fr, board, los, wet_at[i].get(fr["rl_entity"]["owner"], ()),
+            out.append(fire_record(pre, fr, board, los, fire_standups(game, fr),
+                                   wet_at[i].get(fr["rl_entity"]["owner"], ()),
                                    i, kinds, fire_elevations(fr, game["obs"][i].get("units"), pre),
                                    collapsed_hexes(game["obs"][i], board)))
     return out
@@ -983,10 +1225,12 @@ def move_classes(rec: dict, board: Board) -> Counter:
     posture = tags[0]
     so_xyf, jo_xyf = set(res["sim_only_xyf"]), set(res["java_only_xyf"])
     so_end, jo_end = set(res["sim_only_end"]), set(res["java_only_end"])
+    cause = res.get("cause", {})
     for v, lab, path in res["sim_only"]:
         level = "mask" if v[:3] in so_xyf else ("mode" if v[:4] in so_end else "variant")
+        tag = f" [{cause[('S', v)]}]" if ("S", v) in cause else ""
         if special == "on-roof" and v[3]:
-            cls = "state on-roof, jump"        # jumps off a roof: their own mechanism
+            cls = "state on-roof, jump" + tag  # jumps off a roof: their own mechanism
         elif special:
             cls = f"state {special}"
         elif level == "variant":
@@ -995,7 +1239,7 @@ def move_classes(rec: dict, board: Board) -> Counter:
             where = _where(board, v, path)
             start = start_terrain if start_terrain not in _DRY else "dry"
             verdict = lab.replace("variant ", "").replace("end state ", "")
-            cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}; Java: {verdict}"
+            cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}; Java: {verdict}" + tag
         out[("sim-only", level, cls)] += 1
     for v, path in res["java_only"]:
         level = "mask" if v[:3] in jo_xyf else ("mode" if v[:4] in jo_end else "variant")
@@ -1011,6 +1255,8 @@ def move_classes(rec: dict, board: Board) -> Counter:
             where = _where(board, v, path)
             start = start_terrain if start_terrain not in _DRY else "dry"
             cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}"
+            if ("J", v) in cause:
+                cls += f" [{cause[('J', v)]}]"
         out[("java-only", level, cls)] += 1
     paved = any(map(any, board._paved))
     for v, sg, jg in list(res["prob_diff"]) + list(res["path_diff"]):
@@ -1079,7 +1325,10 @@ def unit_classes(rec: dict) -> Counter:
     out: Counter = Counter()
     for _id, field, s, j, flags, wet in rec["res"]["diff"]:
         if field == "crippled":
-            cls = f"crippled: sim {s} java {j} (unit {','.join(wet) or 'never in water'})"
+            # a side torso lost this phase is doomed in Java: isLocationBad
+            # false, Mek.isCrippled does not count it yet (U-doomed)
+            cls = (f"crippled: sim {s} java {j}" + (" (doomed)" if "doomed" in flags else "")
+                   + f" (unit {','.join(wet) or 'never in water'})")
         else:
             cls = (f"{field}: sim {'higher' if s > j else 'lower'}" + (f" ({flags.strip()})" if flags else "")
                    + f" (unit {','.join(wet) or 'never in water'})")
@@ -1152,6 +1401,7 @@ def fixture_state(kind: str, game_rel: str, game: dict, i: int, wet=()) -> dict:
         st["fr"] = fr
         st["wet"] = list(wet)
         st["elev"] = fire_elevations(fr, o.get("units"), pre)
+        st["su"] = fire_standups(game, fr)     # stand-up attempts (fire_units)
     else:
         st["units"] = [fixture_unit(u) for u in o["units"]]
         st["wet"] = {str(k): list(v) for k, v in dict(wet).items()}
@@ -1167,8 +1417,8 @@ def state_record(st: dict) -> dict:
              "pre": st.get("pre"), "bld": st.get("bld")}
         rec = move_record(o, board, st["i"])
     elif st["k"] == "fire":
-        rec = fire_record(st["units"], st["fr"], board, los_for(st["board"]), st.get("wet", ()), st["i"],
-                          elev=st.get("elev", (None, None)))
+        rec = fire_record(st["units"], st["fr"], board, los_for(st["board"]), st["su"], st.get("wet", ()),
+                          st["i"], elev=st.get("elev", (None, None)))
     else:
         rec = {"kind": "unit", "i": st["i"],
                "res": compare_units({"units": st["units"]},
@@ -1253,6 +1503,9 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("M-deck", "unit on a bridge deck: steps off the deck into water, the path a move carries "
                "(own mass in Java's collapse filter: ported 2026-11-29)",
      (("move |", "state on-deck"),)),
+    ("M-roof-jump-alt", "jump off a roof: the sim starts it at the building group's highest roof, "
+                        "Java at the entity's own elevation (MovePath.java:569-582; T-740)",
+     (("move |", "state on-roof, jump [jump start at the group roof]"),)),
     ("M-roof-jump", "jumps off a roof that Java rules out or does not enumerate",
      (("move |", "state on-roof, jump"),)),
     ("M-roof", "unit on a roof: the path a move carries decides Java's collapse filter "
@@ -1274,7 +1527,16 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
      (("move | sim-only", " jump via/to"),)),
     ("M-bridge-entry", "bridge hex entered from a side without a bridge exit",
      (("move | sim-only", "via/to bridge"),)),
-    ("M-building", "building hexes entered from outside (Downtown)",
+    ("M-building-rubble", "path through a hex that is rubble in Java: Java's success probability "
+                          "has the rubble roll (Entity.java:9563-9592; T-009)",
+     (("move |", "via/to building", "[rubble roll]"),)),
+    ("M-building-floor", "unit on the street: Java's floor rule for a building hex "
+                         "(MoveStep.java:3932-3935, 3976-3991, 4120-4135; T-008)",
+     (("move |", "via/to building", "[floor rule]"),)),
+    ("M-building-weak", "Java's search keeps a path through a weak building that its collapse "
+                        "filter drops; the sim's search goes around (RLBotClient.java:1776, 1862-1869; T-234)",
+     (("move |", "via/to building", "[weak building in Java's search]"),)),
+    ("M-building", "building hexes entered from outside (Downtown), cause unchecked",
      (("move |", "via/to building"),)),
     ("M-enemy-hex", "jump onto the enemy's hex (enemy at the bottom of depth-2 water)",
      (("move | java-only", "jump via/to water2+"),)),
@@ -1303,7 +1565,8 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("F-plan", "fire plan differs, nothing else does",
      (("fire | value | fire plan",),)),
     ("F-other", "fire, other", (("fire |",),)),
-    ("U-doomed", "MP with a location lost in the current phase (Java counts it after the phase)",
+    ("U-doomed", "MP / crippled flag with a location lost in the current phase (Java counts it "
+     "after the phase)",
      (("unit |", "(doomed"),)),
     ("U-crippled-upstream", "old-Java record: an engine hit with a destroyed gyro is crippling "
      "upstream (Mek.java:6975, T-301 ported; re-collect with T-208)",

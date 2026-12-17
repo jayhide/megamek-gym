@@ -31,6 +31,10 @@ LEGACY_DEFAULTS: dict = {
     "known_reply_channels": False,              # added 2026-12-08 (default off)
     "no_contact_cost": 0.0,                     # added 2026-12-09 (default off): a run saved
                                                 # before it paid nothing out of contact
+    "no_contact_grace": 0,                      # added 2026-12-17 (D-030, default off)
+    "contact_counter_channel": False,           # added 2026-12-17 (D-030, default off)
+    "no_contact_fade_start": 1.0,               # added 2026-12-17 (D-030, default off)
+    "no_contact_fade_end": 1.0,                 # added 2026-12-17 (D-030, default off)
 }
 
 
@@ -178,8 +182,8 @@ class MegaMekConfig:
     swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
     deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
     # Sim, with randomize_start: leave out of the opponent's deployment zone the start
-    # hexes from which the sim's Princess never comes to the fight (measured per board and
-    # unit, megamek_gym/sim/passive_opponent_starts.json; megamek_gym/sim/deploy.py).
+    # hexes from which Java's Princess is shown to park, out of the fight (City (Downtown);
+    # measured per unit and strip, megamek_gym/sim/passive_opponent_starts.json; sim/deploy.py).
     # Default since 2026-11-25; false restores the zones every earlier run trained on.
     # A config saved before the key existed (an old checkpoint's) loads with false
     # (from_saved / LEGACY_DEFAULTS), so it is evaluated on the zones it trained on.
@@ -208,6 +212,20 @@ class MegaMekConfig:
                                        # range (A2)
     no_contact_anneal: bool = False    # whether shaping_anneal_start decays the no-contact cost with the
                                        # shaping weights (default: never annealed, as the WinLoss term)
+    no_contact_grace: int = 0          # B2 grace period: the first k consecutive rounds out of contact are
+                                       # free, round k + 1 of the spell on is charged (0 = every round, B1).
+                                       # Needs no_contact_cost > 0 and contact_counter_channel (the counter
+                                       # the charge depends on is then an input: the reward stays a function
+                                       # of what the agent observes). D-030
+    contact_counter_channel: bool = False  # sim only: one more board plane, last of all: the number of
+                                       # consecutive played rounds that ended out of contact (by
+                                       # no_contact_def; 0 after a round in contact, 0 at the start),
+                                       # min(n, 10) / 10 on every hex. Observation layout change (a new
+                                       # checkpoint shape); False = no plane, no counter. D-030
+    no_contact_fade_start: float = 1.0  # the no-contact cost's own schedule: its weight is multiplied by 1
+    no_contact_fade_end: float = 1.0   # until fade_start (fraction of total_timesteps), linearly down to 0 at
+                                       # fade_end, 0 after; the other shaping terms are untouched (unlike
+                                       # no_contact_anneal). 1.0 / 1.0 = off. Needs no_contact_cost > 0. D-030
     shaping_anneal_start: float = 1.0  # fraction of total_timesteps at which every non-WinLoss reward weight
                                        # (shaping + time_cost) starts a linear decay to 0 at the end of
                                        # training (1.0 = never anneal, 0.5 = anneal over the last half)
@@ -357,6 +375,26 @@ class MegaMekConfig:
             # read as out of contact
             raise ValueError("no_contact_cost is sim only (the Java observation carries no "
                              "has_los_current)")
+        if not isinstance(self.no_contact_grace, int) or self.no_contact_grace < 0:
+            raise ValueError(f"no_contact_grace must be an integer >= 0, got {self.no_contact_grace!r}")
+        if self.no_contact_grace > 0:
+            if self.no_contact_cost <= 0:
+                raise ValueError("no_contact_grace needs no_contact_cost > 0")
+            if not self.contact_counter_channel:
+                raise ValueError("no_contact_grace needs contact_counter_channel: true (the charge "
+                                 "depends on the counter, which the agent must observe)")
+        if self.contact_counter_channel and self.backend != "sim":
+            raise ValueError("contact_counter_channel is sim only")
+        fs, fe = self.no_contact_fade_start, self.no_contact_fade_end
+        if fs < 1.0 or fe < 1.0:
+            if not (0.0 <= fs < fe <= 1.0):
+                raise ValueError("no_contact_fade_start / _end must satisfy 0 <= start < end <= 1 "
+                                 f"(1.0 / 1.0 = no fade), got {fs} / {fe}")
+            if self.no_contact_cost <= 0:
+                raise ValueError("no_contact_fade_start / _end need no_contact_cost > 0")
+            if self.no_contact_anneal:
+                raise ValueError("no_contact_fade_* cannot be combined with no_contact_anneal "
+                                 "(one schedule for the cost)")
 
         if not 0.0 <= self.shaping_anneal_start <= 1.0:
             raise ValueError(

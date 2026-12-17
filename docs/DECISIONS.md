@@ -4,6 +4,14 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-16 | Follow Java wherever it does not cause a significant problem such as a performance hit; a difference is ported without asking, and comes to the user only with a measured cost. Settles T-012 (play the round out after a movement-phase kill) and T-361 (auto-wake off by default; the option stays, it is meant for a possible mode where AI-run mechs play without pilot mechanics) | [TODO](TODO.md) |
+| 2026-12-16 | Close known test gaps first: T-581, T-070, T-073, T-012, T-720, T-084, T-098, T-097, T-083 lead *Now* | [TODO](TODO.md#now) |
+| 2026-12-16 | A training detail that could matter is A/B tested on one or a few matchups instead of being brought as a question; short or parallel runs that explore new directions come before long ones | [D-030](experiments/DIRECTIONS.md) |
+| 2026-12-16 | The batch retrain's recipe takes the linear entropy anneal (`ent_coef_end: 0.005`), no constant twin | [entry](experiments/2026-12-16-ent-anneal-new-princess.md) |
+| 2026-12-16 | Known reply (zero fill) joins the retrain recipe **if D-028 agrees** on the new Princess | [entry](experiments/2026-12-16-known-reply-new-princess.md) |
+| 2026-12-16 | Observation LOS / cover and the Cover reward follow Java's one-sided rule on divided lines, from the batch retrain on | [T-023](TODO.md) |
+| 2026-12-16 | Depth-1 water leg cover becomes an agent input; the Jenner's cool heat rule waits for firing control; static weapon damage in the reward is measured (no training) before any change | [T-683](TODO.md), [D-019](experiments/DIRECTIONS.md), [entry](experiments/2026-12-16-expected-weapon-damage.md) |
+| 2026-12-16 | Downtown opponent starts: leave out every start from which Java's Princess is shown to park, without the 0.3 margin between start groups (the rule exists to deal with that behaviour). The list is written after the re-measure on the sim with the bridge port | [T-400](TODO.md) |
 | 2026-12-15 | At most one Fable agent at a time (was two): the usage window ran out with two running. With only Opus agents running, up to three at once | — |
 | 2026-12-15 | Workstation resource plan phase 1 approved on its recommendations: 22 GB job budget with 6 GB reserved and no swap for jobs, unit suite default `-n 6`, a project hook denying `pkill -f` / `killall`, the memory-pressure reaper stays on, `.wslconfig` unchanged | [plan](workstation-resource-plan.md) |
 | 2026-12-15 | Upstream MegaMek comes next, ahead of melee: finish and merge the code in flight, then bring the `../megamek` fork up to date, review upstream's changes and port them to the sim; all effort goes there | [survey](experiments/2026-12-15-upstream-megamek-survey.md) |

@@ -58,7 +58,7 @@ Greedy win rate against Princess with each unit playing its own mirror: the same
 | UrbanMech UM-R60 | 77.5 (5%) | 54.1 (33%) ³ | 79.2 (3%) | 70.2 (11%) ⁴ | 70.2 | 32.8 (47%) |
 | Mean | 79.6 | 62.3 | 80.9 | 76.3 | 74.8 | 57.2 |
 
-In the asymmetric matchup shown at the top, Preta vs Hunchback on Woodland, the agent wins 82.2 ± 1.2% (mean ± SD over three training seeds), loses 9.3% and draws 8.6%. Given a learned prediction of the opponent's reply it wins 88.8%, and given Princess's exact reply 91.2% (see the findings below). With the sides swapped, the Hunchback wins 96.9%.
+In the asymmetric matchup shown at the top, Preta vs Hunchback on Woodland, the agent wins 82.2 ± 1.2% (mean ± SD over three training seeds), loses 9.3% and draws 8.6%. Given a learned prediction of the opponent's reply it wins 88.8%, and given Princess's exact reply 91.2% ([details](docs/experiments/2026-12-01-pred-reply-arm.md)). With the sides swapped, the Hunchback wins 96.9%.
 
 Notes on the cells that stand out.
 
@@ -68,21 +68,6 @@ Notes on the cells that stand out.
 4. Games that run out of rounds: with the cap at 80 rounds instead of 40, the same policies win 4.7 points more.
 
 Per-seed results, wins minus losses and run names are in [docs/experiments/BASELINES.md](docs/experiments/BASELINES.md).
-
-## What the experiments found
-
-The full story is in [docs/experiments/SUMMARY.md](docs/experiments/SUMMARY.md); the per-experiment entries are indexed in [docs/experiments/README.md](docs/experiments/README.md).
-
-- **The win-rate plateau was not a dice ceiling.** A 1-ply rollout search on top of the trained policy won clearly more games than the policy alone, with the regret spread thinly across many similar hex choices ([search oracle](docs/experiments/2026-09-03-search-oracle.md)).
-- **Behavior cloning the search did not close the gap, and an early positive result was retracted.** The gain turned out to be evaluation noise: `eval.py` had never seeded the environment. After the fix, no clone beat its source at 2,000 seeded episodes ([behavior cloning](docs/experiments/2026-09-05-behavior-clone-oracle.md)).
-- **The missing ingredient was information about the opponent's reply.** Showing the agent Princess's exact reply to each candidate destination raised the win rate in every matchup tried ([reply channels](docs/experiments/2026-10-22-princess-reply-feature.md), [Woodland replication](docs/experiments/2026-11-09-reply-woodland.md)).
-- **That feature was then rejected as a default on principle**, because it encodes one opponent's decision procedure and would not exist against another bot, in self-play, or against a human. A rules-derived replacement, where the enemy *can* move, recovers part of the gain and is in the recipe ([reach channels](docs/experiments/2026-11-10-enemy-reach-channels.md)). A learned prediction of the reply buys nothing as a training signal alone ([aux head](docs/experiments/2026-11-10-aux-enemy-head.md)) but recovers more when its prediction is turned into the same per-destination features ([predicted reply](docs/experiments/2026-11-11-predicted-reply-channels.md)).
-- **A learned prediction recovers most of the oracle's gain where there is one, and most of that needs no predictor.** Retrained on the current simulator, predicted-reply channels recover 74% of the oracle's gain on Preta vs Hunchback (88.8 against 82.2 without and 91.2 with the oracle) and gain in five of the nine cells measured, never scoring below the recipe ([retrain](docs/experiments/2026-12-01-pred-reply-arm.md), [breadth](docs/experiments/2026-12-06-oracle-gap-round-two.md)). Ablating the inputs of the trained policies showed they mostly read the decisions where the enemy has already moved, which is a fact of the game and not a prediction. Policies trained with only that half win 78.4 and 70.7% on the Preta and Hunchback Desert mirrors, against 67.8 and 58.7 for the recipe and 76.2 and 69.3 with the predictor ([known reply](docs/experiments/2026-12-08-known-reply.md)). Two cells so far; the wider run is prepared and not yet run.
-- **Dense reward shaping is load-bearing.** Up-weighting win/loss, potential-based shaping and a longer discount horizon all failed or hurt; against a stronger opponent the agent learns to stall for a draw ([reward shaping](docs/experiments/2026-09-02-reward-shaping.md), [gamma sweep](docs/experiments/2026-09-04-gamma-sweep.md)).
-- **The remaining draws are a parked opponent, and pricing them is not free.** On Desert Mountain 2 Princess stops behind a ridge because her path ranking scores only where a path ends, and MegaMek's Princess does the same on the same states ([parking](docs/experiments/2026-12-04-desert-princess-parking.md)). A per-round cost charged only while the units are out of contact removes the standoff for the UrbanMech and Hunchback (from 30 and 27% of games to 1 and 3%), but the Trebuchet, the control cell with few draws to begin with, loses 4 to 9 points of wins minus losses to a rushed approach. It is not in the recipe ([no-contact cost](docs/experiments/2026-12-09-no-contact-cost.md)).
-- **Whole games are the test of a simulator.** Rule-by-rule checks passed while whole games under one scripted policy still ended differently in the sim and in MegaMek. Closing that gap meant porting Princess's fire control, path ranking and tie-breaks and fixing rules such as heat-sink capacity and hit tables, and then retraining everything: a policy fitted to a rule error does not survive its correction ([outcome parity](docs/experiments/2026-11-25-outcome-parity.md), [retrain](docs/experiments/2026-11-25-scoreboard-retrain.md)). That comparison is now a standing gate: 25,000 stored MegaMek games that every rules change is replayed against.
-
-Many of the entries end in "rejected". They are written up with the same care as the confirmations.
 
 ## Engineering
 

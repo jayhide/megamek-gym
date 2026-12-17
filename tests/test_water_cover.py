@@ -13,11 +13,14 @@ Java (``LosEffects.calculateLOS`` / ``calculateLos``, ``ComputeTerrainMods``):
   256-295, upstream since ``25f287ed4c``, T-210); the water also makes leg
   hits strike the cover.
 
-``TestAgainstJava`` replays 929 hex pairs of 320 recorded Java games
-(``tests/data/water_los_states.json.gz``, ``tools/validation/water_los_states.py``):
-Java's line, terrain modifier and cover for every pair in which either unit is
+``TestAgainstJava`` replays 1,451 hex pairs of the Java state corpus's
+dual-bot games (megamek 6463b6e96d, sets ``ac10`` and ``topup``, BattleForce 2
+and Woodland; ``tests/data/water_los_states.json.gz``,
+``tools/validation/water_los_states.py``): Java's line, terrain modifier, the
+line's cover and the water's own +1 for every pair in which either unit is
 prone, in water or on the bridge deck, exact. See
-``docs/experiments/2026-11-28-water-cover.md``.
+``docs/experiments/2026-11-28-water-cover.md`` and
+``docs/experiments/2026-12-16-recollect-p3-corpus-sets.md``.
 """
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ from pathlib import Path
 
 
 from megamek_gym.sim import firing
+from megamek_gym.sim.breach import set_locations_exposure, water_depth_below
 from megamek_gym.sim.los import (IN_WATER, LAND, UNDERWATER, LosTable, los_effects, los_height,
                                  water_status)
 from megamek_gym.sim.princess import _hex_direction
@@ -209,7 +213,7 @@ def _fixture():
 class TestAgainstJava:
     def test_fixture_covers_the_cases(self):
         recs = _fixture()
-        assert len(recs) >= 900
+        assert len(recs) >= 1400
         board, _ = _board(BF2)
 
         def kind(x, y, prone):
@@ -226,6 +230,10 @@ class TestAgainstJava:
         assert any(r["board"] != BF2 for r in recs)                    # Woodland prone
 
     def test_every_pair_as_in_java(self):
+        """Java's line, terrain modifier and the line's cover, and the water's
+        own +1 "(water)" (``firing.water_cover_plus``: added only when the
+        line gives no cover and the weapon is not submerged,
+        ComputeTerrainMods.java:256-295)."""
         out = []
         for r in _fixture():
             board, los = _board(r["board"])
@@ -235,4 +243,18 @@ class TestAgainstJava:
             want = (r["los"], r["mod"], r["cover"]) if r["los"] else (False,)
             if (got if r["los"] else got[:1]) != want:
                 out.append(f"{r}: sim {got}")
+            att = _unit(ax, ay, ap)
+            set_locations_exposure(att, water_depth_below(att, board))
+            water = (r["los"] and not got[2] and firing.water_cover_plus(
+                att, _unit(tx, ty, tp, eid=2), att.template.weapons[0], board))
+            if water != r["water"]:
+                out.append(f"{r}: sim water +1 {water}")
         assert not out, f"{len(out)} of {len(_fixture())} pairs differ:\n" + "\n".join(out[:20])
+
+    def test_water_plus_one_is_recorded(self):
+        """The fixture has the water's +1 (standing in depth-1 water, a line
+        without cover) and pairs in depth-1 water without it."""
+        recs = _fixture()
+        assert sum(r["water"] for r in recs) >= 20
+        assert sum(r["los"] and not r["water"] and _board(r["board"])[0].water_depth(*r["target"][:2]) == 1
+                   for r in recs) >= 5

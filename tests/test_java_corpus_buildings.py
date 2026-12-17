@@ -15,8 +15,9 @@ building state takes ``M-inside`` from 64,975 entries in 735 states to none:
 are variant-exact both ways (the other is ``M-pilot-out``). 715 of the 773 move
 states whose comparison it changes are the inside probes
 (``tests/test_buildings_inside.py`` pins them with Java's building state);
-the other 58, from played games (sets ``topup`` / ``skid``), are this file's
-fixture: ``tests/data/java_corpus_building_states.json.gz``
+the other 58, from played games (sets ``topup`` / ``skid``), were this file's
+fixture until its re-collection on the merged Java (megamek ``6463b6e96d``,
+T-208 P3: 42 states of 17,528 with building state): ``tests/data/java_corpus_building_states.json.gz``
 (``java_corpus.py slice-buildings``: every move state of those sets whose
 residual classes change when the comparator reads the record's building
 state). Both comparisons are pinned: with it (the truth) and without it (the
@@ -24,6 +25,7 @@ control: what the board file alone gives).
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from functools import lru_cache
 
@@ -57,6 +59,10 @@ def _mechanisms(with_buildings: bool):
         n["unit inside, variant-exact"] += inside and not (res["sim_only"] or res["java_only"])
         m = Counter()
         for k, v in C.classes(rec, C.board_for(st["board"])).items():
+            if not with_buildings:
+                # the control: a cause checked on the board file (where Java
+                # has rubble) is no cause (corpus.building_causes)
+                k = k[:2] + (re.sub(r" \[[^\]]*\]$", "", k[2]),)
             m[C.mechanism_of(C.class_key("move", k))] += v
         total.update(m)
         if m:
@@ -69,61 +75,67 @@ def _mechanisms(with_buildings: bool):
 # Java rolls on entering rubble, the sim does not (TODO.md T-009; every
 # success-probability difference of the fixture is on such a path,
 # test_probability_differences_are_rubble_rolls). M-rubble: units standing on
-# rubble -- the same roll, and 2 sim-only variants Java refuses as a building
-# collapse (TODO.md T-234). M-building: one sim-only variant.
-WITH = {"M-prob": 752, "M-path": 184, "M-rubble": 76, "M-variant": 11, "M-building": 1}
+# rubble -- the same roll, and sim-only variants Java refuses as a building
+# collapse (TODO.md T-234). M-building-rubble: sim-only variants through a hex
+# that is rubble in Java, which Java's rubble roll takes under the fall
+# tolerance (8 in topup/downtown_treb_treb_s0_0 obs 24, 1 in
+# downtown_preta_preta_s1_1 obs 22; T-009). M-superset: 1, unverified.
+WITH = {"M-prob": 409, "M-rubble": 265, "M-path": 64, "M-variant": 16, "M-building-rubble": 9,
+        "M-superset": 1}
 WITH_STATES = {
-    "move:topup/downtown_locust_locust_s0_1.json.gz:28": {"M-path": 11, "M-prob": 71, "M-variant": 1},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:29": {"M-prob": 79, "M-variant": 2},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:30": {"M-path": 1, "M-prob": 44, "M-variant": 2},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:31": {"M-building": 1, "M-path": 38, "M-prob": 57},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:32": {"M-path": 4, "M-prob": 82, "M-variant": 3},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:34": {"M-path": 26, "M-prob": 59},
-    "move:topup/downtown_locust_locust_s0_1.json.gz:35": {"M-path": 23, "M-prob": 86},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:31": {"M-variant": 1},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:33": {"M-path": 3, "M-prob": 22},
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:34": {"M-path": 5, "M-rubble": 26},   # T-234
-    "move:topup/downtown_preta_hbk_s2_3.json.gz:37": {"M-path": 5, "M-rubble": 26},   # T-234
-    "move:topup/downtown_preta_preta_s1_3.json.gz:25": {"M-path": 2, "M-rubble": 7},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:26": {"M-path": 3, "M-prob": 8},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:29": {"M-path": 7, "M-prob": 23},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:31": {"M-path": 10, "M-prob": 22},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:36": {"M-path": 4, "M-prob": 5},
-    "move:topup/downtown_preta_preta_s1_3.json.gz:39": {"M-path": 6, "M-prob": 11, "M-variant": 1},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:28": {"M-prob": 18},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:30": {"M-prob": 28},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:31": {"M-prob": 36, "M-variant": 1},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:36": {"M-path": 7, "M-prob": 7},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:38": {"M-path": 8, "M-prob": 9},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:18": {"M-rubble": 3},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:19": {"M-path": 1, "M-prob": 45},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:21": {"M-path": 2, "M-rubble": 13},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:22": {"M-prob": 10},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:23": {"M-prob": 2},
-    "move:topup/downtown_treb_treb_s1_3.json.gz:24": {"M-path": 8, "M-prob": 14},
-    "move:topup/downtown_treb_treb_s1_7.json.gz:17": {"M-path": 3, "M-rubble": 1},
-    "move:topup/downtown_treb_treb_s1_7.json.gz:18": {"M-path": 2, "M-prob": 6},
-    "move:topup/downtown_treb_treb_s1_7.json.gz:19": {"M-path": 5, "M-prob": 8},
+"move:topup/downtown_hbk_hbk_s0_3.json.gz:16": {"M-prob": 15},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:18": {"M-prob": 13},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:19": {"M-prob": 4},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:20": {"M-rubble": 1},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:25": {"M-path": 2, "M-rubble": 1},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:27": {"M-prob": 8},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:29": {"M-path": 3, "M-rubble": 1},
+    "move:topup/downtown_hbk_hbk_s0_3.json.gz:30": {"M-path": 2, "M-rubble": 1},
+    "move:topup/downtown_preta_hbk_s2_0.json.gz:12": {"M-rubble": 1},
+    "move:topup/downtown_preta_hbk_s2_0.json.gz:6": {"M-path": 3, "M-rubble": 2},
+    "move:topup/downtown_preta_hbk_s2_0.json.gz:8": {"M-prob": 1},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:21": {"M-path": 1, "M-prob": 34},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:23": {"M-prob": 42, "M-variant": 3},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:25": {"M-path": 1, "M-prob": 53},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:31": {"M-path": 8, "M-prob": 16},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:34": {"M-path": 10, "M-prob": 30},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:35": {"M-rubble": 82},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:36": {"M-variant": 1},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:37": {"M-path": 2, "M-rubble": 141},
+    "move:topup/downtown_preta_preta_s0_3.json.gz:38": {"M-prob": 26},
+    "move:topup/downtown_preta_preta_s1_1.json.gz:19": {"M-rubble": 4},
+    "move:topup/downtown_preta_preta_s1_1.json.gz:21": {"M-path": 10, "M-prob": 41, "M-variant": 2},
+    "move:topup/downtown_preta_preta_s1_1.json.gz:22": {"M-building-rubble": 1, "M-path": 1, "M-prob": 11},
+    "move:topup/downtown_preta_preta_s1_1.json.gz:23": {"M-prob": 14},
+    "move:topup/downtown_preta_preta_s1_4.json.gz:5": {"M-path": 5, "M-rubble": 1},
+    "move:topup/downtown_treb_treb_s0_0.json.gz:24": {"M-building-rubble": 8, "M-path": 1, "M-prob": 10, "M-superset": 1, "M-variant": 6},
+    "move:topup/downtown_treb_treb_s0_0.json.gz:25": {"M-prob": 51, "M-variant": 2},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:26": {"M-prob": 18},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:28": {"M-prob": 22, "M-variant": 2},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:29": {"M-path": 5, "M-rubble": 6},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:31": {"M-path": 5, "M-rubble": 14},
+    "move:topup/downtown_treb_treb_s0_2.json.gz:34": {"M-path": 5, "M-rubble": 10},
 }
-WITH_COUNTS = {"compared": 58, "variant-exact both ways": 48, "unit inside": 27,
-               "unit inside, variant-exact": 27}
+WITH_COUNTS = {"compared": 42, "variant-exact both ways": 33, "unit inside": 7,
+               "unit inside, variant-exact": 7}
 # The control: the same states on the board file (the comparator before
-# T-016). Six units on rubble then read as inside a building.
-WITHOUT = {"M-inside": 3290, "M-building": 565, "M-path": 245, "M-prob": 211, "M-variant": 208}
+# T-016): units on rubble then read as inside a building.
+WITHOUT = {"M-inside": 2407, "M-building": 345, "M-path": 52, "M-prob": 42, "M-variant": 127,
+           "M-superset": 1}
 # test_probability_differences_are_rubble_rolls: shared variants (same path)
 # whose success probability differs
-PROB_DIFFS = 596
-WITHOUT_COUNTS = {"compared": 58, "variant-exact both ways": 3, "unit inside": 33,
-                  "unit inside, variant-exact": 3}
+PROB_DIFFS = 602
+WITHOUT_COUNTS = {"compared": 42, "variant-exact both ways": 0, "unit inside": 22,
+                  "unit inside, variant-exact": 0}
 
 
 class TestBuildingState:
     def test_fixture(self):
         fx = _fixture()
-        assert fx["meta"]["megamek"] == "4df46c5cb8"
+        assert fx["meta"]["megamek"] == "6463b6e96d"
         assert fx["meta"]["sets"] == ["skid", "topup"]
-        assert fx["meta"]["n"] == {"move states with building state": 7112, "kept": 58}
-        assert len(fx["states"]) == 58 and all(st["bld"] for st in fx["states"])
+        assert fx["meta"]["n"] == {"move states with building state": 17528, "kept": 42}
+        assert len(fx["states"]) == 42 and all(st["bld"] for st in fx["states"])
 
     def test_with_javas_building_state(self):
         total, per_state, n = _mechanisms(True)

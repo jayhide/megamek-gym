@@ -119,18 +119,18 @@ def _game(st: dict):
 #: of an enemy lying at the bottom of depth-1 water (Java's elevation -1), a
 #: hex the sim's stacking rule keeps a jump off -- the corpus entry's mechanism
 #: 17 (jump onto the enemy's hex), cause unverified, not this rule.
-BRIDGE_JAVA_OFF_PAVEMENT = (2877, 111)     # paths; of them as the first step
+BRIDGE_JAVA_OFF_PAVEMENT = (2841, 425)     # paths; of them as the first step
 # (12, 128) before the RL list's water-run and deck-to-water rules (2026-12-01,
 # branch rl-list-legal): 10 of those end states had only an illegal run into
 # water left in the sim's list
-BRIDGE_RULED_OUT_LISTED = (2, 128)
+BRIDGE_RULED_OUT_LISTED = (0, 163)
 # of 2,331: 10 on another path in the sim (path identity); 8 until 2026-12-01 --
 # two Java variants of skid/bf2_locust_0.json.gz:20 the sim now carries through
 # (3, 7) instead of Java's (2, 8): ties at a node of the Java-order search
 # resolve otherwise once the deck-to-water steps are no longer queued
-PRONE_WATER_COMPARED = 2321
-PRONE_JUMPS_INTO_WATER = 1386
-PRONE_JUMP_JAVA_ONLY = {"topup/downtown_jenner_jenner_s1_6.json.gz:6": [[7, 7, f, 3, 1, 0.916] for f in range(6)]}
+PRONE_WATER_COMPARED = 2803
+PRONE_JUMPS_INTO_WATER = 1848
+PRONE_JUMP_JAVA_ONLY: dict = {}
 
 
 def _jump_rows(moves: list[dict]) -> list[list]:
@@ -150,23 +150,14 @@ def _jump_diff(states, enumerate_fn=_sim_moves):
     return out
 
 
-@pytest.fixture
-def _pre_merge_java_TestProneJump(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False)
-
-
-@pytest.mark.usefixtures("_pre_merge_java_TestProneJump")
 class TestProneJump:
     def test_fixture(self):
         fx = _fixture()
-        assert fx["meta"]["megamek"] == ["ce1c938d5f"]
+        assert fx["meta"]["megamek"] == ["6463b6e96d"]
         states = fx["prone_jump"]
-        assert len(states) == 312
-        assert sum(bool(st["jumps"]) for st in states) == 93      # the rest: Java offers no jump
-        assert sum(len(st["jumps"]) for st in states) == 13740
+        assert len(states) == 674
+        assert sum(bool(st["jumps"]) for st in states) == 97      # the rest: Java offers no jump
+        assert sum(len(st["jumps"]) for st in states) == 14322
         assert {C.unit_name(next(u for u in st["units"] if u["id"] == st["active"])) for st in states} == {
             JENNER, "UrbanMech UM-R60"}
         assert len({st["board"] for st in states}) == 5
@@ -195,7 +186,7 @@ class TestProneJump:
             finally:
                 movement._enumerate_jump_moves = real
         diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], no_cost)
-        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 93
+        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 97
 
     def test_jump_missing_under_the_old_rule(self):
         """Control, Java-only: no jump for a prone unit (the rule before
@@ -213,7 +204,7 @@ class TestProneJump:
             finally:
                 movement._enumerate_jump_moves = real
         diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], old_rule)
-        assert sum(bool(java_only) for _, java_only in diff.values()) == 93
+        assert sum(bool(java_only) for _, java_only in diff.values()) == 97
         assert all(not sim_only for sim_only, _ in diff.values())
 
     def test_get_up_step_must_be_legal(self):
@@ -253,8 +244,8 @@ class TestProneJump:
 
     def test_fixture_exec(self):
         ex = _fixture()["prone_jump_exec"]
-        assert [e["kind"] for e in ex].count("jumped") == 8
-        assert [e["kind"] for e in ex].count("failed to get up, no further turn") == 4
+        assert [e["kind"] for e in ex].count("jumped") == 4
+        assert [e["kind"] for e in ex].count("failed to get up, no further turn") == 2
 
     def _run(self, st: dict, dice: list[int], dest=None):
         game, me, moves = _game(st)
@@ -270,7 +261,7 @@ class TestProneJump:
         return game, me, moves[cands[0]], info
 
     def test_jumps_as_java_made_them(self):
-        """The eight jumps from prone in Java's record: with Java's dice the
+        """The four jumps from prone in Java's record: with Java's dice the
         unit ends where Java's did (hex, facing unless it fell, prone, MP used
         = hexes + get-up step, hexes moved), and every roll's target is Java's
         (one less on the dice fails it, the target passes it)."""
@@ -288,13 +279,16 @@ class TestProneJump:
                 assert not game.rng.dice and game.rng.extra == 0, _sid(st)   # Java's rolls, no other
             assert me.movement_type == "jump" and me.standup_attempts == 1
             # each roll's target: the dice of the rolls before it as Java's
+            # (and the rolls after it passed: a landing with a damaged leg, a
+            # landing in water)
             for k, p in enumerate(psrs):
                 before = [d for q in psrs[:k] for d in _two(max(q["roll"], q["target_number"]))]
+                after_k = [d for q in psrs[k + 1:] for d in _two(max(q["roll"], q["target_number"]))]
                 tn = p["target_number"]
                 for total, passes in ((tn - 1, False), (tn, True)):
                     if not 2 <= total <= 12:
                         continue
-                    _g, unit, _m, _i = self._run(st, before + _two(total))
+                    _g, unit, _m, _i = self._run(st, before + _two(total) + (after_k if passes else []))
                     fell = unit.prone
                     assert fell == (not passes), (_sid(st), p["trigger"], total)
                     if k == 0 and not passes:
@@ -304,10 +298,11 @@ class TestProneJump:
                             next(u for u in st["units"] if u["id"] == st["active"])["y"], 2, 0)
 
     def test_failed_get_up_ends_the_move(self):
-        """Java's four failed get-up rolls after which the unit got no further
+        """Java's two failed get-up rolls after which the unit got no further
         movement turn (MovePathHandler.java:1084-1089: none when the path's
         last step is a jump): one attempt, the unit stays down on its hex with
         the get-up step's MP used, a walk."""
+        retried = []
         for st in _fixture()["prone_jump_exec"]:
             if st["kind"] == "jumped":
                 continue
@@ -326,13 +321,19 @@ class TestProneJump:
             _g, unit, _m, _i = self._run(st, _two(p["target_number"]), dest=dest)
             assert not unit.prone and unit.movement_type == "jump"
             # a ground move of the same state tries again (the sim plays the
-            # continued turn Java hands back): two attempts with the same dice
+            # continued turn Java hands back) when the run MP after the fall's
+            # damage (applied before that turn) still pays a get-up: two
+            # attempts with the same dice (topup/bf2_jenner_jenner_s0_6:19);
+            # on topup/grass_jenner_jenner_s0_0:10 the fall's seeded damage
+            # leaves run MP 3 < 2 + 2: one
             game2, me2, moves2 = _game(st)
             ground = next(i for i, m in enumerate(moves2)
                           if not m.get("is_jump") and m["mp_used"] == 2 and m["facing"] == me2.facing)
             game2.rng = _Dice(_two(p["roll"]))
             game2._execute_move(me2, moves2, ground, None)
-            assert me2.standup_attempts >= 2
+            retried.append((_sid(st), me2.standup_attempts, me2.run_mp))
+        assert retried == [("topup/bf2_jenner_jenner_s0_6.json.gz:19", 2, 4),
+                           ("topup/grass_jenner_jenner_s0_0.json.gz:10", 1, 3)]
 
     def test_heat_of_a_jump_from_prone(self):
         """Jump heat is that of the hexes jumped (Engine.getJumpHeat of
@@ -409,11 +410,11 @@ def _list_diff(states, filter_fn=None):
 class TestGyroProne:
     def test_fixture(self):
         states = _fixture()["gyro_prone"]
-        assert len(states) == 110
-        # Java's list: the stay alone in 108, the stay and six get-ups at 1 MP in 2
-        assert sorted(len(st["moves"]) for st in states) == [1] * 108 + [7] * 2
+        assert len(states) == 176
+        # Java's list: the stay alone in 174, the stay and six get-ups at 1 MP in 2
+        assert sorted(len(st["moves"]) for st in states) == [1] * 174 + [7] * 2
         assert len({C.unit_name(next(u for u in st["units"] if u["id"] == st["active"]))
-                    for st in states}) == 5
+                    for st in states}) == 6
         for st in states:
             ju = next(u for u in st["units"] if u["id"] == st["active"])
             assert [ju["x"], ju["y"], ju["facing"], 0, 0, 0, 1.0] in st["moves"]
@@ -423,7 +424,7 @@ class TestGyroProne:
                     [ju["x"], ju["y"], f, 0, 1, 0] for f in range(6)]
 
     def test_list_is_javas(self):
-        """All 110 decisions: the sim's list is Java's, nothing missing,
+        """All 176 decisions: the sim's list is Java's, nothing missing,
         nothing extra."""
         assert _list_diff(_fixture()["gyro_prone"]) == {}
 
@@ -435,7 +436,7 @@ class TestGyroProne:
             return [m for m in moves if (m["dest_x"], m["dest_y"]) == (unit.x, unit.y)
                     and m["facing"] in near]
         diff = _list_diff(_fixture()["gyro_prone"], old)
-        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 108
+        assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 160
         # ... and it misses three of the six get-ups of the run-MP-1 states
         assert sorted(len(java_only) for _, java_only in diff.values() if java_only) == [3, 3]
 
@@ -444,28 +445,28 @@ class TestGyroProne:
         def stay(moves, unit):
             return [m for m in moves if m["mp_used"] == 0]
         diff = _list_diff(_fixture()["gyro_prone"], stay)
-        assert sorted(diff) == ["topup/downtown_urbie_urbie_s1_6.json.gz:24",
-                                "topup/downtown_urbie_urbie_s1_6.json.gz:26"]
+        assert sorted(diff) == ["ac10/bf2_ac10_137.json.gz:27", "ac10/bf2_ac10_78.json.gz:33"]
         assert all(not sim_only and len(java_only) == 6 for sim_only, java_only in diff.values())
 
     def test_both_arms_and_a_leg_gone_comes_first(self):
         """MoveStep.java:2288-2295 returns before the 1-MP rule (:2299-2304):
         a prone unit at run MP 1 with a destroyed gyro and no arms has the
-        stay only (Java: the Jenner of bf2_jenner_jenner_s1_7, obs 31 / 34)."""
+        stay only (Java: the UrbanMech of ac10/bf2_ac10_42, obs 45, both arms
+        and the left leg gone)."""
         states = [st for st in _fixture()["gyro_prone"]
-                  if st["g"] == "topup/bf2_jenner_jenner_s1_7.json.gz" and st["i"] in (31, 34)]
-        assert len(states) == 2
+                  if st["g"] == "ac10/bf2_ac10_42.json.gz" and st["i"] == 45]
+        assert len(states) == 1
         for st in states:
             ju = next(u for u in st["units"] if u["id"] == st["active"])
             assert ju["mp_run"] == 1 and len(st["moves"]) == 1
             assert len(_sim_moves(st)) == 1
 
     def test_get_up_with_a_destroyed_gyro_as_java_rolled_it(self):
-        """The two get-ups Java's record shows (an UrbanMech on one leg, run
-        MP 1): the roll is at Java's 13, the unit falls where it lies with
-        1 MP used (a run: MoveStep.java:2299-2304), one attempt."""
+        """The get-up Java's record shows (an UrbanMech, run MP 1; two in the
+        ce1c938d5f record): the roll is at Java's 13, the unit falls where it
+        lies with 1 MP used (a run: MoveStep.java:2299-2304), one attempt."""
         states = [st for st in _fixture()["gyro_prone"] if "psrs" in st]
-        assert len(states) == 2
+        assert len(states) == 1
         for st in states:
             (p,) = st["psrs"]
             assert (p["target_number"], p["passed"]) == (13, False)
@@ -476,8 +477,11 @@ class TestGyroProne:
                 info = game._execute_move(me, moves, i, None)
                 assert info["fell"] and info["psr_target"] == 13 and not info["stood_up"]
                 after = st["after"]
-                assert (me.x, me.y, me.prone, me.mp_used, me.moved_hexes) == (
-                    after["x"], after["y"], after["prone"], after["mp_used"], after["delta_distance"])
+                assert (me.x, me.y, me.prone, me.moved_hexes) == (
+                    after["x"], after["y"], after["prone"], after["delta_distance"])
+                # Java's next observation is the next round's (ac10/bf2_ac10_78
+                # obs 34: Entity.newRound reset the MP used to 0)
+                assert (me.mp_used, after["mp_used"]) == (1, 0)
                 assert me.standup_attempts == 1 and me.movement_type == "run"
 
     def test_stay_rolls_nothing(self):
@@ -523,9 +527,9 @@ class TestProneWaterRoll:
     def test_fixture(self):
         fx = _fixture()
         states = fx["prone_water"]
-        assert len(states) == 98
+        assert len(states) == 102
         rows = [r for st in states for r in st["wet_moves"]]
-        assert len(rows) == 2331
+        assert len(rows) == 2812
         # Java: not one of them carries a roll in its number (no skid check on them either)
         assert all(r[5] == 1.0 for r in rows)
         for st in states:
@@ -574,7 +578,7 @@ class TestProneWaterRoll:
         # 253 until 2026-12-01: two steps off the BattleForce 2 deck into (2, 5) and
         # two runs into water after a turn (MoveStep.java:2329-2338: the amnesty is
         # the path's first step only) are gone
-        assert n == 249
+        assert n == 709
 
     def test_prone_jump_into_water_keeps_the_roll(self):
         """A jump's landing asks the two-argument checkWaterMove
@@ -596,7 +600,7 @@ class TestProneWaterRoll:
         sim rolls at Java's target for a move its list gives 1.0 (one less on
         the dice is a fall in the water hex, the target is none)."""
         ex = _fixture()["prone_water_exec"]
-        assert len(ex) == 7
+        assert len(ex) == 9
         for st in ex:
             get_up, water = st["psrs"][0], next(p for p in st["psrs"] if p["trigger"].startswith("entering"))
             assert water["trigger"] == "entering Depth 1 Water"
@@ -666,27 +670,27 @@ def _old_collapse_rule(st):
 #: a building topping level 2): Java-only -150 and sim-only +5, both in two
 #: decisions of topup/downtown_locust_locust_s1_5 (the +5: variants Java drops for
 #: building_collapse on the one path it keeps -- the path a move carries).
-STRUCTURE_LEFT = {"on-deck": (71, 17, 10), "on-roof": (288, 334, 230)}       # of 78 / 355 states
+STRUCTURE_LEFT = {"on-deck": (85, 50, 20), "on-roof": (471, 534, 443)}       # of 99 / 574 states
 #: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
 #: which can be dropped (returned as they are)
 #: (2603414, 961711, 305) before the deck-to-water steps and runs into water after a
 #: turn were no longer enumerated (2026-12-01; (2598829, 960208, 305) on batch-1201) and
 #: before the level-aware stacking check (B2 review L2; (2601896, 962097, 305) on
 #: buildings-b4): the moves that reach the filter changed with both
-LIST_FILTER_COUNTS = (2597311, 960594, 305)
+LIST_FILTER_COUNTS = (3023165, 718129, 641)
 #: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2
-STRUCTURE_OLD_SIM_ONLY = {"on-deck": 26903, "on-roof": 16489}
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 14786, "on-roof": 11808}
 
 
 class TestStructureMass:
     def test_fixture(self):
         states = _fixture()["structure"]
-        assert len(states) == 433
-        assert sum(st["where"] == "on-deck" for st in states) == 78
+        assert len(states) == 673
+        assert sum(st["where"] == "on-deck" for st in states) == 99
         prone_deck = [st for st in states if st["where"] == "on-deck"
                       and next(u for u in st["units"] if u["id"] == st["active"])["prone"]]
         # Java: a unit lying on BattleForce 2's deck (CF 40) has the stay only
-        assert len(prone_deck) == 26 and all(len(st["ground"]) == 1 for st in prone_deck)
+        assert len(prone_deck) == 40 and all(len(st["ground"]) == 1 for st in prone_deck)
 
     @pytest.mark.parametrize("where", ["on-deck", "on-roof"])
     def test_ground_moves_against_java(self, where):
@@ -704,8 +708,10 @@ class TestStructureMass:
         for st in states:
             moves = _sim_moves(st)
             assert len(moves) == 1 and moves[0]["mp_used"] == 0, _sid(st)
-        # the rule before: every one of them had hundreds of moves
-        assert all(len(_old_collapse_rule(st)) > 100 for st in states[:5])
+        # the rule before: the Locusts' had hundreds of moves (6 of the 8; the
+        # UrbanMechs', on 1 or 2 run MP, a few)
+        old = [len(_old_collapse_rule(st)) for st in states]
+        assert sum(n > 100 for n in old) == 6 and all(n > 1 for n in old[:3])
 
     @pytest.mark.parametrize("where", ["on-deck", "on-roof"])
     def test_without_the_mass_is_reported(self, where):
@@ -738,8 +744,8 @@ class TestStructureMass:
         seeded = _ground_diff(states, always)
         # (sim-only, Java-only) ground (hex, facing) on the 80 states: as the list is,
         # and with the start hex checked for every move
-        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (129, 72)
-        assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1409)
+        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (125, 65)
+        assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1240)
 
     def test_list_filter_is_the_rule_per_move(self):
         """``_rl_collapse_filter`` (the weak hexes worked out once per list)
@@ -776,7 +782,7 @@ class TestStructureMass:
                 n_dropped += len(moves) - len(got)
                 n_untouched += got is moves
             n_states += 1
-        assert n_states == 433 + 102
+        assert n_states == 673 + 216
         assert (n_moves, n_dropped, n_untouched) == LIST_FILTER_COUNTS
 
     def test_the_rule_step_by_step(self):
@@ -876,16 +882,16 @@ def _bridge_mask_diff(states, off=False):
 #: superset). (1994, 2) / (2309, 2) until 2026-12-01: the runs into water and
 #: the steps off the deck into the water were illegal (movement._runs_into_water,
 #: _deck_water_steps; tests/test_rl_list_legality.py).
-BRIDGE_MASK = (1915, 2)
-BRIDGE_MASK_RULE_OFF = (2231, 2)
+BRIDGE_MASK = (2315, 1)
+BRIDGE_MASK_RULE_OFF = (2788, 1)
 
 
 class TestBridgeEntry:
     def test_fixture(self):
         states = _fixture()["bridge"]
-        assert len(states) == 510 and {st["board"] for st in states} == {BF2}
-        assert sum(len(st["over"]) for st in states) == 26874
-        assert sum(len(st["ruled_out"]) for st in states) == 128
+        assert len(states) == 1080 and {st["board"] for st in states} == {BF2}
+        assert sum(len(st["over"]) for st in states) == 27953
+        assert sum(len(st["ruled_out"]) for st in states) == 163
         board = C.board_for(BF2)
         assert board._bridge_cf[2][6] == 40 and board._depth[2][6] == 1
         assert board._bridge_exits[2][6] == (1 << 1) | (1 << 4)
@@ -1190,7 +1196,7 @@ def _plain_search_outputs(board, sx, sy, sf, walk_mp, run_mp, piloting, prone_st
 #: (770, 31697, 1623, 7571, 193340) until 2026-12-01: the water-run rule on
 #: both searches (20 fewer run outputs) and the default search's path read for
 #: the end states whose best Java-order run path it rules out
-SEARCH_OUTPUT_COUNTS = (770, 31736, 1650, 7617, 193320)
+SEARCH_OUTPUT_COUNTS = (1360, 34819, 1814, 7407, 227585)
 
 
 class TestSearchOutputs:
@@ -1241,7 +1247,9 @@ class TestSearchOutputs:
     def test_replaced_output_choice_is_honoured(self, monkeypatch):
         """``_is_better_output`` replaced at run time (the game-hash gate's
         tie-break control) decides the outputs here too."""
-        st = _fixture()["bridge"][0]
+        # the first standing unit with 4+ walk MP (a node's paths to choose from)
+        st = next(st for st in _fixture()["bridge"]
+                  if not _units(st)[0].prone and _units(st)[0].walk_mp >= 4)
         board = C.board_for(st["board"])
         me, _enemies = _units(st)
         args = (board, me.x, me.y, me.facing, me.walk_mp, me.run_mp, me.base_piloting_target())
