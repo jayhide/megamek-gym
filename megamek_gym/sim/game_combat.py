@@ -6,7 +6,8 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 from megamek_gym.sim.firing import (
-    FirePlan, assign_ams, best_firing_plan, compute_to_hit, spots_instead_of_firing,
+    FirePlan, assign_ams, best_firing_plan, compute_to_hit, prone_arm_blocked,
+    spots_instead_of_firing,
     declare_fire, resolve_volley, unit_los,
 )
 from megamek_gym.sim.heat import (
@@ -227,6 +228,16 @@ class CombatPhaseMixin:
                 o, self.rl_unit)
             for o in self.opp_units
         ]
+        if not self.rl_moves_first:
+            # Java's report is built at the RL client's firing turn
+            # (RLBotClient.calculateFiringTurn), before its own attacks. The
+            # opponent declared first (the side that moves first fires first),
+            # so her attacks are in the client's action list (TWGameManager
+            # broadcasts them, TWGameManager.java:10723-10735) and a prone
+            # opponent's arm weapon blocked by an earlier one of the other arm
+            # reads impossible there; the RL unit's own never do (T-934)
+            for o, tele in zip(self.opp_units, report["opp_weapons"]):
+                self._mark_prone_arm_blocked(tele, o, self._fire_plan(o, self.rl_unit))
 
         # TWGameManager.java:10538: the server sets the spotter on its spot
         # action (T-340); +1 on its physical attacks this round
@@ -259,6 +270,20 @@ class CombatPhaseMixin:
         if len(self.opp_units) == 1:
             report["opp_entity"] = report["opp_entities"][0]
         return report
+
+    @staticmethod
+    def _mark_prone_arm_blocked(weapons_telemetry: list[dict], attacker: Unit,
+                                plan: FirePlan) -> None:
+        """Mark the plan's weapons a prone ``attacker``'s declaration makes
+        impossible (``firing.prone_arm_blocked`` over the plan's order) as
+        impossible, as Java's telemetry reads them once the attacks are in the
+        action list (``WeaponAttackAction.toHit`` -> ``Compute.getProneMods``)."""
+        blocked = {wi for wi, b in zip(plan.weapons, prone_arm_blocked(attacker, plan.weapons))
+                   if b}
+        for entry in weapons_telemetry:
+            if entry["weapon_index"] in blocked and entry.get("can_fire"):
+                entry["impossible"] = True
+                entry["to_hit_value"] = 13
 
     def _apply_heat_filter(self, weapons_telemetry: list[dict],
                           attacker: Unit, target: Unit) -> list[dict]:
