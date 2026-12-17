@@ -184,7 +184,7 @@ jets (not the Locust or the Hunchback).
 - `tests/test_other_unit_lists_java.py` (failing first, then 23 passed); the Princess files and
   `test_self_consistency.py` (810: 4 pin failures before the re-pin above, then pass), `test_game_hash.py`,
   `test_reply_equivalence.py`, `test_reach.py`, `test_known_reply.py`, `test_pred_reply.py`, `test_reply.py`,
-  `test_opponent_epsilon.py`, `test_deploy_connectivity.py` (201 passed); the unit suite: UNITSUITE.
+  `test_opponent_epsilon.py`, `test_deploy_connectivity.py` (201 passed); the unit suite at `-n 3` on `9c778ce`: 4,762 passed, 1 failed (`test_coverage_requirements.py`, fixed by `c5ec83b` on `parity-nowake`, merged; then 193 passed with `test_workstation.py`).
 - Scratch measurements (not in the repo): the corpus comparison, the observation diff and the speed pairs, the
   T-008 prototype, the passive-start rerun. Numbers above are all measured on the named trees; none estimated.
 
