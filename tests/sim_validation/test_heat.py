@@ -13,6 +13,7 @@ from tests.sim_validation.reconstruct import (
     extract_roll_log,
     extract_unit_state,
     extract_crit_state,
+    with_final_units,
 )
 
 # Weapon heat lookup by name across all units
@@ -439,9 +440,9 @@ def validate_weapon_heat_vs_roll_log(
     result = WeaponHeatRollLogResult()
 
     for step in trace_steps:
-        obs = step.raw_obs
-        if obs.get("terminated") or obs.get("truncated"):
-            continue
+        # the terminal observation too (final_units as its units): the
+        # exchange that ended the game
+        obs = with_final_units(step.raw_obs)
 
         firing_report = obs.get("firing_report")
         roll_log = extract_roll_log(obs)

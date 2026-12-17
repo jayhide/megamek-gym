@@ -257,6 +257,51 @@ class TestSim:
         # 300 games: a 13-point role advantage is 3+ standard errors of the difference
         assert abs(win - loss) <= 3 * (win + loss) ** 0.5, (win, loss)
 
+    def test_dual_arm_rows_are_the_round_start_state(self, monkeypatch):
+        """Java's dual arm snapshots a round at its first observation, the
+        first mover's turn, before anyone moves (``JavaLane.play``): a
+        trace row of the dual arm is the state the round's movement phase
+        starts in (the previous round's post-heat snapshot), for both sides.
+        Until 2026-12-17 the sim's row was taken at the RL unit's turn, after
+        the opponent's own move in rounds it moved first: an opponent that
+        fell and then got up first thing next round was never seen prone,
+        the dual arm's "opponent falls less than Java" (summed z -12.5 over
+        the 27 dual cells, -0.8 on the round-start state;
+        docs/experiments/2026-12-17-dual-opponent-falls.md)."""
+        from megamek_gym.sim import game as G
+        games = []
+        orig_init = G.Game.__init__
+
+        def spy(self, *a, **k):
+            orig_init(self, *a, **k)
+            games.append(self)
+        monkeypatch.setattr(G.Game, "__init__", spy)
+        cell = dict(CELL, arm="dual", rl_unit="Jenner JR7-D", opp_unit="Jenner JR7-D",
+                    board="Map Set 6/16x17 City (Downtown)")
+        compared = opp_changed = 0
+        for seed in range(12):
+            rec = op.play_sim_game(cell, seed)
+            g = games[-1]
+            start = {}
+            for e in g.round_log:
+                start[e["round"] + 1] = e["phase_snapshots"].get("post_heat")
+            for row in rec["trace"][:-1]:
+                prev = start.get(row[0])     # none for round 1: nobody has moved
+                if prev is None:
+                    continue
+                rl, opp = (op._norm_from_dict(u) for u in prev[:2])
+                got = (row[1], row[2], row[5], row[6], row[9], row[10], row[11], row[12])
+                want = (rl["hp"], opp["hp"], int(rl["prone"]), int(opp["prone"]),
+                        rl["x"], rl["y"], opp["x"], opp["y"])
+                assert got == want, (seed, row[0], got, want)
+                compared += 1
+            # the opponent moved first in some round of these games and
+            # changed hex: the RL unit's turn would have shown it elsewhere
+            opp_changed += sum(1 for e in g.round_log if not e["rl_moves_first"])
+        assert compared > 100 and opp_changed > 20
+        # the Princess arm keeps Java's Princess-arm snapshot: the RL unit's turn
+        # (only the RL client is asked there)
+
     def test_the_observation_is_never_stale(self):
         """In rounds the RL unit moves second the enemy is where the
         observation showed it (the sim asks after the opponent's move, as

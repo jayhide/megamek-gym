@@ -20,8 +20,10 @@ from megamek_gym.sim.los import LosTable
 from tests.sim_validation.reconstruct import (
     extract_roll_log,
     extract_unit_state,
+    is_terminal,
     reconstruct_unit,
     set_firing_state,
+    with_final_units,
 )
 
 
@@ -197,11 +199,15 @@ def validate_firing_single_round(
     board=None,
     los_table=None,
     template_name: str = "Trebuchet TBT-5S",
+    before_units: dict[int, dict] | None = None,
 ) -> list[FiringRoundComparison]:
     """Compare Python vs Java firing for both entities in one round.
 
     Returns a list of FiringRoundComparison (one for RL, one for opponent),
     or comparisons with skipped=True if the round should be skipped.
+    *before_units* (owner -> unit dict) stands in for a unit the observation
+    reports destroyed: the terminal observation's final units, read with the
+    last live state of a unit the exchange destroyed.
     """
     if board is None:
         board = BOARD
@@ -263,6 +269,11 @@ def validate_firing_single_round(
         # Get unit dicts from observation (for armor/weapon state)
         unit_dict = extract_unit_state(raw_obs, owner_id)
         target_dict = extract_unit_state(raw_obs, target_owner_id)
+        if before_units:
+            if unit_dict and unit_dict.get("destroyed"):
+                unit_dict = before_units.get(owner_id)
+            if target_dict and target_dict.get("destroyed"):
+                target_dict = before_units.get(target_owner_id)
         if not unit_dict or not target_dict:
             results.append(FiringRoundComparison(
                 round_num=round_num,
@@ -314,10 +325,16 @@ def validate_firing_trace(
     los_table = LosTable(board)
     summary = FiringValidationSummary()
 
+    last_alive: dict[int, dict] = {}       # owner -> latest unit dict of a live observation
     for step in steps:
-        raw_obs = step.raw_obs
-        if raw_obs.get("terminated") or raw_obs.get("truncated"):
-            continue
+        # the terminal observation too: its firing report is the exchange
+        # that ended the game (final_units as its units)
+        terminal = is_terminal(step.raw_obs)
+        raw_obs = with_final_units(step.raw_obs)
+        if not terminal:
+            for u in raw_obs.get("units", []):
+                if u.get("crit_state") is not None and not u.get("destroyed"):
+                    last_alive[u["owner"]] = u
 
         firing_report = raw_obs.get("firing_report")
         if not firing_report:
@@ -329,6 +346,7 @@ def validate_firing_trace(
             raw_obs, rl_owner_id,
             board=board, los_table=los_table,
             template_name=template_name,
+            before_units=last_alive if terminal else None,
         )
 
         any_compared = False
@@ -462,11 +480,12 @@ class RollLogTNValidationResult:
     py_tn_total: int = 0
     fr_mismatches: list[str] = field(default_factory=list)
     py_mismatches: list[str] = field(default_factory=list)
+    py_unmatched: list[str] = field(default_factory=list)   # no sim weapon for Java's
     skipped_attacks: int = 0
 
     @property
     def passed(self) -> bool:
-        return not self.fr_mismatches and not self.py_mismatches
+        return not self.fr_mismatches and not self.py_mismatches and not self.py_unmatched
 
 
 def validate_firing_vs_roll_log(
@@ -482,16 +501,28 @@ def validate_firing_vs_roll_log(
     3. Reconstruct sim units from firing_report state, compute Python TN,
        compare vs roll_log TN
 
-    Only processes steps that have both a firing_report and roll_log.
+    Only processes steps that have both a firing_report and roll_log, the
+    terminal observation included (its ``final_units`` as units).
+
+    The sim units are reconstructed from the state *before* the exchange (the
+    latest earlier observation with the unit alive), then given the firing
+    report's state: the observation that reports an exchange already carries
+    its damage (a weapon destroyed by the volley it fired in, an actuator hit,
+    a unit destroyed by it).
     """
     board = BOARD
     los_table = LosTable(board)
     result = RollLogTNValidationResult()
+    last_alive: dict[int, dict] = {}       # owner -> latest unit dict of a live observation
 
     for step in steps:
-        raw_obs = step.raw_obs
-        if raw_obs.get("terminated") or raw_obs.get("truncated"):
-            continue
+        terminal = is_terminal(step.raw_obs)
+        raw_obs = with_final_units(step.raw_obs)
+        before = dict(last_alive)
+        if not terminal:
+            for u in raw_obs.get("units", []):
+                if u.get("crit_state") is not None and not u.get("destroyed"):
+                    last_alive[u["owner"]] = u
 
         roll_log = extract_roll_log(raw_obs)
         firing_report = raw_obs.get("firing_report")
@@ -525,6 +556,12 @@ def validate_firing_vs_roll_log(
 
         # Build firing_report weapon lookup: (owner, weapon_name, weapon_index) → java_tn
         fr_weapon_tns: dict[tuple[int, str, int], int | None] = {}
+        # Java's weapon_index is its equipment number (5, 6, 14 ...), not the
+        # sim template's weapon index: (owner, Java index) -> template index,
+        # matched by name and location in the report's order (as
+        # _compare_weapons_for_entity). Until 2026-12-17 the two were compared
+        # as equal and the Python leg never ran (py_tn_total 0 on every trace).
+        fr_locations: dict[tuple[int, int], tuple[str, int]] = {}
         for owner_id, (_, wkey) in owner_to_keys.items():
             java_weapons = firing_report.get(wkey, [])
             if java_weapons and isinstance(java_weapons[0], list):
@@ -534,16 +571,28 @@ def validate_firing_vs_roll_log(
                 impossible = jw.get("impossible", False)
                 tn = jw.get("to_hit_value") if can_fire and not impossible else None
                 fr_weapon_tns[(owner_id, jw["weapon_name"], jw["weapon_index"])] = tn
+                fr_locations[(owner_id, jw["weapon_index"])] = (jw["weapon_name"], int(jw["location"]))
 
         # Reconstruct sim units for Python TN computation
         sim_units: dict[int, object] = {}  # owner_id → sim.Unit
         for owner_id, (ekey, _) in owner_to_keys.items():
             entity_state = firing_report.get(ekey)
-            unit_dict = extract_unit_state(raw_obs, owner_id)
+            unit_dict = before.get(owner_id) or extract_unit_state(raw_obs, owner_id)
             if entity_state and unit_dict and not unit_dict.get("destroyed"):
                 unit = reconstruct_unit(unit_dict, template_name)
                 set_firing_state(unit, entity_state)
                 sim_units[owner_id] = unit
+
+        java_to_py: dict[tuple[int, int], int] = {}
+        for owner_id, unit in sim_units.items():
+            free = list(enumerate(unit.template.weapons))
+            for (o, jidx), (name, loc) in sorted(fr_locations.items()):
+                if o != owner_id:
+                    continue
+                k = next((n for n, (_, w) in enumerate(free)
+                          if w.name == name and int(w.location) == loc), None)
+                if k is not None:
+                    java_to_py[(o, jidx)] = free.pop(k)[0]
 
         for wa in weapon_attacks:
             result.total_attacks += 1
@@ -585,16 +634,24 @@ def validate_firing_vs_roll_log(
             if attacker_unit and target_unit:
                 # Find matching weapon in template
                 py_tn = None
-                for wi, w in enumerate(attacker_unit.template.weapons):
-                    if (w.name == wa["weapon_name"]
-                            and wi == wa["weapon_index"]
-                            and not attacker_unit.weapon_destroyed[wi]
+                wi = java_to_py.get((attacker_owner, wa["weapon_index"]))
+                if wi is None:
+                    result.py_unmatched.append(
+                        f"Round {round_num} {entity_label} {wa['weapon_name']}"
+                        f"[{wa['weapon_index']}]: no sim weapon of that name and location")
+                else:
+                    w = attacker_unit.template.weapons[wi]
+                    if (not attacker_unit.weapon_destroyed[wi]
                             and not attacker_unit.loc_destroyed[w.location]
                             and attacker_unit.has_ammo_for(wi)):
                         py_tn = compute_to_hit(
                             attacker_unit, target_unit, w, board, los_table,
                         )
-                        break
+                    if py_tn is None:
+                        result.py_mismatches.append(
+                            f"Round {round_num} {entity_label} "
+                            f"{wa['weapon_name']}[{wa['weapon_index']}]: "
+                            f"python cannot fire, roll_log TN={rl_tn}")
 
                 if py_tn is not None:
                     result.py_tn_total += 1
