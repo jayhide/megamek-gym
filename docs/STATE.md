@@ -11,7 +11,7 @@ Last updated: 2026-12-16.
 
 ## Prepared, not dispatched
 
-- **D-030 hiding screen, next on the box** (merged, reviewed): `configs/queue_hiding_screen_1217.yaml`, 32 runs at 1M + 64 evals, ~7.5 h. When D-028 drains: apply its rule; if it says "breaks", `tools/analysis/hiding_screen_configs.py --reply reach` and commit; then `git push box master`, restart the daemon, compiled pathfinder, smoke, inbox as `99zf-hiding-screen.yaml` ([entry](experiments/2026-12-17-hiding-screen.md)). After it: the split discount ([design](split-discount-design.md); the user is asked whether they write its core).
+- **D-030 hiding screen, next on the box** (merged, reviewed): `configs/queue_hiding_screen_1217.yaml`, 32 runs at 1M + 64 evals, ~7.5 h. When D-028 drains: apply its rule; if it says "breaks", `tools/analysis/hiding_screen_configs.py --reply reach` and commit; then `git push box master`, restart the daemon, compiled pathfinder, smoke, inbox as `99zf-hiding-screen.yaml` ([entry](experiments/2026-12-17-hiding-screen.md)). The split discount ([design](split-discount-design.md)) is a fallback: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -27,7 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
-- `recollect-p3`: 12 of 13 sets from the new Java, tests and data only (nothing under `megamek_gym/`); done, under independent review. Its five open differences are listed in its own TODO.
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). `fix-p3-residues` (in progress): causes of T-703 (fire plan, ~0.1 % of plans), T-702, T-705; these come before the sim is called up to date. Needs a review if sim code changes.
 - `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
