@@ -87,11 +87,39 @@ control: the pre-fix tree gives 44 `other: priced 1.0` on the Downtown Locust.
 
 ## Behaviour changes
 
-<!-- filled from the gate, game_hash, behaviour_diff -->
+Rule: a mek whose get-up roll passes is up for the rest of its move (every board, RL unit, scripted opponent and
+Princess; only a move that steps onto a roof, or starts inside a building, plays differently: before, the roof
+step stopped it there, prone, with no roll; now it walks on). Consequences in play: the rest of the move's steps
+(their skid / backward / wall rolls and collapse checks), the end hex, posture, MP and movement type (a run's
+heat and TMM), the run-with-damage roll after the steps, and everything after.
+
+- **Parity gate** (3 workers, tree `f5dfcd8f`; 61 cells, 27,200 games): every BattleForce 2 and Woodland cell
+  moves by +0.0 (unchanged by construction). Two groups print BRANCH:
+  - `princess__locust_v_locust__citydowntown`: WIN now flagged (gap +5.5, z +2.9; move +1.1 from +4.4 on
+    master `ba6e56e0`). Cause: this fix. Same seeds on both trees: 84 of 1,200 games change, 34 outcomes; the
+    Locust (fast, onto roofs) is the unit whose stored Java record this fix follows. The dual Locust cell
+    changes 121 games, 64 outcomes, and stays ok.
+  - `dual__trebuchet_v_trebuchet__citydowntown`: LOSS now flagged (gap +7.8, z +2.6; move +0.8). **Not this
+    branch**: master `ba6e56e0` prints the same group with the same numbers (`--only` run on a base worktree);
+    the accepted table predates the T-760 merge. Left to the director (the table is re-recorded only after review).
+- **Game hashes**: `game_hashes.json` 1 of 320 games differs (`jenner_downtown_sprint` seed 1006),
+  `game_hashes_long.json` 1 of 88 (`locust_downtown_long` seed 1001); both IDENTICAL on the base tree. Each is
+  this rule: round 22 (Jenner) / round 13 (Locust) the RL unit stands up and steps onto a roof; the base stopped
+  it there prone with no roll (the Locust four rounds running, rounds 13-16: a unit held prone on the roofs),
+  the branch walks it on standing. Not re-recorded here (the references are re-recorded on the integrated tree).
+- **behaviour_diff** (`--base ba6e56e0`, 1,083 states): `moves`, `obs`, `princess`, `fire`, `physical` 0
+  changed; `psr` 5, `step` 4, `reward` 4 (ExpectedDamage; WinLoss and outcome in 1), all in states of class
+  board `downtown`, building `rl-on-roof`, posture `rl-prone` (5 of the grid's 12 roof states: the RL unit prone
+  on a roof, `roof0-prone` for Locust, Trebuchet, Preta, Hunchback, UrbanMech). The 43 UNEXPECTED lines are these
+  states: the `--expect` clause given (`psr,step:board=downtown,posture=prone*`) did not match the posture value
+  `rl-prone` nor name the reward family; cause of each: this rule.
+- Tests re-pinned: none. Changed control: `test_other_unit_lists_java.py::test_scripted_opponent_plays_its_moves_as_the_rl_unit` (above).
+- Training: Downtown checkpoints played with the bug (their prone units stuck on the first roof); no
+  observation feature changes shape or meaning.
 
 ## Next steps
 
 - The agent reads 1.0 on prone-start moves that fall 3.4 % (BF2) of the time from Java's two unpriced rolls and
-  ~1 in 3 from the get-up itself: a sim-side "true odds" input (the get-up, water and run-damage rolls priced) is a
+  23 % of them (BF2) from the get-up itself: a sim-side "true odds" input (the get-up, water and run-damage rolls priced) is a
   rules fact, not an opponent model. Candidate direction D-033.
 - The standing test covers ground moves only (jump landing rolls are not intercepted): T-951.
