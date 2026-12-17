@@ -107,6 +107,18 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
+#: recollect-p6 with master 7476de8 merged, 0591e75 -- against the references
+#: below, locust_bf2_long seed 1002 alone changed: one fall from a bridge deck
+#: in it (master's skid fall from a deck's height, 05075f7; with that rule off
+#: the game is the old one), every other game identical; compiled and pure
+#: Python identical; before, branch
+#: recollect-p6, megamek_gym last changed in a239cdc -- zone data only: the
+#: Downtown opponent starts Java's Princess is shown to park (P6, user decision
+#: 2026-12-16): the Preta and UrbanMech opponents' south zones change, so
+#: preta_downtown 3, urbie_downtown 8, urbie_downtown_rlphys 8 (19 / 320) and
+#: urbie_downtown_long 8, urbie_downtown_rlphys_long 8 (16 / 88) games changed
+#: against b849aff, every other cell identical; compiled and pure Python
+#: identical; docs/experiments/2026-12-16-recollect-p6-passive-starts.md; before, branch
 #: integ-1217a, megamek_gym last changed in b849aff -- port-t601-bridges merged:
 #: Princess's runs onto a bridge deck off its exits are illegal, she is counted
 #: once in her collapse mass, her paths over a bridge start with CLIMB_MODE_ON
@@ -148,7 +160,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "b849aff"
+REFERENCE_SIM = "0591e75"
 
 
 def test_reference_covers_the_cells(reference):
@@ -190,8 +202,10 @@ def test_long_reference_covers_the_long_cells(long_reference):
 @pytest.mark.parametrize("cell", ["locust_bf2_long", "hbk_downtown_long",
                                   "preta_grass_rlphys_random_long"])
 def test_long_games_match_the_reference(long_reference, cell, form):
-    got = _replay(cell, long_reference, 1)
-    ref = {"cells": {cell: long_reference["cells"][cell][:1]}}
+    """Every seed of the three cells (until 2026-12-16 only the first: a
+    changed locust_bf2_long seed 1002 went unseen)."""
+    got = _replay(cell, long_reference, 8)
+    ref = {"cells": {cell: long_reference["cells"][cell]}}
     assert gh.compare(ref, {cell: got}) == []
     assert gh.compare_rewards(ref, {cell: got}) == []
 
