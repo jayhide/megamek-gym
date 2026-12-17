@@ -106,7 +106,7 @@ suite on the stored traces (own-JVM files left out unless named), sto = the stoc
 | movement lists | heat MP loss heat // 6 | not run (time box; machine memory budget full most of the afternoon) |
 | line of sight | woods block at 4 points | not run (time box; machine memory budget full most of the afternoon) |
 | physical attacks | punch damage floor(t / 10) | not run (time box; machine memory budget full most of the afternoon) |
-| deployment | facing centre row rounded up | not run (time box; machine memory budget full most of the afternoon) |
+| deployment | facing centre row rounded up | unit: no failure in the first 31 % when stopped at the time box (T-884: no JVM test tells deployment orders apart) |
 | initiative order | ties not rerolled, RL moves first | unit, **sim-only tests only**: `test_policy_inputs` round-trip coverage and `test_princess_herding` wiring (a state class no longer reached); no Java comparison failed (`validate_initiative_trace` is Java-only) |
 
 The heat-sink error is live (a Trebuchet at heat 30 with two sinks destroyed ends at 14 by the rule, 12 with the
