@@ -43,6 +43,7 @@ Last updated: 2026-12-16.
 5. `target_kl` reads the last minibatch (recommend: keep).
 6. The 6M training budget: the user prefers discouraging hiding to longer training (2026-12-16); stays 3M, D-030 tests the no-contact cost on the new recipe.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
+9. Static weapon damage in the expected-damage reward (measured, D-025): switching mostly rescales the term per unit (Trebuchet x0.79, Jenner x0.93, others ~1) and changes the preferred move on at most 2 % of decisions ([entry](experiments/2026-12-16-expected-weapon-damage.md)). Recommend: keep.
 8. Roadmap after melee; Downtown retrain timing.
 12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
