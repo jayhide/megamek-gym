@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -286,6 +287,15 @@ def pytest_configure(config):
         if hasattr(config.option, "dist"):
             config.option.dist = "no"
             config.option.tx = []
+
+
+def pytest_ignore_collect(collection_path):
+    """Never collect from this checkout's ``runs/`` (pinned code copies with
+    their own tests). ``norecursedirs`` says so too, but ``--megamek-dir
+    ../megamek`` written with a space moves pytest's rootdir to the common
+    parent, where pyproject.toml's settings are not read."""
+    runs = Path(__file__).resolve().parents[1] / "runs"
+    return True if collection_path == runs or runs in collection_path.parents else None
 
 
 def pytest_collection_modifyitems(config, items):
