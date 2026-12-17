@@ -318,7 +318,9 @@ class TestWeaponHeatVsRollLog:
 @pytest.mark.stochastic
 class TestHeatRollLog:
     """Validate roll_log heat_checks: exact TN formula recompute from the
-    record's own heat value, plus roll/outcome consistency.
+    record's own heat value, plus roll/outcome consistency, and the sim leg:
+    each rolled TN is the sim's own (``check_overheat`` / ``attempt_startup``
+    probed at the record's heat), the sim's outcome on Java's roll Java's.
 
     shutdown_patrol_trace injects heat 35 → after round-1 dissipation the unit
     sits at 14+ heat, guaranteeing at least one rolled shutdown check; auto
@@ -329,12 +331,14 @@ class TestHeatRollLog:
         from tests.sim_validation.test_roll_log import validate_heat_checks_trace
 
         result = validate_heat_checks_trace(shutdown_patrol_trace.steps)
-        print(f"\nHeat checks (shutdown trace): {result.total} records validated")
+        print(f"\nHeat checks (shutdown trace): {result.total} records validated, "
+              f"{result.sim_tn} TNs against the sim, {result.sim_auto} automatic")
 
         assert result.total > 0, (
             "No heat_checks recorded — check HeatResolver instrumentation "
             "(heat 35 injection guarantees a round-1 shutdown check)"
         )
+        assert result.sim_tn > 0, "no rolled heat check compared with the sim"
         assert not result.errors, (
             f"{len(result.errors)} heat check errors:\n"
             + "\n".join(result.errors[:10])
@@ -346,12 +350,44 @@ class TestHeatRollLog:
         from tests.sim_validation.test_roll_log import validate_heat_checks_trace
 
         result = validate_heat_checks_trace(heated_patrol_trace.steps)
-        print(f"\nHeat checks (heated trace): {result.total} records validated")
+        print(f"\nHeat checks (heated trace): {result.total} records validated, "
+              f"{result.sim_tn} TNs against the sim, {result.sim_auto} automatic")
 
         assert not result.errors, (
             f"{len(result.errors)} heat check errors:\n"
             + "\n".join(result.errors[:10])
         )
+
+
+@pytest.mark.validation
+class TestHeatChecksAgainstSim:
+    """The heat-check records of the validation traces that reach them (heat
+    30+ shutdowns, ammunition rolls, startups, a rolled shutdown) through
+    ``validate_heat_checks_trace``: Java's TNs against the formula and, the
+    sim leg, against the sim's ``check_overheat`` / ``attempt_startup`` probed
+    at the record's heat, the sim's outcome on Java's roll, automatic outcomes
+    automatic in the sim. Seeded error: shutdown avoided only above the TN
+    (validator audit, docs/experiments/2026-12-17-validator-audit.md)."""
+
+    def test_heat_checks_match_sim(self, aimed_shot_trace, dry_hot_trace, hot_kill_trace,
+                                   hunchback_cookoff_trace, preta_cookoff_trace):
+        from tests.sim_validation.test_roll_log import validate_heat_checks_trace
+
+        total = compared = errors = 0
+        msgs = []
+        for name, trace in (("aimed_shot", aimed_shot_trace), ("dry_hot", dry_hot_trace),
+                            ("hot_kill", hot_kill_trace),
+                            ("hunchback_cookoff", hunchback_cookoff_trace),
+                            ("preta_cookoff", preta_cookoff_trace)):
+            result = validate_heat_checks_trace(trace.steps)
+            print(f"\n{name}: {result.total} heat checks, {result.sim_tn} TNs against "
+                  f"the sim, {result.sim_auto} automatic")
+            total += result.total
+            compared += result.sim_tn + result.sim_auto
+            errors += len(result.errors)
+            msgs.extend(f"{name}: {e}" for e in result.errors)
+        assert not msgs, f"{errors} heat check errors:\n" + "\n".join(msgs[:10])
+        assert compared > 0 and total > 0, "no heat check compared with the sim"
 
 
 # ---------------------------------------------------------------------------

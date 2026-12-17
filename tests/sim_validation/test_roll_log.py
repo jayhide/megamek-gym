@@ -182,6 +182,9 @@ class Phase2ValidationResult:
     sim_dice: int = 0
     sim_order: int = 0
     no_order: int = 0
+    # Sim legs (validate_heat_checks_trace): rolled TNs and automatic outcomes
+    sim_tn: int = 0
+    sim_auto: int = 0
 
 
 def _iter_roll_log_steps(steps):
@@ -470,16 +473,84 @@ def validate_psrs_trace(steps) -> Phase2ValidationResult:
     return result
 
 
-def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
-    """Exact TN formula cross-check for heat shutdown/startup/ammo records.
+def _heat_check_unit(obs: dict, entity_id: int):
+    """The sim unit of a heat-check record's entity, rebuilt from the
+    observation (template by chassis / model); None when the entity is not in
+    it. Every ammunition bin full and unhit, the crew active, not shut down:
+    the threshold probes below need a bin that can explode and nothing else
+    from the state."""
+    from tests.sim_validation.fire_plan import unit_name
+    from tests.sim_validation.reconstruct import reconstruct_unit
 
-    All TNs recompute from the record's own heat field (matches sim/heat.py):
+    for u in obs.get("units") or obs.get("final_units") or []:
+        if u.get("id") == entity_id and u.get("crit_state") is not None:
+            unit = reconstruct_unit(u, unit_name(u))
+            unit.ammo_remaining = [b.shots for b in unit.template.ammo]
+            unit.ammo_slot_hit = [False] * len(unit.template.ammo)
+            unit.shutdown = False
+            unit.unconscious = unit.crew_dead = unit.crew_killed = unit.crew_ejected = False
+            return unit
+    return None
+
+
+def _sim_heat_probe(unit, heat: int, kind: str, roll: int) -> tuple[bool, int]:
+    """One sim heat roll at *heat* on a copy of *unit* with the 2d6 total
+    *roll*: ``kind`` "shutdown" (``check_overheat``, the ammunition roll, if
+    any, a 12), "ammo" (``check_overheat`` of a mek that may not shut down)
+    or "startup" (``attempt_startup`` of a shut-down mek). Returns (the event
+    happened, dice drawn)."""
+    import copy
+
+    from megamek_gym.sim import heat as sim_heat
+    from megamek_gym.sim.replay_rng import ReplayRng
+
+    u = copy.deepcopy(unit)
+    u.heat = heat
+    if kind == "startup":
+        u.shutdown = True
+        rng = ReplayRng(_dice_for(roll))
+        ev = sim_heat.attempt_startup(u, rng)
+        return (ev is not None and ev["type"] == "startup"), rng.consumed
+    if kind == "shutdown":
+        rng = ReplayRng(_dice_for(roll) + [6, 6])     # the ammunition roll a 12
+        eff = sim_heat.check_overheat(u, rng)
+        return eff["shutdown"], rng.consumed
+    rng = ReplayRng(_dice_for(roll) + [6] * 64)    # 6s: the explosion's own rolls
+    eff = sim_heat.check_overheat(u, rng, may_shut_down=False)
+    return eff["ammo_explosion"], min(rng.consumed, 2)
+
+
+def _sim_heat_tn(unit, heat: int, kind: str) -> int | None:
+    """The sim's target number for a heat roll at *heat*: the lowest 2d6 total
+    that avoids the shutdown / explosion or makes the startup (probed with
+    ``_sim_heat_probe`` over 2-12); 13 when none does, None when the sim rolls
+    no dice for it."""
+    outcomes = {}
+    for r in range(2, 13):
+        happened, used = _sim_heat_probe(unit, heat, kind, r)
+        if used == 0:
+            return None
+        outcomes[r] = happened if kind == "startup" else not happened
+    return next((r for r in range(2, 13) if outcomes[r]), 13)
+
+
+def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
+    """Heat shutdown / startup / ammunition records.
+
+    Java's record against the formula typed here (from the record's own heat):
     - shutdown/startup TN = 4 + ((heat - 14) // 4) * 2, shutdown on roll < TN,
       startup on roll >= TN
     - ammo TN = 4 + 2*(heat>=23) + 2*(heat>=28), explosion on roll < TN
     TN=-1 marks automatic outcomes: startup auto-succeeds below heat 14;
     shutdown is automatic at heat 30+ (or a KO pilot at 14+).
-    """
+
+    Sim leg: every rolled TN of the record is the sim's own
+    (``heat.check_overheat`` / ``heat.attempt_startup`` on the unit rebuilt from
+    the observation, probed at the record's heat for every 2d6 total:
+    ``_sim_heat_tn``), the sim's outcome on Java's roll is Java's, and an
+    automatic shutdown at 30+ / startup below 14 is automatic in the sim too
+    (no dice). ``result.sim_tn`` counts the TNs compared, ``result.sim_auto``
+    the automatic outcomes."""
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
         entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
@@ -554,6 +625,44 @@ def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
                 result.errors.append(
                     f"{where}: automatic startup at heat {heat} (>= 14)"
                 )
+            unit = _heat_check_unit(obs, hc["entity_id"])
+            if unit is None:
+                result.errors.append(f"{where}: entity {hc['entity_id']} not in the observation, "
+                                     "no sim leg")
+                continue
+            for kind, tn_key, roll_key, out_key in (
+                    ("shutdown", "shutdown_tn", "shutdown_roll", "shutdown"),
+                    ("ammo", "ammo_explosion_tn", "ammo_explosion_roll", "ammo_exploded"),
+                    ("startup", "startup_tn", "startup_roll", "started_up")):
+                if hc[tn_key] < 0 or not (2 <= hc[roll_key] <= 12):
+                    continue
+                result.sim_tn += 1
+                sim_tn = _sim_heat_tn(unit, heat, kind)
+                sim_out, _ = _sim_heat_probe(unit, heat, kind, hc[roll_key])
+                java_out = hc[out_key]
+                if kind == "ammo":
+                    sim_out = sim_out and java_out    # Java: no bin left to explode
+                if sim_tn != hc[tn_key] or sim_out != java_out:
+                    result.errors.append(
+                        f"{where}: heat {heat} {kind}: sim TN {sim_tn}, Java {hc[tn_key]}; "
+                        f"roll {hc[roll_key]}: sim {sim_out}, Java {java_out}")
+            auto = hc.get("automatic") or ""
+            if auto == "shutdown_heat_30":
+                result.sim_auto += 1
+                happened, used = _sim_heat_probe(unit, heat, "shutdown", 12)
+                if not happened or used != (2 if heat >= 19 else 0):
+                    result.errors.append(
+                        f"{where}: heat {heat}: Java shuts down without a roll; sim "
+                        f"shutdown {happened}, {used} dice drawn")
+            elif auto == "startup_below_14":
+                result.sim_auto += 1
+                happened, used = _sim_heat_probe(unit, heat, "startup", 2)
+                if not happened or used:
+                    result.errors.append(
+                        f"{where}: heat {heat}: Java starts up without a roll; sim "
+                        f"startup {happened}, {used} dice drawn")
+            elif auto:
+                result.errors.append(f"{where}: automatic {auto!r} has no sim leg")
     return result
 
 
