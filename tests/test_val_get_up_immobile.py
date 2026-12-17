@@ -12,10 +12,11 @@ Trebuchet injected at heat 50 shuts down and falls in round 1, then
   it has started up again, the injection reaching the client's copy too;
 * ``autowake``: the same, with 5 pilot hits so the server's wake-up roll
   (11+) mostly fails, read on the observation Java sent *before* each
-  re-injection: the pilot is out on the server since the last decision, and
-  ``autoWakePilot`` (RLBotClient.java:715, on in the collector as in the
-  ``MegaMekConfig`` default) has cleared the client copy's flag before the
-  enumeration.
+  re-injection: the pilot is out on the server since the last decision. Played
+  twice, with the bridge's ``autoWakePilot`` (RLBotClient.java:715) off (the
+  default since 2026-12-17, T-361) and on (kept for a possible mode in which
+  AI-run mechs play without pilot mechanics, docs/java-bridge.md); on, it has
+  cleared the client copy's flag before the enumeration.
 
 What is pinned live, per decision:
 
@@ -32,13 +33,15 @@ What is pinned live, per decision:
   record (``rec["target_number"]``) in
   ``test_val_leg_loss.py::TestPilotingRolls::test_getting_up_target_and_replay``,
   on the get-ups Java plays there.
-* ``autowake`` (known gap, ``docs/TODO.md`` T-361): Java's list is the sim's
-  list for the unit with a *conscious* pilot (the get-up and every path after
-  it), while the sim's list is the stay. A get-up Java is offered there is
-  played (MovePathHandler.java:2502 stops at the first illegal step, after the
-  GET_UP) at IMPOSSIBLE: +1 heat, a 2d6, a fall, the pilot's automatic hit.
-  Both lists are asserted exactly, so the test fails the day either side
-  changes; resolving it is a user decision (T-361).
+* ``autowake``, option off: Java's list is the sim's, the stay alone.
+* ``autowake``, option on (the known difference of that mode): Java's list is
+  the sim's list for the unit with a *conscious* pilot (the get-up and every
+  path after it), while the sim's list is the stay. A get-up Java is offered
+  there is played (MovePathHandler.java:2502 stops at the first illegal step,
+  after the GET_UP) at IMPOSSIBLE: +1 heat, a 2d6, a fall, the pilot's
+  automatic hit. Both lists are asserted exactly, so the test fails the day
+  either side changes. The sim has no such mode (user decision 2026-12-16:
+  follow Java, the option off by default and kept).
 
 A seeded error (the sim offering the get-up) is caught on the first two states'
 decisions.
@@ -63,7 +66,7 @@ pytestmark = pytest.mark.validation
 TBT = "Trebuchet TBT-5S"
 BOARD = "Map Set 6/16x17 Woodland"
 # Port offsets inside the session's span no other trace uses
-PORT_OFFSETS = {"shutdown": 191, "unconscious": 192, "autowake": 199}
+PORT_OFFSETS = {"shutdown": 191, "unconscious": 192, "autowake": 199, "autowake_off": 186}
 SEEDS = range(1, 5)
 # autowake: the server's wake-up roll at 11+ or the start-up can still end the state early
 AUTOWAKE_SEEDS = range(1, 13)
@@ -90,13 +93,15 @@ def _decisions(trace, kind):
     ``autowake`` reads the stored ones instead: each is Java's observation of
     the next decision as sent before the re-injection, enumerated on the
     auto-woken client copy."""
-    if kind == "autowake":
+    if kind.startswith("autowake"):
         return [(s.raw_obs, _rl(s.raw_obs)) for s in trace.steps[1:]
                 if _immobile_prone(s.raw_obs, kind)]
     return [(o, _rl(o)) for o in trace.decided if _immobile_prone(o, kind)]
 
 
 def _collect(megamek_dir, port, kind, seed):
+    """*kind* ``autowake`` plays with the bridge's ``autoWakePilot`` on,
+    ``autowake_off`` the same game with it off (the default)."""
     from tests.sim_validation.collector import collect_game_trace
 
     nbins = len(UNIT_TEMPLATES[TBT].ammo)
@@ -104,6 +109,7 @@ def _collect(megamek_dir, port, kind, seed):
         step = {"entities": [{"owner": 0, "heat": 16}]}
     elif kind == "unconscious":
         step = {"entities": [{"owner": 0, "heat": 0, "crew_unconscious": True}]}
+        # the injection sets the client copy's flag as well: auto-wake plays no part
     else:
         step = {"entities": [{"owner": 0, "heat": 0, "crew_unconscious": True, "crew_hits": 5}]}
     decided = []
@@ -112,11 +118,12 @@ def _collect(megamek_dir, port, kind, seed):
         decided.append(raw)
         return 0
     trace = collect_game_trace(
-        megamek_dir=megamek_dir, port=port, max_rounds=6 if kind == "autowake" else 4, rl_unit=TBT, opponent_unit=TBT,
+        megamek_dir=megamek_dir, port=port, max_rounds=6 if kind.startswith("autowake") else 4,
+        rl_unit=TBT, opponent_unit=TBT,
         board=BOARD, rl_fixed_coords=(8, 8), opponent_fixed_coords=(1, 15),
         firing_strategy="none", rng_seed=seed, action_fn=act,
         initial_state={"entities": [{"owner": 0, "heat": 50, "ammo": [0] * nbins}]},
-        step_state=step)
+        step_state=step, auto_wake_pilot=kind == "autowake")
     trace.decided = decided
     return trace
 
@@ -126,9 +133,9 @@ def immobile_trace(request, megamek_dir, base_port):
     return _covered(request.param, megamek_dir, base_port)
 
 
-@pytest.fixture(scope="module")
-def autowake_trace(megamek_dir, base_port):
-    return _covered("autowake", megamek_dir, base_port)
+@pytest.fixture(scope="module", params=["autowake_off", "autowake"])
+def autowake_trace(request, megamek_dir, base_port):
+    return _covered(request.param, megamek_dir, base_port)
 
 
 def _covered(kind, megamek_dir, base_port):
@@ -137,7 +144,7 @@ def _covered(kind, megamek_dir, base_port):
     trace = collect_until_covered(
         f"get_up_immobile_{kind}",
         lambda seed: _collect(megamek_dir, base_port + PORT_OFFSETS[kind], kind, seed),
-        AUTOWAKE_SEEDS if kind == "autowake" else SEEDS,
+        AUTOWAKE_SEEDS if kind.startswith("autowake") else SEEDS,
         lambda tr: [] if _decisions(tr, kind) else [f"a prone {kind} decision"])
     board = Board.from_file(Path(megamek_dir) / "megamek" / "data" / "boards" / (BOARD + ".board"))
     return kind, trace, board
@@ -190,11 +197,13 @@ def test_seeded_error_is_caught(immobile_trace):
         assert wrong != sorted(_key(m) for m in obs["legal_moves"]), obs["round"]
 
 
-def test_autowake_get_up_known_gap(autowake_trace):
-    """Known gap T-361 (docs/TODO.md, a user decision): with ``autoWakePilot``
-    on, Java offers a prone RL unit whose pilot is out on the server the moves
-    of a conscious pilot (the get-up first), and plays a chosen get-up at
-    IMPOSSIBLE; the sim offers the stay alone. Both lists exact."""
+def test_autowake_get_up(autowake_trace):
+    """A prone RL unit whose pilot is out on the server. ``autoWakePilot`` off
+    (the default, T-361): Java's list is the sim's, the stay alone. On (the
+    mode kept for AI-run mechs without pilot mechanics): the known difference,
+    Java offers the moves of a conscious pilot (the get-up first) and plays a
+    chosen get-up at IMPOSSIBLE, while the sim offers the stay alone. Both
+    lists exact in both settings."""
     kind, trace, board = autowake_trace
     decisions = _decisions(trace, kind)
     assert decisions
@@ -204,6 +213,9 @@ def test_autowake_get_up_known_gap(autowake_trace):
         java = sorted(_key(m) for m in obs["legal_moves"])
         sim = sorted(_key(m) for m in enumerate_moves(unit, game.board, enemy))
         assert sim == [(me["x"], me["y"], me["facing"], 0)], (obs["round"], sim)
+        if kind == "autowake_off":
+            assert java == sim, (obs["round"], java)
+            continue
         # Java's list: the sim's for the unit the client copy holds (the pilot awake)
         unit.unconscious = False
         awake = sorted(_key(m) for m in enumerate_moves(unit, game.board, enemy))

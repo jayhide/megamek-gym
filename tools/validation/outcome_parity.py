@@ -622,7 +622,9 @@ class JavaLane:
             max_rotating_round_saves=0, firing_strategy="princess",
             max_game_rounds=c["max_rounds"],
             opponent_type="rl" if c["arm"] == "dual" else "princess",
-            auto_wake_pilot=True, force_gc=True,
+            # off unless the cell asks (T-361 / T-800: the 6463b6e96d reference of
+            # 2026-12-16 and every earlier Java set were collected with it on)
+            auto_wake_pilot=bool(c.get("java_auto_wake_pilot", False)), force_gc=True,
             rl_fixed_coords=tuple(c["rl_start"]), opponent_fixed_coords=tuple(c["opp_start"]),
             forced_withdrawal=bool(c.get("java_forced_withdrawal", False)),
         )
@@ -733,7 +735,8 @@ class JavaLane:
         rec.update(backend="java", seed=seed, standoff_rl=rl_st.standoff,
                    standoff_opp=opp_st.standoff if c["arm"] == "dual" else None,
                    reported_outcome=obs.get("game_outcome"),
-                   rolls=dict(rolls), psr_triggers=dict(psr_triggers))
+                   rolls=dict(rolls), psr_triggers=dict(psr_triggers),
+                   java_auto_wake_pilot=bool(c.get("java_auto_wake_pilot", False)))
         return rec
 
     @staticmethod
@@ -1059,6 +1062,7 @@ def build_cells(args) -> list[dict]:
                 "policy": args.policy,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
                 "java_forced_withdrawal": bool(args.java_forced_withdrawal),
+                "java_auto_wake_pilot": bool(args.java_auto_wake_pilot),
             })
     return cells
 
@@ -1080,6 +1084,7 @@ def cmd_run(args) -> int:
     meta["runs"].append({
         "time": time.strftime("%Y-%m-%d %H:%M:%S"), "argv": sys.argv[1:],
         "git": _git_head(REPO), "megamek_git": _git_head(Path(args.megamek_dir)) if args.megamek_dir else None,
+        "auto_wake_pilot": bool(args.java_auto_wake_pilot),
     })
     meta_path.write_text(json.dumps(meta, indent=1))
     for cell in cells:
@@ -1219,6 +1224,10 @@ def main(argv=None) -> int:
                    help="Java's Princess follows the Forced Withdrawal rule (upstream default). Off by default "
                         "in the harness since 2026-11-25, as in the sim; Java records collected before that "
                         "(reading-clean / reading-cold) had it on")
+    r.add_argument("--java-auto-wake-pilot", action="store_true",
+                   help="the bridge's autoWakePilot (the RL client wakes its copy of a knocked-out pilot and "
+                        "is offered a conscious pilot's moves; T-361). Off by default since 2026-12-17; every "
+                        "Java set collected before that (the 6463b6e96d reference included) had it on")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
     p.add_argument("out")

@@ -344,14 +344,17 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
         ]},
     )
 
-    # 7. heated_patrol_trace
-    tasks["heated_patrol_trace"] = lambda: _validated(
+    # 7. heated_patrol_trace — seeded until a hit lands before the last
+    # observation (coverage.heated_patrol): an ammo explosion can end the game in
+    # the first exchange, with every hit in the terminal VICTORY observation.
+    tasks["heated_patrol_trace"] = _covered("heated_patrol_trace", lambda seed: _collect_with_validation(
         woodland_board, TBT, TBT,
         megamek_dir=megamek_dir, port=base_port + 6,
         max_rounds=15, movement_mode="walk",
         firing_strategy="naive",
         initial_state={"entities": [{"owner": 0, "heat": 15}]},
-    )
+        rng_seed=seed,
+    ))
 
     # 8. weapons_damaged_patrol_trace
     tasks["weapons_damaged_patrol_trace"] = lambda: _validated(
@@ -815,15 +818,17 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # lies prone facing 2 with the enemy outside its arm arcs unless it could torso
     # twist (a prone mek cannot); owner 1 stands facing 0 with the enemy in the
     # rear-left wedge no +-1 torso twist covers, reachable only by flipping the arms.
-    tasks["urbie_arc_trace"] = lambda: collect_dual_game_trace(
+    # Seeded until both have three firing phases (coverage.urbie_arcs): an exploded
+    # AC/10 bin can end the duel in round 1.
+    tasks["urbie_arc_trace"] = _covered("urbie_arc_trace", lambda seed: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 34,
         max_rounds=5, rl_unit=URBIE, opponent_unit=URBIE,
         rl_fixed_coords=(7, 7), opponent_fixed_coords=(9, 5),
         firing_strategy="princess",
         action_fn=make_hold_action(facings={0: 2, 1: 0}, stay_prone=(0,)),
         initial_state={"entities": [{"owner": 0, "prone": True}]},
-        rng_seed=rng_seed,
-    )
+        rng_seed=seed,
+    ))
 
     # 35. princess_dry_bin_trace — single-bot vs the real Princess, whose AC/10 bin
     # is emptied at the start. The RL unit stands still and does not fire, so there

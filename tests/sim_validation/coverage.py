@@ -9,7 +9,8 @@ identity hash). Identity hashes change from JVM to JVM, so among equally ranked
 paths her pick, and every die after it, differs between runs with the same seed.
 
 A test that asserts a coverage floor (a roll, an attack, an order seen at least
-once) on such a game can therefore fail by luck. The fixture collects games on a
+once) on such a game can therefore fail by luck; so can one on a dual-bot duel,
+reproducible by seed, whose floor rests on the dice (``urbie_arcs``). The fixture collects games on a
 fixed seed sequence until the trace meets the requirement below, bounded, and
 fails with each seed's shortfall when none does (``conftest._until_covered``). The
 requirement states what the test's floor needs; the test keeps its own asserts.
@@ -198,6 +199,31 @@ def princess_spot(trace) -> list[str]:
                   "a phase she fires": any(r.java[0] for r in res.records)})
 
 
+def urbie_arcs(trace) -> list[str]:
+    """test_val_ammo.TestUrbanMechArcs.test_prone_no_twist_and_arm_flip: three
+    firing phases of the prone unit's AC/10 and three of the standing unit's
+    with its pilot conscious. A dual-bot duel, reproducible by seed, but the
+    floor rests on the dice: a hit on the prone unit's AC/10 bin explodes it and
+    ends the game (seed 5 in round 1), a knocked-out pilot does not shoot."""
+    from tests.sim_validation.test_ammo import validate_ammo_trace
+    ac = [r for r in validate_ammo_trace(trace.steps, "UrbanMech UM-R60").rounds
+          if r.weapon_name == "AC/10"]
+    return _need({"three firing phases of the prone unit":
+                      sum(r.owner == 0 for r in ac) >= 3,
+                  "three firing phases of the standing unit, not out":
+                      sum(r.owner == 1 and not r.java_attacker_out for r in ac) >= 3})
+
+
+def heated_patrol(trace) -> list[str]:
+    """test_val_combat.test_roll_log_tns_heated: a weapon hit in an observation
+    the roll-log validator reads (not the terminal one, which has no units).
+    Seed 15 has none: the heated Trebuchet's ammo explodes in the first exchange
+    (round 3) and ends the game."""
+    from tests.sim_validation.test_firing import validate_firing_vs_roll_log
+    return _need({"a weapon hit before the game ends":
+                      validate_firing_vs_roll_log(trace.steps, trace.rl_owner_id).total_attacks})
+
+
 #: fixture name -> requirement
 REQUIREMENTS = {
     "java_trace": asked_order,
@@ -215,6 +241,8 @@ REQUIREMENTS = {
     "melee_trace": melee_game,
     "roll_log_trace": roll_log_game,
     "princess_spot_trace": princess_spot,
+    "urbie_arc_trace": urbie_arcs,
+    "heated_patrol_trace": heated_patrol,
 }
 
 

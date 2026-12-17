@@ -94,35 +94,48 @@ class TestUrbanMechArcs:
 
     def test_prone_no_twist_and_arm_flip(self, urbie_arc_trace):
         """A prone mek cannot torso-twist (owner 0 never gets a shot); a standing one
-        reaches the rear-left wedge by flipping its arms (owner 1 fires every round)."""
+        reaches the rear-left wedge by flipping its arms (owner 1 fires every round
+        it is not out: pilot conscious, not shut down).
+
+        The floor of three firing phases each is met by the fixture's seed sequence
+        (``coverage.urbie_arcs``): the standing unit's hits can explode the prone
+        one's AC/10 bin and end the game in round 1 (seed 5 does, seed 4 in round 3).
+        A firing phase with the standing unit's pilot knocked out (the harness no
+        longer wakes him, T-361) is no shot for a rules reason, an attacker out
+        cannot attack (ComputeToHitIsImpossible.java:245): Java must report the
+        AC/10 unfireable then, and the sim agrees (``validate_ammo_trace``).
+        """
         result = _validate(urbie_arc_trace)
         assert not result.errors, "\n".join(result.errors)
 
         ac = [r for r in result.rounds if r.weapon_name == "AC/10"]
         prone_side = [r for r in ac if r.owner == 0]
-        standing_side = [r for r in ac if r.owner == 1]
+        standing_side = [r for r in ac if r.owner == 1 and not r.java_attacker_out]
+        standing_out = [r for r in ac if r.owner == 1 and r.java_attacker_out]
         assert len(prone_side) >= 3 and len(standing_side) >= 3
         assert all(not r.java_fireable and not r.java_fired for r in prone_side)
         assert all(r.java_fireable and r.java_fired for r in standing_side)
+        assert all(not r.java_fireable and not r.java_fired and not r.sim_fireable
+                   for r in standing_out)
 
     def test_no_low_profile_modifier(self, urbie_arc_trace, ammo_empty_trace):
         """Java adds nothing to the to-hit number for shooting at an UrbanMech: quirks
         are off in the RL game (and low_profile is not a to-hit modifier in MegaMek).
 
         Every modifier Java applies is itemised in the to-hit description, so the
-        number must be the sum of the listed terms, and a shot whose only term is
+        number must be the sum of the listed signed terms (a knocked-out target's
+        "- 4 (target immobile)" included), and a shot whose only term is
         gunnery must be a 4 in both engines (the sim used to make it a 5).
         """
-        import re
+        from tests.sim_validation.test_ammo import listed_sum_errors
         rounds = []
         for trace in (urbie_arc_trace, ammo_empty_trace):
             result = _validate(trace)
             assert not result.errors, "\n".join(result.errors)
             rounds += [r for r in result.rounds if r.java_fireable]
         assert rounds
-        for r in rounds:
-            terms = [int(m) for m in re.findall(r"(-?\d+) \(", r.java_desc)]
-            assert terms and sum(terms) == r.java_tn == r.sim_tn, (r.java_desc, r.java_tn, r.sim_tn)
+        # signed terms: "4 (gunnery skill) - 4 (target immobile)" is 0, not 8
+        assert not listed_sum_errors(rounds), "\n".join(listed_sum_errors(rounds))
         plain = [r for r in rounds if r.java_desc == "4 (gunnery skill)"]
         assert plain, "no unmodified shot at an UrbanMech in the traces"
         assert all(r.sim_tn == 4 for r in plain)

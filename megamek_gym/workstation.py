@@ -361,6 +361,22 @@ def _block_free(base, span, port_files):
     return True
 
 
+def listening_ports():
+    """TCP ports any process of the machine listens on (/proc/net/tcp*, state 0A)."""
+    ports = set()
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            cols = row.split()
+            if len(cols) > 3 and cols[3] == "0A":
+                ports.add(int(cols[1].rsplit(":", 1)[1], 16))
+    return ports
+
+
 _LEASED = []   # descriptors of the blocks this process leased: open for its life
 
 
@@ -369,7 +385,8 @@ def lease_port_blocks(n=1, lo=PORT_LO, hi=PORT_HI, block=PORT_BLOCK):
     the life of this process, or None (system off, or nothing free). A block is
     free when nobody holds its lock and no port inside it is locked by a live
     JVM: a run killed with its JVMs left behind keeps its block busy, so the
-    rerun gets another one instead of a bind error."""
+    rerun gets another one instead of a bind error. A block with a port some
+    program outside this system listens on (a local service) is passed over."""
     if not enabled():
         return None
     n = max(1, n)
@@ -378,7 +395,9 @@ def lease_port_blocks(n=1, lo=PORT_LO, hi=PORT_HI, block=PORT_BLOCK):
     for name in os.listdir(pdir):
         if name.startswith("port-") and name[5:].isdigit():
             port_files.append(int(name[5:]))
-    bases = list(range(lo, hi - block * n + 1, block))
+    foreign = {p // block for p in listening_ports()}
+    bases = [b for b in range(lo, hi - block * n + 1, block)
+             if not any(p // block in foreign for p in range(b, b + block * n, block))]
     # start at a pid-dependent block so that concurrent sessions rarely contend
     start = os.getpid() % len(bases) if bases else 0
     for base in bases[start:] + bases[:start]:

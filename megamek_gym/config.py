@@ -133,7 +133,11 @@ class MegaMekConfig:
     opponent_type: str = "princess"
     force_gc: bool = False
     mem_log: int = 0
-    auto_wake_pilot: bool = True
+    # Java backend only: the RL client wakes its copy of a knocked-out pilot
+    # (RLBotClient.java:715). Off by default since 2026-12-17 (user decision 2026-12-16, follow Java; T-361);
+    # kept for a possible mode in which AI-run mechs play without pilot mechanics
+    # (docs/java-bridge.md "Unconscious pilot")
+    auto_wake_pilot: bool = False
     force_unconscious_on_turn: int = 0
     rl_fixed_coords: tuple[int, int] | None = None
     opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None

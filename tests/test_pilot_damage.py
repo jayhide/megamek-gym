@@ -774,7 +774,8 @@ class TestGame:
 
 class TestEnv:
     def test_unconscious_rl_unit_is_asked_with_one_move(self):
-        """Java's bridge still asks (its auto-wake clears the client copy only);
+        """Java's bridge still asks, with the stay alone (with its auto-wake on, T-361,
+        with a conscious pilot's moves: it clears the client copy only);
         the server stands the mek still. The sim env asks with the one legal
         move, standing still."""
         from megamek_gym.sim.env import MegaMekSimEnv

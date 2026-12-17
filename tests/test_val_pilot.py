@@ -285,7 +285,8 @@ class TestUnconsciousRlUnit:
             if not st or not st.get("immobile") or st.get("shutdown"):
                 continue
             ko_rounds += 1
-            # the bridge offered moves (client-side auto-wake), the server stood it still
+            # the server stood it still (with the bridge's autoWakePilot on, T-361, the
+            # client was offered moves all the same)
             assert st["moved"] == "MOVE_NONE" and st["delta_distance"] == 0
             opp = fr.get("opp_entity")
             units = _phase_units(o)

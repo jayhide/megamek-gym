@@ -1763,11 +1763,11 @@ class MovementPhaseMixin:
         unit the stay alone (``movement.enumerate_moves``). Java's search finds
         the get-up (GET_UP skips ``isMovementPossible``, MoveStep.java:3164-3170)
         and its RL list drops it at success probability 0, unless
-        ``auto_wake_pilot`` (on in ``MegaMekConfig``) has woken the client copy
-        of a knocked-out unit before the enumeration (RLBotClient.java:715): Java
-        then offers the get-up and plays it at IMPOSSIBLE. Known gap, a user
-        decision: docs/TODO.md T-361 (``test_val_get_up_immobile``,
-        docs/experiments/2026-12-16-port-melee-getup.md)."""
+        ``auto_wake_pilot`` (off by default since 2026-12-17, T-361) has woken
+        the client copy of a knocked-out unit before the enumeration
+        (RLBotClient.java:715): Java then offers the get-up and plays it at
+        IMPOSSIBLE. The sim has no such mode (``test_val_get_up_immobile`` pins
+        both settings; docs/experiments/2026-12-16-port-melee-getup.md)."""
         base = unit.base_piloting_target()
         if base >= AUTOMATIC_FAIL:
             return base

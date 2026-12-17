@@ -212,6 +212,7 @@ def _run_parser():
     ap.add_argument("--epsilon", type=float, default=op.EPSILON)
     ap.add_argument("--standoff", type=int, default=None)
     ap.add_argument("--java-forced-withdrawal", action="store_true")
+    ap.add_argument("--java-auto-wake-pilot", action="store_true")
     ap.add_argument("--java-fresh-jvm", action="store_true")
     return ap
 
@@ -232,11 +233,21 @@ def _meta_java_runs(meta: dict) -> list[dict]:
         if a.backends is not None and "java" not in a.backends:
             continue
         out.append({"time": r.get("time"), "git": r.get("git"), "megamek": r.get("megamek_git"),
-                    "args": a, "policy": a.policy or policy})
+                    "args": a, "policy": a.policy or policy, "auto_wake": run_auto_wake(r, a)})
     return out
 
 
-def _check_meta_run(run: dict, cell: dict) -> list[str]:
+def run_auto_wake(run: dict, args) -> bool:
+    """Whether a meta.json Java run had the bridge's ``autoWakePilot`` on
+    (T-361 / T-800). A run that does not say (no ``auto_wake_pilot`` key, no
+    ``--java-auto-wake-pilot``) was collected before 2026-12-17, when
+    ``outcome_parity.JavaLane`` always passed it on."""
+    if "auto_wake_pilot" in run:
+        return bool(run["auto_wake_pilot"])
+    return True
+
+
+def _check_meta_run(run: dict, cell: dict, auto_wake: bool = False) -> list[str]:
     a = run["args"]
     errs = []
     want = {"board": cell["board"], "rl_start": list(cell["rl_start"]), "opp_start": list(cell["opp_start"]),
@@ -249,6 +260,9 @@ def _check_meta_run(run: dict, cell: dict) -> list[str]:
             errs.append(f"{k}: meta {got[k]!r} != cell {v!r}")
     if a.java_forced_withdrawal:
         errs.append("forced withdrawal on")
+    if run["auto_wake"] != auto_wake:
+        errs.append(f"auto-wake {'on' if run['auto_wake'] else 'off'}, the set says "
+                    f"{'on' if auto_wake else 'off'}")
     if a.pairings:
         errs.append("pairings run (not a mirror)")
     return errs
@@ -276,6 +290,9 @@ def build_reference(sources_path: Path, runs_dir: Path) -> dict:
         if meta_runs is None and prov is None:
             problems.append(f"{st['dir']}: neither meta.json nor provenance.json")
             continue
+        # the bridge's autoWakePilot the set was collected with (T-361 / T-800):
+        # off unless the sources file says on; every record must agree
+        set_wake = bool(st.get("auto_wake_pilot", False))
         for arm in st["arms"]:
             for u in st["units"]:
                 unit = op._unit_by_prefix(u)
@@ -299,7 +316,7 @@ def build_reference(sources_path: Path, runs_dir: Path) -> dict:
                     if not runs:
                         problems.append(f"{where}: no Java run in meta.json covers {cid}")
                         continue
-                    errs = [e for r in runs for e in _check_meta_run(r, cell)]
+                    errs = [e for r in runs for e in _check_meta_run(r, cell, set_wake)]
                     mms = sorted({r["megamek"] for r in runs})
                     tool = sorted({r["git"] for r in runs if r["git"]})
                     when = sorted({r["time"][:10] for r in runs if r["time"]})
@@ -310,6 +327,9 @@ def build_reference(sources_path: Path, runs_dir: Path) -> dict:
                                       "standoff", "policy") if pc.get(k) != cell[k]]
                     if pc.get("java_forced_withdrawal"):
                         errs.append("forced withdrawal on")
+                    wake = [bool(pc.get("java_auto_wake_pilot", True))]
+                    if wake != [set_wake]:
+                        errs.append(f"auto-wake {wake[0]}, the set says {set_wake}")
                     mms, tool, when = [prov["megamek"]], [prov.get("tool_git")], [prov.get("collected")]
                 errs += [f"megamek {m} not in megamek_ok" for m in mms if m not in ok_mm]
                 if errs:
@@ -326,6 +346,9 @@ def build_reference(sources_path: Path, runs_dir: Path) -> dict:
                         bad.append(f"seed {r['seed']}: standoff {r.get('standoff_rl')} is not the policy seed's")
                     elif prov is not None and prov.get("arm_tag") and r.get("arm") != prov["arm_tag"]:
                         bad.append(f"seed {r['seed']}: arm tag {r.get('arm')!r}")
+                    elif bool(r.get("java_auto_wake_pilot", True)) != set_wake:
+                        # a record without the field predates T-800 (auto-wake on)
+                        bad.append(f"seed {r['seed']}: auto-wake {r.get('java_auto_wake_pilot', True)}")
                 if len({r["seed"] for r in recs}) != len(recs):
                     bad.append("a seed twice in one file")
                 if bad:
@@ -339,6 +362,7 @@ def build_reference(sources_path: Path, runs_dir: Path) -> dict:
                         used += 1
                 ent["sources"].append({"path": where, "sha256": _sha256(path), "games": len(recs),
                                        "used": used, "megamek": ",".join(m or "?" for m in mms),
+                                       "auto_wake_pilot": set_wake,
                                        "tool_git": ",".join(t or "?" for t in tool),
                                        "collected": ",".join(w or "?" for w in when)})
     if problems:
