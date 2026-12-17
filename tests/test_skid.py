@@ -25,7 +25,7 @@ from megamek_gym.sim.movement import (
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import java_armor as java_armor_of, reconstruct_unit
-from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, load_fixture
+from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, fixture_megamek, load_fixture
 
 LOCUST = "Locust LCT-1V"
 
@@ -137,6 +137,7 @@ class TestAgainstJava:
         _, recs = java_moves
         checks = [p for r in recs for p in r["psrs"] if p["trigger"] == SKID_TRIGGER]
         assert len(recs) == 452 and len(checks) == 643
+        assert fixture_megamek() == "6463b6e96d"
         assert sum(not p["passed"] for p in checks) == 69
         assert {r["unit"].split()[0] for r in recs} == {
             "Locust", "Jenner", "Trebuchet", "Preta", "Hunchback", "UrbanMech"}

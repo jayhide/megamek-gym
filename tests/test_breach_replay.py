@@ -399,6 +399,32 @@ class TestMoveReplay:
         bad = [ep for ep in eps if BR.replay_move(ep, C.board_for(ep["board"]))]
         assert len(bad) == 6 and all(_move_kind(ep) == "get-up fall" for ep in bad)
 
+    def test_doomed_state_at_the_observation(self, monkeypatch):
+        """Seeded errors on the state Java's observation shows before
+        ``applyDamage`` (``compare_end``, compared without a skip since the
+        review of T-208 P3): ``isCrippled`` read off the applied state (a side
+        torso lost in the episode counted bad, its weapons destroyed) differs
+        where the crippled status turns on the doomed torso (a Jenner's left
+        torso with an engine hit, a Hunchback's left torso and arm); a sink a
+        critical hit took and then its location counted twice differs in the
+        UrbanMech's breached left leg (one sink destroyed earlier, the other
+        breached, hit, then doomed)."""
+        eps, moves = _episodes(), _with_move()
+        with monkeypatch.context() as m:
+            m.setattr(BR, "crippled_before_apply", lambda u: u.is_crippled())
+            errs = _replay_all(eps)[0] + _replay_moves(moves)[0]
+        assert errs == [
+            "topup/woodland_jenner_jenner_s1_4.json.gz obs 31 unit 2: crippled: sim True, Java False",
+            "topup/desert_hbk_hbk_s0_5.json.gz obs 15 unit 2 (move): crippled: sim True, Java False",
+            "topup/woodland_jenner_jenner_s1_4.json.gz obs 31 unit 2 (move): crippled: sim True, Java False",
+        ], errs
+        with monkeypatch.context() as m:
+            m.setattr(BR, "lost_location_sinks", lambda pending, loc, before: before)
+            errs = _replay_all(eps)[0] + _replay_moves(moves)[0]
+        where = "ac10/bf2_ac10_51.json.gz obs 47 unit 2"
+        assert errs == [f"{where}{m}: heat sinks {k}" for m in ("", " (move)")
+                        for k in ("breached: sim 2, Java 1", "destroyed: sim 0, Java 1")], errs
+
     def test_residual_of_the_fall_on_a_step(self):
         """What the replay sets aside, counted: differences of the sim's fall
         on a step of a walk that are older than the breach port."""

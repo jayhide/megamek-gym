@@ -46,6 +46,19 @@ from tests.sim_validation.reconstruct import (
 
 REPO = Path(__file__).resolve().parents[2]
 
+
+def main_checkout(repo: Path = REPO) -> Path:
+    """The main checkout of *repo*'s git repository (the repository itself
+    outside a worktree): where ``runs/`` lives when a tool runs from a worktree."""
+    import subprocess
+    try:
+        common = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        common = ""
+    return Path(common).parent if common else repo
+
 # ---------------------------------------------------------------------------
 # Slim observation format
 # ---------------------------------------------------------------------------

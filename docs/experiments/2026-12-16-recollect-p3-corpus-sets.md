@@ -37,8 +37,7 @@ The full compare of the new corpus showed no broad disagreement: every residual 
 No sim rule changed, so no game hash moved and no behaviour change. The harness now reads the merged Java's records:
 the trigger "jumping into depth N water" (a flat 0 target), "landing with damaged leg or gyro", dice-less crew records
 (roll -1), an infantry-only basement fall that rolls nothing (BuildingCollapseHandler.java:308-311), a doomed location
-(internal -2) not yet `isLocationBad` in Java's counts (Entity.java:4792: U-doomed, the breach replay's sink and side-torso
-skips), like weapons of one location compared as a count, and breached sinks placed by Java's slot table.
+(internal -2) not yet `isLocationBad` in Java's counts (Entity.java:4792: U-doomed; in the breach replay's end comparison, below), like weapons of one location compared as a count, and breached sinks placed by Java's slot table.
 `java_corpus.py` gained `collect --cells water` and `probe --board`; `skid_states.py` a `skid_unit` field. The merged Java lists an ejected MechWarrior as its own off-board unit (chassis "Pilot", one corpus state): readers that rebuild every unit skip it. Other readers of the corpus slice re-pinned: `test_armor_overshoot` (1,434 / 146), `test_buildings_fire`'s legacy-heights control (10 -> 40).
 
 ## Switches
@@ -50,13 +49,27 @@ skips), like weapons of one location compared as a count, and breached sinks pla
 
 ## Coverage lost
 
-- `skid_states`: no skid into water ending in a centre-torso breach (2 before; the branch stays covered by rule tests).
+- `skid_states`: no skid into water ending in a centre-torso breach (2 before; the branch stays covered by rule tests); `test_skid`'s "exact: terrain" moves 6 -> 1.
 - `breach_episodes`: no failed get-up whose movement type is checked (the seeded control was removed).
-- `java_corpus_states`: one state with a doomed leg (floor lowered from 3 to 1).
-- `java_elevation_states`: no state under a bridge (5 before).
+- `java_corpus_states`: one state with a doomed leg (floor lowered from 3 to 1); corpus unit states 16 -> 5.
+- `java_elevation_states`: no state under a bridge (5 before); no under-bridge state in any re-collected set now.
+- `building_states`: variant-exact states of a unit inside 27 -> 7, get-ups inside a building 3 -> 0, plain skids out of a building 2 -> 0.
 - `legal_list_states`: one Java destroyed-gyro get-up roll (2 before); the skid on the bridge deck skip of `test_skid_unit` has no case.
+
+The under-bridge, building get-up and skid-out-of-a-building cases want a small targeted collection (T-709).
+
+## Review fixes
+
+An independent review found no wrong data; its fixes:
+
+- `test_skid_unit`: each T-705 record pins its own failure (exception, message, the sim function that draws the die), not any `IndexError` / `AssertionError`.
+- The corpus slices' old-rule controls name the states they move (sha256 of the sorted ids) again, not only counts. The breach slice drops its `jump_water` control (no move state: it could not fail); its `fire_control` control moves one state (`topup/downtown_preta_hbk_s2_5` obs 12), through the heat tolerance alone, pinned by id.
+- `skid_states` / `skid_unit_states` carry `megamek` (`6463b6e96d`): `collect` records it, `build` writes it (`--megamek` for this collection, older than the field); the rebuilt records are identical.
+- The tools read the main checkout from git (`corpus.main_checkout`), no home path.
+- `breach_replay.compare_end` compares the crippled status and the sink counts on every episode. It skipped the crippled status whenever a side torso was lost in the episode (12 calls, 3 different) and the sink counts whenever a sink location was (8 calls). Causes, now modelled: Java's observation comes before `applyDamage`, so a side torso lost in the episode is doomed, not `isLocationBad`, and its mounts are hit, not destroyed (`crippled_before_apply`, Mek.java:6948-7009, Mounted.java:1523-1534); and a sink a critical hit took and then its location was counted twice (`lost_location_sinks`; `ac10/bf2_ac10_51` obs 47). Seeded controls: `TestMoveReplay.test_doomed_state_at_the_observation`. `Unit.is_crippled` reads the applied state; whether Princess reads it mid-phase is T-708.
 
 ## Residues
 
 T-701 (skid on past a collapse), T-702 (failed get-up dooming a breached leg), T-703 (fire plan with equal inputs),
-T-704 (`rl_list_legality`), T-705 (three skids into a unit), all in `docs/TODO.md`.
+T-704 (`rl_list_legality`), T-705 (three skids into a unit); from the review T-708 (`is_crippled` timing) and
+T-709 (under-bridge and building get-up / skid-out collection), all in `docs/TODO.md`.

@@ -832,6 +832,16 @@ def continued_turn(ep: dict) -> bool:
     return bool(ep.get("applied", True)) and bool(ep["end"].get("mp_used"))
 
 
+def lost_location_sinks(pending, loc: str, before: int) -> int:
+    """The sinks a location lost in the episode takes with it, hit (Java
+    ``destroyLocation``: every slot hit, Entity.java:13897-13945): its *before*
+    sinks not destroyed at the episode's start, less those one of the
+    episode's critical hits already hit (a breached sink can still take a
+    critical hit, then go with its location: one sink, hit once)."""
+    crit_sinks = sum(1 for lc, n in pending if lc == loc and n == "Heat Sink")
+    return max(0, before - crit_sinks)
+
+
 def _end_errors(ep: dict, unit, board, lost_before, sinks_before,
                 sim_applies: bool = False) -> list[str]:
     """``compare_end`` with the slots the episode's critical hits only "hit".
@@ -846,7 +856,8 @@ def _end_errors(ep: dict, unit, board, lost_before, sinks_before,
     # ... and the sinks of a location the episode destroyed (hit with it)
     for loc in Location:
         if unit.loc_destroyed[loc] and not lost_before[loc]:
-            pending += [(LOC_NAMES[loc], "Heat Sink")] * sinks_before[loc]
+            pending += [(LOC_NAMES[loc], "Heat Sink")] * lost_location_sinks(
+                pending, LOC_NAMES[loc], sinks_before[loc])
             pending.append((LOC_NAMES[loc], "location destroyed"))
     applied = ep.get("applied", True)
     return compare_end(unit, ep["end"], board, [] if applied else pending,
@@ -1209,16 +1220,13 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
     n_hit = sum(sinks_hit.values())
     n_hit_breached = sum(n for loc, n in sinks_hit.items()
                          if unit.loc_breached(LOC_NAMES.index(loc)))
-    # a location lost in the episode with sinks in it: doomed in Java, its
-    # sinks hit, not destroyed (``damagedHeatSinks`` / the breached count do
-    # not show them yet, as for its MP below); the capacity is compared
-    doomed_sinks = any(n == "location destroyed"
-                       and unit.template.heat_sink_slots.get(Location[loc], 0)
-                       for loc, n in pending)
-    if not doomed_sinks:
-        eq("heat sinks breached", unit.heat_sinks_breached + n_hit_breached,
-           cs["heat_sinks_breached"])
-        eq("heat sinks destroyed", unit.heat_sinks_destroyed - n_hit, cs["heat_sinks_destroyed"])
+    # (the sinks of a location lost in the episode are in *pending* as hit:
+    # doomed in Java, not destroyed, ``damagedHeatSinks`` / the breached count
+    # do not show them yet, Mek.java:2334-2343, ObservationBuilder
+    # ``breachedSinksAndJets``)
+    eq("heat sinks breached", unit.heat_sinks_breached + n_hit_breached,
+       cs["heat_sinks_breached"])
+    eq("heat sinks destroyed", unit.heat_sinks_destroyed - n_hit, cs["heat_sinks_destroyed"])
     eq("heat capacity", unit.heat_capacity
        + (n_hit - n_hit_breached) * unit.template.heat_sink_capacity, cs["heat_capacity"])
     eq("jump jets breached", sum(unit.breached_jets.values()), cs["jump_jets_breached"])
@@ -1284,8 +1292,32 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
     # water the unit stands in)
     if not lost and not any(n == "Jump Jet" for _loc, n in pending):
         eq("jump MP", unit.jump_mp, java["mp_jump"])
-    # a side torso lost in the episode is doomed in Java (isLocationBad
-    # false until applyDamage): Mek.isCrippled does not count it yet
-    if not lost & {"LT", "RT"}:
-        eq("crippled", unit.is_crippled(), java["crippled"])
+    # Java's isCrippled at the observation: a side torso lost this phase is
+    # doomed, not bad, and the weapons hit this phase are not destroyed yet
+    # (``crippled_before_apply``; the same as ``Unit.is_crippled`` once the
+    # marks are applied)
+    eq("crippled", crippled_before_apply(unit), java["crippled"])
     return out
+
+
+def crippled_before_apply(unit) -> bool:
+    """Java ``Mek.isCrippled`` (Mek.java:6948-7009) of *unit* while the damage
+    of the phase is not applied (``Entity.applyDamage``, Entity.java:8349-8376;
+    the sim's marks ``locs_lost_this_phase`` / ``weapons_hit_this_phase``):
+    a location lost this phase is ARMOR_DOOMED, so ``isLocationBad`` is false
+    for it (the side-torso clauses do not fire), and its mounts and the mounts
+    a critical hit took this phase are hit, not destroyed, so
+    ``Mounted.isCrippled`` (Mounted.java:1523-1534) does not rule them out of
+    ``hasViableWeapons``. The internal-damage clauses read a doomed location's
+    -2 as damaged, as the sim's 0. With no marks standing it is
+    ``Unit.is_crippled``. Comparator only: ``Unit.is_crippled`` reads the
+    applied state (docs/TODO.md T-708)."""
+    import copy
+    if not unit.locs_lost_this_phase and not unit.weapons_hit_this_phase:
+        return unit.is_crippled()
+    u = copy.deepcopy(unit)
+    for loc in u.locs_lost_this_phase:
+        u.loc_destroyed[loc] = False
+    for i in u.weapons_hit_this_phase:
+        u.weapon_destroyed[i] = False
+    return u.is_crippled()

@@ -32,6 +32,7 @@ on Java's dice.  Entry: docs/experiments/2026-11-29-hull-breach.md.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -287,21 +288,27 @@ class TestControls:
         assert LOC_NAMES[Location.CT] == "CT"
 
 
-#: rule -> the states each pre-merge rule moves on the slice, by kind
-OLD_RULE_STATES = {"water": {"fire": 27}, "jump_water": {}, "fire_control": {"fire": 1}}
+#: rule -> the states each pre-merge rule moves on the slice: by kind, and
+#: which ones (sha256 of the sorted state ids, one per line). No jump-into-water
+#: control: the slice has no move state, so that rule cannot move it. The
+#: pre-merge fire control moves one state here, through its heat tolerance
+#: alone (T-212; the valuation, pooled-ammunition, loadAmmo and spot rules move
+#: none: the breached attackers' plans are rarely heat- or ammunition-bound)
+OLD_RULE_STATES = {
+    "water": ({"fire": 27}, "6905809b62c350e9a09d47e0a4f3dd29f42b7ee01dea4f197e3d9683be5ca92a"),
+    "fire_control": ({"fire": 1}, "52ed89e03943228f3a1c3d1f713d13f7c56218f639dab518db905fa63355ca5e"),
+}
+#: the one state the pre-merge fire control moves
+FIRE_CONTROL_STATE = "fire:topup/downtown_preta_hbk_s2_5.json.gz:12:0"
 
 
 def _old_rule(monkeypatch, rule: str) -> None:
     """The pre-merge Java's rule *rule* (T-208), as a seeded error: ``water``
-    no +1 for the depth-1 water a mek stands in (T-210); ``jump_water`` a jump
-    into water on the walking table (T-211); ``fire_control`` the pre-merge
-    fire control (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``)."""
-    from megamek_gym.sim import firing, game_movement, movement, princess_paths
+    no +1 for the depth-1 water a mek stands in (T-210); ``fire_control`` the
+    pre-merge fire control (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``)."""
+    from megamek_gym.sim import firing
     if rule == "water":
         monkeypatch.setattr(firing, "water_cover_plus", lambda *a, **k: False)
-    elif rule == "jump_water":
-        for mod in (movement, game_movement, princess_paths):
-            monkeypatch.setattr(mod, "jump_water_psr_modifier", movement.water_psr_modifier)
     else:
         from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL, pre_merge_fire_control
         pre_merge_fire_control(monkeypatch, *PRE_MERGE_FIRE_CONTROL)
@@ -311,9 +318,14 @@ def _old_rule(monkeypatch, rule: str) -> None:
 def test_the_old_rule_differs_on_the_record(monkeypatch, rule, want):
     """Seeded-error control: each pre-merge rule the slice was once replayed
     under (``pre_merge``'s switches, removed with the re-collection on the
-    merged Java, T-208 P3) moves states of the record; exact counts."""
+    merged Java, T-208 P3) moves states of the record; exact counts and the
+    states themselves."""
+    counts, digest = want
     _old_rule(monkeypatch, rule)
     exp = _expected()["states"]
-    got = Counter(C.state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if C.summarize_state(st) != exp[C.state_id(st)])
-    assert dict(got) == want, got
+    ids = sorted(C.state_id(st) for st in _fixture()["states"]
+                 if C.summarize_state(st) != exp[C.state_id(st)])
+    assert dict(Counter(i.split(":")[0] for i in ids)) == counts, ids
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest, ids
+    if rule == "fire_control":
+        assert ids == [FIRE_CONTROL_STATE]

@@ -64,9 +64,7 @@ def megamek_branch(megamek_dir: Path) -> str:
 
 
 def default_root(megamek_dir: Path) -> Path:
-    main = Path("/home/jhyde/projects/megamek-gym")
-    base = main if main.is_dir() else REPO
-    return base / "runs" / "java_corpus" / megamek_head(megamek_dir)
+    return C.main_checkout(REPO) / "runs" / "java_corpus" / megamek_head(megamek_dir)
 
 
 # ---------------------------------------------------------------------------

@@ -50,8 +50,22 @@ if TYPE_CHECKING:
 
 FIXTURE = REPO / "tests" / "data" / "building_states.json.gz"
 CORPUS = "6463b6e96d"     # the megamek commit of the corpus (T-208 P3; 4df46c5cb8 before)
-_MAIN = Path("/home/jhyde/projects/megamek-gym")
-_RUNS = (_MAIN if _MAIN.is_dir() else REPO) / "runs"
+
+
+def _main_checkout() -> Path:
+    """The main checkout (this repository outside a worktree), whose ``runs/``
+    holds the raw corpus (as ``corpus.main_checkout``, without its imports)."""
+    import subprocess
+    try:
+        common = subprocess.run(["git", "-C", str(REPO), "rev-parse", "--path-format=absolute",
+                                 "--git-common-dir"], capture_output=True, text=True,
+                                timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        common = ""
+    return Path(common).parent if common else REPO
+
+
+_RUNS = _main_checkout() / "runs"
 RAW = _RUNS / "java_corpus" / CORPUS / "raw"
 SETS = ("skid", "topup")
 DOWNTOWN = "Map Set 6/16x17 City (Downtown)"

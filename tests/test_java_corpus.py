@@ -34,6 +34,7 @@ comparator must report it.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from functools import lru_cache
@@ -395,8 +396,13 @@ class TestControls:
         assert n_diff() == len(states) > base
 
 
-#: rule -> the states each pre-merge rule moves on the slice, by kind
-OLD_RULE_STATES = {"water": {"fire": 24}, "jump_water": {"move": 79}, "fire_control": {"fire": 34}}
+#: rule -> the states each pre-merge rule moves on the slice: by kind, and
+#: which ones (sha256 of the sorted state ids, one per line)
+OLD_RULE_STATES = {
+    "water": ({"fire": 24}, "80a01a5781c7fe2a6f7c38fc360a71c5af68364c46ce0e36ca1c918365acf816"),
+    "jump_water": ({"move": 79}, "caa7583079cb7ac30089c9d3d3ea7bd34b319dcb70a42d5145692aeb15406326"),
+    "fire_control": ({"fire": 34}, "a802ac2738d462e11f6b8f736482947fe5387e62d0433cfd09618e3429171619"),
+}
 
 
 def _old_rule(monkeypatch, rule: str) -> None:
@@ -419,9 +425,12 @@ def _old_rule(monkeypatch, rule: str) -> None:
 def test_the_old_rule_differs_on_the_record(monkeypatch, rule, want):
     """Seeded-error control: each pre-merge rule the slice was once replayed
     under (``pre_merge``'s switches, removed with the re-collection on the
-    merged Java, T-208 P3) moves states of the record; exact counts."""
+    merged Java, T-208 P3) moves states of the record; exact counts and the
+    states themselves."""
+    counts, digest = want
     _old_rule(monkeypatch, rule)
     exp = _expected()["states"]
-    got = Counter(state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if summarize_state(st) != exp[state_id(st)])
-    assert dict(got) == want, got
+    ids = sorted(state_id(st) for st in _fixture()["states"]
+                 if summarize_state(st) != exp[state_id(st)])
+    assert dict(Counter(i.split(":")[0] for i in ids)) == counts, ids
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest, ids

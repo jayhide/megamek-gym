@@ -26,7 +26,8 @@ from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 from megamek_gym.sim.movement import skid_checks
-from tools.validation.skid_unit_states import FIXTURE, SKID_KINDS, SKID_TRIGGER, load_fixture
+from tools.validation.skid_unit_states import (FIXTURE, SKID_KINDS, SKID_TRIGGER, fixture_megamek,
+                                               load_fixture)
 from tools.validation.building_states import apply_state
 from megamek_gym.sim.elevation import unit_elevation
 
@@ -323,10 +324,34 @@ def _skid_stays_on_board(rec) -> bool:
 
 
 #: Moves of the megamek 6463b6e96d collection whose replay does not finish on
-#: Java's dice, not yet classified (docs/TODO.md T-705)
-KNOWN = {"bf2:Locust-Locust:55:7": "the replay runs out of Java's dice (the game ended)",
-         "dt:Jenner-Preta:14:1": "the replay runs out of Java's dice",
-         "dt:Locust-Locust:34:11": "a 2d6 die where Java rolled the fall direction"}
+#: Java's dice, not yet classified (docs/TODO.md T-705): each one's own failure
+#: (exception type, message) and the sim function that draws the die
+KNOWN = {
+    "bf2:Locust-Locust:55:7": (IndexError, "ReplayRng exhausted: consumed all 11 rolls",
+                               "roll_melee_hit_location"),
+    "dt:Jenner-Preta:14:1": (IndexError, "ReplayRng exhausted: consumed all 27 rolls",
+                             "_d6x2"),
+    "dt:Locust-Locust:34:11": (AssertionError, "a 2d6 die where Java rolled the fall direction",
+                               "d6"),
+}
+
+
+def _known_failure(rec, megamek_dir):
+    """The failure of a KNOWN record's replay: (exception type, message, name
+    of the innermost sim function), None when it replays."""
+    try:
+        check(rec, megamek_dir)
+    except (IndexError, AssertionError) as e:
+        tb = e.__traceback__
+        frames = []
+        while tb is not None:
+            frames.append(tb.tb_frame.f_code)
+            tb = tb.tb_next
+        sim = [c.co_name for c in frames if "megamek_gym" in c.co_filename
+               and not c.co_filename.endswith("replay_rng.py") and c.co_name != "<genexpr>"]
+        # the message's first line (pytest rewrites an assert's message below it)
+        return type(e), str(e).splitlines()[0], sim[-1] if sim else None
+    return None
 
 
 def _skip_reason(rec, megamek_dir):
@@ -369,8 +394,9 @@ class TestAgainstJava:
                 n[f"skipped: {why}"] += 1
                 continue
             if r["id"] in KNOWN:
-                with pytest.raises((IndexError, AssertionError)):
-                    check(r, megamek_dir)
+                got = _known_failure(r, megamek_dir)
+                if got != KNOWN[r["id"]]:
+                    bad.append((r["id"], "known", got))
                 n["known: T-705"] += 1
                 continue
             kind, diffs = check(r, megamek_dir)
@@ -405,6 +431,7 @@ class TestAgainstJava:
         rolls (69 made), 103 charges (31 hits)."""
         _, recs = java_moves
         assert len(recs) == 172
+        assert fixture_megamek() == "6463b6e96d"
         kinds = Counter((p["attack_type"], p["hit"]) for r in recs for p in _java_rolls(r))
         assert kinds == {("skid_avoid", True): 69, ("skid_avoid", False): 19,
                          ("skid_charge", True): 31, ("skid_charge", False): 72}
