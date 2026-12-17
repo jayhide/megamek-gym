@@ -320,6 +320,25 @@ unmeasured. Hence:
   so its verdict stands on its own, but a different ranking cannot be ruled out); the S file's readings pooled with
   the 1M screen's (they are not: S carries its own `ctl` per cell).
 
+## Confirmation file (written after the 1M screen's decision, before any 3M run)
+
+The rule's literal outcome is **nc** (step 4, the only arm through step 2). `grace` failed step 2 on one seed of one
+cell by one game (Hunchback 9401: s 5.1 %, 51 of 1,000 games, limit 5 %) with the larger mean Δ(W − L) on the hiding
+cells, and by the tie rule it would have ranked first had it passed. The step-2 limit cannot tell 5.1 % from 5.0 %, so the
+director adds `grace` to the `nc` file as a **secondary arm**: `configs/queue_hiding_next_1217_nc_grace.yaml`
+(`99zg-hiding-confirm-nc-grace.yaml`), `ctl` / `nc` / `grace` × four cells × seeds 9405 / 9406 at 3M, 24 runs + 48
+evals, about 125 lane-h, 17 h wall (the `nc` file alone: 84 lane-h, 12 h). This is a choice made after reading the
+screen, not part of the rule. It changes neither the screen's verdict nor how `nc` is judged.
+
+Reading, fixed before the launch:
+
+1. `nc` against `ctl` exactly as step 4 says (the 12-09 rule, the Trebuchet guard on pooled 5,000-game readings).
+2. `grace` against `ctl` by the same rule, the same limits, no allowance for the near miss.
+3. If both hold, the one with the higher mean Δ(W − L) over UrbanMech, Hunchback and Trebuchet is proposed for the
+   recipe; within one standard error (step 4's formula) it is `grace`, as the screen's tie rule ranks them. If one
+   holds, that one; if neither, step 5.
+4. The 3M runs alone decide; the 1M screen's games are not pooled in.
+
 ## Runs
 
 - 2026-12-17 09:30 UTC: master `b08f455` deployed after D-028 drained (no cell "hurts", so the files keep known reply);

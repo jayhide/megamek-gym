@@ -7,13 +7,15 @@ the rule leads to at most one of these files, all at the recipe's 3M steps on fr
 - ``grace`` / ``fade``: step 4 chose that arm: it and ``ctl`` on the four cells x two seeds, plus the constant
   charge ``nc`` on the Trebuchet (two seeds).
 - ``nc``: step 4 chose the constant charge: it and ``ctl`` on the four cells x two seeds.
+- ``nc_grace``: the ``nc`` file plus ``grace`` on the four cells, added after the screen was read (grace missed
+  step 2 by one game in 1,000); the dispatched file. Entry, "Confirmation file".
 
 Branch N (moot) and step 5 (no arm) need no file. Every config is the screen's config of the cell and arm
 (``hiding_screen_configs.arm_config``, the reply block of the screen's queue header) with only the length (3M),
 the training seed and the run name changed; the fade's schedule keys are fractions of training and so scale with
 the length as they stand. One config set (4 cells x 4 arms x 2 seeds) serves every file.
 
-    hiding_next_configs.py              # write configs/hiding_next_1217/ + the four queue files
+    hiding_next_configs.py              # write configs/hiding_next_1217/ + the queue files
     hiding_next_configs.py --check      # exit 1 unless the files on disk are what it would write
     hiding_next_configs.py --estimate   # lane-hours and wall time of each file (8 lanes, measured rates)
 """
@@ -54,12 +56,15 @@ FILES = {
              [(c, a) for c in CELLS for a in (("ctl", "fade", "nc") if c == "treb" else ("ctl", "fade"))]),
     "nc": ("99zg-hiding-confirm-nc.yaml",
            [(c, a) for c in CELLS for a in ("ctl", "nc")]),
+    "nc_grace": ("99zg-hiding-confirm-nc-grace.yaml",
+                 [(c, a) for c in CELLS for a in ("ctl", "nc", "grace")]),
 }
 WHAT = {
     "s3m": "step 1 branch S: the two hiding cells x the four arms x two seeds",
     "grace": "step 4 chose grace: grace and ctl on the four cells x two seeds, plus nc on the Trebuchet",
     "fade": "step 4 chose fade: fade and ctl on the four cells x two seeds, plus nc on the Trebuchet",
     "nc": "step 4 chose nc: nc and ctl on the four cells x two seeds",
+    "nc_grace": "step 4 chose nc; grace (missed step 2 by one game) as a secondary arm: four cells x two seeds",
 }
 
 #: Box wall hours per 1M steps of one run, start-up included, 8 lanes busy (measured on the screen's own runs,
