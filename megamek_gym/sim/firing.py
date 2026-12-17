@@ -39,7 +39,10 @@ def d6(n: int = 1, rng: random.Random | None = None) -> int:
 def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
     """TMM based on number of hexes moved (+ jump bonus).
 
-    Java adds +1 TMM when the target jumped (Compute.java:3056).
+    Java ``Compute.getTargetMovementModifier``, Total Warfare branch
+    (Compute.java:3243-3255): 0-2 hexes 0, 3-4 1, 5-6 2, 7-9 3, 10-17 4,
+    18-24 5, 25+ 6; +1 when the target jumped (:3262-3263). No supported unit
+    moves 18 hexes (the 18-24 / 25+ rows were missing until T-073).
     """
     if hexes_moved <= 2:
         tmm = 0
@@ -49,8 +52,12 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
         tmm = 2
     elif hexes_moved <= 9:
         tmm = 3
-    else:
+    elif hexes_moved <= 17:
         tmm = 4
+    elif hexes_moved <= 24:
+        tmm = 5
+    else:
+        tmm = 6
     if is_jump:
         tmm += 1
     return tmm
