@@ -48,8 +48,8 @@ Movement
   facing, MP used, hexes moved, elevation (``elevation.move_end_elevation``), prone
   (``obs_los.move_ends_prone``), and the movement type and movement heat the reply blocks'
   ghost gives the move (``reply._ghost``; its fire plan is heat-constrained by it) against
-  ``heat.movement_heat`` of the played unit. The ghost misses the stand-up's heat and a run-MP-1
-  stand-up's run type (T-781).
+  ``heat.movement_heat`` of the played unit. Equal (the ghost's stand-up heat and run-MP-1
+  stand-up type, T-781, fixed on branch ``t780-reply-damage``).
 * ``success_prob``: the RL list's ``success_probability`` against Princess's ``psr_raw`` for the
   same path (end hex, facing, steps, gear, MP, jump, prone, bridge climb flags): equal but on
   paths into water, where she forgives each water-entry roll (T-334, PathRanker.java:576-584).
@@ -64,9 +64,10 @@ Expected damage and to-hit
   count and the declaration drops (Compute.java:2457, 2611 ``isFiringFromArmAlready``).
 * ``expected_damage``: ``ExpectedDamageReward`` on the firing report against the reply blocks'
   ``reply.expected_damage`` for the same attacker and target: they differ by the damage per hit
-  only -- a cluster rack whole in the reward (the observation's ``damage``: rack x per-missile
-  damage) and one missile in the reply blocks; a variable-damage weapon at its range in the
-  reply blocks only (T-780).
+  only, the reward's static convention (D-031: the observation's ``damage``, a cluster rack
+  whole, a variable-damage weapon at short range) against the reply blocks' expected damage on
+  a hit (a rack's expected cluster hits x per-missile damage, the variable-damage weapon at its
+  range; T-780 fixed the reply side, which counted one missile).
 
 Covered elsewhere, not repeated: compiled against Python pathfinder (tests/test_pathfind_ext.py,
 test_pathfind_moves.py, test_pathfind_exhaustive.py, game_hash); the eager, cached and lazy LOS
@@ -95,7 +96,7 @@ import pytest
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import ExpectedDamageReward, hit_probability
 from megamek_gym.sim import elevation, firing, game_combat, heat, los as L, movement, obs_los
-from megamek_gym.sim import princess, princess_paths, reply
+from megamek_gym.sim import princess, princess_hold, princess_paths, reply
 from megamek_gym.sim.unit import Location, weapon_damage_at_range
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -462,20 +463,7 @@ def _end_state_classes(unit, m, exp: dict, got: dict) -> list[str]:
         # a get-up that cannot succeed (obs_los.move_ends_prone): offered, rolled and failed as
         # Java's server would, the unit lies where it lay and its turns never happen
         return ["get-up cannot succeed: " + k for k in bad]
-    out = []
-    for k in bad:
-        if (k == "heat" and unit.prone and not exp["prone"] and exp["type"] == got["type"]
-                and got["heat"] == exp["heat"] + 1):
-            # the stand-up attempt's +1 (heat.movement_heat: Unit.standup_attempts;
-            # MovePathHandler.java:3133), which the ghost does not carry (T-781)
-            out.append("T-781 ghost: stand-up heat")
-        elif k in ("type", "heat") and unit.prone and unit.run_mp == 1 and got["type"] == "run":
-            # a mek with run MP 1 stands up as a run (MoveStep.java:2717-2721,
-            # game_movement._stand_movement_type); the ghost types the move by walk MP (T-781)
-            out.append("T-781 ghost: run-MP-1 stand-up " + k)
-        else:
-            out.append("other: " + k)
-    return out
+    return ["other: " + k for k in bad]
 
 
 def _fire_cover_plus(a, d, b, t) -> bool:
@@ -700,8 +688,10 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
     """Why the reward's ``r`` and the reply blocks' ``p`` differ, term by term (no tolerance):
     each side's terms, P(hit) x damage per weapon, summed in that side's own order, must give
     its value exactly; then the weapons and to-hit numbers must be the same, and a term may
-    differ only by the damage per hit -- the reward's (the observation's ``damage``, a cluster
-    rack whole) against the reply blocks' (one missile; a variable-damage weapon at its range).
+    differ only by the damage per hit -- the reward's static damage (the observation's
+    ``damage``: a cluster rack whole, a variable-damage weapon at short range; D-031) against the
+    reply blocks' expected damage on a hit (expected cluster hits x per-missile damage, written
+    out here from ``princess_hold.expected_cluster_hits``; the variable-damage weapon at range).
     Equal terms in another order: the floating-point sum's order alone."""
     dist = c.board.hex_distance(a.x, a.y, d.x, d.y)
     weapons = a.template.weapons
@@ -715,7 +705,9 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
     for wi in firing.select_weapons_under_heat(a, d, c.board, c.los_table):
         tn = firing.compute_to_hit(a, d, weapons[wi], c.board, c.los_table)
         if tn is not None:
-            pt[wi] = (tn, weapon_damage_at_range(weapons[wi], dist))
+            w = weapons[wi]
+            pt[wi] = (tn, princess_hold.expected_cluster_hits(w.cluster_size) * w.damage
+                      if w.is_cluster else weapon_damage_at_range(w, dist))
 
     def total(terms):
         s = 0.0
@@ -733,7 +725,7 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
             causes.add("cluster rack" if weapons[wi].is_cluster else "variable damage")
     if not causes:
         return "summation order"
-    return "T-780 " + " + ".join(sorted(causes))
+    return "D-031 reward static damage: " + " + ".join(sorted(causes))
 
 
 PAIRS = {
@@ -781,14 +773,12 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
                            'n defensive cover': 793,
                            'n los': 1081,
                            'n offensive cover': 793},
-              'rl_end_state': {'T-781 ghost: run-MP-1 stand-up heat': 1,
-                               'T-781 ghost: run-MP-1 stand-up type': 1,
-                               'n': 1081},
-              'princess_end_state': {'T-781 ghost: stand-up heat': 16, 'n': 681},
+              'rl_end_state': {'n': 1081},
+              'princess_end_state': {'n': 681},
               'success_prob': {'n': 20358},
               'end_states': {'n': 60},
               'to_hit': {'n': 313, 'prone: second arm': 23},
-              'expected_damage': {'T-780 cluster rack': 23, 'n': 113}},
+              'expected_damage': {'D-031 reward static damage: cluster rack': 23, 'n': 113}},
  'desert': {'table_standing': {'n': 1000},
             'los_only': {'n': 1000},
             'java_los': {'n': 1210},
@@ -802,7 +792,7 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
             'success_prob': {'n': 16781},
             'end_states': {'n': 72},
             'to_hit': {'n': 239, 'prone: second arm': 12},
-            'expected_damage': {'T-780 cluster rack': 20, 'n': 84}},
+            'expected_damage': {'D-031 reward static damage: cluster rack': 20, 'n': 84}},
  'bf2': {'table_standing': {'n': 1000},
          'los_only': {'n': 1000},
          'java_los': {'n': 1104},
@@ -815,15 +805,12 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
                       'n offensive cover': 597,
                       'obs_los_rule/prone: defensive cover': 14,
                       'obs_los_rule/water: defensive cover': 26},
-         'rl_end_state': {'T-781 ghost: run-MP-1 stand-up heat': 2,
-                          'T-781 ghost: run-MP-1 stand-up type': 2,
-                          'T-781 ghost: stand-up heat': 65,
-                          'n': 678},
-         'princess_end_state': {'T-781 ghost: stand-up heat': 26, 'n': 582},
+         'rl_end_state': {'n': 678},
+         'princess_end_state': {'n': 582},
          'success_prob': {'T-334 water forgiveness': 47, 'n': 16616},
          'end_states': {'n': 64},
          'to_hit': {'n': 325, 'prone: second arm': 23},
-         'expected_damage': {'T-780 cluster rack': 22, 'n': 131}}}
+         'expected_damage': {'D-031 reward static damage: cluster rack': 22, 'n': 131}}}
 
 # ---------------------------------------------------------------------------
 # City (Downtown): its move list and execution from streets and roofs are being replaced
@@ -843,12 +830,12 @@ DOWNTOWN: dict = {'table_standing': {'n': 1000},
  'success_prob': {'n': 14317},
  'end_states': {'n': 92},
  'to_hit': {'n': 115, 'prone: second arm': 7},
- 'expected_damage': {'T-780 cluster rack': 7, 'n': 49}}
+ 'expected_damage': {'D-031 reward static damage: cluster rack': 7, 'n': 49}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
 KNOWN_CAUSES = ("T-023 divided line", "obs_los_rule/", "T-007/", "java floor table",
-                "T-781 ghost", "get-up cannot succeed", "T-334 water forgiveness",
-                "prone: second arm", "T-780 ", "summation order")
+                "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
+                "D-031 reward static damage: ", "summation order")
 
 
 def _differences(got: dict) -> dict:

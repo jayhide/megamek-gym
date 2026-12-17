@@ -76,8 +76,6 @@ Test gaps first (user, 2026-12-16), in this order.
 
 ### Trainer and eval
 
-- **T-780** Expected damage of a cluster rack: `ExpectedDamageReward` counts the whole rack (LRM 15 = 15), the reply blocks' `reply.expected_damage` one missile (1), a variable-damage weapon at range only in the reply blocks; ~1/5 of fire plans, ~10 points apart. Java prices 7-row cluster hits (WeaponFireInfo.java:640-655). *Next:* one convention (expected hits x per-missile, at range) for both, ~2 h. [entry](experiments/2026-12-16-t098-self-consistency.md)
-- **T-781** Reply-block ghost of a prone unit's get-up: `reply._ghost` misses the stand-up's +1 heat (MovePathHandler.java:3133) and a run-MP-1 get-up's run type (MoveStep.java:2717-2721), which the played move has: BF2 65 of 678 RL moves. Fire-plan heat / attacker modifier of the optional reply blocks. *Next:* ghost from `_stand_movement_type` + stand-up heat, ~1 h. [entry](experiments/2026-12-16-t098-self-consistency.md)
 - **T-237** `SimEnv.reset(seed=k)` seeds dice and deployment alike: start hex and round-1 initiative read the same MT words (RL initiative wins 0.30-0.70 by start quartile). Hits every game seeded so: a stream eval's first, loss_anatomy / weapon_loss / mirror_draw_diagnosis and the other `reset(seed=)` tools, all game_hash.py cells; not outcome_parity (fixed starts). *Next:* `reset(seed)` derives streams as `seed_streams`, with a batched pin re-record. [training.md](training.md#evaluation)
 - **T-238** `reset(seed=k)` seeds `_pred_correct_rng` with k + 7919: episode k's dose stream is the dice stream of episode k + 7919 (a `predicted_reply_correct_prob` diagnostic past 7,919 episodes). *Next:* fold into T-237's fix (a derived stream), no re-record of its own.
 
