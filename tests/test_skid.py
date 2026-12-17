@@ -25,7 +25,7 @@ from megamek_gym.sim.movement import (
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import java_armor as java_armor_of, reconstruct_unit
-from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, load_fixture
+from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, fixture_megamek, load_fixture
 
 LOCUST = "Locust LCT-1V"
 
@@ -129,15 +129,6 @@ def java_moves(request):
     return megamek_dir, load_fixture()
 
 
-@pytest.fixture
-def _pre_merge_java_TestAgainstJava(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's basement table
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_basement
-    pre_merge_basement(monkeypatch)
-
-
-@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestAgainstJava:
     """416 Java moves with a skid check (570 checks, 75 moves with a failed
     one), six units, both paved boards."""
@@ -145,8 +136,9 @@ class TestAgainstJava:
     def test_fixture(self, java_moves):
         _, recs = java_moves
         checks = [p for r in recs for p in r["psrs"] if p["trigger"] == SKID_TRIGGER]
-        assert len(recs) == 416 and len(checks) == 570
-        assert sum(not p["passed"] for p in checks) == 75
+        assert len(recs) == 452 and len(checks) == 643
+        assert fixture_megamek() == "6463b6e96d"
+        assert sum(not p["passed"] for p in checks) == 69
         assert {r["unit"].split()[0] for r in recs} == {
             "Locust", "Jenner", "Trebuchet", "Preta", "Hunchback", "UrbanMech"}
 
@@ -181,7 +173,7 @@ class TestAgainstJava:
                                         m["backward_mask"], base, me.prone) == \
                     m["success_probability"], r["id"]
                 n += 1
-        assert n == 416
+        assert n == 452
 
     def test_moves_replayed_on_javas_dice(self, java_moves):
         """Every move, on Java's path and dice: hex, facing, prone, armor and
@@ -193,16 +185,17 @@ class TestAgainstJava:
         had left the board, and the last move of a game cut at the round cap
         (the terminal observation carries no unit).
 
-        A skid into a building (buildings step B2): this record has no
-        basement roll (megamek before the building fields), so the move is
-        checked through its twin in the building-fields collection -- the
-        same game and seed, the same unit state and skid dice --, which
+        A skid into a building (buildings step B2): the move is checked
+        through its twin in the building collection -- the same game and
+        seed, the same unit state and skid dice --, which
         ``tests/test_buildings_inside.py`` replays with the basement roll and
         the basement falls (``_building_twin``). A unit whose rear centre torso armor the fall took and which
         then skids into water is gone in Java: a hull breach by exposure when
         its move is over (MovePathHandler.java:1076), which the sim has too
         since 2026-11-29 (until then this case was pinned as a difference:
-        the sim kept the unit)."""
+        the sim kept the unit); the collection on megamek 6463b6e96d has no
+        such move (coverage lost, the branch stays). A skid that meets the
+        other unit is ``tests/test_skid_unit.py``'s."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
@@ -212,6 +205,10 @@ class TestAgainstJava:
                 continue
             if r["other"] is None:
                 n["skipped: alone"] += 1
+                continue
+            if r.get("skid_unit"):
+                # the skid met the other unit (tests/test_skid_unit.py)
+                n["skipped: into the other unit"] += 1
                 continue
             if r["truncated"]:
                 n["skipped: round cap"] += 1
@@ -258,12 +255,12 @@ class TestAgainstJava:
             n[f"exact: {stop}"] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "skipped: critical roll": 6, "skipped: alone": 7, "skipped: round cap": 12,
-            "exact: no skid": 326, "exact: distance": 33, "exact: terrain": 6,
-            "exact: water": 6, "pushed off the board": 10,
-            "into a building: its twin replays exactly": 6,
-            "into a building: its twin left out (several skid lines)": 2,
-            "java breach in water": 2,
+            "skipped: critical roll": 6, "skipped: alone": 1, "skipped: round cap": 10,
+            "skipped: into the other unit": 1,
+            "exact: no skid": 372, "exact: distance": 33, "exact: terrain": 1,
+            "exact: water": 6, "pushed off the board": 9,
+            "into a building: its twin replays exactly": 10,
+            "into a building: its twin left out (several skid lines)": 3,
         }, dict(n)
 
 
@@ -437,6 +434,63 @@ class TestRule:
         assert sum(sum(a) for a in u.armor) == hp - 4
         assert (u.movement_type, u.mp_used, u.moved_hexes) == ("skid", u.run_mp, 3)
         assert g.rng.remaining == 0
+
+    @staticmethod
+    def _deck_skid(bridge_elev, dice):
+        """A Locust running north-east over a bridge deck at *bridge_elev*
+        over depth-1 water at (2, 6), turning on the deck after 2 hexes."""
+        deck = HexData(0, Terrain.WATER, depth=1, bridge_cf=40, bridge_elev=bridge_elev,
+                       bridge_exits=(1 << 1) | (1 << 4))
+        b = _flat_board(paved=[(1, 6), (0, 7)], width=16, height=17,
+                        extra={(2, 6): deck})
+        g = Game(rl_unit_name=LOCUST, opponent_unit_names=LOCUST, board=b,
+                 rl_start=(0, 7), opp_starts=(12, 12))
+        g.reset(seed=1)
+        u = g.rl_unit
+        u.facing = 1                                   # north-east, along the deck
+        move = {"dest_x": 2, "dest_y": 5, "facing": 0, "mp_used": 9,
+                "hexes_moved": 3, "success_probability": 0.9,
+                "path": ((1, 6), (2, 6), (2, 5))}
+        hp = sum(sum(a) for a in u.armor)
+        g.rng = ReplayRng(dice)
+        info = g._execute_move(u, [move], 0, (12, 12))
+        assert g.rng.remaining == 0
+        return info, u, hp - sum(sum(a) for a in u.armor)
+
+    def test_skid_fall_on_a_bridge_deck_over_water(self):
+        """The failed roll's fall in place starts at ``lastElevation``
+        (MovePathHandler.java:3747-3752) and its height runs to the floor of
+        the hex (TWGameManager.java:9672-9676): elevation + water depth. On
+        BattleForce 2's deck (2, 6), at the water's surface over depth-1
+        water, the height is 1: a Locust takes round(20 / 10) x (1 + 1) = 4,
+        not the 2 of a fall at height 0 (T-705, record
+        ``bf2:Locust-Locust:55:7`` of ``test_skid_unit``). The pilot's roll
+        takes fallHeight - 1 under Total Warfare (TWGameManager.java:
+        25281-25284, TWRulesPilot.java:107): +0 at height 1 as at height 0,
+        so on this deck no roll tells the two heights apart; a roll of
+        exactly the target (4) passes, as it would not with +1."""
+        # the turn on the deck after 2 hexes fails (1+1); fall direction; fall
+        # hit (3+4); pilot (2+2); one skid hex x 1 damage (3+4)
+        info, u, lost = self._deck_skid(0, [1, 1, 0, 3, 4, 2, 2, 3, 4])
+        assert info["skid"] and info["skid_distance"] == 1
+        assert info["fall_height"] == 1
+        assert info["fall_damage"] == 4 and info["skid_damage"] == 1 and lost == 5
+        assert (info["pilot_avoid_target"], info["pilot_avoid_roll"], info["pilot_hit"]) == (4, 4, False)
+        assert u.pilot_hits == 0
+
+    def test_skid_fall_from_a_higher_deck_raises_the_pilots_roll(self):
+        """The same skid on a deck at elevation 1 over depth-1 water (not on
+        a supported board: no Java record checks it): height 2, 3 x 2 = 6
+        damage in two hits (5 + 1), and the pilot's target 4 + (2 - 1) = 5, so
+        the roll of 4 that passes from height 0 or 1 is a pilot hit (its
+        consciousness roll 6+6 follows)."""
+        # skid roll (1+1); fall direction; two fall hits (3+4, 3+4); pilot
+        # (2+2); consciousness (6+6); one skid hex x 1 damage (3+4)
+        info, u, lost = self._deck_skid(1, [1, 1, 0, 3, 4, 3, 4, 2, 2, 6, 6, 3, 4])
+        assert info["fall_height"] == 2
+        assert info["fall_damage"] == 6 and info["skid_damage"] == 1 and lost == 7
+        assert (info["pilot_avoid_target"], info["pilot_avoid_roll"], info["pilot_hit"]) == (5, 4, True)
+        assert u.pilot_hits == 1
 
     def test_skid_movement_type_modifiers_and_heat(self):
         """MOVE_SKID: +3 as the attacker, +2 as the target on top of the

@@ -18,7 +18,9 @@ megamek main: it needs megamek branch ``rl-skid-charge-log`` (``skid_avoid`` /
     python tools/validation/skid_unit_states.py collect --out DIR --megamek-dir <megamek rl-skid-charge-log> --port 26000
     python tools/validation/skid_unit_states.py build DIR --megamek-dir <megamek> --write   # tests/data/skid_unit_states.json.gz
 
-The cells and seeds of the stored fixture are ``CELLS``.
+The cells and seeds of the stored fixture are ``CELLS``. ``collect`` records
+the megamek commit and ``build`` writes it to the fixture's ``megamek`` field
+(``--megamek`` for a collection older than the field), as ``skid_states``.
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ MAX_ROUNDS = 12
 HEX_STEPS = ("FORWARDS", "BACKWARDS")
 SKID_TRIGGER = "running & turning on pavement"
 from tests.sim_validation.reconstruct import SKID_KINDS  # noqa: E402
+from tools.validation.skid_states import megamek_head, megamek_of, write_megamek  # noqa: E402
 
 
 def _odds(tn: int) -> float:
@@ -181,7 +184,7 @@ def _play(job):
             f.write(str(e))
         return f"{board} {ua} {ub} seed {seed}: JAVA ERROR {str(e).splitlines()[0][:120]}"
     rec = {"board": BOARDS[board], "units": [UNITS[ua], UNITS[ub]], "seed": seed,
-           "starts": starts, "steps": [(s.raw_obs, s.action_taken) for s in trace.steps]}
+           "starts": starts, "megamek": megamek_head(megamek_dir), "steps": [(s.raw_obs, s.action_taken) for s in trace.steps]}
     with open(path, "wb") as f:
         pickle.dump(rec, f)
     n = sum(1 for o, _ in rec["steps"] for p in (o.get("roll_log") or {}).get("physical_attacks", [])
@@ -191,11 +194,12 @@ def _play(job):
 
 def collect(out: str, megamek_dir: str, port: int, workers: int) -> None:
     os.makedirs(out, exist_ok=True)
+    write_megamek(out, megamek_dir)
     jobs = []
     for board, ua, ub, s0, s1 in CELLS:
         for seed in range(s0, s1):
-            jobs.append((board, ua, ub, seed, port, out, megamek_dir))
-            port += 3
+            # three ports a game, cycling inside one leased block of 200
+            jobs.append((board, ua, ub, seed, port + 3 * (len(jobs) % 60), out, megamek_dir))
     with ThreadPoolExecutor(workers) as ex:
         for line in ex.map(_play, jobs):
             print(line, flush=True)
@@ -275,13 +279,16 @@ def records_of(game: dict, board=None) -> list[dict]:
     return out
 
 
-def build(src: str, write: bool, megamek_dir: str | None = None) -> list[dict]:
+def build(src: str, write: bool, megamek_dir: str | None = None,
+          megamek: str | None = None) -> list[dict]:
     from megamek_gym.sim.board import Board
     boards = {}
     records = []
+    heads = []
     for path in sorted(Path(src).glob("*.pkl")):
         with open(path, "rb") as f:
             game = pickle.load(f)
+        heads.append({"megamek": game.get("megamek")})
         board = None
         if megamek_dir:
             name = game["board"]
@@ -290,6 +297,7 @@ def build(src: str, write: bool, megamek_dir: str | None = None) -> list[dict]:
                                                / f"{name}.board")
             board = boards[name]
         records += records_of(game, board)
+    head = megamek_of(src, heads, megamek)
     kinds = {}
     for r in records:
         for p in r["roll_log"]["physical_attacks"]:
@@ -300,7 +308,8 @@ def build(src: str, write: bool, megamek_dir: str | None = None) -> list[dict]:
     if write:
         with gzip.open(FIXTURE, "wt", compresslevel=9) as f:
             json.dump({"cells": [list(c) for c in CELLS], "max_rounds": MAX_ROUNDS,
-                       "records": records}, f, separators=(",", ":"), sort_keys=True)
+                       "megamek": head, "records": records}, f, separators=(",", ":"),
+                      sort_keys=True)
         print(f"wrote {FIXTURE} ({FIXTURE.stat().st_size} bytes)")
     return records
 
@@ -308,6 +317,12 @@ def build(src: str, write: bool, megamek_dir: str | None = None) -> list[dict]:
 def load_fixture() -> list[dict]:
     with gzip.open(FIXTURE, "rt") as f:
         return json.load(f)["records"]
+
+
+def fixture_megamek() -> str:
+    """The megamek commit the stored fixture was collected on."""
+    with gzip.open(FIXTURE, "rt") as f:
+        return json.load(f)["megamek"]
 
 
 def main() -> None:
@@ -323,11 +338,13 @@ def main() -> None:
     b.add_argument("--write", action="store_true")
     b.add_argument("--megamek-dir", default=None,
                    help="board files: the records then carry Java's building state")
+    b.add_argument("--megamek", default=None,
+                   help="the megamek commit, for a collection that does not record it")
     args = ap.parse_args()
     if args.cmd == "collect":
         collect(args.out, args.megamek_dir, args.port, args.workers)
     else:
-        build(args.src, args.write, args.megamek_dir)
+        build(args.src, args.write, args.megamek_dir, args.megamek)
 
 
 if __name__ == "__main__":

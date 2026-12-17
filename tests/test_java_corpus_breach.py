@@ -2,11 +2,11 @@
 Java states (no JVM).
 
 ``tests/data/java_corpus_breach_states.json.gz`` (``java_corpus.py
-slice-breach``; megamek ``rl-building-fields`` ``4df46c5cb8``, the sets
+slice-breach``; megamek ``6463b6e96d`` (the merged Java), the sets
 ``ac10`` / ``topup`` / ``skid`` of docs/experiments/2026-11-29-bridge-fields-and-breach.md)
 holds **every** fire state of those 460 Java games whose attacker has a
-breached location at the volley (942) and every distinct unit state with a
-breached unit (644): no sampling, and the choice does not look at the sim.
+breached location at the volley (715) and every distinct unit state with a
+breached unit (587): no sampling, and the choice does not look at the sim.
 Each rebuilt unit carries Java's location statuses the way the sim's own rule
 leaves them (``reconstruct.apply_exposure``); what the sim then makes of the
 state is compared with Java, both directions, by the comparators of
@@ -19,9 +19,9 @@ state is compared with Java, both directions, by the comparators of
 
 Pinned as ``tests/test_java_corpus.py`` pins its slice: per state in
 ``tests/data/java_corpus_breach_expected.json`` and per mechanism by hand
-below.  ``F-breach`` was 1,125 entries on this slice without the rule
+below.  ``F-breach`` was 819 entries on this slice without the rule
 (``TestWithoutTheRule`` keeps that number: the rule is what closes them) and
-is 6 with it, all six the stale-input heat cases of the groundwork entry (a
+is 3 with it, all three the stale-input heat cases of the groundwork entry (a
 sink destroyed between the observation the units are rebuilt from and the
 volley).
 
@@ -52,63 +52,25 @@ pytestmark = pytest.mark.skipif(
     or not (C.REPO.parent / "megamek").exists() and not (C.REPO / "megamek").exists(),
     reason="fixture or the megamek board files are missing")
 
-@pytest.fixture(autouse=True)
-def _pre_merge_java(monkeypatch):
-    """The slice is the pre-merge Java's (T-208): replayed under that Java's
-    cover and jump-into-water rules (``tests/sim_validation/pre_merge.py``;
-    T-210, T-211; the merged rules' count: ``test_the_merged_rules_differ_on_the_record``)
-    until it is re-collected. A test's own patch of the same function stays."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch)
-
-
-def test_the_merged_rules_differ_on_the_record(monkeypatch):
-    """Under the merged Java's rules the pre-merge records differ in the fire
-    states with a mek in depth-1 water (the +1 "(water)"); exact count."""
-    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
-    merged_rules(monkeypatch)
-    pre_merge_rules(monkeypatch, cover=False, jump_water=False)   # fire control: below
-    exp = _expected()["states"]
-    got = Counter(C.state_id(st).split(":")[0] for st in _fixture()["states"]
-                  if C.summarize_state(st) != exp[C.state_id(st)])
-    assert got == {"fire": 31}, got
-
-
 # Mechanism totals on the slice with the rule (``corpus.MECHANISMS``), written
 # by hand; the per-state record cannot move them.
 PINNED: dict[str, tuple[str, int]] = {
-    # 1,125 without the rule (TestWithoutTheRule). Left: a heat sink destroyed
+    # 819 without the rule (TestWithoutTheRule). Left: a heat sink destroyed
     # between the observation the units are rebuilt from and the volley (the
     # firing report's own numbers close: capacity = total - destroyed - breached)
-    "F-breach": ("verified: comparator input older than the volley, not a breach question", 6),
-    # 218 without the rule: a plan follows its weapons and heat capacity
-    # 13 before buildings step B4 (2026-12-01): 4 plans of the roof / inside states below
-    "F-plan-follows": ("follows from the fireability / line-of-sight difference of the same state", 9),
-    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 10),
-    "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 6),
-    # 12 without the rule: 5 were "Java: Weapon out of ammo." on a weapon whose
-    # only bin is in a breached location
-    "F-other": ("unverified (to-hit of a prone attacker in water; one range reading)", 7),
-    # F-roof 2 and M-inside 4 before buildings step B4 (2026-12-01): line of sight and
-    # fire from each unit's own elevation (on the roof, inside, in a basement;
-    # firing.unit_top / los.java_los); these records carry Java's elevations and
-    # building state, and every such state is exact now. No allowance left.
-    # M-under-bridge 2 before buildings step B2 (2026-12-01): the reconstruction
-    # seats Java's elevation under the bridge and the state's line of sight
-    # agrees with Java
+    "F-breach": ("verified: comparator input older than the volley, not a breach question", 3),
+    "F-plan-follows": ("follows from the fireability / line-of-sight difference of the same state", 5),
+    "F-underwater": ("known (not ported, Compute.java:1426-1466)", 5),
     "U-other": ("unverified (jump MP of a Jenner with a destroyed jet slot, sim lower)", 1),
-    # an engine hit with a destroyed gyro: crippled upstream, HEAVY in the old
-    # Java's record (T-301 ported); the two states of one Jenner, until T-208
-    "U-crippled-upstream": ("known: old-Java record, Mek.isCrippled ported (T-301)", 2),
 }
 
 # The four classes of the groundwork entry on this slice when the units carry
 # no breach state (the sim before the rule, or a rule that did nothing)
 WITHOUT_THE_RULE = {
-    "fire | sim-only | fireability | Java can_fire false, cause not in the record": 508,
-    "fire | value | fire-control input | heat_capacity: sim higher": 465,
-    "unit | value | unit | crippled: sim False java True": 115,
-    "unit | value | unit | mp_jump: sim higher": 37,
+    "fire | sim-only | fireability | Java can_fire false, cause not in the record": 347,
+    "fire | value | fire-control input | heat_capacity: sim higher": 312,
+    "unit | value | unit | crippled: sim False java True": 130,
+    "unit | value | unit | mp_jump: sim higher": 30,
 }
 
 
@@ -135,7 +97,9 @@ def _strip(st: dict) -> dict:
         u.pop("jj_br", None)
     if st["k"] == "fire":
         for e in ("rl_entity", "opp_entity"):
-            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached"):
+            # ammo_shots: the volley's usable rounds leave a breached bin out
+            # already (``corpus.fire_units`` takes them since T-703)
+            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached", "ammo_shots"):
                 st["fr"][e].pop(k, None)
     return st
 
@@ -154,10 +118,10 @@ class TestSlice:
     def test_fixture_meta(self):
         fx = _fixture()
         meta = fx["meta"]
-        assert meta["megamek"] == "4df46c5cb8"
+        assert meta["megamek"] == "6463b6e96d"
         assert meta["sets"] == ["ac10", "skid", "topup"]
         assert all(g["forced_withdrawal"] is False for g in meta["game_meta"].values())
-        assert meta["n"] == dict(Counter(s["k"] for s in fx["states"])) == {"fire": 942, "unit": 644}
+        assert meta["n"] == dict(Counter(s["k"] for s in fx["states"])) == {"fire": 715, "unit": 587}
         ids = [C.state_id(s) for s in fx["states"]]
         assert len(ids) == len(set(ids))
         assert sorted(ids) == sorted(_expected()["states"])
@@ -189,7 +153,7 @@ class TestSlice:
         assert exp["skips"] == {}
         assert exp["totals"] == C.expected_totals(exp["states"])
 
-    def test_the_six_left_are_stale_sink_counts(self):
+    def test_the_three_left_are_stale_sink_counts(self):
         """The F-breach entries left: in each, the sim's capacity is above
         Java's by whole sinks, and the firing report's own breached-sink count
         differs from the unit observation's (a sink state newer than the
@@ -211,7 +175,7 @@ class TestSlice:
                 if "heat_sinks_total" in cs else None
             assert (e["heat_sinks_breached"] != cs["heat_sinks_breached"]
                     or (from_obs is not None and e["heat_capacity"] < from_obs)), C.state_id(st)
-        assert n == 6
+        assert n == 3
 
 
 class TestWithoutTheRule:
@@ -231,7 +195,7 @@ class TestWithoutTheRule:
                 if C.mechanism_of(key) == "F-breach":
                     got[key.split(" (")[0]] += n
         assert dict(got) == WITHOUT_THE_RULE
-        assert sum(WITHOUT_THE_RULE.values()) == 1125
+        assert sum(WITHOUT_THE_RULE.values()) == 819
 
     def test_with_the_rule_only_the_heat_cases_stay(self):
         left: Counter = Counter()
@@ -239,7 +203,7 @@ class TestWithoutTheRule:
             for key, n in rec.get("residual", {}).items():
                 if C.mechanism_of(key) == "F-breach":
                     left[key.split(" (")[0]] += n
-        assert dict(left) == {"fire | value | fire-control input | heat_capacity: sim higher": 6}
+        assert dict(left) == {"fire | value | fire-control input | heat_capacity: sim higher": 3}
 
 
 class TestReferenceEmulation:
@@ -268,7 +232,7 @@ class TestReferenceEmulation:
                 # ... and Java's own heat capacity
                 assert native.heat_capacity == u["crit_state"]["heat_capacity"], C.state_id(st)
                 n += bool(apply_breach(C.rebuild_unit(u, exposure=False), u))
-        assert n == 751                 # units with a breached location, of 1,288
+        assert n == 640                 # units with a breached location, of 1,174
 
 
 class TestControls:
@@ -300,7 +264,7 @@ class TestControls:
             return "skip" not in rec["res"] and rec["res"]["n_to_hit"] > 0
         st = self._fire_state(fires_one)
         before = C.state_record(st)["res"]
-        me = C.fire_units(st["units"], st["fr"])[0]
+        me = C.fire_units(st["units"], st["fr"], st["su"])[0]
         java = [w for w in st["fr"]["rl_weapons"] if w["weapon_name"] != "Anti-Missile System"]
         wi = next(wi for jw, wi in zip(java, me.template.weapon_fire_order)
                   if jw.get("can_fire") and not jw.get("impossible"))
@@ -326,17 +290,44 @@ class TestControls:
         assert LOC_NAMES[Location.CT] == "CT"
 
 
-def test_the_merged_fire_control_differs_on_the_record(monkeypatch):
-    """The merged Java's fire control alone (T-212 heat tolerance, T-339 plan
-    valuation and ammunition, T-340 spot; 2026-12-16-port-fire-control), the
-    pre-merge cover and jump rules kept: the fire states whose plan moves;
-    exact count."""
-    from tests.sim_validation.pre_merge import merged_rules, pre_merge_rules
-    merged_rules(monkeypatch)
-    pre_merge_rules(monkeypatch, fire_control=False)
+#: rule -> the states each pre-merge rule moves on the slice: by kind, and
+#: which ones (sha256 of the sorted state ids, one per line). No jump-into-water
+#: control: the slice has no move state, so that rule cannot move it. The
+#: pre-merge fire control moves one state here, through its heat tolerance
+#: alone (T-212; the valuation, pooled-ammunition, loadAmmo and spot rules move
+#: none: the breached attackers' plans are rarely heat- or ammunition-bound)
+OLD_RULE_STATES = {
+    "water": ({"fire": 27}, "6905809b62c350e9a09d47e0a4f3dd29f42b7ee01dea4f197e3d9683be5ca92a"),
+    "fire_control": ({"fire": 1}, "52ed89e03943228f3a1c3d1f713d13f7c56218f639dab518db905fa63355ca5e"),
+}
+#: the one state the pre-merge fire control moves
+FIRE_CONTROL_STATE = "fire:topup/downtown_preta_hbk_s2_5.json.gz:12:0"
+
+
+def _old_rule(monkeypatch, rule: str) -> None:
+    """The pre-merge Java's rule *rule* (T-208), as a seeded error: ``water``
+    no +1 for the depth-1 water a mek stands in (T-210); ``fire_control`` the
+    pre-merge fire control (T-212, T-339, T-340; ``fire_plan.PRE_MERGE_FIRE_CONTROL``)."""
+    from megamek_gym.sim import firing
+    if rule == "water":
+        monkeypatch.setattr(firing, "water_cover_plus", lambda *a, **k: False)
+    else:
+        from tests.sim_validation.fire_plan import PRE_MERGE_FIRE_CONTROL, pre_merge_fire_control
+        pre_merge_fire_control(monkeypatch, *PRE_MERGE_FIRE_CONTROL)
+
+
+@pytest.mark.parametrize("rule, want", OLD_RULE_STATES.items())
+def test_the_old_rule_differs_on_the_record(monkeypatch, rule, want):
+    """Seeded-error control: each pre-merge rule the slice was once replayed
+    under (``pre_merge``'s switches, removed with the re-collection on the
+    merged Java, T-208 P3) moves states of the record; exact counts and the
+    states themselves."""
+    counts, digest = want
+    _old_rule(monkeypatch, rule)
     exp = _expected()["states"]
     ids = sorted(C.state_id(st) for st in _fixture()["states"]
                  if C.summarize_state(st) != exp[C.state_id(st)])
-    assert Counter(i.split(":")[0] for i in ids) == {"fire": 14}, ids
-    # which states, not only how many: sha256 of the sorted ids, one per line
-    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == "1c7b4d2d93493d77f414cb8da84e3705dfc8ea1d3e072cf257f8a866a1788e3c", ids
+    assert dict(Counter(i.split(":")[0] for i in ids)) == counts, ids
+    assert hashlib.sha256("\n".join(ids).encode()).hexdigest() == digest, ids
+    if rule == "fire_control":
+        assert ids == [FIRE_CONTROL_STATE]

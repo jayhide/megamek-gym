@@ -599,27 +599,29 @@ else:
 
 
 class TestJavaBaseline:
-    """The measured baseline of B1 against Java (megamek ``4df46c5cb8``, 466
-    corpus games: ``ac10`` 160, ``topup`` 264, ``skid`` 36, ``probe`` 2,
-    ``inside`` 4): [states, states in which the sim unit reconstructed from the
+    """The measured baseline of B1 against Java (megamek ``6463b6e96d``, 875
+    corpus games: ``ac10`` 160, ``topup`` 660, ``skid`` 36, ``probe`` 7,
+    ``inside`` 4, ``water`` 8): [states, states in which the sim unit reconstructed from the
     Java state has Java's elevation] per source and state class. Exact where a
     move puts a unit (ground, water, deck, roof); never where only a skid, a
     fall, a collapse or a placement puts it (inside, basement, rubble, under
-    the bridge) -- the sim seats every unit where its hex implies. The later
+    the bridge; no state under a bridge in this collection) -- the sim seats
+    every unit where its hex implies. The later
     buildings steps raise these counts; a change here is a behaviour change.
 
-    The one roof state of the firing reports that differs: Java has the unit
+    The two roof states of the firing reports that differ: Java has the unit
     at elevation 0 and not in a building on a hex the record still shows as a
-    standing height-3 building (the hex collapsed in that phase; the record's
-    board state is the observation's)."""
+    standing building (the hex collapsed in that phase; the record's board
+    state is the observation's; checked on the one of the 4df46c5cb8
+    collection, not on these two)."""
 
     EXPECTED = {
-        "unit": {"ground": [26981, 26981], "water1": [2501, 2501], "water2+": [50, 50],
-                 "bridge-deck": [131, 131], "under-bridge": [3, 0], "roof": [384, 384],
-                 "inside": [2626, 0], "basement": [627, 0], "rubble": [14, 0]},
-        "fire": {"ground": [22415, 22415], "water1": [2483, 2483], "water2+": [44, 44],
-                 "bridge-deck": [136, 136], "under-bridge": [2, 0], "roof": [119, 118],
-                 "inside": [511, 0], "basement": [95, 0], "rubble": [15, 0]},
+        "unit": {"ground": [49444, 49444], "water1": [2325, 2325], "water2+": [63, 63],
+                 "bridge-deck": [208, 208], "under-bridge": [0, 0], "roof": [625, 625],
+                 "inside": [2799, 0], "basement": [610, 0], "rubble": [40, 0]},
+        "fire": {"ground": [41612, 41612], "water1": [2219, 2219], "water2+": [60, 60],
+                 "bridge-deck": [206, 206], "under-bridge": [0, 0], "roof": [91, 89],
+                 "inside": [682, 0], "basement": [74, 0], "rubble": [38, 0]},
     }
 
     @pytest.fixture(scope="class")
@@ -634,9 +636,10 @@ class TestJavaBaseline:
 
     def test_fixture(self, result):
         fx, _ = result
-        assert fx["megamek"] == ["4df46c5cb8"] and fx["games"] == 466
-        assert fx["sets"] == {"ac10": 160, "inside": 4, "probe": 2, "skid": 36, "topup": 264}
-        assert sum(r[-1] for r in fx["rows"]) == 59137 and len(fx["rows"]) == 1293
+        assert fx["megamek"] == ["6463b6e96d"] and fx["games"] == 875
+        assert fx["sets"] == {"ac10": 160, "inside": 4, "probe": 7, "skid": 36, "topup": 660,
+                              "water": 8}
+        assert sum(r[-1] for r in fx["rows"]) == 101096 and len(fx["rows"]) == 3152
 
     def test_agreement_by_state_class(self, result):
         _, res = result
@@ -647,7 +650,7 @@ class TestJavaBaseline:
         (Java 0), in a basement (-1 / -2), on rubble (0), under the bridge
         (-1, the sim: the deck at 0)."""
         _, res = result
-        assert sum(res["diff"].values()) == 3894
+        assert sum(res["diff"].values()) == 4245
         for (source, cls, java, sim), n in res["diff"].items():
             assert java < sim, (source, cls, java, sim)
             assert java == {"inside": 0, "rubble": 0, "roof": 0, "under-bridge": -1}.get(cls, java)

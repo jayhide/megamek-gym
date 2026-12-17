@@ -20,6 +20,8 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
+- **D-030** No-contact cost 0.1 on top of the new recipe (known reply + entropy anneal) on Desert: the cost removed the stands at 3M (old Princess), only the Trebuchet paid; never run with a reply block, on the Locust, or on the new Princess. The user prefers this to 6M (2026-12-16). *Next:* a screen of short parallel runs (none / constant / 3-round grace / faded cost), then the winner at 3M. [2026-12-09](2026-12-09-no-contact-cost.md) [2026-12-08](2026-12-08-known-reply.md) (prepared: [2026-12-17](2026-12-17-hiding-screen.md), branch `d030-hiding-screen`)
+
 
 ## Candidate
 
@@ -34,6 +36,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Firing control
 
+- **D-031** Missile damage in the reward once the agent picks weapons: the reward counts full racks (SRM 6: 12 points, 8 on an average hit); harmless while only movement is learned, it would overvalue missiles in weapon choice. *Next:* static vs expected as an A/B in the first firing-control file. [2026-12-16](2026-12-16-expected-weapon-damage.md)
 - **D-009** Powered firing search: per-state plan choice vs fixed rule: 12-rollout search could not resolve +3 (SE 4-5); decides scalar heat action vs full firing action space. *Next:* 48-rollout search + re-score, Jenner / Hunchback mirrors, 200 games, ~4-6 h workstation. [2026-11-25](2026-11-25-firing-headroom.md) [B-128](BACKLOG-archive.md#b-128) (paused, partial reading: [2026-12-15](2026-12-15-powered-firing-search.md); Jenner 140 games to go)
 
 ### Observation
@@ -43,9 +46,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Reward
 
-- **D-027** Enemy falls in the reward (user decision before learned melee trains): a fall costs its side 6-18 hp of W - L beyond its damage, own falls already charged 0.5 (10 hp), enemy falls 0; kicks mostly paid by damage within 3 rounds. *Next:* user picks mirror-or-not; then learned-melee arm with / without, 2 seeds, one light cell. [2026-12-15](2026-12-15-knockdown-value.md)
-- **D-013** No-contact cost with a k=3 grace period: nc01 solves Desert standoffs but taxes Trebuchet (-3.5 W-L pooled); approach swap shows the tax is not in the approach ([2026-12-14](2026-12-14-treb-approach-swap.md)), so Treb predicted no change. *Next:* Build contact-counter feature, then nc01+k=3 on 4 Desert cells x 2 seeds; box ~25 lane-h. [B-402](BACKLOG-archive.md#b-402)
-- **D-025** ExpectedDamageReward with expected weapon damage (cluster table, range-dependent damage): the reward reads static full-rack / short-range damage on every step. *Next:* Measure how far the per-step term moves on SRM / LRM / Snub-Nose carriers; hours, no training; then a user decision.
+- **D-027** Enemy falls in the reward (A/B once learned melee trains): a fall costs its side 6-18 hp of W - L beyond its damage, own falls already charged 0.5 (10 hp), enemy falls 0; kicks mostly paid by damage within 3 rounds. *Next:* learned-melee arm with / without, 2 seeds, one light cell. [2026-12-15](2026-12-15-knockdown-value.md)
 - **D-026** No-contact cost: charge the round-cap step by its real line of sight: the terminal step now carries it (`round_end`); ~c·γ^n per capped game (0.003 at cap 40). *Next:* Fold in as its own switch with the next no-contact arm. [2026-12-09](2026-12-09-no-contact-cost.md)
 
 ### PPO and architecture
@@ -62,7 +63,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Firing control
 
-- **D-019** Jenner co-trained with RL-side cool heat rule: Frozen Jenner movers gain +3.7 from cool; co-training predicted +3 to +8. *Next:* RL-side heat switch + five 3M Jenner runs, ~30 lane-h. [2026-11-28](2026-11-28-heat-tolerance-all-units.md) [B-129](BACKLOG-archive.md#b-129)
+- **D-019** Jenner co-trained with RL-side cool heat rule: Frozen Jenner movers gain +3.7 from cool; co-training predicted +3 to +8. *Next:* with firing control (user, 2026-12-16), where the agent can learn it. [2026-11-28](2026-11-28-heat-tolerance-all-units.md) [B-129](BACKLOG-archive.md#b-129)
 
 ### Observation
 

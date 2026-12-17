@@ -64,9 +64,7 @@ def megamek_branch(megamek_dir: Path) -> str:
 
 
 def default_root(megamek_dir: Path) -> Path:
-    main = Path("/home/jhyde/projects/megamek-gym")
-    base = main if main.is_dir() else REPO
-    return base / "runs" / "java_corpus" / megamek_head(megamek_dir)
+    return C.main_checkout(REPO) / "runs" / "java_corpus" / megamek_head(megamek_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -171,9 +169,38 @@ def cmd_collect_skid(args) -> int:
     return 0
 
 
+def cmd_collect_water(args) -> int:
+    """The ``water`` set: the water / prone / bridge-deck duels of
+    ``tests/sim_validation/fire_exchange.py`` ``WATER_FIXTURES`` (both hold and
+    fire, Princess fire control, seeded dice 1)."""
+    from tests.sim_validation.fire_exchange import WATER_FIXTURES, collect_water_trace
+    megamek_dir = Path(args.megamek_dir).resolve()
+    out = Path(args.out) if args.out else default_root(megamek_dir) / "games" / (args.set or "water")
+    t0 = time.time()
+    for name in sorted(WATER_FIXTURES)[args.lane::args.lanes]:
+        path = out / f"{name}.json.gz"
+        if path.exists():
+            continue
+        board, rl, rl_hex, opp, opp_hex, _prone, rounds = WATER_FIXTURES[name]
+        tr = collect_water_trace(str(megamek_dir), args.port, name)
+        obs = [s.raw_obs for s in tr.steps]
+        meta = corpus_meta(megamek_dir, set=out.name, board=board, rl_unit=rl, opp_unit=opp,
+                           rl_start=list(rl_hex), opp_start=list(opp_hex), seed=1,
+                           driver="dual, scripted water duel (fire_exchange.WATER_FIXTURES)",
+                           firing="princess", max_rounds=rounds, rng_seed=1,
+                           fields="buildings" in (obs[0].get("board") or {}))
+        C.write_game(path, meta, [C.slim_obs(o) for o in obs])
+        if args.raw:
+            C.write_game(Path(args.raw) / out.name / path.name, meta, obs)
+        print(f"{name}: {len(obs)} obs [{time.time() - t0:.0f}s]", flush=True)
+    return 0
+
+
 def cmd_collect(args) -> int:
     if args.cells == "skid":
         return cmd_collect_skid(args)
+    if args.cells == "water":
+        return cmd_collect_water(args)
     import outcome_parity as op
     megamek_dir = Path(args.megamek_dir).resolve()
     head = megamek_head(megamek_dir)
@@ -308,11 +335,16 @@ def inside_positions(board) -> list[dict]:
 def cmd_probe(args) -> int:
     from concurrent.futures import ThreadPoolExecutor
     from tests.conftest import _all_board_positions
-    DT_NORTH, DT_SOUTH = (13, 1), (1, 15)       # the Downtown probe fixtures' start hexes
+    # the probe fixtures' start hexes (tests/conftest.py DT_* / BF2_*)
+    starts = {"downtown": ((13, 1), (1, 15)), "bf2": ((0, 0), (15, 16))}
     from tests.sim_validation.dual_collector import collect_position_probes
     megamek_dir = Path(args.megamek_dir).resolve()
-    bname = BOARDS["downtown"]
+    if args.kind == "inside" and args.board != "downtown":
+        raise SystemExit("inside probes: Downtown only")
+    bname = BOARDS[args.board]
     board = C.board_for(bname)
+    north, south = starts[args.board]
+    suffix = "Downtown" if args.board == "downtown" else "2"
     set_name = "probe" if args.kind == "allhex" else "inside"
     out = Path(args.out) if args.out else default_root(megamek_dir) / "games" / set_name
     positions = _all_board_positions(board) if args.kind == "allhex" else inside_positions(board)
@@ -320,12 +352,12 @@ def cmd_probe(args) -> int:
 
     def run(k_u):
         k, u = k_u
-        path = out / f"{UNITS[u].split()[0]}_Downtown.json.gz"
+        path = out / f"{UNITS[u].split()[0]}_{suffix}.json.gz"
         if path.exists():
             return f"{u}: exists"
         res = collect_position_probes(megamek_dir=str(megamek_dir), port=args.port + 10 * k, rl_unit=UNITS[u],
-                                      opponent_unit=UNITS[u], board=bname, rl_fixed_coords=DT_NORTH,
-                                      opponent_fixed_coords=DT_SOUTH, positions=positions, rng_seed=1)
+                                      opponent_unit=UNITS[u], board=bname, rl_fixed_coords=north,
+                                      opponent_fixed_coords=south, positions=positions, rng_seed=1)
         obs = []
         for pr in res.probes:
             o = C.slim_obs(pr.raw_obs)
@@ -335,7 +367,7 @@ def cmd_probe(args) -> int:
                            driver=("position probes (unit placed on every hex)" if args.kind == "allhex" else
                                    "inside probes (unit placed inside every building hex: "
                                    + ", ".join(v[0] for v in INSIDE_VARIANTS) + ")"),
-                           firing="none", fields=True, rl_start=list(DT_NORTH), opp_start=list(DT_SOUTH))
+                           firing="none", fields=True, rl_start=list(north), opp_start=list(south))
         C.write_game(path, meta, obs)
         return f"{u}: {len(obs)} probes of {len(positions)}"
 
@@ -412,7 +444,7 @@ def breach_audit(game: dict, bins: bool = True) -> dict:
     for i, pre, fr in C.fire_states(game):
         wet = wet_at[i].get(fr["rl_entity"]["owner"], ())
         wtxt = ",".join(wet) or "never in water"
-        rec = C.fire_record(pre, fr, board, los, wet, i)
+        rec = C.fire_record(pre, fr, board, los, C.fire_standups(game, fr), wet, i)
         res = rec.get("res") or {}
         if "skip" in res or not res:
             continue
@@ -1091,7 +1123,7 @@ def main(argv=None) -> int:
     p.add_argument("--lanes", type=int, default=1)
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--out", default="")
-    p.add_argument("--cells", default="topup", choices=("topup", "ac10", "skid"),
+    p.add_argument("--cells", default="topup", choices=("topup", "ac10", "skid", "water"),
                    help="topup: the 132-games-per-board mixed-policy cells; ac10: the UrbanMech "
                         "BattleForce 2 engage-script cell; skid: the stored skid set's games")
     p.add_argument("--boards", default="", help="comma-separated board tags (bf2,downtown,...)")
@@ -1104,6 +1136,8 @@ def main(argv=None) -> int:
     p.add_argument("--port", type=int, required=True)
     p.add_argument("--kind", required=True, choices=("allhex", "inside"))
     p.add_argument("--units", default="locust,urbie")
+    p.add_argument("--board", default="downtown", choices=("downtown", "bf2"),
+                   help="allhex: the board (files <Unit>_Downtown / <Unit>_2)")
     p.add_argument("--out", default="")
     p.add_argument("--jobs", type=int, default=2)
     p.set_defaults(fn=cmd_probe)

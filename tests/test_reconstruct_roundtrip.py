@@ -125,9 +125,18 @@ def test_java_armor_sentinels_of_destroyed_locations_rebuild_as_zero():
     from megamek_gym.sim.unit import LOC_NAMES, Location
     from tests.sim_validation.corpus import load_fixture, unit_name
 
+    from megamek_gym.sim.unit import UNIT_TEMPLATES
+
     seen = {"dead -2": 0, "dead -3": 0, "live armor -3": 0, "live rear -3": 0}
+    ejected = 0
     for st in load_fixture()["states"]:
         for d in st["units"]:
+            if unit_name(d) not in UNIT_TEMPLATES:
+                # the merged Java lists an ejected MechWarrior as its own unit
+                # (chassis "Pilot", off the board): no sim unit to rebuild
+                assert d["chassis"] == "Pilot" and d["x"] < 0, (st["g"], st["i"], d["chassis"])
+                ejected += 1
+                continue
             unit = reconstruct_unit(d, unit_name(d))
             for a in d["armor"]:
                 if a["location"] not in LOC_NAMES:
@@ -148,3 +157,4 @@ def test_java_armor_sentinels_of_destroyed_locations_rebuild_as_zero():
                     seen["live armor -3"] += raw[0] == -3
                     seen["live rear -3"] += raw[1] == -3
     assert all(seen.values()), seen
+    assert ejected == 1         # topup/grass_treb_treb_s0_1 obs 9 (megamek 6463b6e96d)

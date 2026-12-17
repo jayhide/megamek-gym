@@ -20,9 +20,10 @@ from megamek_gym.observation import (
     flatten_observation_spatial,
     compute_obs_size_spatial,
     identify_rl_owner,
+    write_contact_plane,
     write_pred_reply_block,
 )
-from megamek_gym.reward import CompositeReward, build_composite_reward
+from megamek_gym.reward import CompositeReward, build_composite_reward, round_in_contact
 from megamek_gym.sim.board import Board
 from megamek_gym.sim import obs_los
 from megamek_gym.sim.game import Game
@@ -397,10 +398,18 @@ class MegaMekSimEnv(gymnasium.Env):
         # the reply block after the reach block: the predictor's, or the known-hex one
         self._reply_block = bool(self._predictor) or self._known_reply
         self._reply_block_conf = self._pred_conf or (self._known_reply and self._known_flag)
+        # Contact counter (contact_counter_channel, D-030): consecutive played
+        # rounds that ended out of contact (reward.round_in_contact on the
+        # round's reward view, by no_contact_def), an input plane and the
+        # count the no-contact grace period charges on.  Off = not tracked.
+        self._contact_counter = bool(getattr(config, "contact_counter_channel", False)) if config is not None else False
+        self._contact_def = str(getattr(config, "no_contact_def", "los")) if config is not None else "los"
+        self._no_contact_rounds: int = 0
         obs_size = compute_obs_size_spatial(
             self.board_width, self.board_height, jump_mode=self._jump_mode,
             princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
             predicted_reply=self._reply_block, pred_reply_conf=self._reply_block_conf,
+            contact_counter=self._contact_counter,
         )
         n_hexes = self.board_height * self.board_width
         dims = [n_hexes]
@@ -498,6 +507,11 @@ class MegaMekSimEnv(gymnasium.Env):
         """Scale every non-WinLoss reward weight (trainer-driven shaping anneal)."""
         self._reward_fn.set_shaping_scale(scale)
 
+    def set_no_contact_scale(self, scale: float) -> None:
+        """Scale the no-contact cost's weight alone (trainer-driven fade,
+        ``no_contact_fade_start`` / ``_end``)."""
+        self._reward_fn.set_component_scale("NoContactCostReward", scale)
+
     def seed_streams(self, seed: int) -> None:
         """Seed every RNG this env owns, each its own stream derived from
         *seed*: the game's dice (``Game.rng``, which also draws the
@@ -548,6 +562,7 @@ class MegaMekSimEnv(gymnasium.Env):
         # "previous" state is the deployment, before any opponent move.
         self._prev_obs = {}
         self._curr_obs = self._reward_view(obs_dict)
+        self._no_contact_rounds = 0
         self._aux_target, self._aux_valid = -1, 0
         self._pred_reply_hit, self._pred_reply_valid = 0, 0
 
@@ -584,6 +599,16 @@ class MegaMekSimEnv(gymnasium.Env):
 
         terminated = obs_dict.get("terminated", False)
         truncated = obs_dict.get("truncated", False)
+
+        if self._contact_counter:
+            # the round just played, by the reward's own contact rule; a
+            # game-ending step leaves the count (nothing is charged there)
+            if not (terminated or truncated):
+                self._no_contact_rounds = (
+                    0 if round_in_contact(reward_obs, self._rl_owner, self._contact_def)
+                    else self._no_contact_rounds + 1)
+            reward_obs = {**reward_obs, "no_contact_rounds": self._no_contact_rounds}
+            self._curr_obs = reward_obs
 
         # Compute reward
         reward = self._reward_fn.compute(self._prev_obs, reward_obs, terminated,
@@ -677,14 +702,16 @@ class MegaMekSimEnv(gymnasium.Env):
         """Flatten for spatial CNN mode."""
         self._hex_move_lookup = build_hex_move_lookup(
             legal_moves, self._game.rl_unit.walk_mp, self._jump_mode)
-        obs, self._pred_hex_by_dest = self._spatial_obs(self._game, obs_dict, legal_moves)
+        obs, self._pred_hex_by_dest = self._spatial_obs(self._game, obs_dict, legal_moves,
+                                                        self._no_contact_rounds)
         return obs
 
-    def _spatial_obs(self, game: Game, obs_dict: dict, legal_moves: list
-                     ) -> tuple[np.ndarray, dict]:
+    def _spatial_obs(self, game: Game, obs_dict: dict, legal_moves: list,
+                     contact_rounds: int = 0) -> tuple[np.ndarray, dict]:
         """The spatial observation of ``game`` plus, with the predicted-reply
         channels on, the predictor's enemy hex per destination (empty when the
-        enemy's hex was known).  Reads the game only."""
+        enemy's hex was known).  Reads the game only; *contact_rounds* is the
+        contact counter the plane carries under ``contact_counter_channel``."""
         enemy_moves = None
         if self._enemy_reach or self._predictor is not None or self._known_reply:
             from megamek_gym.sim.pred_reply import enemy_legal_moves
@@ -705,7 +732,10 @@ class MegaMekSimEnv(gymnasium.Env):
             reach_features=self._reach_features(game, legal_moves, enemy_moves),
             predicted_reply=self._reply_block,
             pred_reply_conf=self._reply_block_conf,
+            contact_counter=self._contact_counter,
         )
+        if self._contact_counter:
+            write_contact_plane(obs, self.board_width, self.board_height, contact_rounds)
         pred_hex: dict = {}
         if self._known_reply:
             from megamek_gym.sim.pred_reply import compute_known_replies
@@ -788,7 +818,9 @@ class MegaMekSimEnv(gymnasium.Env):
         """
         legal_moves = obs_dict.get("legal_moves", [])
         lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
-        obs, _ = self._spatial_obs(game, obs_dict, legal_moves)
+        # The contact counter is env state, not game state: a search clone sees
+        # the live decision's count (rollouts do not advance it; TODO.md T-706)
+        obs, _ = self._spatial_obs(game, obs_dict, legal_moves, self._no_contact_rounds)
         return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 
     def move_index_for(self, lookup: dict, action) -> tuple[int, int | None]:

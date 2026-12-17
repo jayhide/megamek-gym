@@ -26,7 +26,8 @@ from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 from megamek_gym.sim.movement import skid_checks
-from tools.validation.skid_unit_states import FIXTURE, SKID_KINDS, SKID_TRIGGER, load_fixture
+from tools.validation.skid_unit_states import (FIXTURE, SKID_KINDS, SKID_TRIGGER, fixture_megamek,
+                                               load_fixture)
 from tools.validation.building_states import apply_state
 from megamek_gym.sim.elevation import unit_elevation
 
@@ -79,11 +80,22 @@ def _dice(log):
     events += [(e["seq"], "bldg", e) for e in log.get("building_events", [])]
     out = []
     last_bldg = 0
-    for _seq, kind, e in sorted(events, key=lambda t: t[0]):
+    events.sort(key=lambda t: t[0])
+    # a fall into a basement no mek falls into (the merged Java's basement roll
+    # 9, ONE_DEEP_NORMAL_INFANTRY_ONLY: the fall is logged, no die rolled; as
+    # tests/test_buildings_inside.py's ``_dice``)
+    no_fall = set()
+    for k, (seq, kind, e) in enumerate(events):
+        if kind == "bldg" and e["kind"] == "basement_fall":
+            nxt = next((b for _s, kb, b in events[k + 1:] if kb == "bldg"
+                        and b["kind"] == "basement_collapse" and (b["x"], b["y"]) == (e["x"], e["y"])), None)
+            if nxt is not None and nxt["detail"] == "ONE_DEEP_NORMAL_INFANTRY_ONLY":
+                no_fall.add(seq)
+    for seq, kind, e in events:
         if kind == "bldg":
             if e["kind"] == "basement_roll":
                 out += _split(e["value"])
-            elif e["kind"] == "basement_fall":
+            elif e["kind"] == "basement_fall" and seq not in no_fall:
                 out.insert(last_bldg, (e["value2"] - e["value"]) % 6 or 6)
             last_bldg = len(out)
             continue
@@ -98,11 +110,17 @@ def _dice(log):
         if kind == "hit" and e["table"] in ("kick", "punch"):
             out.append(e["roll"])       # 1d6 tables
             continue
-        if kind == "psr" and e["roll"] < 0:
+        if kind == "psr":
+            # an automatic failure (roll -1: a destroyed leg) rolls no dice
+            # but still falls; a failed roll that is not a fall roll (a
+            # building wall: damage, fall_facing -1) rolls no fall direction
+            # (T-705: dt:Jenner-Preta:14:1, dt:Locust-Locust:34:11)
+            if e["roll"] >= 0:
+                out += _split(e["roll"])
+            if not e["passed"] and e["fall_facing"] >= 0:
+                out.append(("fall", e["entity_id"], e["fall_facing"]))
             continue
         out += _split(e["roll"])
-        if kind == "psr" and not e["passed"]:
-            out.append(("fall", e["entity_id"], e["fall_facing"]))
     return out
 
 
@@ -201,16 +219,36 @@ def replay(rec, megamek_dir, errors=None):
 REMOVE_PUSHED = 0x0110
 
 
+def _damage_diffs(unit, after, tag):
+    """Armor, rear armor and internal structure of every location, and the
+    pilot's hits, against Java's unit."""
+    diffs = []
+    java_armor = _armor(after)
+    for loc in Location:
+        if tuple(max(0, v) for v in unit.armor[loc]) != java_armor[LOC_NAMES[loc]]:
+            diffs.append(f"{tag} {LOC_NAMES[loc]} sim {tuple(unit.armor[loc])} "
+                         f"java {java_armor[LOC_NAMES[loc]]}")
+    if unit.pilot_hits != after["crit_state"]["pilot_hits"]:
+        diffs.append(f"{tag} pilot hits sim {unit.pilot_hits} "
+                     f"java {after['crit_state']['pilot_hits']}")
+    return diffs
+
+
 def _state_diffs(unit, after, game=None):
     tag = f"unit {unit.entity_id}"
     if after is None:
+        # removed from play in the middle of the phase: Java's next
+        # observation (not a terminal one) lists only the units still in play
         return [] if unit.destroyed else [f"{tag}: gone in Java, not in the sim"]
     removal = after.get("removal_condition", 0)
     if removal:
         if not unit.destroyed or unit.pushed_off_board != (removal == REMOVE_PUSHED):
             return [f"{tag}: removed in Java ({removal:#x}), sim destroyed "
                     f"{unit.destroyed} pushed {unit.pushed_off_board}"]
-        return []                       # gone: off the board, or crushed / killed
+        # gone (off the board, or crushed / killed): a terminal observation's
+        # ``final_units`` still carries its damage at removal; its hex, facing
+        # and prone state are no longer the board's
+        return _damage_diffs(unit, after, tag)
     diffs = []
     if unit.destroyed:
         diffs.append(f"{tag}: destroyed in the sim, not in Java")
@@ -222,15 +260,7 @@ def _state_diffs(unit, after, game=None):
     if unit.facing != after["facing"] or unit.prone != after["prone"]:
         diffs.append(f"{tag} facing / prone sim {unit.facing, unit.prone} "
                      f"java {after['facing'], after['prone']}")
-    java_armor = _armor(after)
-    for loc in Location:
-        if tuple(max(0, v) for v in unit.armor[loc]) != java_armor[LOC_NAMES[loc]]:
-            diffs.append(f"{tag} {LOC_NAMES[loc]} sim {tuple(unit.armor[loc])} "
-                         f"java {java_armor[LOC_NAMES[loc]]}")
-    if unit.pilot_hits != after["crit_state"]["pilot_hits"]:
-        diffs.append(f"{tag} pilot hits sim {unit.pilot_hits} "
-                     f"java {after['crit_state']['pilot_hits']}")
-    return diffs
+    return diffs + _damage_diffs(unit, after, tag)
 
 
 def _java_rolls(rec):
@@ -303,28 +333,6 @@ def _fall_hex_on_deck(megamek_dir, rec) -> bool:
     return board.on_bridge_deck(x, y)
 
 
-def _skid_stays_on_board(rec) -> bool:
-    """Is the skidder still on the board after Java's move (not removed:
-    its own state is compared)?"""
-    after = rec["after"]
-    a = after.get(str(rec["before"]["id"]), after.get(rec["before"]["id"]))
-    return a is not None and not a.get("removal_condition", 0)
-
-
-def _skip_reason(rec, megamek_dir):
-    """Why a stored move is not compared, None when it is. Each reason is a
-    state the sim does not have, and each move left out with it differs from
-    Java when compared (``TestAgainstJava.test_skipped_moves_differ``)."""
-    if _fall_hex_on_deck(megamek_dir, rec) and _skid_stays_on_board(rec):
-        # the failed roll's fall in place from a bridge deck: Java's height runs
-        # from the deck (lastElevation), the sim's is 0 (older than this port:
-        # docs/sim-status.md "Skidding", docs/TODO.md T-039, "Fall heights the hull-breach
-        # port left unchecked"); it shows on the skidder's armor, which is not
-        # compared when the skid takes the skidder off the board
-        return "skidder falls on the bridge deck"
-    return None
-
-
 class TestAgainstJava:
 
     def test_moves_replayed_on_javas_dice(self, java_moves):
@@ -338,54 +346,113 @@ class TestAgainstJava:
         whose unit in the way stands inside a building (4) or whose skid goes
         on into a building (2) are compared too, on Java's building state at
         the move (``state``) with the basement roll and the falls into a
-        basement on Java's dice, and the units' elevations. Left out, counted,
-        differing from Java when compared (``test_skipped_moves_differ``): a
-        skidder that falls on a bridge deck and stays on the board (the fall
-        height)."""
+        basement on Java's dice, and the units' elevations. Every move is
+        compared, the two whose skidder falls on BattleForce 2's bridge deck
+        (2, 6) included (the fall height from the deck, T-705). A unit
+        removed from play (pushed off the board, crushed, killed) is compared
+        on its removal and, when the move ends the game (Java's terminal
+        observation carries it), on its armor, structure and pilot hits (9);
+        one removed while the game goes on is not in Java's next observation
+        (8): only its removal is checked."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
         for r in recs:
-            why = _skip_reason(r, megamek_dir)
-            if why:
-                n[f"skipped: {why}"] += 1
-                continue
             kind, diffs = check(r, megamek_dir)
             if diffs:
                 bad.append((r["id"], kind, diffs))
             n[kind] += 1
+            if _fall_hex_on_deck(megamek_dir, r):
+                n["of them: fall on the deck"] += 1
+            for eid in (r["before"]["id"], r["other"]["id"]):
+                a = r["after"].get(str(eid), r["after"].get(eid))
+                if a is None:
+                    n["units removed, not in Java's record"] += 1
+                elif a.get("removal_condition"):
+                    n["units removed, damage compared"] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "avoid": 71, "miss": 62, "hit": 24, "no avoid+hit": 9, "no avoid+miss": 7,
-            "skipped: skidder falls on the bridge deck": 1,
+            "avoid": 69, "miss": 65, "hit": 19, "no avoid+hit": 12, "no avoid+miss": 7,
+            "of them: fall on the deck": 2,
+            "units removed, damage compared": 9, "units removed, not in Java's record": 8,
         }, dict(n)
 
-    def test_skipped_moves_differ(self, java_moves):
-        """Control on the skips: every move left out differs from Java when
-        compared (or its replay runs out of Java's dice), so no skip hides a
-        move the sim replays exactly."""
-        megamek_dir, recs = java_moves
-        exact = []
-        for r in recs:
-            if not _skip_reason(r, megamek_dir):
-                continue
-            try:
-                diffs = check(r, megamek_dir)[1]
-            except (IndexError, ValueError, AssertionError):
-                continue
-            if not diffs:
-                exact.append(r["id"])
-        assert not exact, exact
-
     def test_fixture(self, java_moves):
-        """174 moves from 279 dual-bot games (one more game stopped on Java's
-        exception, ``skid_unit_states._play``): 87 avoid rolls (71 made), 103
-        charges (34 hits)."""
+        """172 moves from 280 dual-bot games (megamek 6463b6e96d): 88 avoid
+        rolls (69 made), 103 charges (31 hits)."""
         _, recs = java_moves
-        assert len(recs) == 174
+        assert len(recs) == 172
+        assert fixture_megamek() == "6463b6e96d"
         kinds = Counter((p["attack_type"], p["hit"]) for r in recs for p in _java_rolls(r))
-        assert kinds == {("skid_avoid", True): 71, ("skid_avoid", False): 16,
-                         ("skid_charge", True): 34, ("skid_charge", False): 69}
+        assert kinds == {("skid_avoid", True): 69, ("skid_avoid", False): 19,
+                         ("skid_charge", True): 31, ("skid_charge", False): 72}
+
+
+class TestDeckFall:
+    """T-705: the two stored moves whose skidder fails its roll on
+    BattleForce 2's bridge deck (2, 6) and falls there. Both skids then push
+    the skidder off the board; neither stays on it (``docs/TODO.md`` T-709)."""
+
+    @staticmethod
+    def _floor_zero(monkeypatch):
+        """The sim before the rule: the skid's fall in place from height 0."""
+        import sys
+        from megamek_gym.sim.game import Game as G
+        orig = G._apply_fall
+
+        def apply_fall(self, *a, **k):
+            if sys._getframe(1).f_code.co_name == "_skid":
+                k["to_floor"] = None
+            return orig(self, *a, **k)
+        monkeypatch.setattr(G, "_apply_fall", apply_fall)
+
+    def _deck_records(self, java_moves):
+        megamek_dir, recs = java_moves
+        out = {r["id"]: r for r in recs if _fall_hex_on_deck(megamek_dir, r)}
+        assert sorted(out) == ["bf2:Locust-Locust:47:0", "bf2:Locust-Locust:55:7"]
+        return out
+
+    def test_damage_of_a_skidder_pushed_off_the_board(self, java_moves, monkeypatch):
+        """``bf2:Locust-Locust:55:7`` ends the game: Java's terminal
+        observation carries the pushed-off skidder (``final_units``) with its
+        damage, CT rear armor 2 gone and structure 6 -> 4 (the 4 of a fall
+        from the deck's height 1). The sim's unit matches. With the fall from
+        height 0 (2 points, no structure hit) the replay runs out of Java's
+        dice (the structure hit's critical roll is left over and the dice go
+        out of step), and on the record without that roll the armor
+        comparison itself fails."""
+        import copy
+        megamek_dir, _ = java_moves
+        rec = self._deck_records(java_moves)["bf2:Locust-Locust:55:7"]
+        after = rec["after"]["1"]
+        assert after["removal_condition"] == REMOVE_PUSHED
+
+        def diffs(r):
+            errors = []
+            me, _you, _info, left, game = replay(r, megamek_dir, errors)
+            assert me.entity_id == 1 and left == 0 and errors == []
+            return _state_diffs(me, after, game)
+        assert diffs(rec) == []
+        self._floor_zero(monkeypatch)
+        with pytest.raises(IndexError):
+            diffs(rec)
+        no_crit = copy.deepcopy(rec)
+        assert [c["entity_id"] for c in no_crit["roll_log"]["crits"]] == [1]
+        no_crit["roll_log"]["crits"] = []
+        assert diffs(no_crit) == ["unit 1 CT sim (10, 0, 6) java (10, 0, 4)"]
+
+    def test_skidder_gone_mid_phase_is_not_in_javas_record(self, java_moves, monkeypatch):
+        """``bf2:Locust-Locust:47:0`` does not end the game: Java's next
+        observation (the other unit's turn, same round) lists only the units
+        still in play, so the pushed-off skidder's damage is not in the
+        record and the move passes with the fall from height 0 too (its
+        dice are the same: no structure hit, no critical roll)."""
+        megamek_dir, _ = java_moves
+        rec = self._deck_records(java_moves)["bf2:Locust-Locust:47:0"]
+        assert not rec["terminated"] and list(rec["after"]) == ["1"]
+        assert check(rec, megamek_dir)[1] == []
+        self._floor_zero(monkeypatch)
+        assert check(rec, megamek_dir)[1] == []
 
 
 class TestSeededErrors:
@@ -396,8 +463,6 @@ class TestSeededErrors:
         megamek_dir, recs = java_moves
         n = 0
         for r in recs:
-            if _skip_reason(r, megamek_dir):
-                continue
             try:
                 n += bool(check(r, megamek_dir)[1])
             except (IndexError, ValueError, AssertionError):

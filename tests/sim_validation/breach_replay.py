@@ -2,7 +2,7 @@
 replayed through the sim's fall / exposure / damage code.
 
 Java side: the full observations of the hull-breach collections
-(``runs/java_corpus/4df46c5cb8/raw``, megamek ``rl-building-fields``): dual-bot
+(``runs/java_corpus/6463b6e96d/raw``, megamek ``6463b6e96d``): dual-bot
 games whose roll log carries, with one sequence number (``seq``) over all
 record kinds, every piloting roll, hit-location roll, breach roll
 (``breaches`` ``kind: roll``), breach (``kind: breach``, cause ``damage`` /
@@ -63,16 +63,35 @@ from megamek_gym.sim import crew as crew_rules
 from megamek_gym.sim import firing, game_movement, game_psr
 from megamek_gym.sim.game import Game
 from megamek_gym.sim.game_psr import assemble_pending_psrs
-from megamek_gym.sim.movement import water_psr_modifier
+from megamek_gym.sim.movement import jump_water_psr_modifier, water_psr_modifier
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, LOC_NAMES, Location
 from tests.sim_validation.reconstruct import SKID_KINDS, compared_armor, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
 KINDS = ("psrs", "hit_locations", "breaches", "crits", "crew_rolls", "crew_damage")
 _DEPTH = re.compile(r"entering Depth (\d+) Water")
+#: the merged Java's jump landing in water (Entity.checkWaterMove with
+#: MOVE_JUMP, Entity.java:9672-9678; T-211): its own trigger, a flat 0
+_JUMP_DEPTH = re.compile(r"jumping into depth (\d+) water")
+
+
+def water_trigger(t: str) -> tuple[int, int] | None:
+    """(depth, the roll's modifier) of a water-entry trigger -- a step into
+    water (the walking table) or a jump's landing in it (0) --, None for any
+    other trigger."""
+    m = _DEPTH.fullmatch(t)
+    if m:
+        return int(m.group(1)), water_psr_modifier(int(m.group(1)))
+    m = _JUMP_DEPTH.fullmatch(t)
+    if m:
+        return int(m.group(1)), jump_water_psr_modifier(int(m.group(1)))
+    return None
+
+
 _ACTUATOR = ("hip actuator hit", "leg/foot actuator hit")
-#: Entity.checkLandingWithDamage (Entity.java:8348)
-LANDING_TRIGGER = "landing with damaged leg actuator or gyro"
+#: Entity.checkLandingWithDamage (Entity.java:9363; "landing with damaged leg actuator or gyro"
+#: on the pre-merge Java)
+LANDING_TRIGGER = "landing with damaged leg or gyro"
 #: Entity.checkRunningWithDamage (Entity.java:8187)
 RUN_TRIGGER = "running with damaged hip actuator or gyro"
 #: Skip bucket of the logs with that roll in which the game ended
@@ -142,7 +161,7 @@ def _why_not(log: dict, eid: int, recs: list[list]) -> str | None:
     for kind, r in recs:
         if kind == "psrs":
             t = r["trigger"]
-            if not (_DEPTH.fullmatch(t) or t == "getting up" or t in _ACTUATOR
+            if not (water_trigger(t) or t == "getting up" or t in _ACTUATOR
                     or t in MOVE_ONLY_TRIGGERS):
                 return f"trigger: {t.split(';')[0][:32]}"
         elif kind == "crits" and any("Ammo" in n for n in r["crits_applied"]):
@@ -394,7 +413,7 @@ def own_move(obs: list, i: int, eid: int, recs: list[list], start: dict,
             cands = [m for m in legal if m["mp_used"] > 0 and not m.get("prone")
                      and (jumped is None or bool(m.get("jumping")) == jumped)]
             return (record(cands[0], any=True), None) if cands else (None, "no move with MP")
-        if _DEPTH.fullmatch(t) and jumped:
+        if water_trigger(t) and jumped:
             return in_place(n, r)           # the jump's water landing
         if _DEPTH.fullmatch(t):
             if not (psrs[0][0] == n and len([1 for q, _ in psrs if q < k]) == 1
@@ -593,6 +612,13 @@ def _java_dice(stream: _Stream, dice: _Dice, names: set):
 
     def damage_crew(target, damage, rng=None, source=""):
         k, r = stream.peek()
+        if (source == "fall" and k == "crew_rolls" and r["kind"] == "fall_avoid"
+                and r.get("roll", -1) == -1 and not r["passed"] and target.unconscious):
+            # the merged Java's dice-less avoid roll of an unconscious pilot
+            # (RollLog.CrewRollOutcome); the sim skips straight to the damage
+            stream.q.popleft()
+            stream.used[k] += 1
+            k, r = stream.peek()
         if k == "crew_damage":
             stream.q.popleft()
             stream.used[k] += 1
@@ -601,7 +627,16 @@ def _java_dice(stream: _Stream, dice: _Dice, names: set):
         elif not (target.crew_dead or target.crew_killed or target.crew_ejected):
             errors.append(f"{where}: the sim damages the pilot ({source}) where Java's next "
                           f"record is {k} {r}")
-        return o_crew(target, damage, dice, source)
+        out = o_crew(target, damage, dice, source)
+        # the merged Java logs a consciousness check the rules settle without
+        # dice (roll -1: the crew already out, RollLog.CrewRollOutcome): the
+        # sim rolls nothing there either
+        k, r = stream.peek()
+        if (k == "crew_rolls" and r["kind"] == "consciousness" and r.get("roll", -1) == -1
+                and (target.unconscious or target.crew_dead or target.crew_killed)):
+            stream.q.popleft()
+            stream.used[k] += 1
+        return out
 
     def pilot_avoid(unit, avoid_target, fall_height, rng=None):
         # Java's recorded target is the whole roll of checkPilotAvoidFallDamage,
@@ -617,6 +652,16 @@ def _java_dice(stream: _Stream, dice: _Dice, names: set):
                               f"next record is {k} {r}")
         elif avoid_target < AUTOMATIC_FAIL:
             java = r["target"]
+        elif r.get("roll", -1) == -1:
+            # the merged Java's record of an avoid roll the pilot cannot make
+            # (unconscious / IMPOSSIBLE: no dice, the hit taken; RollLog.
+            # CrewRollOutcome): the sim makes none either
+            stream.q.popleft()
+            stream.used[k] += 1
+            if r["passed"]:
+                errors.append(f"{where}: Java's dice-less avoid roll passed: {r}")
+        else:
+            errors.append(f"{where}: the sim's pilot cannot avoid the fall damage, Java rolls {r}")
         out = o_avoid(unit, avoid_target, fall_height, dice)
         if java is not None and out["pilot_avoid_target"] != java:
             errors.append(f"{where}: pilot's avoid target: sim {out['pilot_avoid_target']} "
@@ -712,8 +757,8 @@ def _depth(board, u: dict) -> int:
 
 def entry_falls(ep: dict) -> list[int]:
     """Water depth of each failed water-entry roll of the episode, in order."""
-    return [int(_DEPTH.fullmatch(r["trigger"]).group(1)) for k, r in ep["recs"]
-            if k == "psrs" and not r["passed"] and _DEPTH.fullmatch(r["trigger"])]
+    return [water_trigger(r["trigger"])[0] for k, r in ep["recs"]
+            if k == "psrs" and not r["passed"] and water_trigger(r["trigger"])]
 
 
 def geometric(ep: dict, board) -> bool:
@@ -787,6 +832,16 @@ def continued_turn(ep: dict) -> bool:
     return bool(ep.get("applied", True)) and bool(ep["end"].get("mp_used"))
 
 
+def lost_location_sinks(pending, loc: str, before: int) -> int:
+    """The sinks a location lost in the episode takes with it, hit (Java
+    ``destroyLocation``: every slot hit, Entity.java:13897-13945): its *before*
+    sinks not destroyed at the episode's start, less those one of the
+    episode's critical hits already hit (a breached sink can still take a
+    critical hit, then go with its location: one sink, hit once)."""
+    crit_sinks = sum(1 for lc, n in pending if lc == loc and n == "Heat Sink")
+    return max(0, before - crit_sinks)
+
+
 def _end_errors(ep: dict, unit, board, lost_before, sinks_before,
                 sim_applies: bool = False) -> list[str]:
     """``compare_end`` with the slots the episode's critical hits only "hit".
@@ -801,7 +856,8 @@ def _end_errors(ep: dict, unit, board, lost_before, sinks_before,
     # ... and the sinks of a location the episode destroyed (hit with it)
     for loc in Location:
         if unit.loc_destroyed[loc] and not lost_before[loc]:
-            pending += [(LOC_NAMES[loc], "Heat Sink")] * sinks_before[loc]
+            pending += [(LOC_NAMES[loc], "Heat Sink")] * lost_location_sinks(
+                pending, LOC_NAMES[loc], sinks_before[loc])
             pending.append((LOC_NAMES[loc], "location destroyed"))
     applied = ep.get("applied", True)
     return compare_end(unit, ep["end"], board, [] if applied else pending,
@@ -889,10 +945,10 @@ def replay_episode(ep: dict, board, floors: list[int] | None = None) -> list[str
                 stream.q.popleft()
                 stream.used["psrs"] += 1
                 trig = rec["trigger"]
-                m = _DEPTH.fullmatch(trig)
-                if m:
-                    depth = int(m.group(1))
-                    target = game.piloting_target(unit, water_psr_modifier(depth))
+                wt = water_trigger(trig)
+                if wt:
+                    depth = wt[0]
+                    target = game.piloting_target(unit, wt[1])
                     if target != rec["target_number"]:
                         errors.append(f"{where}: {trig}: sim target {target}, Java {rec['target_number']}")
                     facing_known[0] = False
@@ -965,8 +1021,8 @@ def _one_turn(game: Game, dice: _Dice, errors: list[str], where: str):
         if len(dice.psrs) != n + 1:
             return out          # no record taken: reported by the dice
         rec, target = dice.psrs[-1], out[1]
-        m = _DEPTH.fullmatch(rec["trigger"])
-        want = water_psr_modifier(int(m.group(1))) if m else 0 if rec["trigger"] == RUN_TRIGGER else None
+        wt = water_trigger(rec["trigger"])
+        want = wt[1] if wt else 0 if rec["trigger"] == RUN_TRIGGER else None
         if want is None or want != modifier:
             errors.append(f"{where}: the sim rolls piloting at {modifier:+d} where Java's record "
                           f"is {rec['trigger']!r}")
@@ -1039,9 +1095,8 @@ def replay_move(ep: dict, board, residual: list[str] | None = None) -> list[str]
         want = None
         if first["trigger"] in ("getting up", LANDING_TRIGGER):
             want = game.piloting_target(unit)
-        elif mv["is_jump"] and _DEPTH.fullmatch(first["trigger"]):
-            want = game.piloting_target(
-                unit, water_psr_modifier(int(_DEPTH.fullmatch(first["trigger"]).group(1))))
+        elif mv["is_jump"] and water_trigger(first["trigger"]):
+            want = game.piloting_target(unit, water_trigger(first["trigger"])[1])
         if want is not None and want < AUTOMATIC_FAIL and want != first["target_number"]:
             errors.append(f"{where}: {first['trigger']}: sim target {want}, Java "
                           f"{first['target_number']}")
@@ -1165,7 +1220,12 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
     n_hit = sum(sinks_hit.values())
     n_hit_breached = sum(n for loc, n in sinks_hit.items()
                          if unit.loc_breached(LOC_NAMES.index(loc)))
-    eq("heat sinks breached", unit.heat_sinks_breached + n_hit_breached, cs["heat_sinks_breached"])
+    # (the sinks of a location lost in the episode are in *pending* as hit:
+    # doomed in Java, not destroyed, ``damagedHeatSinks`` / the breached count
+    # do not show them yet, Mek.java:2334-2343, ObservationBuilder
+    # ``breachedSinksAndJets``)
+    eq("heat sinks breached", unit.heat_sinks_breached + n_hit_breached,
+       cs["heat_sinks_breached"])
     eq("heat sinks destroyed", unit.heat_sinks_destroyed - n_hit, cs["heat_sinks_destroyed"])
     eq("heat capacity", unit.heat_capacity
        + (n_hit - n_hit_breached) * unit.template.heat_sink_capacity, cs["heat_capacity"])
@@ -1192,11 +1252,21 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
     by_key: dict[tuple, list] = {}
     for w in java_w:
         by_key.setdefault((w["name"], w["location"]), []).append(w)
+    # Java's critical record names the item, not the slot: of two like
+    # weapons in one location (a Jenner's right-arm lasers) the replay hits the
+    # first, Java the one its die chose, so like weapons are compared as a
+    # count of destroyed ones
+    sim_by_key: dict[tuple, list] = {}
     for i, w in enumerate(unit.template.weapons):
-        jw = by_key[(w.name, int(w.location))].pop(0)
-        eq(f"weapon {i} {w.name} breached", unit.weapon_breached(i), jw["breached"])
-        if not unit.loc_destroyed[w.location] and LOC_NAMES[w.location] not in hit_locs:
-            eq(f"weapon {i} {w.name} destroyed", bool(unit.weapon_destroyed[i]), jw["destroyed"])
+        sim_by_key.setdefault((w.name, int(w.location)), []).append(i)
+    for (name, wloc), idx in sim_by_key.items():
+        jws = by_key[(name, wloc)][:len(idx)]
+        for i, jw in zip(idx, jws):
+            eq(f"weapon {i} {name} breached", unit.weapon_breached(i), jw["breached"])
+        if not unit.loc_destroyed[wloc] and LOC_NAMES[wloc] not in hit_locs:
+            eq(f"weapons {idx} {name} destroyed",
+               sum(bool(unit.weapon_destroyed[i]) for i in idx),
+               sum(bool(jw["destroyed"]) for jw in jws))
     for i, ja in enumerate(java["ammo"][:len(unit.ammo_remaining)]):
         eq(f"bin {i} breached", unit.bin_breached(i), ja["breached"])
     # shots fired between the two observations are not the episode's
@@ -1222,5 +1292,32 @@ def compare_end(unit, java: dict, board, pending=(), apply_marks: bool | None = 
     # water the unit stands in)
     if not lost and not any(n == "Jump Jet" for _loc, n in pending):
         eq("jump MP", unit.jump_mp, java["mp_jump"])
-    eq("crippled", unit.is_crippled(), java["crippled"])
+    # Java's isCrippled at the observation: a side torso lost this phase is
+    # doomed, not bad, and the weapons hit this phase are not destroyed yet
+    # (``crippled_before_apply``; the same as ``Unit.is_crippled`` once the
+    # marks are applied)
+    eq("crippled", crippled_before_apply(unit), java["crippled"])
     return out
+
+
+def crippled_before_apply(unit) -> bool:
+    """Java ``Mek.isCrippled`` (Mek.java:6948-7009) of *unit* while the damage
+    of the phase is not applied (``Entity.applyDamage``, Entity.java:8349-8376;
+    the sim's marks ``locs_lost_this_phase`` / ``weapons_hit_this_phase``):
+    a location lost this phase is ARMOR_DOOMED, so ``isLocationBad`` is false
+    for it (the side-torso clauses do not fire), and its mounts and the mounts
+    a critical hit took this phase are hit, not destroyed, so
+    ``Mounted.isCrippled`` (Mounted.java:1523-1534) does not rule them out of
+    ``hasViableWeapons``. The internal-damage clauses read a doomed location's
+    -2 as damaged, as the sim's 0. With no marks standing it is
+    ``Unit.is_crippled``. Comparator only: ``Unit.is_crippled`` reads the
+    applied state (docs/TODO.md T-708)."""
+    import copy
+    if not unit.locs_lost_this_phase and not unit.weapons_hit_this_phase:
+        return unit.is_crippled()
+    u = copy.deepcopy(unit)
+    for loc in u.locs_lost_this_phase:
+        u.loc_destroyed[loc] = False
+    for i in u.weapons_hit_this_phase:
+        u.weapon_destroyed[i] = False
+    return u.is_crippled()
