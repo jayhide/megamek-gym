@@ -29,9 +29,9 @@ import numpy as np
 
 from megamek_gym.observation import (
     BOARD_CHANNELS, GLOBAL_FEATURES, MAX_ARMOR_LOCATIONS, MAX_OPPONENTS, MAX_WEAPONS,
-    OBS_SIZE, TACTICAL_FEATURES, UNIT_FEATURES, contact_channel_base,
-    identify_rl_owner, pred_reply_block_channels, pred_reply_channel_base,
-    reach_channel_base, reply_channel_base,
+    DEST_MOVE_CHANNELS, OBS_SIZE, TACTICAL_FEATURES, UNIT_FEATURES, UNIT_STATE_CHANNELS,
+    contact_channel_base, dest_move_channel_base, identify_rl_owner, pred_reply_block_channels,
+    pred_reply_channel_base, reach_channel_base, reply_channel_base, unit_state_channel_base,
 )
 from megamek_gym.sim.env import build_hex_move_lookup
 from megamek_gym.sim.unit import LOC_NAMES, Location
@@ -503,6 +503,13 @@ assert len(BOARD_CHANNEL_NAMES) == BOARD_CHANNELS
 REACH_NAMES = ["reach.enemy_hexes", "reach.min_range", "reach.max_range", "reach.los_fraction",
                "reach.min_range_los"]
 REPLY_PLANE_NAMES = ["dist", "los", "dmg_to_rl", "dmg_to_enemy"]
+UNIT_STATE_NAMES = ([f"unit_state.{u}.{k}" for u in ["rl"] + [f"enemy{e + 1}" for e in range(MAX_OPPONENTS)]
+                     for k in ("dry_share", "pilot_hits", "immobile")]
+                    + [f"unit_state.enemy{e + 1}.{k}" for e in range(MAX_OPPONENTS)
+                       for k in ("moved", "tmm", "attacker_mod")])
+assert len(UNIT_STATE_NAMES) == UNIT_STATE_CHANNELS
+DEST_MOVE_NAMES = ["dest_move.tmm", "dest_move.attacker_mod", "dest_move.fall_risk"]
+assert len(DEST_MOVE_NAMES) == DEST_MOVE_CHANNELS
 
 
 def input_segments(cfg, board_w: int, board_h: int) -> list[tuple[str, int, int]]:
@@ -548,9 +555,20 @@ def input_segments(cfg, board_w: int, board_h: int) -> list[tuple[str, int, int]
         plane = REPLY_PLANE_NAMES + (["conf"] if conf else []) + (["flag"] if flag else [])
         for k in range(max(n_ch, len(plane))):
             names[b + k] = f"{kind}.{plane[k] if k < len(plane) else k}"
-    if getattr(cfg, "contact_counter_channel", False):
-        conf = cfg.predicted_reply_mode == "conf" and bool(cfg.predicted_reply_channels)
+    conf = (cfg.predicted_reply_mode == "conf" and bool(cfg.predicted_reply_channels)) or (
+        bool(getattr(cfg, "known_reply_channels", False)) and bool(getattr(cfg, "known_reply_flag", False)))
+    contact = bool(getattr(cfg, "contact_counter_channel", False))
+    if contact:
         names[contact_channel_base(jm, reply, reach, pred, conf)] = "contact_counter"
+    unit_state = bool(getattr(cfg, "unit_state_channels", False))
+    if unit_state:
+        b = unit_state_channel_base(jm, reply, reach, pred, conf, contact)
+        for k, n in enumerate(UNIT_STATE_NAMES):
+            names[b + k] = n
+    if getattr(cfg, "dest_move_channels", False):
+        b = dest_move_channel_base(jm, reply, reach, pred, conf, contact, unit_state)
+        for k, n in enumerate(DEST_MOVE_NAMES):
+            names[b + k] = n
     for k in sorted(names):
         segs.append((names[k], OBS_SIZE + k * hw, OBS_SIZE + (k + 1) * hw))
     return segs
