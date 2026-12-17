@@ -6,11 +6,11 @@ comparison lines, and the executable lines never reached.
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import glob
 import json
 import os
-import sys
 from collections import Counter, defaultdict
 
 
@@ -96,9 +96,7 @@ def functions(path):
     return out, lines, exec_lines(compile(src, path, "exec"))
 
 
-def main():
-    root = sys.argv[1]
-    dirs = [a for a in sys.argv[2:] if not a.startswith("--")]
+def main(root, dirs):
     tot, per_test, outcomes = load(dirs)
     files = sorted(glob.glob(os.path.join(root, "tests/sim_validation/*.py"))
                    + glob.glob(os.path.join(root, "tests/test_val_*.py")))
@@ -173,10 +171,12 @@ def per_test(root, dirs, fname):
 
 
 if __name__ == "__main__":
-    if "--fn" in sys.argv:
-        i = sys.argv.index("--fn")
-        name = sys.argv[i + 1]
-        args = [a for j, a in enumerate(sys.argv[1:], 1) if j not in (i, i + 1)]
-        per_test(args[0], args[1:], name)
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("root", help="repo root the counts were taken in")
+    ap.add_argument("out_dirs", nargs="+", help="count_plugin.py output directories")
+    ap.add_argument("--fn", help="per-test counts of this one function")
+    a = ap.parse_args()
+    if a.fn:
+        per_test(a.root, a.out_dirs, a.fn)
     else:
-        main()
+        main(a.root, a.out_dirs)

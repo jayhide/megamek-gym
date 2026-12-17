@@ -3,8 +3,14 @@ megamek_gym, followed through same-module helpers and tests.sim_validation impor
 
     python tools/validation/validator_audit/sim_reach.py <repo root>
 """
-import ast, glob, os, sys
-root = sys.argv[1]
+import argparse
+import ast
+import glob
+import os
+
+_ap = argparse.ArgumentParser(description=__doc__)
+_ap.add_argument("root", help="repo root to scan")
+root = _ap.parse_args().root
 mods = {}
 for p in glob.glob(os.path.join(root, "tests/sim_validation/*.py")):
     name = "tests.sim_validation." + os.path.basename(p)[:-3]

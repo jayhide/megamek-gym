@@ -33,6 +33,7 @@ NO_ARGPARSE = {
 #: Python files there that are modules, not scripts.
 MODULES = {
     "tools/validation/parity_gate.py",       # run as ``outcome_parity.py gate``
+    "tools/validation/validator_audit/count_plugin.py",  # pytest plugin (``-p``)
 }
 
 
