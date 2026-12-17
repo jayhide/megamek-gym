@@ -148,6 +148,31 @@ def _usable_long_range(unit: dict) -> int:
                default=0)
 
 
+def round_in_contact(obs: dict, rl_owner: int, definition: str = "los") -> bool:
+    """Whether the round *obs* (a reward view, ``MegaMekSimEnv._reward_view``)
+    ended in contact with a live enemy, by ``no_contact_def``: ``"los"`` (A1) =
+    ``has_los_current``; ``"los_range"`` (A2) = line of sight to an enemy
+    (``has_los_current_per_enemy``) within the longer of the two units' longest
+    usable weapon range.  The predicate of ``NoContactCostReward`` and of the
+    sim env's contact counter (``contact_counter_channel``)."""
+    if definition == "los":
+        return bool(obs.get("has_los_current", False))
+    per_enemy = obs.get("has_los_current_per_enemy") or []
+    units = obs.get("units", [])
+    rl = next((u for u in units if u["owner"] == rl_owner), None)
+    if rl is None:
+        return False
+    enemies = [u for u in units if u["owner"] != rl_owner]
+    rl_range = _usable_long_range(rl)
+    for seen, enemy in zip(per_enemy, enemies):
+        if not seen or enemy.get("destroyed", False):
+            continue
+        reach = max(rl_range, _usable_long_range(enemy))
+        if hex_distance(rl["x"], rl["y"], enemy["x"], enemy["y"]) <= reach:
+            return True
+    return False
+
+
 class NoContactCostReward(RewardFunction):
     """−1 on every step whose round ended without contact with any live enemy.
 
@@ -175,12 +200,23 @@ class NoContactCostReward(RewardFunction):
     read False whatever the round ended with; since then the reward view
     carries the line of sight the game ended with, and this term still charges
     nothing there).  No exemptions.
+
+    *grace* (``no_contact_grace``, B2): charge a round only once it is past
+    the *grace*-th consecutive round out of contact (``no_contact_rounds`` >
+    grace in the view: the env's counter); 0 = every round (B1).
     """
 
-    def __init__(self, definition: str = "los", annealed: bool = False):
+    def __init__(self, definition: str = "los", annealed: bool = False, grace: int = 0):
         if definition not in NO_CONTACT_DEFS:
             raise ValueError(f"no_contact_def must be one of {NO_CONTACT_DEFS}, got {definition!r}")
+        if grace < 0:
+            raise ValueError(f"no_contact_grace must be >= 0, got {grace}")
         self.definition = definition
+        # B2 (no_contact_grace): the first `grace` rounds of a spell out of
+        # contact are free; the count comes from the reward view's
+        # ``no_contact_rounds`` (the sim env's counter, which the observation
+        # carries under contact_counter_channel).  0 = B1, every round.
+        self.grace = int(grace)
         # Whether ``shaping_anneal_start`` decays the term with the shaping
         # weights (CompositeReward); off by default: an annealed stall price
         # would let the stand return at the end of training (design note D).
@@ -189,27 +225,17 @@ class NoContactCostReward(RewardFunction):
 
     def in_contact(self, obs: dict) -> bool:
         """Whether the round *obs* (a reward view) ended in contact."""
-        if self.definition == "los":
-            return bool(obs.get("has_los_current", False))
-        per_enemy = obs.get("has_los_current_per_enemy") or []
-        units = obs.get("units", [])
-        rl = next((u for u in units if u["owner"] == self._rl_owner), None)
-        if rl is None:
-            return False
-        enemies = [u for u in units if u["owner"] != self._rl_owner]
-        rl_range = _usable_long_range(rl)
-        for seen, enemy in zip(per_enemy, enemies):
-            if not seen or enemy.get("destroyed", False):
-                continue
-            reach = max(rl_range, _usable_long_range(enemy))
-            if hex_distance(rl["x"], rl["y"], enemy["x"], enemy["y"]) <= reach:
-                return True
-        return False
+        return round_in_contact(obs, self._rl_owner, self.definition)
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
                 board=None) -> float:
         if terminated or curr_obs.get("truncated", False):
             return 0.0
+        if self.grace:
+            # B2: the env's counter of consecutive rounds out of contact, this
+            # round included (MegaMekSimEnv, contact_counter_channel); rounds
+            # 1..grace of a spell are free
+            return -1.0 if curr_obs["no_contact_rounds"] > self.grace else 0.0
         return 0.0 if self.in_contact(curr_obs) else -1.0
 
     def reset(self) -> None:
@@ -1026,9 +1052,19 @@ class CompositeReward(RewardFunction):
         self._is_terminal: list[bool] = [
             isinstance(fn, WinLossReward) or not getattr(fn, "annealed", True)
             for fn, _ in components]
+        # Extra multiplier per component name, on top of the shaping scale
+        # (trainer-driven: the no-contact cost's own fade, no_contact_fade_*).
+        # Empty = every weight as configured.
+        self.component_scale: dict[str, float] = {}
 
     def set_shaping_scale(self, scale: float) -> None:
         self.shaping_scale = float(scale)
+
+    def set_component_scale(self, name: str, scale: float) -> None:
+        """Multiply component *name*'s weight by *scale* (KeyError if absent)."""
+        if name not in self.component_names:
+            raise KeyError(f"no reward component {name!r} (have {self.component_names})")
+        self.component_scale[name] = float(scale)
 
     def compute(self, prev_obs: dict, curr_obs: dict, terminated: bool,
                 board=None) -> float:
@@ -1038,8 +1074,10 @@ class CompositeReward(RewardFunction):
             raw = fn.compute(prev_obs, curr_obs, terminated, board=board)
             if not is_terminal:
                 weight = weight * self.shaping_scale
-            weighted = weight * raw
             name = _component_name(fn)
+            if name in self.component_scale:
+                weight = weight * self.component_scale[name]
+            weighted = weight * raw
             self.last_details.append((name, raw, weighted))
             self.episode_totals[name] += weighted
             total += weighted
@@ -1090,7 +1128,8 @@ def build_composite_reward(config) -> CompositeReward:
     if no_contact_cost > 0:
         tail.append((NoContactCostReward(
             definition=getattr(config, "no_contact_def", "los"),
-            annealed=bool(getattr(config, "no_contact_anneal", False))), no_contact_cost))
+            annealed=bool(getattr(config, "no_contact_anneal", False)),
+            grace=int(getattr(config, "no_contact_grace", 0))), no_contact_cost))
     tail.append((win_loss, 1.0))
 
     if getattr(config, "reward_mode", "actual") == "expected":
@@ -1110,6 +1149,17 @@ def build_composite_reward(config) -> CompositeReward:
         (_pos(CoverReward(requires_los=cover_los)), 0.05),
         (PronePenaltyReward(), 0.5),
     ] + tail)
+
+
+def no_contact_fade_scale(progress: float, fade_start: float, fade_end: float) -> float:
+    """The no-contact cost's own weight multiplier at training *progress*
+    (``no_contact_fade_start`` / ``_end``): 1.0 until *fade_start*, linear to
+    0.0 at *fade_end*, 0.0 after.  ``fade_start >= 1.0`` = off (always 1.0)."""
+    if fade_start >= 1.0 or progress <= fade_start:
+        return 1.0
+    if progress >= fade_end:
+        return 0.0
+    return float(1.0 - (progress - fade_start) / (fade_end - fade_start))
 
 
 def shaping_anneal_scale(progress: float, anneal_start: float) -> float:

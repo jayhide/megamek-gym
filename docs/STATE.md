@@ -7,11 +7,11 @@ Last updated: 2026-12-16.
 ## Box
 
 - Running D-028 since 2026-12-16 21:03 UTC on master `f75a1c2` (deployed 21:01, compiled pathfinder, smoke ok): `99ze-known-reply-np.yaml`, `runs/queue__20261216_210309`, known reply (kzero) vs reach on Locust / Preta Woodland, Trebuchet Desert and the Hunchback Desert anchor × 2 seeds against the new Princess, 16 runs + 32 chained evals, 8 lanes. First SPS: Locust kzero 85, Preta reach 140; ETA ≈ 11:00–11:30 UTC 2026-12-17. Close-out: apply the decision rule in the [entry](experiments/2026-12-16-known-reply-new-princess.md). The director session of 2026-12-16 watches it; if that session is gone, check `box_status.py --brief` by hand.
-- **RAID rebuilding:** the failed `nvme0n1` was replaced on 2026-12-17 (01:57 UTC), the queue resumed by itself, the user added the new disk at 02:04 UTC; `md2` is whole about 04:40 UTC. `nvme1n1` SMART is clean. Then `runs/BOX_ALERT.txt` on the box can be deleted.
+- **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box file: D-030 as a screen of short parallel runs (no-contact cost variants on the new recipe, Desert mirrors; user, 2026-12-16: short and parallel before long runs), the winner confirmed at 3M, after D-028 closes.
+- **D-030 hiding screen, next on the box** (merged, reviewed): `configs/queue_hiding_screen_1217.yaml`, 32 runs at 1M + 64 evals, ~7.5 h. When D-028 drains: apply its rule; if it says "breaks", `tools/analysis/hiding_screen_configs.py --reply reach` and commit; then `git push box master`, restart the daemon, compiled pathfinder, smoke, inbox as `99zf-hiding-screen.yaml` ([entry](experiments/2026-12-17-hiding-screen.md)). The split discount ([design](split-discount-design.md)) is a fallback: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -27,7 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
-- `recollect-p3`: 12 of 13 sets from the new Java, tests and data only (nothing under `megamek_gym/`); done, under independent review. Its five open differences are listed in its own TODO.
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). `fix-p3-residues` (`bd6f291`, in review): T-703 and T-705 fixed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends.
 - `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 

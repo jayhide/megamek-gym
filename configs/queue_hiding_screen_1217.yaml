@@ -1,0 +1,229 @@
+# D-030 hiding screen (docs/experiments/2026-12-17-hiding-screen.md). Inbox name 99zf-hiding-screen.yaml.
+# Written by tools/analysis/hiding_screen_configs.py --reply kzero: do not edit by hand.
+# 4 Desert Mountain 2 mirrors x 4 arms (ctl, nc, grace, fade) x seeds 9401 / 9402 = 32 runs of 1,000,000 steps,
+# each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 96 commands, longest cells first.
+runs:
+- name: hs-locust-ctl-s1
+  config: configs/hiding_screen_1217/locust_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert ctl kzero | seed 9401
+- name: hs-locust-ctl-s2
+  config: configs/hiding_screen_1217/locust_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert ctl kzero | seed 9402
+- name: hs-locust-nc-s1
+  config: configs/hiding_screen_1217/locust_nc.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert nc kzero | seed 9401
+- name: hs-locust-nc-s2
+  config: configs/hiding_screen_1217/locust_nc_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert nc kzero | seed 9402
+- name: hs-locust-grace-s1
+  config: configs/hiding_screen_1217/locust_grace.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert grace kzero | seed 9401
+- name: hs-locust-grace-s2
+  config: configs/hiding_screen_1217/locust_grace_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert grace kzero | seed 9402
+- name: hs-locust-fade-s1
+  config: configs/hiding_screen_1217/locust_fade.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert fade kzero | seed 9401
+- name: hs-locust-fade-s2
+  config: configs/hiding_screen_1217/locust_fade_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Locust desert fade kzero | seed 9402
+- name: hs-treb-ctl-s1
+  config: configs/hiding_screen_1217/treb_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert ctl kzero | seed 9401
+- name: hs-treb-ctl-s2
+  config: configs/hiding_screen_1217/treb_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert ctl kzero | seed 9402
+- name: hs-treb-nc-s1
+  config: configs/hiding_screen_1217/treb_nc.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert nc kzero | seed 9401
+- name: hs-treb-nc-s2
+  config: configs/hiding_screen_1217/treb_nc_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert nc kzero | seed 9402
+- name: hs-treb-grace-s1
+  config: configs/hiding_screen_1217/treb_grace.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert grace kzero | seed 9401
+- name: hs-treb-grace-s2
+  config: configs/hiding_screen_1217/treb_grace_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert grace kzero | seed 9402
+- name: hs-treb-fade-s1
+  config: configs/hiding_screen_1217/treb_fade.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert fade kzero | seed 9401
+- name: hs-treb-fade-s2
+  config: configs/hiding_screen_1217/treb_fade_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Trebuchet desert fade kzero | seed 9402
+- name: hs-hbk-ctl-s1
+  config: configs/hiding_screen_1217/hbk_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert ctl kzero | seed 9401
+- name: hs-hbk-ctl-s2
+  config: configs/hiding_screen_1217/hbk_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert ctl kzero | seed 9402
+- name: hs-hbk-nc-s1
+  config: configs/hiding_screen_1217/hbk_nc.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert nc kzero | seed 9401
+- name: hs-hbk-nc-s2
+  config: configs/hiding_screen_1217/hbk_nc_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert nc kzero | seed 9402
+- name: hs-hbk-grace-s1
+  config: configs/hiding_screen_1217/hbk_grace.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert grace kzero | seed 9401
+- name: hs-hbk-grace-s2
+  config: configs/hiding_screen_1217/hbk_grace_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert grace kzero | seed 9402
+- name: hs-hbk-fade-s1
+  config: configs/hiding_screen_1217/hbk_fade.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert fade kzero | seed 9401
+- name: hs-hbk-fade-s2
+  config: configs/hiding_screen_1217/hbk_fade_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | Hunchback desert fade kzero | seed 9402
+- name: hs-urbie-ctl-s1
+  config: configs/hiding_screen_1217/urbie_ctl.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert ctl kzero | seed 9401
+- name: hs-urbie-ctl-s2
+  config: configs/hiding_screen_1217/urbie_ctl_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert ctl kzero | seed 9402
+- name: hs-urbie-nc-s1
+  config: configs/hiding_screen_1217/urbie_nc.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert nc kzero | seed 9401
+- name: hs-urbie-nc-s2
+  config: configs/hiding_screen_1217/urbie_nc_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert nc kzero | seed 9402
+- name: hs-urbie-grace-s1
+  config: configs/hiding_screen_1217/urbie_grace.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert grace kzero | seed 9401
+- name: hs-urbie-grace-s2
+  config: configs/hiding_screen_1217/urbie_grace_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert grace kzero | seed 9402
+- name: hs-urbie-fade-s1
+  config: configs/hiding_screen_1217/urbie_fade.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert fade kzero | seed 9401
+- name: hs-urbie-fade-s2
+  config: configs/hiding_screen_1217/urbie_fade_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding screen 2026-12 | UrbanMech desert fade kzero | seed 9402

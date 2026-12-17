@@ -32,7 +32,7 @@ from torch.utils.tensorboard import SummaryWriter
 from megamek_gym.agent import SpatialHierarchicalAgent, aux_enemy_loss, spatial_agent_kwargs
 from megamek_gym.checkpoints import load_checkpoint
 from megamek_gym.config import MegaMekConfig
-from megamek_gym.reward import shaping_anneal_scale
+from megamek_gym.reward import no_contact_fade_scale, shaping_anneal_scale
 from megamek_gym import checkpoints, resources, run_records
 # Re-exported: the trainer refuses the layout at launch, train_queue.py at load.
 from megamek_gym.resources import minibatch_layout_error  # noqa: F401
@@ -716,6 +716,14 @@ if __name__ == "__main__":
                                                      cfg.shaping_anneal_start)
                 envs.call("set_shaping_scale", shaping_scale)
                 writer.add_scalar("charts/shaping_scale", shaping_scale, global_step)
+
+            if cfg.no_contact_fade_start < 1.0:
+                # The no-contact cost's own fade (D-030): its weight alone,
+                # 1 -> 0 between no_contact_fade_start and _end
+                nc_scale = no_contact_fade_scale((update - 1) / num_updates,
+                                                 cfg.no_contact_fade_start, cfg.no_contact_fade_end)
+                envs.call("set_no_contact_scale", nc_scale)
+                writer.add_scalar("charts/no_contact_scale", nc_scale, global_step)
 
             ent_coef = ent_coef_at(cfg, update, num_updates)
             if cfg.ent_coef_end is not None:
