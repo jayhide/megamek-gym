@@ -97,7 +97,9 @@ def _strip(st: dict) -> dict:
         u.pop("jj_br", None)
     if st["k"] == "fire":
         for e in ("rl_entity", "opp_entity"):
-            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached"):
+            # ammo_shots: the volley's usable rounds leave a breached bin out
+            # already (``corpus.fire_units`` takes them since T-703)
+            for k in ("exposure", "heat_sinks_breached", "jump_jets_breached", "ammo_shots"):
                 st["fr"][e].pop(k, None)
     return st
 

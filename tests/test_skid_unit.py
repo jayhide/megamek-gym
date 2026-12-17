@@ -110,11 +110,17 @@ def _dice(log):
         if kind == "hit" and e["table"] in ("kick", "punch"):
             out.append(e["roll"])       # 1d6 tables
             continue
-        if kind == "psr" and e["roll"] < 0:
+        if kind == "psr":
+            # an automatic failure (roll -1: a destroyed leg) rolls no dice
+            # but still falls; a failed roll that is not a fall roll (a
+            # building wall: damage, fall_facing -1) rolls no fall direction
+            # (T-705: dt:Jenner-Preta:14:1, dt:Locust-Locust:34:11)
+            if e["roll"] >= 0:
+                out += _split(e["roll"])
+            if not e["passed"] and e["fall_facing"] >= 0:
+                out.append(("fall", e["entity_id"], e["fall_facing"]))
             continue
         out += _split(e["roll"])
-        if kind == "psr" and not e["passed"]:
-            out.append(("fall", e["entity_id"], e["fall_facing"]))
     return out
 
 
@@ -315,59 +321,6 @@ def _fall_hex_on_deck(megamek_dir, rec) -> bool:
     return board.on_bridge_deck(x, y)
 
 
-def _skid_stays_on_board(rec) -> bool:
-    """Is the skidder still on the board after Java's move (not removed:
-    its own state is compared)?"""
-    after = rec["after"]
-    a = after.get(str(rec["before"]["id"]), after.get(rec["before"]["id"]))
-    return a is not None and not a.get("removal_condition", 0)
-
-
-#: Moves of the megamek 6463b6e96d collection whose replay does not finish on
-#: Java's dice, not yet classified (docs/TODO.md T-705): each one's own failure
-#: (exception type, message) and the sim function that draws the die
-KNOWN = {
-    "bf2:Locust-Locust:55:7": (IndexError, "ReplayRng exhausted: consumed all 11 rolls",
-                               "roll_melee_hit_location"),
-    "dt:Jenner-Preta:14:1": (IndexError, "ReplayRng exhausted: consumed all 27 rolls",
-                             "_d6x2"),
-    "dt:Locust-Locust:34:11": (AssertionError, "a 2d6 die where Java rolled the fall direction",
-                               "d6"),
-}
-
-
-def _known_failure(rec, megamek_dir):
-    """The failure of a KNOWN record's replay: (exception type, message, name
-    of the innermost sim function), None when it replays."""
-    try:
-        check(rec, megamek_dir)
-    except (IndexError, AssertionError) as e:
-        tb = e.__traceback__
-        frames = []
-        while tb is not None:
-            frames.append(tb.tb_frame.f_code)
-            tb = tb.tb_next
-        sim = [c.co_name for c in frames if "megamek_gym" in c.co_filename
-               and not c.co_filename.endswith("replay_rng.py") and c.co_name != "<genexpr>"]
-        # the message's first line (pytest rewrites an assert's message below it)
-        return type(e), str(e).splitlines()[0], sim[-1] if sim else None
-    return None
-
-
-def _skip_reason(rec, megamek_dir):
-    """Why a stored move is not compared, None when it is. Each reason is a
-    state the sim does not have, and each move left out with it differs from
-    Java when compared (``TestAgainstJava.test_skipped_moves_differ``)."""
-    if _fall_hex_on_deck(megamek_dir, rec) and _skid_stays_on_board(rec):
-        # the failed roll's fall in place from a bridge deck: Java's height runs
-        # from the deck (lastElevation), the sim's is 0 (older than this port:
-        # docs/sim-status.md "Skidding", docs/TODO.md T-039, "Fall heights the hull-breach
-        # port left unchecked"); it shows on the skidder's armor, which is not
-        # compared when the skid takes the skidder off the board
-        return "skidder falls on the bridge deck"
-    return None
-
-
 class TestAgainstJava:
 
     def test_moves_replayed_on_javas_dice(self, java_moves):
@@ -381,50 +334,24 @@ class TestAgainstJava:
         whose unit in the way stands inside a building (4) or whose skid goes
         on into a building (2) are compared too, on Java's building state at
         the move (``state``) with the basement roll and the falls into a
-        basement on Java's dice, and the units' elevations. Left out, counted,
-        differing from Java when compared (``test_skipped_moves_differ``): a
-        skidder that falls on a bridge deck and stays on the board (the fall
-        height)."""
+        basement on Java's dice, and the units' elevations. Every move is
+        compared, the two whose skidder falls on BattleForce 2's bridge deck
+        (2, 6) included (the fall height from the deck, T-705)."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
         for r in recs:
-            why = _skip_reason(r, megamek_dir)
-            if why:
-                n[f"skipped: {why}"] += 1
-                continue
-            if r["id"] in KNOWN:
-                got = _known_failure(r, megamek_dir)
-                if got != KNOWN[r["id"]]:
-                    bad.append((r["id"], "known", got))
-                n["known: T-705"] += 1
-                continue
             kind, diffs = check(r, megamek_dir)
             if diffs:
                 bad.append((r["id"], kind, diffs))
             n[kind] += 1
+            if _fall_hex_on_deck(megamek_dir, r):
+                n["of them: fall on the deck"] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "avoid": 69, "miss": 63, "hit": 18, "no avoid+hit": 12, "no avoid+miss": 7,
-            "known: T-705": 3,
+            "avoid": 69, "miss": 65, "hit": 19, "no avoid+hit": 12, "no avoid+miss": 7,
+            "of them: fall on the deck": 2,
         }, dict(n)
-
-    def test_skipped_moves_differ(self, java_moves):
-        """Control on the skips: every move left out differs from Java when
-        compared (or its replay runs out of Java's dice), so no skip hides a
-        move the sim replays exactly."""
-        megamek_dir, recs = java_moves
-        exact = []
-        for r in recs:
-            if not _skip_reason(r, megamek_dir):
-                continue
-            try:
-                diffs = check(r, megamek_dir)[1]
-            except (IndexError, ValueError, AssertionError):
-                continue
-            if not diffs:
-                exact.append(r["id"])
-        assert not exact, exact
 
     def test_fixture(self, java_moves):
         """172 moves from 280 dual-bot games (megamek 6463b6e96d): 88 avoid
@@ -445,8 +372,6 @@ class TestSeededErrors:
         megamek_dir, recs = java_moves
         n = 0
         for r in recs:
-            if _skip_reason(r, megamek_dir):
-                continue
             try:
                 n += bool(check(r, megamek_dir)[1])
             except (IndexError, ValueError, AssertionError):

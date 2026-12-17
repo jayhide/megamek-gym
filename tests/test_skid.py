@@ -435,6 +435,36 @@ class TestRule:
         assert (u.movement_type, u.mp_used, u.moved_hexes) == ("skid", u.run_mp, 3)
         assert g.rng.remaining == 0
 
+    def test_skid_fall_on_a_bridge_deck_over_water(self):
+        """The failed roll's fall in place starts at ``lastElevation``
+        (MovePathHandler.java:3745-3750) and its height runs to the floor of
+        the hex (TWGameManager.java:9672-9676): elevation + water depth. On
+        BattleForce 2's deck (2, 6), at the water's surface over depth-1
+        water, the height is 1: a Locust takes round(20 / 10) x (1 + 1) = 4,
+        not the 2 of a fall at height 0 (T-705, record
+        ``bf2:Locust-Locust:55:7`` of ``test_skid_unit``)."""
+        deck = HexData(0, Terrain.WATER, depth=1, bridge_cf=40, bridge_elev=0,
+                       bridge_exits=(1 << 1) | (1 << 4))
+        b = _flat_board(paved=[(1, 6), (0, 7)], width=16, height=17,
+                        extra={(2, 6): deck})
+        g = Game(rl_unit_name=LOCUST, opponent_unit_names=LOCUST, board=b,
+                 rl_start=(0, 7), opp_starts=(12, 12))
+        g.reset(seed=1)
+        u = g.rl_unit
+        u.facing = 1                                   # north-east, along the deck
+        move = {"dest_x": 2, "dest_y": 5, "facing": 0, "mp_used": 9,
+                "hexes_moved": 3, "success_probability": 0.9,
+                "path": ((1, 6), (2, 6), (2, 5))}
+        hp = sum(sum(a) for a in u.armor)
+        # the turn on the deck after 2 hexes fails (1+1); fall direction; fall
+        # hit (3+4); pilot (6+6); one skid hex x 1 damage (3+4)
+        g.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6, 3, 4])
+        info = g._execute_move(u, [move], 0, (12, 12))
+        assert info["skid"] and info["skid_distance"] == 1
+        assert info["fall_damage"] == 4 and info["skid_damage"] == 1
+        assert sum(sum(a) for a in u.armor) == hp - 5
+        assert g.rng.remaining == 0
+
     def test_skid_movement_type_modifiers_and_heat(self):
         """MOVE_SKID: +3 as the attacker, +2 as the target on top of the
         hexes moved, run heat (Compute.java:2812, 2987; TWGameManager.java:8370)."""

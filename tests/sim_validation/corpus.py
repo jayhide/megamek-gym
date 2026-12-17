@@ -32,7 +32,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from megamek_gym.sim import firing
+from megamek_gym.sim import firing, heat
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.los import (
     LosTable, _degree, compute_los, compute_partial_cover, compute_terrain_modifier, los_effects,
@@ -720,6 +720,21 @@ def fire_units(pre_units: list[dict], fr: dict, elev=None):
             unit.movement_type = "skid"
         if "crew_unconscious" in ent:
             unit.unconscious = bool(ent["crew_unconscious"])
+        # the stand-up attempts of the round (1 heat each, MovePathHandler.java:
+        # 3133): Java's heatBuildup at the volley less the movement type's heat
+        # (HeatResolver.addMovementHeat), the only other movement-phase term;
+        # FireControl.calcHeatTolerance reads it (heat.movement_heat; T-703).
+        # compare_plan compares the result with the report's value.
+        if "heat_buildup" in ent:
+            unit.standup_attempts = max(0, ent["heat_buildup"] - heat.movement_heat(unit))
+        # the usable rounds per bin at the volley (megamek rl-firectl-dump), as
+        # fire_plan.validate_fire_plan_trace takes them: the observation before
+        # the volley can hold a bin whose location is lost since (doomed then,
+        # destroyed at the volley: its rounds are gone, the weapon it feeds is
+        # crippled in FireControl.getMaxDamageAtRange; T-703)
+        shots = ent.get("ammo_shots")
+        if shots is not None and len(shots) == len(unit.ammo_remaining):
+            unit.ammo_remaining[:] = list(shots)
     return me, en
 
 
@@ -821,7 +836,8 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
                  elev=None) -> dict:
     """``firing.best_firing_plan`` against Java's ``fire_plan`` (target,
     twist, arm flip, weapon set; then the firing order), plus the fire-control
-    inputs the report carries (heat capacity, can twist / flip)."""
+    inputs the report carries (heat capacity, can twist / flip, the heat
+    built up in the movement phase)."""
     jp = java_plan(fr)
     if jp is None:
         return {"skip": "no fire plan in the report"}
@@ -832,7 +848,8 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     out = {"plan": None, "order": None, "inputs": []}
     for key, jv, sv in (("heat_capacity", fr["rl_entity"].get("heat_capacity"), me.heat_capacity),
                         ("can_flip_arms", fr["rl_entity"].get("can_flip_arms"), firing.can_flip_arms(me)),
-                        ("can_twist", fr["rl_entity"].get("can_twist"), firing.max_torso_twist(me) > 0)):
+                        ("can_twist", fr["rl_entity"].get("can_twist"), firing.max_torso_twist(me) > 0),
+                        ("heat_buildup", fr["rl_entity"].get("heat_buildup"), heat.movement_heat(me))):
         if jv is not None and jv != sv:
             out["inputs"].append((key, sv, jv))
             if key == "heat_capacity" and "heat_sinks_breached" in fr["rl_entity"]:

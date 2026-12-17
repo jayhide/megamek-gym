@@ -127,7 +127,6 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 7),
     "F-divided": ("known (TODO.md T-023, divided lines)", 12),
     "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 13),
-    "F-plan": ("unverified (TODO.md T-703)", 16),
     "F-other": ("unverified", 12),
     # --- unit ---------------------------------------------------------------
     # a location lost this phase is doomed in Java (isLocationBad false until
@@ -395,13 +394,72 @@ class TestControls:
         monkeypatch.setattr(C, "sim_plan", lambda me, en, board, lt: ((None, 0, False, ()), ()))
         assert n_diff() == len(states) > base
 
+    def test_fire_plan_stand_up_heat(self, monkeypatch):
+        """T-703: a unit that got up (or failed to) this round carries 1 heat
+        per attempt in Java's ``heatBuildup`` (MovePathHandler.java:3133),
+        which ``FireControl.calcHeatTolerance`` reads. The rebuilt unit takes
+        the attempts from the report's ``heat_buildup`` (``corpus.fire_units``),
+        and the report's value is compared as an input. On
+        ``topup/bf2_jenner_hbk_s3_1`` obs 23 (a Jenner, 2 = walk 1 + one
+        stand-up) the plan matches Java's; without the attempts it does not."""
+        from megamek_gym.sim import heat
+        st = next(s for s in _fixture()["states"]
+                  if C.state_id(s) == "fire:topup/bf2_jenner_hbk_s3_1.json.gz:23:0")
+        fr, board, los = st["fr"], C.board_for(st["board"]), C.los_for(st["board"])
+        me, _en = C.fire_units(st["units"], fr)
+        assert fr["rl_entity"]["heat_buildup"] == 2
+        assert heat.movement_heat(me) == 2 and me.standup_attempts == 1
+        res = C.compare_plan(st["units"], fr, board, los)
+        assert res["plan"] is None and res["inputs"] == []
+        orig = C.fire_units
+
+        def no_attempts(*a, **k):
+            u = orig(*a, **k)
+            for unit in u:
+                unit.standup_attempts = 0
+            return u
+        monkeypatch.setattr(C, "fire_units", no_attempts)
+        res = C.compare_plan(st["units"], fr, board, los)
+        assert res["plan"] is not None and res["inputs"] == [("heat_buildup", 1, 2)]
+
+    def test_fire_plan_ammo_at_the_volley(self, monkeypatch):
+        """T-703: on ``topup/woodland_jenner_jenner_s1_4`` obs 38 the target's
+        right torso, doomed in the observation before, is destroyed at the
+        volley with the SRM bin in it: the report's ``ammo_shots`` is [0], the
+        SRM 4 is crippled (Mounted.java:1544-1547), the target's potential
+        damage is 0 and FireControl.calcTargetPotentialDamageMultiplier is 1
+        (FireControl.java:1846-1848): Princess fires nothing. The rebuilt
+        units take the report's bins (``corpus.fire_units``); with the
+        observation's 22 rounds the sim fires."""
+        st = next(s for s in _fixture()["states"]
+                  if C.state_id(s) == "fire:topup/woodland_jenner_jenner_s1_4.json.gz:38:0")
+        fr, board, los = st["fr"], C.board_for(st["board"]), C.los_for(st["board"])
+        assert fr["opp_entity"]["ammo_shots"] == [0]
+        _me, en = C.fire_units(st["units"], fr)
+        assert en.ammo_remaining == [0] and all(en.weapon_inoperable(i)
+                                                for i in range(len(en.template.weapons)))
+        assert C.compare_plan(st["units"], fr, board, los)["plan"] is None
+        orig = C.fire_units
+
+        def obs_bins(pre, fr_, elev=None):
+            u = orig(pre, fr_, elev)
+            pe = next(p for p in pre if p.get("owner") == fr_["opp_entity"]["owner"]
+                      and p.get("crit_state") is not None)
+            u[1].ammo_remaining[:] = [a["shots_remaining"] for a in pe["ammo"]]
+            return u
+        monkeypatch.setattr(C, "fire_units", obs_bins)
+        assert C.compare_plan(st["units"], fr, board, los)["plan"] is not None
+
 
 #: rule -> the states each pre-merge rule moves on the slice: by kind, and
 #: which ones (sha256 of the sorted state ids, one per line)
 OLD_RULE_STATES = {
     "water": ({"fire": 24}, "80a01a5781c7fe2a6f7c38fc360a71c5af68364c46ce0e36ca1c918365acf816"),
     "jump_water": ({"move": 79}, "caa7583079cb7ac30089c9d3d3ea7bd34b319dcb70a42d5145692aeb15406326"),
-    "fire_control": ({"fire": 34}, "a802ac2738d462e11f6b8f736482947fe5387e62d0433cfd09618e3429171619"),
+    # 48 since the rebuilt units carry the stand-up heat and the volley's bins
+    # (T-703): the 15 states that closes are states where the old fire control
+    # differs too; one jump (downtown_jenner_jenner_s1_0 obs 6) it no longer moves
+    "fire_control": ({"fire": 48}, "5067b2336044493520cb9db043e15baa2fd2e32d95f135eef6fdb682e7f06739"),
 }
 
 

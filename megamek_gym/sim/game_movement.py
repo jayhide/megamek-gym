@@ -757,15 +757,28 @@ class MovementPhaseMixin:
         to the hex's floor, :8976-8979), and Java's check for a unit in the
         hex fallen into (``getAFFATarget``, :8997) is not made; a building
         whose roof the skid crosses or ends on is not checked for collapse
-        (``checkForCollapse``, :4740-4745). The in-place fall of the failed
-        roll has height 0; Java's starts at ``lastElevation``
-        (MovePathHandler.java:2559), which is not 0 on a bridge deck.
+        (``checkForCollapse``, :4740-4745).
+
+        The in-place fall of the failed roll runs from ``lastElevation`` to
+        the hex's floor (MovePathHandler.java:3745-3750 ->
+        ``doEntityFallsInto``, TWGameManager.java:9672-9676): 0 on the
+        ground, in water and on a roof, the deck's elevation + the water's
+        depth on a bridge deck (checked on BattleForce 2's deck (2, 6),
+        ``test_skid_unit``).
         """
         from types import SimpleNamespace
         from megamek_gym.sim.firing import determine_hit_side
 
         board = self.board
-        info = self._apply_fall(unit, x, y, 0, 0, psr_target=psr_target)
+        # the fall in place starts at lastElevation (MovePathHandler.java:
+        # 3745-3750) and runs to the hex's floor (TWGameManager.java:
+        # 9672-9676): elevation + water depth, 0 on the ground, in water and
+        # on a roof; on a bridge deck the deck's elevation + the water under
+        # it (T-705)
+        deck_height = None
+        if board.on_bridge_deck(x, y):
+            deck_height = board._bridge_elev[x][y] + board._depth[x][y]
+        info = self._apply_fall(unit, x, y, 0, 0, psr_target=psr_target, to_floor=deck_height)
         info.update(skid=True, psr_reason="running & turning on pavement",
                     psr_modifier=psr_modifier, psr_target=psr_target, psr_roll=psr_roll,
                     stood_up=False, mp_at_fall=unit.run_mp, mp_spent=unit.run_mp,
