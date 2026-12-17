@@ -491,8 +491,12 @@ def spatial_agent_kwargs(cfg: dict) -> dict:
     pred, pred_conf = pred or known, pred_conf or (known and bool(cfg.get("known_reply_flag", False)))
     # contact_counter_channel: one plane after every other block (D-030)
     contact = bool(cfg.get("contact_counter_channel", False))
+    # unit_state_channels / dest_move_channels: two blocks after that (D-010 / D-011)
+    unit_state = bool(cfg.get("unit_state_channels", False))
+    dest_move = bool(cfg.get("dest_move_channels", False))
     return {
-        "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach, pred, pred_conf, contact),
+        "cnn_channels": board_channels_for_jump_mode(jump_mode, reply, reach, pred, pred_conf, contact,
+                                                     unit_state=unit_state, dest_move=dest_move),
         "hidden_channels": cfg.get("hidden_channels", 32),
         "hidden_size": cfg.get("hidden_size", 512),
         "agent_firing": cfg.get("firing_mode", "heuristic") == "agent_target",

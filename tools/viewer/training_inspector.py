@@ -168,6 +168,31 @@ def channel_specs(cfg: MegaMekConfig) -> list[dict]:
         bool(cfg.predicted_reply_channels) or known,
         (bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
         or (known and bool(cfg.known_reply_flag)), contact)
+    unit_state = bool(getattr(cfg, "unit_state_channels", False))
+    if unit_state:
+        for slot in ["RL"] + [f"enemy {i + 1}" for i in range(MAX_OPPONENTS)]:
+            specs += [ch(f"{slot}: dry weapon share", "Unit state",
+                         "damage share of its usable weapons that is out of ammunition (every hex)"),
+                      ch(f"{slot}: pilot hits", "Unit state", "pilot hits / 6 (every hex)"),
+                      ch(f"{slot}: immobile", "Unit state", "1 when shut down or the pilot is unconscious")]
+        for slot in [f"enemy {i + 1}" for i in range(MAX_OPPONENTS)]:
+            specs += [ch(f"{slot}: moved before RL", "Unit state", "1 when it moved before the RL unit this round"),
+                      ch(f"{slot}: move TMM", "Unit state", "target movement modifier of that move / 6"),
+                      ch(f"{slot}: move attacker mod", "Unit state",
+                         "its attacker movement modifier / 4 (walk 1, run 2, jump 3, sprint 4)")]
+    dest_move = bool(getattr(cfg, "dest_move_channels", False))
+    if dest_move:
+        g = "Destination move"
+        specs += [ch("best-facing move TMM", g,
+                     "per destination: largest target movement modifier over the hex's facings' executed moves / 6"),
+                  ch("best-facing move attacker mod", g,
+                     "per destination, that move: walk 1, run 2, jump 3, sprint 4, / 4"),
+                  ch("best-facing move fall risk", g, "per destination, that move: 1 - success probability")]
+    n = board_channels_for_jump_mode(
+        jump, cfg.princess_reply_channels, cfg.enemy_reach_channels,
+        bool(cfg.predicted_reply_channels) or known,
+        (bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
+        or (known and bool(cfg.known_reply_flag)), contact, unit_state=unit_state, dest_move=dest_move)
     assert len(specs) == n, (len(specs), n)
     return specs
 

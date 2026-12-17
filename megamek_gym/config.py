@@ -35,6 +35,8 @@ LEGACY_DEFAULTS: dict = {
     "contact_counter_channel": False,           # added 2026-12-17 (D-030, default off)
     "no_contact_fade_start": 1.0,               # added 2026-12-17 (D-030, default off)
     "no_contact_fade_end": 1.0,                 # added 2026-12-17 (D-030, default off)
+    "unit_state_channels": False,               # added 2026-12-17 (D-010 / D-011, default off)
+    "dest_move_channels": False,                # added 2026-12-17 (D-010, default off)
 }
 
 
@@ -275,6 +277,19 @@ class MegaMekConfig:
                                        # known_reply_fill. Rules facts only, opponent-agnostic. See
                                        # sim/pred_reply.py compute_known_replies, docs/experiments/
                                        # 2026-12-08-known-reply.md. False = off.
+    unit_state_channels: bool = False  # sim only: 15 more board planes after every other block (each fact a
+                                       # constant plane): per unit slot (RL, enemy 1, enemy 2) the damage
+                                       # share of its usable weapons that is out of ammunition, pilot hits / 6
+                                       # and immobile (shut down or pilot unconscious); per enemy slot its move
+                                       # this round when it moved before the RL unit (done, target movement
+                                       # modifier / 6, attacker movement modifier / 4). Rules facts, any
+                                       # opponent. Observation layout change. False = no planes. D-010 / D-011
+    dest_move_channels: bool = False   # sim only: 3 more board planes, last of all: per destination hex the
+                                       # best case over its facings (of the moves the (hex, facing) lookup
+                                       # executes, the one with the largest target movement modifier): its
+                                       # target movement modifier / 6, attacker movement modifier / 4 (walk 1,
+                                       # run 2, jump 3, sprint 4) and fall risk. Observation layout change.
+                                       # False = off. D-010
     known_reply_fill: str = "zero"     # pending decisions: "zero" = nothing (the block all zero: known-only);
                                        # "stay" = the planes with the enemy at its current hex, facing, no
                                        # movement (the consequence if it does not move). Needs known_reply_channels
@@ -385,6 +400,9 @@ class MegaMekConfig:
                                  "depends on the counter, which the agent must observe)")
         if self.contact_counter_channel and self.backend != "sim":
             raise ValueError("contact_counter_channel is sim only")
+        for key in ("unit_state_channels", "dest_move_channels"):
+            if getattr(self, key) and self.backend != "sim":
+                raise ValueError(f"{key} is sim only")
         fs, fe = self.no_contact_fade_start, self.no_contact_fade_end
         if fs < 1.0 or fe < 1.0:
             if not (0.0 <= fs < fe <= 1.0):
