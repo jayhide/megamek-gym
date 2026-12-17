@@ -152,7 +152,7 @@ tests/
 ├── test_val_features.py      # @validation: observation/move feature vectors
 ├── test_val_combat.py        # @validation: distance, firing (the to-hit modifier table moved to test_to_hit_rules_table.py)
 ├── test_val_damage.py        # @validation: damage and critical hits
-├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion
+├── test_val_heat.py          # @validation: heat, shutdown, ammo explosion; heat check (sim rules) on every duel with a lost sink, both units
 ├── test_val_psr_falls.py     # @validation: PSR/fall mechanics
 ├── test_val_downtown.py      # @validation: downtown/building board (legal moves, firing, diagnostics)
 ├── test_val_fire_plan.py     # @validation: Princess's fire control per firing phase (target, torso twist, arm flip, weapon set, firing order) vs `firing.best_firing_plan`, all six units, hot (fixtures in tests/sim_validation/fire_plan.py; needs -n0 when run alone); per-weapon to-hit numbers incl. the uphill-woods and board-edge hex pairs; shared-bin fixtures (firing-time `ammo_shots`, skipped on a Java build without them) and seeded-error controls for each pre-merge fire-control rule (`PRE_MERGE_FIRE_CONTROL`); the real Princess's attack vector, weapons or a spot instead of a trivial shot (`princess_spot_trace`, `roll_log.fire_actions`)
