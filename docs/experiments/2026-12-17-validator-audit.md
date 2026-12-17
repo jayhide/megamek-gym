@@ -2,9 +2,9 @@
 
 > **Bottom line** — *Validator audit: blind checks and seeded sim errors* · kind `validation` · verdict `measured`
 > **Q:** Which checks of the sim-vs-Java suite pass while comparing nothing, and which seeded sim errors does the whole suite miss?
-> **A:** No other check compares zero items; 21 trace validators check Java only with Java. 8 of 14 seeded errors run, all caught; a sink-hit error by one probe, a tie error by sim-only tests. Heat check given a sim leg.
+> **A:** Initiative and heat checks now replay the sim; the rest are named harness checks. Java comparisons catch 23 of 25 seeded errors (1 sim-only, 1 equivalent). Prone arm fire differs (T-934).
 
-Date: 2026-12-17 · Status: concluded (time-boxed, ~4 h; seeded-error coverage partial, below)
+Date: 2026-12-17 · Status: concluded (two time-boxed sessions; the second, below, finished the seeded errors and T-930 to T-933)
 Git: megamek-gym `validator-audit` from `t802-falls` `47cbda1`; megamek `6463b6e96d` (read-only)
 
 ## Question
@@ -90,7 +90,7 @@ breach, corpus, crit stream).
 ## Results: seeded errors
 
 One line each in the sim (worktree at `47cbda1`); unit = the 55 stored-record unit files, val = the validation
-suite on the stored traces (own-JVM files left out unless named), sto = the stochastic suite on its seed-1 traces.
+suite on the stored traces (own-JVM files left out unless named), sto = the stochastic suite on its seed-1 traces. The rows not run here, and a second error per area, are in "Second session" below.
 
 | Area | Seeded error | Caught by (first failing tests) |
 |---|---|---|
@@ -131,6 +131,101 @@ rounds with sinks intact.
    `legged_prone`, `physical_engine_heat`: the validator's state assumptions, not the sim) and never one
    without the other. **No sim-vs-Java difference was exposed.**
 
+## Second session: seeded errors finished, T-930 to T-933 (branch `java-only-validators`)
+
+Git: megamek-gym `java-only-validators` from master `61e49ad`; megamek `6463b6e96d` (read-only). All numbers
+measured on the stored traces of the audit (pickled, no JVM) unless marked; 2 Python workers.
+
+### Seeded errors, all areas
+
+The six areas not run before, the deployment rerun, and a second, subtler error per area of my own
+(`tools/validation/validator_audit/seeded_errors.py`; unit = the 55 stored-record unit files, `--maxfail=1`;
+every catching test below passes on the clean tree: 45 first-failing tests and the corpus, deployment and building files, 105, rerun):
+
+| Area | Seeded error | Caught by (first failing tests) |
+|---|---|---|
+| to-hit | heat +1 from heat 9 instead of 8 | unit: `test_java_corpus` TestSlice (Java's to-hit descriptions) |
+| to-hit (2nd) | medium range bracket ends one hex early | unit: `test_buildings_fire` duel replay, `test_overshoot_replays` |
+| damage (2nd) | a rear hit on a side torso takes front armor | unit: `test_continued_turn` replay (Java's dice), `test_aimed_shots` (sim) |
+| crits (2nd) | a through-armor critical in a location lost earlier in the phase | **missed by every Java comparison**: unit only the sim's own `test_damage_resolution` (a hand-built case); the 178 stored-Java replay tests (breach, overshoot, physical games, continued turn, corpus breach, buildings, crit stream) pass, val 290 passed, sto 45 passed (T-935) |
+| heat (2nd) | shutdown avoided only above the target number (boundary) | unit 1,615 passed; sto: `TestHeatRollLog::test_heat_checks_shutdown` (the new sim leg); val: `TestHeatChecksAgainstSim` (7 errors). **On the base tests: missed** (val heat / combat files 5 passed, the stochastic suite 45 passed) |
+| ammunition | last bin used first | unit: `test_buildings_same` floor duel, `test_buildings_fire` duel replay (Java's dice) |
+| ammunition (2nd) | the heat explosion's bin chosen by the reversed key | missed everywhere (unit 1,615, val 290, sto 45 passed), and cannot be caught today: every supported unit carries one ammunition type, so the reversed key orders its bins as the true one does (an equivalent error until a unit with two types) |
+| movement lists | heat MP loss heat // 6 | unit: `test_breach_replay` episodes (Java's dice), `test_policy_inputs` round trip |
+| movement (2nd) | run MP rounded down | unit: `test_continued_turn`, `test_breach_replay` replays |
+| PSR (2nd) | a fall's side table mirrored | unit: `test_continued_turn`, `test_breach_replay` replays |
+| line of sight | woods block at 4 points | unit: `test_buildings_fire` TestLineRules (the sim's two LOS ports against each other); Java-pinned files: `test_java_corpus` TestSlice (3 states) |
+| line of sight (2nd) | an intervening hex as high as the taller unit blocks (both LOS paths) | unit: `test_aimed_shots`, `test_damage_resolution` partial cover (sim's own); Java-pinned files: `test_java_corpus` TestSlice (6 states) and TestControls, `test_buildings_fire` seeded-error pin on the corpus slice |
+| physical attacks | punch damage floor(t / 10) | unit: `test_princess_melee` (Java's damage per decision) |
+| physical (2nd) | a kick halved for the kicking leg's actuators only | unit: `test_princess_melee` |
+| deployment | facing centre row rounded up | unit: `test_policy_inputs` round trip (rerun to the end: caught, 244 s); `test_deploy_facings` 4 tests (stored Java starts; not in the audit's unit set) |
+| deployment (2nd) | the high deployment roll deploys first (sign) | unit: `test_policy_inputs` round trip; `test_deploy_facings` deployment initiative |
+| initiative (2nd) | the RL and opponent rolls swapped (order of two rolls) | unit: `test_continued_turn` replay, `test_hull_breach` (sim); `test_initiative_java` 4 of 4, the initiative validator 1,528 errors |
+| initiative (1st, again) | ties not rerolled | now `test_initiative_java` 3 of 4 and the initiative validator (166 errors); before: sim-only tests only |
+| heat (1st, again) | a destroyed or breached sink still sinks | now `TestHeatWithLostSinks` (11 rounds) besides `physical_engine_heat`; before: that probe only |
+
+### T-930: the heat check on traces with a lost sink
+
+The 49 rounds of 651 where the formula and the sim leg both disagreed with Java, verified one by one:
+
+| Cause | Rounds | Check |
+|---|---|---|
+| fire-plan probes re-inject heat at every decision (`state_fn`: `max(0, cap + 5 - tolerance)`); the observation recorded is the post-injection one | 41 (9 probes) | Java's heat equals the injected value in 41 of 41: the round's end heat is never recorded, these rounds cannot be validated |
+| heat injected after the observation (`physical_engine_heat`, `_STEP_STATE` heat 7) | 1 | the firing report's start heat 7 + engine 10 - 10 = 7 = Java |
+| a prone mek's declared arm weapons Java makes impossible (`psr_bare_trebuchet` 5, `legged_prone` r4 1) | 6 | `weapons_fired_heat` is the declared plan heat; without the blocked arm: `legged_prone` r4 AC/20 7 + LA ML 3 + 3 - 11 = 2 = Java |
+| the AMS's engagement heat (`exchange_preta_trebuchet_b` r7) | 1 | 0 + 15 + engine 5 + AMS 1 - 20 = 1 = Java (naive firing declares the AMS itself: already in the plan heat) |
+
+The validator now reads these (`_prone_braced_arm_heat`, `_ams_heat`, the firing report's start heat), and the
+check runs on both units (owner 1 never ran): over every stored trace only the 41 fire-plan rounds still
+differ. New `TestHeatWithLostSinks` (validation): the 47 exchange / physical / water duels plus `legged_prone`,
+both units, 258 rounds exact, all through the sim's rules, 64 with a sink lost, 11 where the lost sink changes
+the heat; `heat_sinkhit` fails 11 of them (before: one probe). Same-round effects, all stored traces, both
+units: 23 rounds with a new engine hit (19 cannot tell, 3 match Java only with the hit counted, the fourth was
+the round below), 33 with a sink lost in the round, all exact.
+
+**A sim-vs-Java difference (T-934, sim unchanged).** Running owner 1 found one round: `psr_ct3_trebuchet_gyro`,
+entity 2 (Trebuchet, prone after a failed get-up, gyro destroyed), round 8, declared LA ML, RA ML, RA ML,
+LA SRM 6. Java (`Compute.getProneMods` -> `isFiringFromArmAlready`) blocks an arm weapon after *any* earlier
+declared weapon in the other arm, fired or not: only the LA ML fires, heat 0 + 3 + 3 + 10 - 16 = 0 = Java. The
+sim (`firing.declare_fire`, "Prone arm restriction") fires every weapon of the first arm that fires: LA ML and
+LA SRM, heat 4. Java also rolls 2d6 and spends ammunition for the blocked shot before its impossible check
+(WeaponHandler.java:2094-2105 against :999; bin 13 -> 12), the sim neither. The validator's read follows Java;
+the sim's rule is the director's `t934-prone-arms`.
+
+### T-931: what each Java-only validator now is
+
+| Validator(s) | Now | Where the sim's side is compared with Java |
+|---|---|---|
+| `validate_initiative_trace` | **sim leg**: Java's dice through `Game._roll_initiative`, the first mover and the dice drawn compared; every cached trace: 796 records, 796 replayed, 732 first movers (64: a truncated game's last report), 0 errors | itself, and `test_initiative_java.py` (488 stored records); `init_tie` 166 errors, `init_order` 1,528 |
+| `validate_heat_checks_trace` | **sim leg**: each rolled target number probed through `check_overheat` / `attempt_startup` at the record's heat, the outcome on Java's roll, automatic shutdown / start-up; all cached traces: 16 records, 18 target numbers, 5 automatic, 0 errors | itself; `heat_shutdown_tn` 7 errors |
+| `validate_heat_trace` / `validate_initial_heat` / `validate_shutdown_consistency` | harness check (docstring) | `validate_heat_generation`'s sim leg, `TestHeatWithLostSinks`, the exchange duels |
+| `validate_psrs_trace`, `test_psr_falls` (all but `validate_no_elevation_psr`) | harness check (docstrings) | `fire_exchange` per-roll target numbers, `physical_exchange._compare_phase_psrs`, `test_breach_replay`, `test_continued_turn` (`psr_fall_side`, `psr_20dmg` caught there) |
+| `validate_damage_step` / `_trace`, `validate_damage_vs_roll_log` | harness check (module docstring) | `test_continued_turn`, `test_breach_replay`, `test_overshoot_replays`, `test_physical_replay_games`, exchange duels (`dmg_rear_side`, `dmg_transfer` caught there) |
+| `validate_crits_trace`, `validate_crit_step` / `_trace` | harness check (docstrings) | the stored replays and `test_crit_slot_stream` (`crit_table` caught by 56 tests); a through-armor critical in a location lost earlier in the phase has no Java case (below) |
+| `validate_physical_attacks_trace` | harness check (docstring) | `test_princess_melee::test_damage_and_threat_arc` per decision (`phys_punch`, `phys_kick_leg` caught there), `test_physical_replay_games` |
+| `validate_weapon_heat_vs_roll_log` | unchanged (T-932) | `validate_heat_generation` |
+
+### T-932: why the roll-log checks cannot be made exact from the records
+
+Java's roll log records weapon attacks that hit only: a miss returns at WeaponHandler.java:1136-1139, before
+`RollLog.recordWeaponAttack` (:1182); 728 of 728 sampled records are hits. So the weapon-heat check can never see
+a whole round. The damage check fails on whole steps too: of 394 steps whose damage the roll log should
+account for alone (no physical hit, fall, explosion, destroyed location), 163 differ, e.g. `boundary_hill_left`
+step 2, 9 damage logged to the right leg of a mek in partial cover, its armor unchanged: hits absorbed by cover
+are logged as hits. Both need a bridge change (log misses and cover absorption), so T-932 is rewritten as that;
+the sim's damage is compared exactly by the replays meanwhile.
+
+### Tests changed (counts measured)
+
+| Test | Before | After |
+|---|---|---|
+| `test_val_combat::TestRollLog::test_roll_log_initiative` | 10 pairs checked against Java (roll_log trace) | roll_log 7 records, 7 replayed through `Game._roll_initiative`, 7 first movers; melee 10 / 10 / 10 |
+| `test_initiative_java.py` (new, 4 tests) | — | 488 stored Java records replayed, 441 first movers (sprint 358 / 330, building fire 79 / 70, building same 50 / 40, round end 1 / 1) |
+| `test_val_heat::TestHeatRollLog::test_heat_checks_shutdown` (stochastic) | 1 record, Java-only | 1 record, 1 target number through `check_overheat` |
+| `test_val_heat::TestHeatChecksAgainstSim` (new, validation) | — | 5 traces: 9 records, 9 target numbers + 5 automatic outcomes |
+| `test_val_heat::TestHeatWithLostSinks` (new, validation) | — | 47 traces, both units: 258 rounds, 64 with a sink lost, 11 where it binds |
+| `validate_heat_generation` in the existing heat tests | passed | passed (reads fixed: start heat, blocked prone arm, AMS) |
+
 ## Conclusion
 
 The `47cbda1` blind spot was the only check comparing nothing. The larger gap is structural: about a third
@@ -141,14 +236,18 @@ tie, caught only by sim-only coverage tests because the initiative validator rea
 (to-hit heat term, ammunition, movement heat MP, line of sight, punch damage, deployment facing) were not run
 in the time box; the switchboard in the scratch worktree runs them in ~5-12 min each.
 
+Second session: every rule area has now had two seeded errors. Of the 25, 23 are caught by a test that compares
+with Java; two of those (the initiative tie, the shutdown boundary) only by the new sim legs of this branch. Of the
+other two, a through-armor critical in a location lost that phase is held only by a sim unit test (T-935). An
+ammunition-explosion bin key cannot be caught, because it is equivalent for every unit carried today.
+Initiative and heat checks now replay the sim on Java's dice, and so does the heat check with lost sinks on
+both units. The other Java-only validators say in their docstrings which replay holds their rule. Running the
+heat check for owner 1 found the one real difference: which arm weapons a prone mek may fire (T-934).
+
+
 ## Next steps
 
-Ranked by how likely the gap hides a sim error that matters in training (TODO lines):
-
-1. T-930: run the sim's heat dissipation against Java on rounds with a lost sink (the seeded error above).
-2. T-931: give the Java-only PSR / fall, initiative and damage-step validators a sim leg, or rename them as
-   harness checks.
-3. T-932: `validate_weapon_heat_vs_roll_log` is one-sided and thin; `validate_damage_vs_roll_log` compares 5 of 20
-   attacks.
-4. T-933: keep the audit's counting plugin and seeded-error switchboard as a tool, so a new validator's
-   counts are checked once.
+1. T-934 (director's `t934-prone-arms`): the sim's prone arm rule as Java's, with a stored-record test of the fired set.
+2. T-935: one Java case of a through-armor critical in a location lost that phase.
+3. T-932: the bridge logs misses and cover absorption; then the two roll-log checks become exact.
+4. Rerun `tools/validation/validator_audit/` counts when a validator is added.

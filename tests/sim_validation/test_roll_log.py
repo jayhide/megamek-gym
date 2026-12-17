@@ -12,7 +12,8 @@ Phase 2 adds validators for the remaining roll types:
 - crits: crit-determination roll → num_crits mapping, blow-off markers
 - psrs: roll vs TN vs passed consistency, fall facing attachment
 - heat_checks: exact TN formula recompute from the record's own heat value
-- initiative: 2d6 pairs with tie-reroll structure
+- initiative: 2d6 pairs with tie-reroll structure, and the sim's initiative
+  replayed on Java's dice (who moves first)
 - physical_attacks: roll vs TN vs hit, hit table + full kick/punch damage
 """
 
@@ -176,6 +177,14 @@ class Phase2ValidationResult:
     errors: list[str] = field(default_factory=list)
     # Extra observations surfaced for wrapper tests (e.g. PSR trigger strings)
     seen: set = field(default_factory=set)
+    # Sim legs (validate_initiative_trace): records replayed through the sim,
+    # first movers compared, records without a later movement decision
+    sim_dice: int = 0
+    sim_order: int = 0
+    no_order: int = 0
+    # Sim legs (validate_heat_checks_trace): rolled TNs and automatic outcomes
+    sim_tn: int = 0
+    sim_auto: int = 0
 
 
 def _iter_roll_log_steps(steps):
@@ -375,6 +384,10 @@ def validate_crits_trace(steps) -> Phase2ValidationResult:
     blow-off (marked "<LOC>_blown_off" with num_crits=0). roll=-1 means crits
     were applied without a determination roll (rollNumber=false paths).
     crits_applied may be shorter than num_crits when hittable slots run out.
+
+    Harness check (T-931): Java's critical rolls against the critical table typed
+    here; the sim's roll -> number of hits is compared with Java on Java's dice
+    by the stored replays (seeded: a 10 giving 1 hit, 56 failures in 12 files).
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
@@ -428,6 +441,11 @@ def validate_psrs_trace(steps) -> Phase2ValidationResult:
     Normal rolls: passed == (roll >= target_number). fall_facing is the
     absolute post-fall facing (0-5) attached when the entity actually falls;
     -1 when passed or when failure didn't cause a fall.
+
+    Harness check (T-931): Java's records against Java's; the sim's PSR target
+    numbers are compared with Java's per roll by the fire exchange
+    (``fire_exchange`` "roll target sim ... java ..."), the physical exchange
+    (``_compare_phase_psrs``) and the breach replay.
     """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
@@ -464,16 +482,84 @@ def validate_psrs_trace(steps) -> Phase2ValidationResult:
     return result
 
 
-def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
-    """Exact TN formula cross-check for heat shutdown/startup/ammo records.
+def _heat_check_unit(obs: dict, entity_id: int):
+    """The sim unit of a heat-check record's entity, rebuilt from the
+    observation (template by chassis / model); None when the entity is not in
+    it. Every ammunition bin full and unhit, the crew active, not shut down:
+    the threshold probes below need a bin that can explode and nothing else
+    from the state."""
+    from tests.sim_validation.fire_plan import unit_name
+    from tests.sim_validation.reconstruct import reconstruct_unit
 
-    All TNs recompute from the record's own heat field (matches sim/heat.py):
+    for u in obs.get("units") or obs.get("final_units") or []:
+        if u.get("id") == entity_id and u.get("crit_state") is not None:
+            unit = reconstruct_unit(u, unit_name(u))
+            unit.ammo_remaining = [b.shots for b in unit.template.ammo]
+            unit.ammo_slot_hit = [False] * len(unit.template.ammo)
+            unit.shutdown = False
+            unit.unconscious = unit.crew_dead = unit.crew_killed = unit.crew_ejected = False
+            return unit
+    return None
+
+
+def _sim_heat_probe(unit, heat: int, kind: str, roll: int) -> tuple[bool, int]:
+    """One sim heat roll at *heat* on a copy of *unit* with the 2d6 total
+    *roll*: ``kind`` "shutdown" (``check_overheat``, the ammunition roll, if
+    any, a 12), "ammo" (``check_overheat`` of a mek that may not shut down)
+    or "startup" (``attempt_startup`` of a shut-down mek). Returns (the event
+    happened, dice drawn)."""
+    import copy
+
+    from megamek_gym.sim import heat as sim_heat
+    from megamek_gym.sim.replay_rng import ReplayRng
+
+    u = copy.deepcopy(unit)
+    u.heat = heat
+    if kind == "startup":
+        u.shutdown = True
+        rng = ReplayRng(_dice_for(roll))
+        ev = sim_heat.attempt_startup(u, rng)
+        return (ev is not None and ev["type"] == "startup"), rng.consumed
+    if kind == "shutdown":
+        rng = ReplayRng(_dice_for(roll) + [6, 6])     # the ammunition roll a 12
+        eff = sim_heat.check_overheat(u, rng)
+        return eff["shutdown"], rng.consumed
+    rng = ReplayRng(_dice_for(roll) + [6] * 64)    # 6s: the explosion's own rolls
+    eff = sim_heat.check_overheat(u, rng, may_shut_down=False)
+    return eff["ammo_explosion"], min(rng.consumed, 2)
+
+
+def _sim_heat_tn(unit, heat: int, kind: str) -> int | None:
+    """The sim's target number for a heat roll at *heat*: the lowest 2d6 total
+    that avoids the shutdown / explosion or makes the startup (probed with
+    ``_sim_heat_probe`` over 2-12); 13 when none does, None when the sim rolls
+    no dice for it."""
+    outcomes = {}
+    for r in range(2, 13):
+        happened, used = _sim_heat_probe(unit, heat, kind, r)
+        if used == 0:
+            return None
+        outcomes[r] = happened if kind == "startup" else not happened
+    return next((r for r in range(2, 13) if outcomes[r]), 13)
+
+
+def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
+    """Heat shutdown / startup / ammunition records.
+
+    Java's record against the formula typed here (from the record's own heat):
     - shutdown/startup TN = 4 + ((heat - 14) // 4) * 2, shutdown on roll < TN,
       startup on roll >= TN
     - ammo TN = 4 + 2*(heat>=23) + 2*(heat>=28), explosion on roll < TN
     TN=-1 marks automatic outcomes: startup auto-succeeds below heat 14;
     shutdown is automatic at heat 30+ (or a KO pilot at 14+).
-    """
+
+    Sim leg: every rolled TN of the record is the sim's own
+    (``heat.check_overheat`` / ``heat.attempt_startup`` on the unit rebuilt from
+    the observation, probed at the record's heat for every 2d6 total:
+    ``_sim_heat_tn``), the sim's outcome on Java's roll is Java's, and an
+    automatic shutdown at 30+ / startup below 14 is automatic in the sim too
+    (no dice). ``result.sim_tn`` counts the TNs compared, ``result.sim_auto``
+    the automatic outcomes."""
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
         entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
@@ -548,14 +634,142 @@ def validate_heat_checks_trace(steps) -> Phase2ValidationResult:
                 result.errors.append(
                     f"{where}: automatic startup at heat {heat} (>= 14)"
                 )
+            unit = _heat_check_unit(obs, hc["entity_id"])
+            if unit is None:
+                result.errors.append(f"{where}: entity {hc['entity_id']} not in the observation, "
+                                     "no sim leg")
+                continue
+            for kind, tn_key, roll_key, out_key in (
+                    ("shutdown", "shutdown_tn", "shutdown_roll", "shutdown"),
+                    ("ammo", "ammo_explosion_tn", "ammo_explosion_roll", "ammo_exploded"),
+                    ("startup", "startup_tn", "startup_roll", "started_up")):
+                if hc[tn_key] < 0 or not (2 <= hc[roll_key] <= 12):
+                    continue
+                result.sim_tn += 1
+                sim_tn = _sim_heat_tn(unit, heat, kind)
+                sim_out, _ = _sim_heat_probe(unit, heat, kind, hc[roll_key])
+                java_out = hc[out_key]
+                if kind == "ammo":
+                    sim_out = sim_out and java_out    # Java: no bin left to explode
+                if sim_tn != hc[tn_key] or sim_out != java_out:
+                    result.errors.append(
+                        f"{where}: heat {heat} {kind}: sim TN {sim_tn}, Java {hc[tn_key]}; "
+                        f"roll {hc[roll_key]}: sim {sim_out}, Java {java_out}")
+            auto = hc.get("automatic") or ""
+            if auto == "shutdown_heat_30":
+                result.sim_auto += 1
+                happened, used = _sim_heat_probe(unit, heat, "shutdown", 12)
+                if not happened or used != (2 if heat >= 19 else 0):
+                    result.errors.append(
+                        f"{where}: heat {heat}: Java shuts down without a roll; sim "
+                        f"shutdown {happened}, {used} dice drawn")
+            elif auto == "startup_below_14":
+                result.sim_auto += 1
+                happened, used = _sim_heat_probe(unit, heat, "startup", 2)
+                if not happened or used:
+                    result.errors.append(
+                        f"{where}: heat {heat}: Java starts up without a roll; sim "
+                        f"startup {happened}, {used} dice drawn")
+            elif auto:
+                result.errors.append(f"{where}: automatic {auto!r} has no sim leg")
     return result
 
 
+def _dice_for(total: int) -> list[int]:
+    """Two d6 faces summing to a recorded 2d6 *total* (the sim reads only the sum)."""
+    first = min(6, total - 1)
+    return [first, total - first]
+
+
+def sim_initiative(rolls: list[dict]) -> tuple[int, tuple[int, int], int]:
+    """The sim's ``Game._roll_initiative`` on Java's initiative dice.
+
+    *rolls*: a roll log ``initiative.rolls`` list, Java's draws in order (each
+    pair: the first player Java rolls for, then the other). The sim draws the
+    RL unit's 2d6 first, then the opponent's, and rerolls ties; Java rolls in
+    player-id order, and every collector's RL player is player 0, so the sim's
+    RL roll is Java's first roll of each pair. Returns (the player id the sim
+    lets move first, the sim's final (first player's, second player's) pair,
+    the number of d6 the sim drew)."""
+    from types import SimpleNamespace
+
+    from megamek_gym.sim.game import Game
+    from megamek_gym.sim.replay_rng import ReplayRng
+
+    dice = [d for r in rolls for d in _dice_for(r["roll"])]
+    stub = SimpleNamespace(rng=ReplayRng(dice))
+    Game._roll_initiative(stub)
+    p_first, p_second = rolls[0]["player_id"], rolls[1]["player_id"]
+    last = stub._last_initiative
+    first = p_first if stub.rl_moves_first else p_second
+    return first, (last["rl_roll"], last["opp_roll"]), stub.rng.consumed
+
+
+def java_first_mover(obs: dict, rolls: list[dict]) -> int | None:
+    """The player Java let move first this round, read from a movement
+    decision's observation: ``rl_moves_first`` is ``getTurnIndex() == 0`` for
+    the client whose unit is active (ObservationBuilder.java:194), so the first
+    mover is that unit's owner when it is set and the other player when not
+    (Princess games and dual-bot games alike). None when the observation is not
+    a movement decision (no ``rl_moves_first`` / ``active_entity_id``)."""
+    if "rl_moves_first" not in obs or "active_entity_id" not in obs:
+        return None
+    if obs.get("phase") not in (None, "MOVEMENT"):
+        return None
+    owners = {u["id"]: u["owner"] for u in (obs.get("units") or obs.get("final_units") or [])}
+    active = owners.get(obs["active_entity_id"])
+    if active is None:
+        return None
+    if obs["rl_moves_first"]:
+        return active
+    others = {r["player_id"] for r in rolls} - {active}
+    return others.pop() if len(others) == 1 else None
+
+
+def compare_initiative(rolls: list[dict], first_mover: int | None, where: str,
+                       result: "Phase2ValidationResult") -> None:
+    """Sim leg of one initiative record: the sim's ``_roll_initiative`` on
+    Java's dice must draw every die Java rolled (a tie rerolled, the last pair
+    untied), end on Java's last pair, and let Java's first mover move first.
+    Counts ``sim_dice`` (records replayed) and ``sim_order`` (first movers
+    compared)."""
+    try:
+        first, pair, used = sim_initiative(rolls)
+    except (IndexError, ValueError) as e:
+        result.errors.append(f"{where}: the sim's initiative does not replay Java's rolls ({e})")
+        return
+    result.sim_dice += 1
+    java_pair = (rolls[-2]["roll"], rolls[-1]["roll"])
+    if used != 2 * len(rolls) or pair != java_pair:
+        result.errors.append(
+            f"{where}: sim drew {used} of Java's {2 * len(rolls)} dice, last pair "
+            f"{pair}, Java's {java_pair}")
+    if first_mover is not None:
+        result.sim_order += 1
+        if first != first_mover:
+            result.errors.append(
+                f"{where}: rolls {[r['roll'] for r in rolls]}: sim moves player "
+                f"{first} first, Java player {first_mover}")
+
+
 def validate_initiative_trace(steps) -> Phase2ValidationResult:
-    """Validate initiative roll structure: 2d6 pairs, tie → reroll pair follows,
-    final pair untied (matching sim _roll_initiative's reroll-on-tie loop)."""
+    """Initiative: Java's record checked for structure (2d6 pairs, a tie
+    followed by a reroll pair, the final pair untied) and, as the sim leg, the
+    sim's ``Game._roll_initiative`` replayed on Java's dice
+    (``compare_initiative``): the dice it draws, its final pair and who moves
+    first, Java's first mover read from the round's first movement decision
+    (``java_first_mover``; an initiative record on an ``INITIATIVE_REPORT``
+    observation takes it from the next movement observation of the round).
+    ``result.sim_dice`` counts the records replayed, ``result.sim_order`` the
+    first movers compared; a record without a later movement decision in its
+    round (the trace's last observation, an ``INITIATIVE_REPORT`` of a game cut
+    at its round limit) is counted in ``result.no_order``."""
     result = Phase2ValidationResult()
-    for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
+    steps = list(steps)
+    for k, (step_idx, obs, roll_log) in enumerate(
+            (s.step_idx, s.raw_obs, extract_roll_log(s.raw_obs)) for s in steps):
+        if roll_log is None:
+            continue
         initiative = roll_log.get("initiative")
         if not initiative:
             continue
@@ -567,28 +781,54 @@ def validate_initiative_trace(steps) -> Phase2ValidationResult:
             result.errors.append(f"{where}: {len(rolls)} rolls (expected 2 per round)")
             continue
         pairs = [(rolls[j], rolls[j + 1]) for j in range(0, len(rolls), 2)]
-        for k, (a, b) in enumerate(pairs):
+        bad = False
+        for k2, (a, b) in enumerate(pairs):
             for entry in (a, b):
                 if not (2 <= entry["roll"] <= 12):
                     result.errors.append(
-                        f"{where}: pair {k} roll {entry['roll']} outside 2d6 range"
+                        f"{where}: pair {k2} roll {entry['roll']} outside 2d6 range"
                     )
+                    bad = True
+            if (a["player_id"], b["player_id"]) != (rolls[0]["player_id"], rolls[1]["player_id"]):
+                result.errors.append(f"{where}: pair {k2} players out of Java's roll order")
+                bad = True
             if a["player_id"] == b["player_id"]:
-                result.errors.append(f"{where}: pair {k} has duplicate player ids")
+                result.errors.append(f"{where}: pair {k2} has duplicate player ids")
+                bad = True
             tied = a["roll"] == b["roll"]
-            is_last = k == len(pairs) - 1
+            is_last = k2 == len(pairs) - 1
             if tied and is_last:
                 result.errors.append(f"{where}: final pair tied at {a['roll']}")
             if not tied and not is_last:
                 result.errors.append(
-                    f"{where}: pair {k} untied but reroll pair follows"
+                    f"{where}: pair {k2} untied but reroll pair follows"
                 )
+        if bad:
+            continue
+        first_mover = None
+        for later in steps[k:]:
+            lo = later.raw_obs
+            if lo.get("round") != obs.get("round"):
+                break
+            first_mover = java_first_mover(lo, rolls)
+            if first_mover is not None:
+                break
+        if first_mover is None:
+            result.no_order += 1
+        compare_initiative(rolls, first_mover, where, result)
     return result
 
 
 def validate_physical_attacks_trace(steps) -> Phase2ValidationResult:
     """Validate physical attack rolls: hit ↔ roll >= TN, hit table membership,
-    full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR."""
+    full kick floor(t/5) / punch ceil(t/10) damage, and the missed-kick PSR.
+
+    Harness check (T-931): damage from ``tons / 5`` typed here; the sim's punch
+    and kick damage (``melee.punch_damage`` / ``kick_damage``) is compared with
+    Java's per decision by ``test_princess_melee::test_damage_and_threat_arc``
+    (seeded: punch damage tons / 10, caught there) and resolved on Java's dice
+    by ``test_physical_replay_games`` and the physical exchange.
+    """
     result = Phase2ValidationResult()
     for step_idx, obs, roll_log in _iter_roll_log_steps(steps):
         entity_ids = {u["id"] for u in (obs.get("units") or obs.get("final_units") or [])}
