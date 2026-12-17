@@ -1,11 +1,11 @@
 # Checkpoint parity: a trained policy against the real Java Princess
 
-> **Bottom line** — *Checkpoint parity: a trained policy against the real Java Princess* · kind `validation` · verdict `in-progress`
+> **Bottom line** — *Checkpoint parity: a trained policy against the real Java Princess* · kind `validation` · verdict `measured`
 > **Q:** Does a trained checkpoint win as often against Java's Princess as against the sim's, from the same starts with the same input code?
-> **A:** Running.
+> **A:** Pilot, Trebuchet Desert: Java 82.0 % win (100 games) vs sim 83.8 % (1,000), z -0.45; every move matched exactly. Agrees within +-7 points; 3 points needs ~1,700 Java games a cell (~4 JVM-hours).
 
-Date: 2026-12-17 · Status: in-progress
-Git: megamek-gym branch `t083-checkpoint-parity` off `7b0141d`; megamek `6463b6e96d` (the sibling checkout's `main`, compiled classes as they stand)
+Date: 2026-12-17 · Status: pilot concluded; full measurement proposed (T-083)
+Git: megamek-gym `d56bd59` (rule and tool, committed before the first Java game; both arms ran on it, sim tree = master `7b0141d`); megamek `6463b6e96d` (the sibling checkout's `main`, compiled classes as they stand)
 
 ## Hypothesis
 
@@ -93,4 +93,58 @@ Java arm 100 games, sim arm 1,000, same start distribution (the Java games use s
 
 ## Results
 
-Running.
+Records: `runs/outcome_parity/checkpoint-parity-1217-treb-desert/` (`sim.jsonl`, `java.jsonl`,
+`java_games/<k>.json.gz` with every Java observation and per-decision check, `meta.json`,
+`eval_same_tree.json`). Both arms on `d56bd59`, megamek `6463b6e96d`.
+
+| arm | games | win | loss | draw | rounds | damage dealt | damage taken |
+|---|---|---|---|---|---|---|---|
+| Java | 100 | 82.0 +- 3.8 | 15.0 +- 3.6 | 3.0 +- 1.7 | 10.0 +- 0.5 | 127.3 +- 3.5 | 44.7 +- 3.6 |
+| sim, all | 1,000 | 83.8 +- 1.2 | 11.2 +- 1.0 | 5.0 +- 0.7 | 10.1 +- 0.2 | 128.6 +- 1.1 | 42.4 +- 1.0 |
+| sim, the Java games' starts | 100 | 86.0 +- 3.5 | 9.0 +- 2.9 | 5.0 +- 2.2 | 9.7 +- 0.6 | 129.2 +- 3.4 | 42.5 +- 3.2 |
+
+Java - sim (all): win -1.8 (z -0.45), loss +3.8 (z +1.02), draw -2.0 (z -1.09), rounds -0.1
+(z -0.15), damage dealt -1.4, taken +2.3 (z +0.62; unpooled SEs). Same outcome as the sim game
+from the same start in 74 of 100 (the dice differ, and so do the facings: below).
+
+**Decision rule: valid reading, agrees within the pilot's resolution.** 999 policy decisions,
+999 sent `exact` (the sim's chosen move and Java's move for that key have the same end state),
+0 `end_state`, 0 `fallback`; no mask, odds or MP difference on any decision. 6 decisions had another
+(hex, facing) whose end state differs (T-881, never chosen). 1 continued turn (game 79 round 7,
+Java's list held one move). Win, loss and rounds all within 2 SE. The prediction (Java lower by up
+to 5) holds in sign for the win share; the pilot cannot tell -1.8 from 0.
+
+**The sim arm is the eval.** `eval.py --deterministic --seed 1` on the same tree
+(`eval_same_tree.json`, 83.8 %) gives the same outcome in all 1,000 episodes as the round-trip
+driver (8 lengths differ by one: eval counts decisions, the tool rounds, in games the opponent's
+opening move ended). The checkpoint's own eval at `f75a1c2` read 86.0 %; between the two trees the
+reply planes changed (T-780) and the long-range target modifier; 623 of 1,000 games identical.
+
+Deviations:
+- **One game replayed after a tool error.** Game 20's first attempt raised in the tool: the
+  opponent was gone from Java's observation mid-round (most likely destroyed by a fall in its own
+  move; Java plays the round out and asks the RL unit, the sim ends the game there, T-012) and the
+  known-reply block reads `game.opp_unit`. The game was replayed from the same start (a LOSS); the
+  aborted one was most likely a win, so the Java win share is 82-83. The tool now answers such a
+  turn without the policy (`no_enemy`, the unit stays) and stores a failed game's decisions.
+- **Facings.** Java's harness deploys the RL unit facing the board centre and Princess facing the
+  enemy if it is already deployed, else the centre; the sim turns each unit to the other. 28 of 100
+  Java games started with another RL facing, 7 of the 51 where Princess's facing was seen before
+  her move (T-880). The starts' hexes are the sim's in all 100.
+- Java games: 9 s each (1 s of JVM start), 383 games per JVM-hour, two JVMs at once.
+
+## What the full measurement needs
+
+Games per cell: at a sim share near 84 % a Java game's outcome has variance 0.134; with 4,000 sim
+games per cell (SE 0.6), a 3-point gap at 2 SE (50 % power) needs ~700 Java games, at 80 % power
+(2.8 SE) ~1,700. Pairing by start does not help (a 26 % discordant rate is worse than an unpaired
+sim arm of thousands). Cost: ~1,700 / 383 = 4.4 JVM-hours for a 10-round cell; proportional to
+game length (Locust, UrbanMech, Hunchback cells run 15-25 rounds: up to ~10 JVM-hours). With 4
+JVMs that is 1-3 hours a cell, no training.
+
+Recommended cells (open boards only, where Princess and the move lists are exact; BattleForce 2
+has water and a bridge, T-681, Downtown buildings): Trebuchet Desert kzero (this cell, extended),
+Hunchback Desert kzero, Preta Woodland kzero (AMS, double sinks), Jenner Woodland reach (jumps: the
+RL list has sim-only jumps in the corpus), Locust Woodland and UrbanMech Woodland (longest games,
+the most turns for a policy to lean on a sim difference). Settle T-880 first, or have the Java arm
+set the sim's facings, so that every Java game starts as its sim game does.

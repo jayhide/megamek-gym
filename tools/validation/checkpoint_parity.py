@@ -175,7 +175,6 @@ def continued_turn_move(jobs: dict, prone_at_start: bool) -> int:
     stand again, in place, as the sim's ``_stand_up`` retries (the cheapest
     get-up of its hex, its facing kept if it can); any other unit stays where
     it lies (the sim ends a move at a fall)."""
-    from tests.sim_validation.policy_inputs import end_state  # noqa: F401
     me = next(u for u in jobs["units"] if u["id"] == jobs["active_entity_id"])
     moves = jobs["legal_moves"]
     here = [m for m in moves if (m["dest_x"], m["dest_y"]) == (me["x"], me["y"])
@@ -202,6 +201,8 @@ class JavaGame:
         self.policy, self.megamek_dir, self.port, self.starts, self.k = (
             policy, megamek_dir, port, starts, k)
         self.java = self.sock = self.reader = None
+        self.decisions: list = []
+        self.last_jobs: dict | None = None
 
     def _start(self):
         from megamek_gym.java_process import JavaProcess
@@ -255,19 +256,20 @@ class JavaGame:
         self._start()
         t_up = time.time() - t0
         c = Counter()
-        decisions = []
+        decisions = self.decisions = []
         prone_at_round_start: dict[int, bool] = {}
         first = None
         try:
             while True:
-                jobs = self._read()
+                jobs = self.last_jobs = self._read()
                 if jobs.get("phase") == "CRASH":
                     raise ConnectionError("CRASH observation")
                 if jobs.get("terminated") or jobs.get("truncated"):
                     break
                 me = next(u for u in jobs["units"] if u["id"] == jobs["active_entity_id"])
-                if first is None:
-                    opp = next(u for u in jobs["units"] if u["owner"] != me["owner"])
+                enemies = [u for u in jobs["units"] if u["owner"] != me["owner"]]
+                if first is None and enemies:
+                    opp = enemies[0]
                     first = {"rl": (me["x"], me["y"], me["facing"]),
                              "opp": (opp["x"], opp["y"], opp["facing"]),
                              "round": jobs["round"], "rl_moves_first": jobs["rl_moves_first"]}
@@ -275,7 +277,15 @@ class JavaGame:
                 rec = {"round": rnd, "rl_moves_first": jobs["rl_moves_first"],
                        "n_java": len(jobs["legal_moves"])}
                 prone_at_round_start.setdefault(rnd, bool(me.get("prone")))
-                if me.get("mp_used", 0) > 0:
+                if not enemies:
+                    # the opponent is gone in this round's movement phase (a fall):
+                    # Java plays the round out, the sim ends the game at the fall
+                    # (sim CLAUDE.md "Early termination"); the game is decided, the
+                    # unit stays
+                    idx = continued_turn_move(jobs, False)
+                    rec.update(kind="no_enemy", sent=idx)
+                    c["no_enemy"] += 1
+                elif me.get("mp_used", 0) > 0:
                     idx = continued_turn_move(jobs, prone_at_round_start[rnd])
                     rec.update(kind="continued", sent=idx)
                     c["continued"] += 1
@@ -332,7 +342,12 @@ def _java_lane(checkpoint, megamek_dir, port, ks, starts, out: Path, lock, progr
                 rec, decisions = g.play()
             except Exception as e:  # noqa: BLE001 -- a failed game is replayed, never counted
                 g.close()
-                progress.append(("retry", k, f"{type(e).__name__}: {e}"))
+                with gzip.open(out / "java_games" / f"failed_{k}_{attempt}.json.gz", "wt") as f:
+                    json.dump({"k": k, "error": repr(e), "decisions": g.decisions,
+                               "last_obs": g.last_jobs}, f, separators=(",", ":"))
+                import traceback
+                tb = traceback.format_exc().strip().splitlines()
+                progress.append(("retry", k, f"{type(e).__name__}: {e} at {' | '.join(tb[-3:-1])}"))
                 time.sleep(2 + 3 * attempt)
                 continue
             with gzip.open(out / "java_games" / f"{k}.json.gz", "wt") as f:
