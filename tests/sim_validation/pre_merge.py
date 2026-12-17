@@ -13,12 +13,6 @@ jump-into-water and basement switches went with the corpus re-collection
   on every path). Every stored Princess decision set from the old Java replays
   under it; the merged Java's rule is pinned by
   ``tests/test_princess_rank_terms.py``.
-* ``unmoved`` (T-332, off unless asked): Princess's estimates against an
-  unmoved enemy without upstream's discounts (``princess.attacker_movement_damage_discount``
-  and ``princess.incoming_fire_terrain_discount`` 1.0). Only the stored sets
-  that disagree under them ask for it (each with its
-  ``test_the_merged_unmoved_rule_differs``); the merged Java's rule is pinned
-  by ``tests/test_princess_rank_terms.py``.
 * ``physical`` (T-213): Princess's physical path terms as the pre-merge Java
   scored them: her own right kick and the enemy's right kick only, each 0 at
   P(hit) <= 0.5, at plain expected damage, the elevations of the guess from
@@ -27,13 +21,6 @@ jump-into-water and basement switches went with the corpus re-collection
   Java replays under it (a set without a path next to the enemy is not
   touched); the merged Java's terms are pinned by
   ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_physical.py``.
-* ``posture`` (T-330, off unless asked): Princess without upstream's combat
-  posture (``Game.princess_defends`` / ``princess_defends_preview`` False:
-  ATTACK every round, the aggression term on every path). Only game-level
-  replays need it; the stored old-Java decision sets score single decisions
-  through ``princess`` directly, under ATTACK (``defend`` False), the old
-  Java's only rule. The merged rule is pinned by
-  ``tests/test_princess_rank_terms.py`` and ``tests/test_princess_posture.py``.
 * ``hold`` (T-331): Princess without upstream's position-hold credit
   (``princess.position_hold_credit`` 0: the pre-merge Java had no such term).
   On by default in ``pre_merge_rules``, as ``physical``: every stored
@@ -55,19 +42,10 @@ jump-into-water and basement switches went with the corpus re-collection
   crit terms on the expected damage, every launcher rated at the whole shared
   pool, no shot dropped by ``loadAmmo``, and Princess firing every plan (no
   spot instead of a trivial shot).
-* ``bsteps`` (T-454): Princess's unit-path search without Java's building
-  steps (``princess_paths._ground_start`` False: no illegal roof climbs in
-  her queue, no backward step onto a low roof). Not an old-Java rule -- the
-  pre-merge Java searched the same way, and its stored sets replay closer to
-  Java with the steps -- but the sim's own rule before the port: off by
-  default, for data the sim measured before it
-  (``megamek_gym/sim/passive_opponent_starts.json``, TODO.md T-400); the
-  merged rule is pinned by ``tests/test_princess_rank_terms_terrain.py``
-  (Downtown set).
 """
 from __future__ import annotations
 
-from megamek_gym.sim import firing, game_combat, game_movement, princess, princess_hazard, princess_hold, princess_paths
+from megamek_gym.sim import firing, game_combat, princess, princess_hazard, princess_hold, princess_paths
 from megamek_gym.sim import princess_physical as pp
 
 # The sim's own functions (the merged Java's rules), resolved at use
@@ -78,22 +56,13 @@ from megamek_gym.sim import princess_physical as pp
 # for the sim's rule; the first genuine sighting is kept.
 _OWN_SPEC = {
     "NEW_CLOSING": (princess, "close_range_incentive", princess.__name__, "close_range_incentive"),
-    "NEW_MOVE_DISCOUNT": (princess, "attacker_movement_damage_discount", princess.__name__,
-                          "attacker_movement_damage_discount"),
-    "NEW_TERRAIN_DISCOUNT": (princess, "incoming_fire_terrain_discount", princess.__name__,
-                             "incoming_fire_terrain_discount"),
     "NEW_PHYS_CONTEXT": (princess, "physical_context", pp.__name__, "physical_context"),
     "NEW_MY_PHYSICAL": (princess, "my_physical_damage_of", pp.__name__, "my_physical_damage"),
     "NEW_THEIR_PHYSICAL": (princess, "their_physical_threat", pp.__name__, "their_physical_threat"),
     "NEW_HOLD": (princess, "position_hold_credit", princess_hold.__name__, "position_hold_credit"),
     "NEW_WATER_ODDS": (princess_paths, "water_entry_odds", princess_paths.__name__, "water_entry_odds"),
-    "NEW_GROUND_START": (princess_paths, "_ground_start", princess_paths.__name__, "_ground_start"),
     "NEW_HEX_HAZARD": (princess_hazard, "hex_hazard", princess_hazard.__name__, "hex_hazard"),
     "NEW_STANDING_HAZARD": (princess_hazard, "standing_hazard", princess_hazard.__name__, "standing_hazard"),
-    "NEW_DEFENDS": (game_movement.MovementPhaseMixin, "princess_defends", game_movement.__name__,
-                    "MovementPhaseMixin.princess_defends"),
-    "NEW_DEFENDS_PREVIEW": (game_movement.MovementPhaseMixin, "princess_defends_preview",
-                            game_movement.__name__, "MovementPhaseMixin.princess_defends_preview"),
     "NEW_HEAT_TOLERANCE": (firing, "heat_tolerance", firing.__name__, "heat_tolerance"),
     "NEW_CRITS_AND_KILL": (firing, "_criticals_and_kill", firing.__name__, "_criticals_and_kill"),
     "NEW_CONSERVATION": (firing, "conservation_shots", firing.__name__, "conservation_shots"),
@@ -160,16 +129,6 @@ def old_close_range_incentive(unit_obs, dist, melee, mine):
     """The pre-merge rank: no closing incentive (``(incentive, premium,
     proximity)`` = 0, none, none), hence no square-up."""
     return 0.0, None, None
-
-
-def old_attacker_movement_damage_discount(move, unit_obs) -> float:
-    """The pre-merge unmoved-enemy estimate: her damage undiscounted."""
-    return 1.0
-
-
-def old_incoming_fire_terrain_discount(board, x, y) -> float:
-    """The pre-merge unmoved-enemy estimate: the enemy's damage undiscounted."""
-    return 1.0
 
 
 class OldPhysicalContext:
@@ -291,25 +250,8 @@ def old_standing_hazard(depth: int, prone: bool, bare: frozenset) -> float:
     return 0.0
 
 
-def _old_princess_defends(self) -> bool:
-    """The pre-merge Princess: no posture (ATTACK)."""
-    return False
-
-
-def _old_princess_defends_preview(self, enemy_xy) -> bool:
-    """The pre-merge Princess: no posture (ATTACK)."""
-    return False
-
-
-def old_ground_start(board, x: int, y: int) -> bool:
-    """Her search before T-454: the board's own step rule from every start."""
-    return False
-
-
-def pre_merge_rules(m, closing: bool = True,
-                    unmoved: bool = False, physical: bool = True, posture: bool = False,
-                    hold: bool = True, water: bool = True, fire_control: bool = True,
-                    bsteps: bool = False) -> None:
+def pre_merge_rules(m, closing: bool = True, physical: bool = True, hold: bool = True,
+                    water: bool = True, fire_control: bool = True) -> None:
     """Apply the pre-merge rules with the ``monkeypatch`` *m*. A rule a test
     has already replaced (a seeded-error control) stays as the test set it."""
     if fire_control:
@@ -318,8 +260,6 @@ def pre_merge_rules(m, closing: bool = True,
             if _in_force(key) and all(getattr(mod, _OWN_SPEC[key][1]) is _own(key) for mod in mods):
                 for mod in mods:
                     m.setattr(mod, _OWN_SPEC[key][1], PRE_MERGE_FIRE_CONTROL[rule][1])
-    if bsteps and _in_force("NEW_GROUND_START"):
-        m.setattr(princess_paths, "_ground_start", old_ground_start)
     if water:
         for key, holder, attr, old in (
                 ("NEW_WATER_ODDS", princess_paths, "water_entry_odds", old_water_entry_odds),
@@ -327,12 +267,6 @@ def pre_merge_rules(m, closing: bool = True,
                 ("NEW_STANDING_HAZARD", princess_hazard, "standing_hazard", old_standing_hazard)):
             if _in_force(key):
                 m.setattr(holder, attr, old)
-    if posture:
-        if _in_force("NEW_DEFENDS"):
-            m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _old_princess_defends)
-        if _in_force("NEW_DEFENDS_PREVIEW"):
-            m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview",
-                      _old_princess_defends_preview)
     if hold and _in_force("NEW_HOLD"):
         m.setattr(princess, "position_hold_credit", old_position_hold_credit)
     if closing and _in_force("NEW_CLOSING"):
@@ -343,33 +277,18 @@ def pre_merge_rules(m, closing: bool = True,
                                ("NEW_THEIR_PHYSICAL", "their_physical_threat", old_their_kick_damage)):
             if _in_force(key):
                 m.setattr(princess, attr, old)
-    if unmoved:
-        if _in_force("NEW_MOVE_DISCOUNT"):
-            m.setattr(princess, "attacker_movement_damage_discount",
-                      old_attacker_movement_damage_discount)
-        if _in_force("NEW_TERRAIN_DISCOUNT"):
-            m.setattr(princess, "incoming_fire_terrain_discount", old_incoming_fire_terrain_discount)
 
 
 def merged_rules(m) -> None:
     """Undo ``pre_merge_rules`` with the ``monkeypatch`` *m*: the sim's own
     (the merged Java's) rules."""
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
-    merged_unmoved(m)
     merged_physical(m)
-    merged_posture(m)
     merged_hold(m)
     merged_water(m)
     for key, (_rule, mods) in _FIRE_CONTROL.items():
         for mod in mods:
             m.setattr(mod, _OWN_SPEC[key][1], _own(key))
-    merged_bsteps(m)
-
-
-def merged_bsteps(m) -> None:
-    """Java's building steps in her search with the ``monkeypatch`` *m*
-    (T-454): the control that the ``bsteps`` switch is load-bearing."""
-    m.setattr(princess_paths, "_ground_start", _own("NEW_GROUND_START"))
 
 
 def merged_water(m) -> None:
@@ -397,99 +316,11 @@ def merged_physical(m) -> None:
     m.setattr(princess, "their_physical_threat", _own("NEW_THEIR_PHYSICAL"))
 
 
-def merged_posture(m) -> None:
-    """The merged Java's combat posture alone with the ``monkeypatch`` *m*
-    (T-330)."""
-    m.setattr(game_movement.MovementPhaseMixin, "princess_defends", _own("NEW_DEFENDS"))
-    m.setattr(game_movement.MovementPhaseMixin, "princess_defends_preview", _own("NEW_DEFENDS_PREVIEW"))
-
-
-def merged_unmoved(m) -> None:
-    """The merged Java's unmoved-enemy discounts alone with the
-    ``monkeypatch`` *m*: the old-record tests' control that the ``unmoved``
-    switch is load-bearing (T-332)."""
-    m.setattr(princess, "attacker_movement_damage_discount", _own("NEW_MOVE_DISCOUNT"))
-    m.setattr(princess, "incoming_fire_terrain_discount", _own("NEW_TERRAIN_DISCOUNT"))
-
-
 def merged_closing(m) -> None:
     """The merged Java's closing incentive alone (``princess.close_range_incentive``)
     with the ``monkeypatch`` *m*: the old-record tests' control that the
     ``closing`` switch is load-bearing (T-214)."""
     m.setattr(princess, "close_range_incentive", _own("NEW_CLOSING"))
-
-
-# ---------------------------------------------------------------------------
-# longrange (2026-12-16-port-longrange-destinations): Princess's long-range paths as the pre-merge Java
-# found them. Kept apart from the switches above (``pre_merge_longrange``):
-#
-# * built with her unit paths, around the enemy hex those were found around
-#   (``RoundPaths.calc_hex``), to the enemy's hex and ring whatever her
-#   behaviour (the merged Java builds them at their first use, with the enemy
-#   where it stands and, under MoveToContact, to her enemy heat map's hot
-#   spots or the far edge: ``RoundPaths.search_hex``,
-#   ``princess_longrange.first_use_paths``);
-# * a ground step into water costs 1 more only when the path is no legal
-#   move there (the merged Java: the forfeited running speed + 1 or 3 on every
-#   step, ``_Search._wade``).
-# ---------------------------------------------------------------------------
-
-from megamek_gym.sim import princess_longrange as _lr  # noqa: E402
-
-_OWN_SPEC.update({
-    "NEW_SEARCH_HEX": (princess_paths.RoundPaths, "search_hex", princess_paths.__name__,
-                       "RoundPaths.search_hex"),
-    "NEW_FIRST_USE": (_lr, "first_use_paths", _lr.__name__, "first_use_paths"),
-    "NEW_WADE": (_lr._Search, "_wade", _lr.__name__, "_Search._wade"),
-    "NEW_NOTE_ILLEGAL": (_lr._Search, "_note_illegal", _lr.__name__, "_Search._note_illegal"),
-})
-for _key in ("NEW_SEARCH_HEX", "NEW_FIRST_USE", "NEW_WADE", "NEW_NOTE_ILLEGAL"):
-    _in_force(_key)
-
-
-def old_first_use_paths(behavior, long_paths, contact_paths):
-    """Pre-merge: the paths found with her unit paths, the ring's."""
-    return long_paths()
-
-
-def old_note_illegal(self, n: dict) -> None:
-    """Pre-merge ``BulldozerMovePath.addStep``: an illegal ground step's
-    leveling cost, and 1 more for a water hex (a walker's)."""
-    x, y = n["x"], n["y"]
-    lev = _lr.leveling_cost(self.board, x, y, self.damage_at_1, self.run_mp)
-    if lev > _lr.CANNOT_LEVEL:
-        n["lev"] = {**n["lev"], (x, y): lev}
-        n["to_level"] = n["to_level"] + ((x, y),)
-        n["lev_total"] = sum(n["lev"].values())
-    if self.board._depth[x][y] > 0:
-        n["add"] = {**n["add"], (x, y): 1}
-        n["add_total"] = sum(n["add"].values())
-
-
-def _old_wade(self, n: dict, x: int, y: int) -> None:
-    """Pre-merge: no cost on a legal step."""
-
-
-def pre_merge_longrange(m) -> None:
-    """The pre-merge Java's long-range search with the ``monkeypatch`` *m*
-    (see the block above). A rule a test has already replaced stays."""
-    if _in_force("NEW_SEARCH_HEX"):
-        m.setattr(princess_paths.RoundPaths, "search_hex", princess_paths.RoundPaths.calc_hex)
-    if _in_force("NEW_FIRST_USE"):
-        m.setattr(_lr, "first_use_paths", old_first_use_paths)
-    if _in_force("NEW_WADE"):
-        m.setattr(_lr._Search, "_wade", _old_wade)
-    if _in_force("NEW_NOTE_ILLEGAL"):
-        m.setattr(_lr._Search, "_note_illegal", old_note_illegal)
-
-
-def merged_longrange(m) -> None:
-    """Undo ``pre_merge_longrange`` with the ``monkeypatch`` *m*: the old-record
-    tests' control that the ``longrange`` switch is load-bearing."""
-    m.setattr(princess_paths.RoundPaths, "search_hex", _own("NEW_SEARCH_HEX"))
-    m.setattr(_lr, "first_use_paths", _own("NEW_FIRST_USE"))
-    m.setattr(_lr._Search, "_wade", _own("NEW_WADE"))
-    m.setattr(_lr._Search, "_note_illegal", _own("NEW_NOTE_ILLEGAL"))
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +373,8 @@ def merged_hot_spot(m) -> None:
 # any other path's and had no ``calculateSprintExposurePenalty``
 # (``princess.sprint_forfeits_attacks`` / ``princess.sprint_exposure_penalty``;
 # the merged Java: BasicPathRanker.java:874-883, :1010-1056). Its unmoved
-# side (no movement discount) is the ``unmoved`` switch's.
+# side (no movement discount) was the ``unmoved`` switch's, removed with the
+# P6 re-measurement (T-350).
 # ---------------------------------------------------------------------------
 
 _OWN_SPEC.update({
