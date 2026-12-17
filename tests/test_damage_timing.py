@@ -528,8 +528,12 @@ def test_observation_flag_of_a_blown_off_limbs_weapon():
 # dice; 14 before): again a heat-phase ammunition explosion of the opponent
 # after the RL unit's death in the firing phase, a DRAW, its SRM 4 pending with
 # jets in the center torso and two in the right torso. Seed 456 unchanged.
+# Seed 14 since T-934 (a prone mek's blocked arm weapons roll their dice: seed
+# 96's game changed, a WIN with nothing pending; seeds 0-1500 scanned): the
+# opponent's SRM 4 pending with jets in the center and two in the right torso,
+# a DRAW. Seed 456 unchanged.
 TERMINAL_PENDING = {
-    96: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
+    14: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
     456: {0: ((4,), {Location.CT: 1, Location.RT: 1})},
 }
 

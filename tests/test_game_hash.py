@@ -203,7 +203,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "56c2767"
+REFERENCE_SIM = "510c0cc6"
 
 
 def test_reference_covers_the_cells(reference):

@@ -20,9 +20,9 @@
   "predicted": 59
  },
  "downtown": {
-  "decisions": 92,
-  "digest": "dc88050180b27e8bf983139a3a3401b3eaf222e6fe18d9cffb82acf3c39952cf",
-  "predicted": 46
+  "decisions": 94,
+  "digest": "a0c6c9d5aa01380fab448772d5ea02caf413aea6942902303f80c242846e6a2c",
+  "predicted": 47
  },
  "downtown-sprint": {
   "decisions": 77,
@@ -40,9 +40,9 @@
   "predicted": 43
  },
  "woodland": {
-  "decisions": 89,
-  "digest": "feb625cd8341298e364eb3937d210b7a6a7e81539abf63051ec685584c495cb5",
-  "predicted": 45
+  "decisions": 92,
+  "digest": "776004cd75f513a6bcb5d610a681810024a3d9ea706201f06ecacdef483afc26",
+  "predicted": 47
  },
  "woodland-sprint": {
   "decisions": 86,

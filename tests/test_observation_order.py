@@ -91,10 +91,13 @@ class TestDecisionState:
                         after = snaps["post_movement"][1]
                         for f in ("x", "y", "facing", "prone", "mp_used", "delta_distance"):
                             assert enemy[f] == after[f], (seed, rnd, f)
+                    # an enemy destroyed in its own move (a fall; the round is
+                    # played out since T-012: Locust seed 3 round 18 since
+                    # T-934's dice) is seen from no hex (Game._build_observation)
                     for m in obs["legal_moves"]:
                         assert (m["dest_x"], m["dest_y"]) != (enemy["x"], enemy["y"])
-                        assert m["has_los"] == game.los_table.has_los(
-                            m["dest_x"], m["dest_y"], enemy["x"], enemy["y"])
+                        assert m["has_los"] == (not enemy["destroyed"] and game.los_table.has_los(
+                            m["dest_x"], m["dest_y"], enemy["x"], enemy["y"]))
                 if "post_movement" in snaps:
                     after = snaps["post_movement"][1]
                     last_hex = (after["x"], after["y"])

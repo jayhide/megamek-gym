@@ -341,11 +341,12 @@ JENNER = "Jenner JR7-D"
 # since T-880 (Java's deployment facings and initiative roll: other dice and
 # starting facings), from seed 0: UrbanMech punch 148 (83 before), Hunchback
 # heat 246 (3330 before), Jenner heat 33 (144 before), UrbanMech heat 557
-# (1295 before).
+# (1295 before). Jenner heat rescanned from seed 0 since T-934 (a prone mek's
+# blocked arm weapons roll their dice; seed 33's game has one): 188.
 LATE_ENDINGS = [
     pytest.param(URBIE, 148, "right_punch", id="urbie-right-punch-148"),
     pytest.param(HBK, 246, "heat", id="hbk-heat-246"),
-    pytest.param(JENNER, 33, "heat", id="jenner-heat-33"),
+    pytest.param(JENNER, 188, "heat", id="jenner-heat-188"),
     pytest.param(URBIE, 557, "heat", id="urbie-heat-557"),
 ]
 
