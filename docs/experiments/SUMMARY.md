@@ -112,7 +112,7 @@ Feature-by-feature status is in [../sim-status.md](../sim-status.md); this is wh
 - Princess fights to the death on both backends: upstream's forced withdrawal (she leaves once crippled, a win for the agent) is off by decision ([decisions](../DECISIONS.md)).
 - Three standing gates protect this. A game-log hash (360 seeded games must replay bit-identical for any speed-up), a whole-game parity gate (25,000 games against stored Java outcomes, every accepted gap named with its cause) and a corpus of Java states compared in both directions ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
 - Java reference cells need many games: two 150-game collections of one cell disagreed by 10 to 17 points from sampling alone, so references pool 1,300 ([reference cells](2026-11-25-java-reference-cells.md)).
-- The Java harness had its own defects: Princess carried state across games in a reused JVM, switching her kicks off for runs of games ([reused JVM](2026-11-25-princess-reused-jvm.md)).
+- The Java harness had its own defects: Princess carried state across games in a reused JVM, switching her kicks off for runs of games ([reused JVM](2026-11-25-princess-reused-jvm.md)); and its RL client woke knocked-out pilots (auto-wake, now off by default), which alone made the two groups the gate flagged against the merged Java (LOSS -8 points each, closed to -1.8 / +3.5) ([auto-wake](2026-12-17-auto-wake-off-parity.md)).
 
 ## Tried and rejected
 

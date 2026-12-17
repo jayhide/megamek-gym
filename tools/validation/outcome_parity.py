@@ -1214,7 +1214,7 @@ def main(argv=None) -> int:
                         "(reading-clean / reading-cold) had it on")
     r.add_argument("--java-auto-wake-pilot", action="store_true",
                    help="the bridge's autoWakePilot (the RL client wakes its copy of a knocked-out pilot and "
-                        "is offered a conscious pilot's moves; T-361). Off by default since 2026-12-16; every "
+                        "is offered a conscious pilot's moves; T-361). Off by default since 2026-12-17; every "
                         "Java set collected before that (the 6463b6e96d reference included) had it on")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
