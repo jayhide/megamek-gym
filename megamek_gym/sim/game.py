@@ -13,7 +13,7 @@ from megamek_gym.sim.game_combat import RL_PHYSICAL_MODES, CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
 from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim import obs_los
-from megamek_gym.sim.los import LazyLosTable, LosTable
+from megamek_gym.sim.los import JavaSideLos, LazyLosTable, LosTable
 from megamek_gym.sim.princess_heatmap import EnemyHeatMap, FriendlyHeatMap
 from megamek_gym.sim.princess_posture import PostureResolver
 from megamek_gym.sim.princess_morale import check_morale
@@ -174,6 +174,19 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
     #: of sight / cover at the firing rule's heights (sim/obs_los.py) instead of
     #: the standing table. Carried by ``clone`` (copy.copy).
     obs_los_rule: bool = False
+    #: MegaMekConfig.obs_divided_java (set by MegaMekSimEnv): the observation's
+    #: line of sight / cover takes Java's side on a divided line
+    #: (``obs_los_table``; T-023). False (the class default, for games made
+    #: without the env): either side's cover, as the table. Carried by ``clone``.
+    obs_divided_java: bool = False
+
+    @property
+    def obs_los_table(self):
+        """The line-of-sight table the observation reads: ``los_table``, or
+        under ``obs_divided_java`` its ``los.JavaSideLos`` view (Java's side
+        on divided lines). Never read by the rules or Princess."""
+        table = self.los_table
+        return JavaSideLos.of(table) if self.obs_divided_java else table
 
     @property
     def opp_unit(self) -> Unit:
@@ -585,10 +598,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             return obs_los.los_current(self)
         rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
         per_enemy = [False] * len(self.opp_units)
+        table = self.obs_los_table
         if rl_x >= 0 and rl_y >= 0:
             for i, o in enumerate(self.opp_units):
                 if not o.destroyed and o.deployed:
-                    per_enemy[i] = self.los_table.has_los(rl_x, rl_y, o.x, o.y)
+                    per_enemy[i] = table.has_los(rl_x, rl_y, o.x, o.y)
         return any(per_enemy), per_enemy
 
     # ------------------------------------------------------------------
@@ -711,10 +725,11 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # obs_los_rule: the firing rule's values at the units' heights, obs_los)
         if self.obs_los_rule:
             obs_los.annotate_moves(self, rl_moves)
+        table = self.obs_los_table
         for m in (() if self.obs_los_rule else rl_moves):
             dx, dy = m["dest_x"], m["dest_y"]
             per_enemy = [
-                self.los_table.has_los(dx, dy, o.x, o.y)
+                table.has_los(dx, dy, o.x, o.y)
                 if (not o.destroyed and o.deployed) else False
                 for o in self.opp_units
             ]
@@ -723,13 +738,13 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             # Partial cover: asymmetric between two hexes
             # Defensive: enemy→dest (harder for enemy to hit RL at dest)
             m["defensive_partial_cover_per_enemy"] = [
-                self.los_table.has_partial_cover(o.x, o.y, dx, dy)
+                table.has_partial_cover(o.x, o.y, dx, dy)
                 if (not o.destroyed and o.deployed) else False
                 for o in self.opp_units
             ]
             # Offensive: dest→enemy (harder for RL at dest to hit enemy)
             m["offensive_partial_cover_per_enemy"] = [
-                self.los_table.has_partial_cover(dx, dy, o.x, o.y)
+                table.has_partial_cover(dx, dy, o.x, o.y)
                 if (not o.destroyed and o.deployed) else False
                 for o in self.opp_units
             ]

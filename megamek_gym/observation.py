@@ -67,6 +67,13 @@ UNIT_STATE_CHANNELS = (1 + MAX_OPPONENTS) * UNIT_STATE_FACTS + MAX_OPPONENTS * U
 # movement modifier / 4 (walk 1, run 2, jump 3, sprint 4 = cannot fire) and its fall risk. Not the
 # move a given action executes: facings can differ, and the planes do not say which gives the value.
 DEST_MOVE_CHANNELS = 3
+# Water leg-cover plane (water_cover_channel=true, sim only, T-683): per destination hex 1.0 when a
+# move the env's (hex, facing) lookup executes there leaves the RL unit standing on the bottom of
+# depth-1 water, its top at the surface (Java PartialCover.isInPartialWater): its legs are covered
+# from every weapon attack whatever the attacker's position or height (the hit table's partial
+# cover; +1 to hit only when the line gives no cover and the weapon is not under water). Not folded
+# into the per-enemy partial-cover planes, which keep the line's cover (the default table).
+WATER_COVER_CHANNELS = 1
 
 # Named channel offsets for per-enemy groups (6 channels each)
 _ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
@@ -108,7 +115,8 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
                                  pred_reply_conf: bool = False,
                                  contact_counter: bool = False, *,
                                  unit_state: bool = False,
-                                 dest_move: bool = False) -> int:
+                                 dest_move: bool = False,
+                                 water_cover: bool = False) -> int:
     """Total board channel count for a config: base + jump (``jump_mode="action"``)
     + Princess-reply channels (``princess_reply_channels: true``) + enemy
     reachable-set channels (``enemy_reach_channels: true``) + predicted-reply
@@ -122,10 +130,12 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
     ``unit_state`` (``unit_state_channels: true``) and ``dest_move``
     (``dest_move_channels: true``) add their blocks after that, in this order
     (``unit_state_channel_base``, ``dest_move_channel_base``): with both off the
-    count is the one before they existed.
+    count is the one before they existed. ``water_cover``
+    (``water_cover_channel: true``) adds its plane last of all
+    (``water_cover_channel_base``).
 
     Channel order is fixed: base | jump | reply | reach | pred | contact |
-    unit_state | dest_move, so the reply
+    unit_state | dest_move | water_cover, so the reply
     block starts at ``reply_channel_base(jump_mode)``, the reach block at
     ``reach_channel_base(jump_mode, princess_reply)`` and the predicted-reply
     block at ``pred_reply_channel_base(jump_mode, princess_reply, enemy_reach)``.
@@ -145,6 +155,8 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
         n += UNIT_STATE_CHANNELS
     if dest_move:
         n += DEST_MOVE_CHANNELS
+    if water_cover:
+        n += WATER_COVER_CHANNELS
     return n
 
 
@@ -196,6 +208,16 @@ def dest_move_channel_base(jump_mode: str = "heuristic", princess_reply: bool = 
                                         unit_state=unit_state)
 
 
+def water_cover_channel_base(jump_mode: str = "heuristic", princess_reply: bool = False,
+                             enemy_reach: bool = False, predicted_reply: bool = False,
+                             pred_reply_conf: bool = False, contact_counter: bool = False,
+                             unit_state: bool = False, dest_move: bool = False) -> int:
+    """Channel index of the water leg-cover plane (last of all)."""
+    return board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
+                                        predicted_reply, pred_reply_conf, contact_counter,
+                                        unit_state=unit_state, dest_move=dest_move)
+
+
 def compute_obs_size_spatial(
     board_width: int, board_height: int,
     jump_mode: str = "heuristic",
@@ -206,6 +228,7 @@ def compute_obs_size_spatial(
     contact_counter: bool = False,
     unit_state: bool = False,
     dest_move: bool = False,
+    water_cover: bool = False,
 ) -> int:
     """Compute observation vector size for spatial CNN agent.
 
@@ -214,7 +237,8 @@ def compute_obs_size_spatial(
     """
     n_channels = board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
                                               predicted_reply, pred_reply_conf, contact_counter,
-                                              unit_state=unit_state, dest_move=dest_move)
+                                              unit_state=unit_state, dest_move=dest_move,
+                                              water_cover=water_cover)
     return OBS_SIZE + n_channels * board_height * board_width
 
 
@@ -589,6 +613,8 @@ def flatten_observation_spatial(
     unit_state: bool = False,
     dest_move: bool = False,
     dest_move_lookup: dict | None = None,
+    water_cover: bool = False,
+    water_cover_hexes=None,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
@@ -612,6 +638,8 @@ def flatten_observation_spatial(
     destination-move block (``encode_dest_move_planes``) from
     ``dest_move_lookup``, the env's ``(x, y, facing[, mode]) -> legal-move
     index`` map (``sim.env.build_hex_move_lookup``; zeros when None).
+    ``water_cover`` adds the water leg-cover plane, 1.0 at the hexes of
+    ``water_cover_hexes`` (``sim.obs_los.water_cover_hexes``; zeros when None).
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
@@ -621,7 +649,8 @@ def flatten_observation_spatial(
                                         predicted_reply=predicted_reply,
                                         pred_reply_conf=pred_reply_conf,
                                         contact_counter=contact_counter,
-                                        unit_state=unit_state, dest_move=dest_move)
+                                        unit_state=unit_state, dest_move=dest_move,
+                                        water_cover=water_cover)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -694,6 +723,13 @@ def flatten_observation_spatial(
                                       pred_reply_conf, contact_counter, unit_state)
         encode_dest_move_planes(result, board_offset, base, board_width, board_height,
                                 legal_moves, dest_move_lookup, rl_unit)
+    if water_cover and water_cover_hexes:
+        base = water_cover_channel_base(jump_mode, princess_reply, enemy_reach, predicted_reply,
+                                        pred_reply_conf, contact_counter, unit_state, dest_move)
+        hw = board_height * board_width
+        for x, y in water_cover_hexes:
+            if 0 <= x < board_width and 0 <= y < board_height:
+                result[board_offset + base * hw + y * board_width + x] = 1.0
 
     return result
 

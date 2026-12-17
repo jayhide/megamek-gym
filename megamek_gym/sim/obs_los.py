@@ -50,6 +50,11 @@ standing mek stands in with its top at roof level, or the depth-1 water a
 standing mek stands in (upstream's "+1 (water)", T-210; Java covers its legs
 too).
 
+On a divided line (the line runs between two hexes) the observation takes
+the side Java takes under ``obs_divided_java`` (the default since T-023;
+``Game.obs_los_table`` is then ``los.JavaSideLos`` and ``firing.unit_los``
+draws ``unit_fire_los``' line), else either side's cover (legacy).
+
 Heights are ``firing.unit_top`` (a mek on a roof, inside a building, in a
 basement at its own elevation, since buildings step B4), and where both units'
 tops are inside a building on the line's terms the line is Java's through it
@@ -118,7 +123,7 @@ def annotate_moves(game, moves: list[dict]) -> None:
     ``obs_los_rule``): ``has_los`` = ``unit_los(self@dest, enemy)[0]``,
     offensive cover = ``partial_cover_plus(self@dest, enemy)`` (the enemy as
     target), defensive cover = ``partial_cover_plus(enemy, self@dest)``."""
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     rl = game.rl_unit
     live = [(not o.destroyed and o.deployed) for o in game.opp_units]
     cache: dict[tuple, tuple[list, list, list]] = {}
@@ -153,7 +158,7 @@ def los_current(game) -> tuple[bool, list[bool]]:
     if rl.x >= 0 and rl.y >= 0:
         for i, o in enumerate(game.opp_units):
             if not o.destroyed and o.deployed:
-                per_enemy[i] = bool(firing.unit_los(rl, o, game.board, game.los_table)[0])
+                per_enemy[i] = bool(firing.unit_los(rl, o, game.board, game.obs_los_table)[0])
     return any(per_enemy), per_enemy
 
 
@@ -181,8 +186,10 @@ def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
     reads the table there) and not both inside a building, Java's line through
     the building (``LosTable.effects_inside``, as ``firing.unit_los_full``)
     where both tops are inside one on the line's terms
-    (``los.los_in_building``), ``LosTable.los_at`` for the other pairs."""
-    board, table = game.board, game.los_table
+    (``los.los_in_building``), ``LosTable.los_at`` for the other pairs
+    (under ``obs_divided_java``: ``LosTable.fire_effects``, Java's side)."""
+    board, table = game.board, game.obs_los_table
+    java = getattr(table, "java_side", False)
     W = board.width
     rl, opp = game.rl_unit, game.opp_unit
     c_idx = np.fromiter((y * W + x for x, y in cands), dtype=np.int64, count=len(cands))
@@ -218,6 +225,46 @@ def los_block(game, cands: list[tuple[int, int]], enemy: list[tuple[int, int]],
             eh, ehh = e_t[j]
             if c_in[i] and e_in[j]:
                 row[j] = inside(cx, cy, ch, chh, ex, ey, eh, ehh)[0]
+            elif java:      # Java's side on a divided line (T-023)
+                row[j] = table.fire_effects(cx, cy, ch, chh, ex, ey, eh, ehh)[0]
             else:
                 row[j] = los_at(cx, cy, ch, ex, ey, eh)
     return L
+
+
+def water_cover_hexes(game, legal_moves: list[dict], lookup: dict) -> set[tuple[int, int]]:
+    """The destination hexes of the water leg-cover plane
+    (``water_cover_channel``, T-683): a hex where a move the env's (hex,
+    facing) lookup executes (``sim.env.build_hex_move_lookup``; any mode)
+    leaves the RL unit with its legs covered by the water it stands in --
+    ``firing.water_partial_cover`` (Java ``PartialCover.isInPartialWater``,
+    PartialCover.java:83-93: a mek, standing, in water exactly depth 1, its
+    top at the surface) of the unit in the state the move leaves it in
+    (``rl_ghost``: prone after a stay of a prone unit, a get-up that cannot
+    succeed or a move that keeps it down; on the bottom, or on a bridge deck
+    above the water, which covers nothing). A prone unit, deeper water (the
+    mek is under water: no line to it from land at all) and a deck give no
+    cover. Java applies it to every weapon attack whoever fires and from
+    wherever, a higher attacker too (ComputeTerrainMods.java:254-298: the hit
+    table's partial cover; +1 to hit only when the line gives no cover and
+    the weapon is not under water); never to a kick or a punch (their own
+    tables, KickAttackAction.java:398-420, PunchAttackAction.java:345-378).
+    Rules facts of the RL unit's own position: valid against any opponent."""
+    board = game.board
+    rl = game.rl_unit
+    out: set[tuple[int, int]] = set()
+    seen: set[tuple[int, int, int, bool]] = set()
+    wd = board.water_depth
+    for idx in lookup.values():
+        m = legal_moves[idx]
+        x, y = m["dest_x"], m["dest_y"]
+        if (x, y) in out or wd(x, y) != 1:
+            continue
+        g = rl_ghost(game, rl, m)
+        key = (x, y, g.elevation, g.prone)
+        if key in seen:
+            continue
+        seen.add(key)
+        if firing.water_partial_cover(g, board):
+            out.add((x, y))
+    return out

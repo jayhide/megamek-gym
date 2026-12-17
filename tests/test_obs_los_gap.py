@@ -45,9 +45,12 @@ def test_standing_on_dry_ground_reads_the_table():
     assert not game.rl_unit.prone and not game.opp_units[0].prone
     d = olg.decision_reading(game, _chosen(game), reach_on=True)
     assert d["n_dest"] > 0 and d["n_cand"] == d["n_dest"]
-    # the one gap left on dry ground: a divided line, where the rule's cover is
-    # the side Java takes and the table's either side's (docs/TODO.md T-023);
-    # seed 3: 7 destinations, offensive cover
+    # obs_divided_java (the default): on dry ground the observation is the rule's
+    assert d["diff"] == {} and d["chosen"] == {} and d["cur"] is None and d["reach_diff"] == {}
+    # the legacy observation (either side's cover on a divided line, where the rule takes the
+    # side Java takes): seed 3, 7 destinations, offensive cover
+    game.obs_divided_java = False
+    d = olg.decision_reading(game, _chosen(game), reach_on=True)
     assert {f: dict(c) for f, c in d["diff"].items()} == {"off_cover": {"divided line": 7}}
     assert d["chosen"] == {} and d["cur"] is None and d["reach_diff"] == {}
     env.close()
@@ -58,7 +61,7 @@ def test_prone_enemy_differences_are_the_rule_and_named():
     e = game.opp_units[0]
     e.prone = True
     d = olg.decision_reading(game, _chosen(game), reach_on=True)
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     dests = {(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves}
     want = sum(1 for (x, y) in dests
                if table.has_los(x, y, e.x, e.y) != firing.unit_los(olg.self_at(game, x, y), e, board, table)[0])
@@ -95,7 +98,7 @@ def test_depth_one_water_cover_is_counted_as_water():
         if e.prone or game.board.water_depth(e.x, e.y) > 0:
             env.close()
             continue
-        board, table = game.board, game.los_table
+        board, table = game.board, game.obs_los_table
         dests = {(m["dest_x"], m["dest_y"]) for m in game._cached_rl_moves}
         wet = [(x, y) for (x, y) in dests if board.water_depth(x, y) == 1 and board._bridge_cf[x][y] <= 0
                and (x, y) != (game.rl_unit.x, game.rl_unit.y)]

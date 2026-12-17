@@ -131,7 +131,7 @@ PINNED: dict[str, tuple[str, int]] = {
     "F-breach": ("verified cause (hull breach, ported)", 2),
     "F-underwater": ("known (not ported, Compute.java:1426-1466)", 18),
     "F-prone-water-arc": ("known (TODO.md T-093, water-cover review)", 7),
-    "F-divided": ("known (TODO.md T-023, divided lines)", 12),
+    "F-divided": ("unverified (divided lines; the fire path takes Java's side since 2026-12-16)", 12),
     "F-plan-follows": ("follows from the fireability / input / line-of-sight difference of the same state", 13),
     "F-other": ("unverified", 12),
     # --- unit ---------------------------------------------------------------

@@ -110,7 +110,7 @@ def compute_reach(game, legal_moves: list[dict],
         from megamek_gym.sim.obs_los import los_block
         L = los_block(game, cands, enemy, legal_moves)
     else:
-        L = game.los_table.los_block(c_idx, e_idx)
+        L = game.obs_los_table.los_block(c_idx, e_idx)     # T-023: Java's side under obs_divided_java
     valid = D != 0                                 # the enemy cannot share the candidate hex
     none_valid = ~valid.any(axis=1)
     valid[none_valid] = True                       # degenerate: fall back to the full set

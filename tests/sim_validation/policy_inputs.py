@@ -32,6 +32,7 @@ from megamek_gym.observation import (
     DEST_MOVE_CHANNELS, OBS_SIZE, TACTICAL_FEATURES, UNIT_FEATURES, UNIT_STATE_CHANNELS,
     contact_channel_base, dest_move_channel_base, identify_rl_owner, pred_reply_block_channels,
     pred_reply_channel_base, reach_channel_base, reply_channel_base, unit_state_channel_base,
+    water_cover_channel_base,
 )
 from megamek_gym.sim.env import build_hex_move_lookup
 from megamek_gym.sim.unit import LOC_NAMES, Location
@@ -565,10 +566,14 @@ def input_segments(cfg, board_w: int, board_h: int) -> list[tuple[str, int, int]
         b = unit_state_channel_base(jm, reply, reach, pred, conf, contact)
         for k, n in enumerate(UNIT_STATE_NAMES):
             names[b + k] = n
-    if getattr(cfg, "dest_move_channels", False):
+    dest_move = bool(getattr(cfg, "dest_move_channels", False))
+    if dest_move:
         b = dest_move_channel_base(jm, reply, reach, pred, conf, contact, unit_state)
         for k, n in enumerate(DEST_MOVE_NAMES):
             names[b + k] = n
+    if getattr(cfg, "water_cover_channel", False):
+        names[water_cover_channel_base(jm, reply, reach, pred, conf, contact, unit_state,
+                                       dest_move)] = "water_cover"
     for k in sorted(names):
         segs.append((names[k], OBS_SIZE + k * hw, OBS_SIZE + (k + 1) * hw))
     return segs
