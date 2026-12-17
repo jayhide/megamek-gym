@@ -22,7 +22,7 @@ Last updated: 2026-12-17.
 
 ## State of master
 
-- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581).
+- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581). After the 2026-12-17 merges (T-012, T-772, T-880): unit 4,672, validation 361, integration 26 passed. In progress: `parity-nowake` (the gate on the new 13,200 Java games, T-581), `t083-full` (checkpoints in Java), `d010-state-block` (missing state features, next box candidate).
 - Checkpoints trained before `66c6f3b` face a different Princess. The box runs `b08f455`; deploy between queues only.
 
 ## In flight and held branches
