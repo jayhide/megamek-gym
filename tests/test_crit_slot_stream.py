@@ -15,19 +15,36 @@ reproduce a record only by chance.
 Fixtures: ``physical_stream_games.json.gz`` (8 games: punches and kicks into
 the arms, legs and center torso) and ``physical_trebuchet_jenner_games.json.gz``
 (211 games, Princess's Trebuchet kicking and punching a Jenner; every 5th game
-here, all of them under ``-m exhaustive``). The head is never reached by a
+here, by sorted name; all of them under ``-m exhaustive``). The head is never reached by a
 placed phase with a slot (no head crit in these games).
 
-``KNOWN``: four placed phases of the full set that Java's rule does not
-reproduce at the pairs the best initiative placement gives. Two have a
-position on the stream, outside that placement's window, where the record's
-to-hit roll, location roll, critical roll *and* slots line up with Java's rule
-(g195_s296 round 4: slot draw at 156, the window's pair at 128; g203_s304
-round 2: at 100, the window's at 65): the window's placement was chance. The
-other two (g04_s105 round 3, g129_s230 round 8) have no such position near
-their window: their placement is chance as well, or Java drew something the
-sim's phase does not before the critical roll; not a slot-rule question
-either way (the pool there is exact, as everywhere).
+The pool is the sim's own: ``crit_slot_stream.own_slots`` replaces the
+physical replays' syncs that raise or set weapon, equipment, heat-sink and
+jump-jet slots to Java's, and takes from Java's record only the slots hit
+before the phase. Seeded errors in the sim's slot table (a weapon, heat-sink
+or jump-jet slot dropped from ``firing.location_slots``) trip the pool check
+(``test_seeded_slot_table``); under the syncs they tripped none (reviewer's
+scan, 2026-12-16). Not independent: which slots were hit before the phase,
+and the flags ``reconstruct_unit`` reads (destroyed weapons, actuators,
+engine / gyro hits, ammo bins), are Java's -- history the rebuilt unit
+cannot know.
+
+Windows: a game's initiative records lie on the stream in several ways, and
+several placements often place equally many phases; which is Java's the
+count cannot tell. Until 2026-12-16 the first in stream order was taken, and
+three phases (g04_s105 round 3, g195_s296 round 4, g203_s304 round 2) were
+read in a window that ended at the next round's initiative before the
+phase's own slot draws did (g04: start 100, Java's slot draws to 115, the
+window's end 106): an impossible placement. Every placement tied for the most
+phases now gives its window (``StreamResult.placed_window``), and all three
+reproduce at the start the tie admits (111, 150, 100).
+
+``KNOWN``: one placed phase Java's rule does not reproduce: g129_s230 round
+8. In its window (282, 394) no start fits (every initiative placement gives
+it (282, 302), (282, 313) or (282, 394)); the only start of the stream's
+first 1,500 where the record's to-hit roll, location, critical roll *and*
+slots line up with Java's rule is 749, 355 past the window's end. Unexplained (docs/TODO.md T-790); the pool there is
+exact, as everywhere.
 """
 
 from __future__ import annotations
@@ -44,23 +61,24 @@ from megamek_gym.sim.board import BOARD
 from megamek_gym.sim.unit import Location
 from tests.sim_validation import crit_slot_stream as css
 from tests.sim_validation.crit_slot_stream import (
-    NUM_SLOTS, RULES, Case, Draw, check_game, java_no_reroll_draws, java_slot_draws,
+    NUM_SLOTS, RULES, Case, Draw, check_game, fitting_starts, java_no_reroll_draws,
+    java_slot_draws,
 )
 from tests.sim_validation.physical_stream import chance_tail
 
 DATA = Path(__file__).parent / "data"
 CHANCE_BOUND = 1e-6
 
-KNOWN = {("g04_s105", "round 3"), ("g129_s230", "round 8"),
-         ("g195_s296", "round 4"), ("g203_s304", "round 2")}
+KNOWN = {("g129_s230", "round 8")}
+KNOWN_FIT = {("g129_s230", "round 8"): [749]}   # starts that fit, of the first 1,500
 
 # fixture -> (phases with a slot, (start, light) pairs, phases each rule
 # reproduces: java, java_no_reroll, sim; placed phases whose first critical
 # roll landed no slot)
 EXPECTED = {
     "stream": dict(phases=11, pairs=16, java=11, java_no_reroll=5, sim=3, no_slot=28),
-    "sample": dict(phases=46, pairs=71, java=46, java_no_reroll=27, sim=22, no_slot=63),
-    "all": dict(phases=205, pairs=330, java=201, java_no_reroll=114, sim=104, no_slot=299),
+    "sample": dict(phases=46, pairs=117, java=46, java_no_reroll=30, sim=26, no_slot=63),
+    "all": dict(phases=205, pairs=489, java=204, java_no_reroll=124, sim=113, no_slot=299),
 }
 
 
@@ -86,6 +104,7 @@ def _check(which):
     for name, g in sorted(_select(which).items()):
         res = check_game(g["obs"], g["seed"], BOARD)
         assert res.unreached == [], (name, res.unreached)
+        assert res.history_errors == [], (name, res.history_errors)
         out += [(name, ph) for ph in res.phases]
         out.append((name, res.no_slot))
     return out
@@ -137,6 +156,18 @@ def test_trebuchet_jenner_sample():
 @pytest.mark.exhaustive
 def test_trebuchet_jenner_all():
     _assert_fixture("all")
+
+
+def test_known_phase_fits_only_far_from_its_windows():
+    """KNOWN (docstring): no start in the phase's windows fits; of the
+    stream's first 1,500 starts only KNOWN_FIT's do."""
+    games = _games("physical_trebuchet_jenner_games.json.gz")
+    for (name, where), want in KNOWN_FIT.items():
+        g = games[name]
+        fits, windows = fitting_starts(g["obs"], g["seed"], BOARD, where, range(1500))
+        assert windows == [(282, 394)]
+        assert fits == want
+        assert not any(lo <= p < hi for p in fits for lo, hi in windows)
 
 
 def test_locations_covered():
@@ -230,6 +261,55 @@ def test_seeded_pool_error():
 SEEDED_POOL = [("g196_s297", "round 8"), ("g39_s140", "round 6")]
 
 
+@contextmanager
+def slot_table_short(kind):
+    """Seeded error in the sim's own slot table: one slot gone from
+    ``firing.location_slots`` -- of the location's first weapon not destroyed
+    (``weapon``), or one heat-sink / jump-jet slot (``heat_sink`` /
+    ``jump_jet``)."""
+    orig = firing.location_slots
+
+    def slots(target, loc):
+        out = orig(target, loc)
+        if kind == "weapon":
+            i = next((i for i, w in enumerate(target.template.weapons)
+                      if w.location == loc and not target.weapon_destroyed[i]), None)
+            if i is not None:
+                out.remove(("weapon", i))
+        elif ("system", kind) in out:
+            out.remove(("system", kind))
+        return out
+    firing.location_slots = slots
+    try:
+        yield
+    finally:
+        firing.location_slots = orig
+
+
+# kind -> (fixture, game, the phases whose pool check it trips). Over the
+# stream games and the sample (57 phases) the three trip 21, 9 and 27 phases;
+# one game each here. Under the syncs own_slots replaces, the weapon error
+# tripped none (review, 2026-12-16).
+SEEDED_SLOT_TABLE = {
+    "weapon": ("sample", "g155_s256", ["round 3", "round 5"]),
+    "heat_sink": ("stream", "physical_punch_left_4", ["round 2"]),
+    "jump_jet": ("sample", "g05_s106", ["round 2"]),
+}
+
+
+@pytest.mark.parametrize("kind", sorted(SEEDED_SLOT_TABLE))
+def test_seeded_slot_table(kind):
+    """A slot dropped from the sim's slot table trips the pool check at the
+    phases below (the pool is the sim's own: module docstring)."""
+    which, name, want = SEEDED_SLOT_TABLE[kind]
+    g = _select(which)[name]
+    with slot_table_short(kind):
+        res = check_game(g["obs"], g["seed"], BOARD)
+    assert [p.where for p in res.phases if p.pool_errors] == want
+    clean = check_game(g["obs"], g["seed"], BOARD)
+    assert [p.where for p in clean.phases if p.pool_errors] == []
+
+
 def test_seeded_slot_rules():
     """The two controls are seeded slot-rule errors: each misses phases Java's
     rule reproduces (counts in EXPECTED)."""
@@ -239,9 +319,14 @@ def test_seeded_slot_rules():
 
 def test_module_patches_restored():
     """check_game leaves the stream replay and the sim as it found them."""
+    from tests.sim_validation import physical_exchange as pe
     from tests.sim_validation import physical_stream as ps
-    before = (ps._try, ps._Phase, ps.StreamDice.choice, firing._apply_critical)
+
+    def now():
+        return (ps._try, ps._Phase, ps.StreamDice.choice, firing._apply_critical,
+                pe._sync_spent_slots, pe._sync_sink_and_jet_slots)
+    before = now()
     g = _select("stream")["physical_punch_right_1"]
     check_game(g["obs"], g["seed"], BOARD)
-    assert (ps._try, ps._Phase, ps.StreamDice.choice, firing._apply_critical) == before
+    assert now() == before
     assert css.firing is firing

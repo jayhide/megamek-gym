@@ -7,12 +7,13 @@ the target's hexes moved / jump, against the sim's ``Unit.gunnery_modifier``
 and ``firing.target_movement_modifier``. Exact on every case.
 
 What the stored records reach (pinned below, so a re-collected set that loses
-a case fails here): attacker heat 0-13 and 15 (the +1 at 8 and the +2 at 13
+a case fails here): attacker heat 0-13 and 15 (no 14) (the +1 at 8 and the +2 at 13
 seen; 16 and above never: the +3 at 17, the +4 at 24 and the old error at 21+
 that lived in the sim and the hand table until 054ebdd have no Java case);
 target moved 0-13 hexes walking / running / sprinting / skidding (brackets
 0-2, 3-4, 5-6, 7-9 and 10-17 up to 13), jumped 1-5 hexes (no jump of 0 hexes,
-nothing at 14+). The rest is the rules table (tests/test_to_hit_rules_table.py),
+nothing at 14+); the target's "target sprinted" -1 (128 cases) and "target
+skidded" +2 (125) at its movement type. The rest is the rules table (tests/test_to_hit_rules_table.py),
 hand-typed from the Java source.
 """
 
@@ -20,10 +21,11 @@ from __future__ import annotations
 
 import pytest
 
-from megamek_gym.sim.firing import target_movement_modifier
+from megamek_gym.sim.firing import target_movement_modifier, target_movement_type_modifier
 from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
 from tests.sim_validation.to_hit_java import (
-    heat_mismatches, java_heat_mod, java_tmm, scan, terms, tmm_mismatches,
+    heat_mismatches, java_heat_mod, java_move_type_mod, java_tmm, move_type_mismatches, scan,
+    terms, tmm_mismatches,
 )
 
 HEATS = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15}
@@ -67,6 +69,16 @@ def test_target_movement_modifier_matches_java(cases):
     assert {c.hexes for c in cases if c.jumped} == JUMPED
 
 
+def test_target_movement_type_matches_java(cases):
+    """"target sprinted" -1 and "target skidded" +2 at the target's movement
+    type, every case (none elsewhere)."""
+    assert move_type_mismatches(cases, target_movement_type_modifier) == []
+    assert sum(c.moved == "MOVE_SPRINT" for c in cases) == 128
+    assert sum(c.moved == "MOVE_SKID" for c in cases) == 125
+    assert {java_move_type_mod(c.terms) for c in cases if c.moved == "MOVE_SPRINT"} == {-1}
+    assert {java_move_type_mod(c.terms) for c in cases if c.moved == "MOVE_SKID"} == {2}
+
+
 # --- seeded errors: each trips the check ------------------------------------
 
 def test_seeded_heat_threshold_off_by_one(cases):
@@ -94,3 +106,17 @@ def test_seeded_no_jump_bonus(cases):
     def wrong(n, jumped):
         return target_movement_modifier(n, False)
     assert len(tmm_mismatches(cases, wrong)) == sum(c.jumped for c in cases) > 0
+
+
+def test_seeded_no_skid_term(cases):
+    """The skid term left out: every skid case differs."""
+    def wrong(move_type):
+        return 0 if move_type == "skid" else target_movement_type_modifier(move_type)
+    assert len(move_type_mismatches(cases, wrong)) == 125
+
+
+def test_seeded_sprint_term_sign(cases):
+    """Sprint read as +1: every sprint case differs."""
+    def wrong(move_type):
+        return 1 if move_type == "sprint" else target_movement_type_modifier(move_type)
+    assert len(move_type_mismatches(cases, wrong)) == 128

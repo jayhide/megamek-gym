@@ -14,6 +14,11 @@ for each to-hit component that depends on those numbers alone:
   (``Compute.getTargetMovementModifier``, Compute.java:3218-3263) at the
   target's ``delta_distance`` and ``moved == MOVE_JUMP``, against the sim's
   ``firing.target_movement_modifier``.
+* **target movement type**: Java's ``target sprinted`` (-1) and ``target
+  skidded`` (+2) (``Compute.getTargetMovementModifier(Game, int)``,
+  Compute.java:3192-3201) at the target's ``moved``, against the sim's
+  ``firing.target_movement_type_modifier`` (``compute_to_hit`` and
+  ``melee`` add it) at the same movement type.
 
 The whole to-hit number is compared elsewhere (``corpus.compare_fire``,
 ``fire_exchange``); this isolates the components the hand-typed rules table
@@ -48,6 +53,15 @@ def java_tmm(ts) -> int:
     return sum(v for v, d in ts if d.startswith("target moved ") or d == "target jumped")
 
 
+def java_move_type_mod(ts) -> int:
+    return sum(v for v, d in ts if d in ("target sprinted", "target skidded"))
+
+
+# Java's EntityMovementType -> the sim's Unit.movement_type
+SIM_MOVE_TYPE = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run",
+                 "MOVE_JUMP": "jump", "MOVE_SPRINT": "sprint", "MOVE_SKID": "skid"}
+
+
 @dataclass
 class Case:
     file: str
@@ -56,6 +70,7 @@ class Case:
     hexes: int              # the target's delta_distance
     jumped: bool
     terms: list
+    moved: str = "MOVE_NONE"    # the target's EntityMovementType
 
 
 @dataclass
@@ -91,7 +106,7 @@ def scan(data_dir: Path = DATA) -> Scan:
                 out.files.add(path.name)
                 out.cases.append(Case(path.name, w["weapon_name"], int(a["heat"]),
                                       int(t["delta_distance"]), t.get("moved") == "MOVE_JUMP",
-                                      terms(desc)))
+                                      terms(desc), t["moved"]))
     return out
 
 
@@ -107,3 +122,11 @@ def tmm_mismatches(cases, sim_tmm) -> list[str]:
     return [f"{c.file} {c.weapon}: moved {c.hexes}{' jumped' if c.jumped else ''}: "
             f"sim {sim_tmm(c.hexes, c.jumped)} java {java_tmm(c.terms)}"
             for c in cases if sim_tmm(c.hexes, c.jumped) != java_tmm(c.terms)]
+
+
+def move_type_mismatches(cases, sim_mod) -> list[str]:
+    """Cases whose Java sprint / skid term differs from ``sim_mod`` at the
+    target's movement type (``SIM_MOVE_TYPE``: a type not in it is an error)."""
+    return [f"{c.file} {c.weapon}: {c.moved}: sim {sim_mod(SIM_MOVE_TYPE[c.moved])} "
+            f"java {java_move_type_mod(c.terms)}"
+            for c in cases if sim_mod(SIM_MOVE_TYPE[c.moved]) != java_move_type_mod(c.terms)]

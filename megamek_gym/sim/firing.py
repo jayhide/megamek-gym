@@ -63,6 +63,19 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
     return tmm
 
 
+def target_movement_type_modifier(movement_type: str) -> int:
+    """The target's movement-type terms of Java's
+    ``Compute.getTargetMovementModifier(Game, int)`` (Compute.java:3192-3201):
+    "target skidded" +2, on top of the modifier for the hexes moved before the
+    skid (``delta_distance``); "target sprinted" -1 (TacOps). Checked against
+    Java's stored to-hit descriptions in ``tests/test_to_hit_java.py``."""
+    if movement_type == "skid":
+        return 2
+    if movement_type == "sprint":
+        return -1
+    return 0
+
+
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                    board: Board, los_table: LosTable,
                    twisted_facing: int | None = None,
@@ -154,11 +167,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Target movement modifier (TMM)
     tn += target_movement_modifier(target.moved_hexes,
                                    is_jump=(target.movement_type == "jump"))
-    if target.movement_type == "sprint":
-        tn -= 1  # Sprint penalty: easier to hit (TacOps)
-    elif target.movement_type == "skid":
-        tn += 2  # "target skidded" (Compute.java:2987-2989), on top of the
-        #          modifier for the hexes moved before the skid (delta_distance)
+    tn += target_movement_type_modifier(target.movement_type)
 
     # Heat modifier
     tn += attacker.gunnery_modifier
