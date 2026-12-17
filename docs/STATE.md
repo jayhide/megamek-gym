@@ -39,7 +39,7 @@ Last updated: 2026-12-16.
 
 Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
 
-3. Box disk replacement (the user is writing the Hetzner request for `nvme0n1`), with the reboot. Before the swap check, on the admin account: `nvme1n1` SMART; that its EFI partition holds a bootloader (the mounted `/boot/efi` is on the dead disk); and that a missing `/boot/efi` does not stop the boot.
+3. Box disk replacement (request for `nvme0n1` sent to Hetzner by the user 2026-12-16), with the reboot. Before the swap check, on the admin account: `nvme1n1` SMART; that its EFI partition holds a bootloader (the mounted `/boot/efi` is on the dead disk); and that a missing `/boot/efi` does not stop the boot.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
