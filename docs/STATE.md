@@ -11,7 +11,7 @@ Last updated: 2026-12-16.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box file: D-030 (3M vs 6M on Desert with the new recipe), after D-028 closes.
+- Nothing for the box. Next box file: D-030 (no-contact cost on the new recipe, six Desert mirrors), after D-028 closes.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -41,7 +41,7 @@ Last updated: 2026-12-16.
 3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
 4. Expected-melee charge on a firing-phase kill. Recommend: keep, i.e. no change (the user's argument, 2026-12-16: an expected reward charges what was likely before the dice; dropping it lets the fire's dice back in). No training run ever compared the two.
 5. `target_kl` reads the last minibatch (recommend: keep).
-6. The 6M training budget: the user asked why Desert needs it; D-030 answers it on the new recipe. Until then 3M.
+6. The 6M training budget: the user prefers discouraging hiding to longer training (2026-12-16); stays 3M, D-030 tests the no-contact cost on the new recipe.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 8. Roadmap after melee; Downtown retrain timing.
 12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
