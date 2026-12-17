@@ -23,7 +23,9 @@ earns a full-length confirmation?**
 Why training, not a cheaper form: the frozen [approach swap](2026-12-14-treb-approach-swap.md) showed the Trebuchet
 tax is a property of the whole trained policy, not of its approach rounds, so only retraining under each form can
 measure its tax; and no Desert run exists against the new Princess (post-`66c6f3b`), so whether agents still hide is
-itself unmeasured. Not predicted "no change" (Predictions). Already answered? No: no grace or fade arm has ever run.
+itself unmeasured. Not predicted "no change" (Predictions). Already answered? No: no grace or fade arm has ever run. This screen's
+`grace` arm also covers the former direction D-013 (no-contact cost with a k = 3 grace period; its line is deleted
+with this entry).
 
 ## Arms
 
@@ -38,8 +40,8 @@ Configs and queue file are written by `tools/analysis/hiding_screen_configs.py` 
 |---|---|---|
 | `ctl` | — | same-file control: does the new recipe still hide at this length? |
 | `nc` | `no_contact_cost: 0.1` | the constant charge (B1) of the 12-09 entry on the new recipe; 0.1 solved both hiding cells at 3M with the smaller UrbanMech cost |
-| `grace` | + `no_contact_grace: 2`, `contact_counter_channel: true` | B2: rounds 1–2 of a spell out of contact free, round 3 on charged (the [pre-reading](2026-12-08-no-contact-prereading.md)'s "k = 3": it would charge the controls' baseline play 0.25 / 1.8 rounds per game instead of 2.1 / 4.2, and keep 78–80 % of the hiding cells' charge); the counter is an input plane, so the reward stays a function of what the agent observes |
-| `fade` | `no_contact_cost: 0.1`, `no_contact_fade_start: 0.2`, `no_contact_fade_end: 0.5` | the charge at full weight while hiding would form (the first 5–15 % of training, below), linearly to 0 at half-way, none after; the other shaping terms untouched. Does a fight learned under the charge survive once the charge is gone? |
+| `grace` | + `no_contact_grace: 2`, `contact_counter_channel: true` | B2: rounds 1–2 of a spell out of contact free, round 3 on charged (the [pre-reading](2026-12-08-no-contact-prereading.md)'s "k = 3": it would charge the controls' baseline play 0.25 / 1.8 rounds per game instead of 2.1 / 4.2, and keep 78–80 % of the hiding cells' charge); the counter is an input plane, so the reward stays a function of what the agent observes. The arm therefore differs from `nc` by the extra input plane as well as by the charge: a difference between the two is not the grace period's alone |
+| `fade` | `no_contact_cost: 0.1`, `no_contact_fade_start: 0.2`, `no_contact_fade_end: 0.5` | the charge at full weight while hiding would form (the first 5–15 % of training, below), linearly to 0 at half-way, none after; the other shaping terms untouched. Does a fight learned under the charge survive once the charge is gone? Its training-side `reward/NoContactCostReward` is logged already multiplied by the scale, so it undercounts rounds out of contact once the fade begins: count them from the draw share / greedy games, not from that log |
 
 Cells (Desert Mountain 2 mirrors, seeds 9401 / 9402): **UrbanMech** and **Hunchback** (the hiding cells, decisive),
 **Trebuchet** (does not hide; paid the tax: the guard), **Locust** (never run with this charge; its hiding is the E-class
@@ -152,26 +154,40 @@ two box eval records (3,000 games per run)**, two-seed means. Plus the training 
 ## Decision rule (committed before any run)
 
 Two-seed means against the same-file `ctl` of the cell; s from the env-seed records; W − L pooled (above).
+**Pre-run change after review (2026-12-17, no result read):** step 1's N / S split made exhaustive (N needs s < 5 %
+on every D-028 seed, everything else is S) and step 4 ranks on the mean Δ(W − L) of the three deciding cells with
+a stated tie rule, instead of the Trebuchet alone (which could pick an arm that turns draws into losses on the
+hiding cells).
 
 0. **Validity.** Every run completed (205 updates, 997,120 steps), the deploy commit and the compiled pathfinder in
    every `run.json`, every eval 1,000 episodes with a deploy-zone hash. A failed run is rerun before reading its cell.
 1. **Does the control hide?** A cell hides if `ctl` mean s ≥ 10 % with both seeds ≥ 5 % (old Princess, 3M:
    UrbanMech 28–31, Hunchback 27).
-   - **N — no hiding on the new Princess:** neither UrbanMech nor Hunchback `ctl` hides, *and* D-028's Hunchback Desert
-     reach and kzero 3M runs (new Princess) read s < 5 % on both seeds by the same tool. D-030 closes as moot: no
+   If neither UrbanMech nor Hunchback `ctl` hides, D-028's Hunchback Desert 3M runs (new Princess; reach and kzero,
+   two seeds each) are read by the same tool and decide between N and S, which cover every case:
+   - **N — no hiding on the new Princess:** every one of those four runs reads s < 5 %. D-030 closes as moot: no
      confirmation run, the keys stay opt-in, the stall price leaves the retrain list; the Trebuchet and Locust readings
      are reported.
-   - **S — screen too short:** neither hides here but D-028's Hunchback Desert does at 3M. The arms' s readings are
-     uninformative; no arm is chosen from this screen; next is the two hiding cells × four arms × two seeds at 3M
-     (~65 lane-h) instead of a confirmation.
+   - **S — screen too short (or not shown otherwise):** anything else: one of those runs at s ≥ 5 %, including
+     5–10 % or seeds split across the line. The arms' s readings are uninformative; no arm is chosen from this screen;
+     next is the two hiding cells × four arms × two seeds at 3M (~65 lane-h) instead of a confirmation.
    - If only one of the two hides, the steps below use that cell alone (stated).
 2. **Qualify.** A charged arm qualifies if on every hiding cell it removes the hiding (s ≤ 5 % on both seeds) and is
    not a trade (Δ(W − L) > −5).
 3. **Gross tax.** A qualifying arm with Trebuchet Δ(W − L) ≤ −5 is out. (The same guard applies to the Locust if its
    `ctl` does not hide.)
-4. **Choice.** Of the arms left, the one with the highest Trebuchet Δ(W − L) goes to a **3M confirmation**; arms within
-   2.5 of the best are not told apart by the screen and the tie goes grace > fade > nc (the constant charge's 3M tax is
-   already measured, and the fade's risk is the one a 1M run tests least). Confirmation: the chosen arm and `ctl` on the
+4. **Choice.** Of the arms left, the one with the highest **mean Δ(W − L) over the three deciding cells** (UrbanMech,
+   Hunchback, Trebuchet, equal weight; Δ against each cell's `ctl`) goes to a **3M confirmation**. So an arm that
+   turns hiding draws into losses on the hiding cells loses rank there even if it spares the Trebuchet.
+   **Ties.** Two arms are tied when their mean Δs differ by less than one standard error of that difference: per cell
+   and arm the variance of the two-seed mean (between-seed variance / 2 plus the binomial variance of the pooled
+   W − L), SE = √(Σ over the three cells of var(arm A) + var(arm B)) / 3. Expected size from the stored runs:
+   training-seed spread ±2.4 W − L on the Trebuchet and larger on the hiding cells, so SE ≈ 1.5–2.5 W − L, and the
+   arms' differences are likely to be smaller than that: **a tie is the likely outcome**, and then the tie-break
+   decides: grace > fade > nc. Reason: the constant charge's 3M tax is already measured (−3.5 on the Trebuchet), so
+   confirming `nc` again buys the least new information; grace is the form built to leave short spells out of sight
+   uncharged, which is where that tax was suspected to come from; the fade's risk (hiding coming back once the charge
+   is gone) is the one a 1M run tests least, so it ranks below grace. Confirmation: the chosen arm and `ctl` on the
    four cells × two seeds at 3M (plus `nc` on the Trebuchet when the chosen arm is not `nc`), read by the 12-09 entry's
    rule with the Trebuchet guard on pooled 5,000-game readings.
 5. **No arm.** Nothing left after 2–3 (no arm removes the hiding without a trade, or every one that does taxes the

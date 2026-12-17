@@ -365,14 +365,16 @@ def test_counter_plane_leaves_play_and_constant_cost_unchanged():
 
 def test_train_and_eval(tmp_path):
     """A short real train_ppo.py run with grace, counter plane and fade on: the run completes, the
-    saved config keeps the keys, TensorBoard has charts/no_contact_scale falling from 1 to 0 over
-    the run and reward/NoContactCostReward; eval.py runs on its checkpoint."""
+    saved config keeps the keys, TensorBoard has charts/no_contact_scale 1, 1, 0, 0 and the workers pay
+    it: an episode's reward/NoContactCostReward is non-zero in some episode played wholly at scale 1
+    and exactly 0 in every episode played wholly at scale 0 (with the trainer's set_no_contact_scale
+    call removed those episodes pay -0.6 here: checked 2026-12-17); eval.py runs on its checkpoint."""
     cfg = {"backend": "sim", "megamek_dir": str(ROOT.parent / "megamek"),
            "rl_unit": "UrbanMech UM-R60", "opponent_unit": "UrbanMech UM-R60",
            "board": DESERT, "randomize_start": True, "enemy_reach_channels": True,
            "known_reply_channels": True, "reward_mode": "expected",
            "no_contact_cost": 0.2, "no_contact_grace": 2, "contact_counter_channel": True,
-           "no_contact_fade_start": 0.0, "no_contact_fade_end": 0.5,
+           "no_contact_fade_start": 0.25, "no_contact_fade_end": 0.5,
            "exp_name": "no-contact-grace-test", "cuda": False, "seed": 3, "hidden_size": 64,
            "num_envs": 2, "num_steps": 24, "num_minibatches": 2, "update_epochs": 1,
            "max_game_rounds": 6, "total_timesteps": 4 * 24 * 2, "save_interval": 100}
@@ -385,19 +387,27 @@ def test_train_and_eval(tmp_path):
     assert json.loads((run / "run.json").read_text())["status"] == "completed"
     saved = yaml.safe_load((run / "config.yaml").read_text())
     assert (saved["no_contact_grace"], saved["contact_counter_channel"], saved["no_contact_fade_start"],
-            saved["no_contact_fade_end"]) == (2, True, 0.0, 0.5)
+            saved["no_contact_fade_end"]) == (2, True, 0.25, 0.5)
     from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
-    scale = []
-    tags = set()
-    for ev in run.rglob("events.out.tfevents.*"):
-        acc = EventAccumulator(str(ev))
-        acc.Reload()
-        tags |= set(acc.Tags().get("scalars", []))
-        if "charts/no_contact_scale" in acc.Tags().get("scalars", []):
-            scale += [s.value for s in acc.Scalars("charts/no_contact_scale")]
-    assert "reward/NoContactCostReward" in tags, sorted(tags)
-    # 4 updates, progress 0, .25, .5, .75: 1, 0.5, 0, 0
-    assert scale == pytest.approx([1.0, 0.5, 0.0, 0.0])
+    (ev,) = list(run.rglob("events.out.tfevents.*"))
+    acc = EventAccumulator(str(ev), size_guidance={"scalars": 0})
+    acc.Reload()
+    scale = [s.value for s in acc.Scalars("charts/no_contact_scale")]
+    # 4 updates, progress 0, .25, .5, .75: 1, 1, 0, 0
+    assert scale == pytest.approx([1.0, 1.0, 0.0, 0.0])
+    # One entry per finished episode, logged in the same order at the step it ended; global_step is
+    # ((update - 1) * num_steps + step + 1) * num_envs, so an episode of L decisions ending at g
+    # began at g - (L - 1) * num_envs.
+    paid = acc.Scalars("reward/NoContactCostReward")
+    lengths = acc.Scalars("charts/episodic_length")
+    assert len(paid) == len(lengths) and [p.step for p in paid] == [x.step for x in lengths]
+    n, e = cfg["num_steps"], cfg["num_envs"]
+    first_zero = (2 * n + 1) * e      # first decision of update 3 (scale 0)
+    last_full = 2 * n * e             # last decision of update 2 (scale 1)
+    full = [p.value for p, x in zip(paid, lengths) if p.step <= last_full]
+    zero = [p.value for p, x in zip(paid, lengths) if p.step - (x.value - 1) * e >= first_zero]
+    assert any(v < 0 for v in full), full
+    assert zero and all(v == 0.0 for v in zero), zero
     ckpt = run / "checkpoints" / "latest.pt"
     proc = subprocess.run([sys.executable, str(ROOT / "eval.py"), "--checkpoint", str(ckpt),
                            "--num-episodes", "2", "--deterministic", "--cuda", "false", "--seed", "1",
