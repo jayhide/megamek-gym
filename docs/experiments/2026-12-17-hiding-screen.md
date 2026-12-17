@@ -452,6 +452,60 @@ files' generator 1.35, which now uses 1.17). The charged arms are no slower on t
 
 - *Carried from [D-028](2026-12-16-known-reply-new-princess.md) (not this screen's runs):* Hunchback Desert 3M, new Princess, this entry's reading (`loss_anatomy.py run --arm base`, env seeds 1–1,000, `standoff_score.py`) at `f75a1c2`: s reach 4.1 / 3.7 %, kzero 6.5 / 9.0 % (seeds 9401 / 9402); W − L +41.6 / +41.4, +48.4 / +44.2.
 
+## UrbanMech in-sight draws (nc)
+
+Diagnostic added 2026-12-17 after the close-out (no training): what the UrbanMech `nc` cap draws are (30–33 % of
+games, s 2–4 %). Data: the eight UrbanMech env-seed records of this screen (1,000 games each, `b08f455`); scratchpad
+scripts that read only the records. **Replays:** 58 cap draws (29 per `nc` seed, every class below) replayed with
+`loss_anatomy.py run --seed-list` in a clean worktree at `b08f455` (compiled pathfinder): all 58 byte-identical to
+their records. Whole games read: 16 of class A, 23 of B / C / D, 6 hidden (both seeds).
+
+**Classification (written before any count).** A cap draw (40 rounds) is read over rounds 31–40 (`loss_anatomy`
+`CAP_WINDOW`); a side's usable weapons are its `ok` list at the end of the previous round (not destroyed, not dry).
+In order: **H** hidden: line of sight either way in ≤ 20 % of the window (= s); **A** fight: any weapon or physical
+damage in the window (= `cap_class` S-fight), A′ if either AC/10 is still usable at round 30; then, no damage in the
+window: **C** the RL unit has no usable weapon at round 30; **B** the RL unit has one and the opponent has a
+destroyed leg, is prone or unconscious at round 30; **D** the rest (B + C + D = `cap_class` S-idle). The first
+split (in reach / out of reach) was replaced by B / C / D after the counts, as it mixed these cases.
+
+**Measured** (% of cap draws, seeds 9401 / 9402; in brackets % of games):
+
+| Arm | cap draws | A fight | A′ | B crippled enemy | C RL disarmed | D other | H hidden |
+|---|---|---|---|---|---|---|---|
+| `nc` | 32.7 / 29.6 | 60.9 / 53.4 (19.9 / 15.8) | 1.2 / 0.3 | 7.0 / 15.9 (2.3 / 4.7) | 15.0 / 17.6 (4.9 / 5.2) | 3.7 / 4.7 | 12.2 / 8.1 (4.0 / 2.4) |
+| `grace` | 33.3 / 29.1 | 44.4 / 56.0 (14.8 / 16.3) | 5.1 / 0.3 | 16.2 / 13.4 (5.4 / 3.9) | 19.5 / 12.0 (6.5 / 3.5) | 5.4 / 5.8 | 9.3 / 12.4 |
+| `ctl` | 58.1 / 59.1 | 2.8 / 1.5 (1.6 / 0.9) | 0 / 0.3 | 7.4 / 4.4 (4.3 / 2.6) | 8.6 / 4.2 (5.0 / 2.5) | 2.6 / 2.2 | 78.7 / 87.3 (45.7 / 51.6) |
+
+- Ammunition: in 92 / 90 % of `nc` cap draws both AC/10s are dry or destroyed by round 39 (`grace` 91 / 89, `ctl`
+  52 / 39); median round both are gone 13–15. Each side fires 9–10 of its 10 rounds (RL TN mean 7.5 / 7.3 at a
+  median 10 hexes, Princess 8.1 / 8.2); decided games end at a median round 12–13, before the bins run dry.
+- Of the `nc` games that outlive both bins (49 / 43 % of all games) 61 / 61 % reach the cap, 25 / 26 % are won,
+  14 / 13 % lost (`ctl`: 34 / 25 % of games, 89 / 93 % reach the cap).
+- Class A is a Small Laser exchange (3 damage, range 3) at distance 2 in 52 / 60 % of window rounds, 3 in 30 / 26,
+  adjacent 4 / 4: weapon damage per round RL 0.75 / 0.59, Princess 0.31 / 0.41 plus kicks 0.12 / 0.14; Princess has
+  a median 92 / 94 of 147 hit points left at the cap. A′ (an AC/10 still loaded) is ≤ 1.2 % of `nc` cap draws.
+- B: the RL unit (Small Laser only) stands still the whole window in 21 of 23 / 46 of 47 games, 4–12 hexes from a
+  one-legged or prone Princess. C: the RL unit has nothing usable; Princess holds what she has: probed (replay,
+  `firing.best_firing_plan`), she spots instead of firing whenever the plan's expected damage is < 1.0 (Small Laser at
+  TN ≥ 9: seed 65 of 9401; AC/10 with two rounds left at TN 11: seed 82 of 9402), or, prone without a leg, has no shot.
+- `cap_class` in % of games, `nc` S-fight 20.3 / 15.9, S-idle 8.4 / 11.3; `grace` 16.5 / 16.4, 13.7 / 9.1; `ctl` 1.6 /
+  1.1, 10.8 / 6.4; Hunchback and Trebuchet S-idle ≤ 0.1 in every arm.
+
+**Interpretation.** The remaining `nc` draws are not a stand of the hiding kind: s counts all the out-of-sight
+ones, and the in-sight idle share (S-idle) is about `ctl`'s (two-seed means 9.9 against 8.6). They are
+ammunition-limited: an UrbanMech carries 10 AC/10 rounds and, once both are spent, one Small Laser cannot kill 147
+hit points in the 25 rounds left (A), or one side has nothing left (C), or the RL unit stays put out of Small Laser
+range from a crippled enemy (B; plausibly because nothing tells it its AC/10 is empty, D-010). The charge
+converted the hiding into fights that run dry. What would decide them is damage after the bins are empty: melee
+(the agent never kicks; in A it keeps distance 2, outside Princess's kick) for A and C, the ammunition input for B.
+
+**For the 3M reading (fixed before those results).** Supplement s, do not replace it. Per UrbanMech and Hunchback
+run, from the same env-seed records, report `loss_anatomy.cap_class` S-fight and S-idle in % of games, two-seed
+means beside the same-file `ctl`. "Hiding removed" stays the confirmation file's s rule. An arm that passes it is read
+as "hiding solved, remaining draws ammunition-limited" if its S-idle exceeds the same-file `ctl`'s by ≤ 5 points;
+above + 5 it is reported as having replaced the hiding with an in-sight stand (not solved), whatever s. The draw
+share itself is not read as hiding: on the UrbanMech about 16–20 % of games are S-fight draws (screen, `nc`).
+
 ## Conclusion
 
 On the new recipe and Princess the hiding is still there at 1M (UrbanMech s 49 %, Hunchback 19 %; the Locust no
@@ -474,6 +528,5 @@ definition, never-in-sight 0 %: not the stand).
 - Proposed engineering line: `standoff_score.py` (or `loss_anatomy.py`) has no count of charged rounds in greedy
   games: rule step 6's "charged rounds per game" is read from the training log of the sampling policy; recording
   `no_contact_rounds` per game would grade it on the eval games.
-- The UrbanMech's in-sight draws under `nc` (30–33 %, s 2–4 %): one replay look at the cap draws of one `nc`
-  checkpoint (viewer, no training) before the 3M reading, so the confirmation is not read as "solved" on draws that are
-  a stand of another kind.
+- Done: the UrbanMech's in-sight draws under `nc` are ammunition-limited, not a stand ("UrbanMech in-sight draws
+  (nc)"); the 3M reading adds S-fight / S-idle beside s as fixed there.
