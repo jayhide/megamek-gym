@@ -21,7 +21,7 @@ from ``PathEnumerator.recalculateMovesForWorker`` (non-aero branch):
   ends further from it than she starts;
 * paths over a building or bridge that would collapse
   (``will_building_collapse``: every step's hex, her weight + 10 and the
-  weight of every unit in the building, herself on her start hex; the RL
+  weight of every other unit in the building; the RL
   list's own filter is ``movement._will_building_collapse``);
 * paths whose piloting rolls succeed with less than her fall tolerance,
   ``fallShameIndex / 20 + 0.5`` = **0.75** at the default index 5 (the RL
@@ -51,7 +51,7 @@ from megamek_gym.sim.board import Board
 from megamek_gym.sim.movement import (
     _board_move_sets, _enumerate_jump_moves, _java_node_order, _java_pq_pop, _java_pq_push,
     _facing_bfs_deque, _NO_WATER_ROLL, _PSR_PROBS, _SkidFactors, _stand_still_moves,
-    _is_inside, _search_blocked_ok, run_damage_probability,
+    _is_inside, _runs_onto_bridge_off_pavement, _search_blocked_ok, run_damage_probability,
     stacking_allowed, stacking_occupant, jump_water_psr_modifier,
 )
 from megamek_gym.sim.unit import Unit
@@ -156,6 +156,10 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
     fx, _fy = board.neighbor_table[sx][sy][sf]
     if fx >= 0 and not stand_cost:
         first_cost = board.mp_cost_table[sx][sy][sf]
+    # intact bridges over water whose deck a run may enter only as a pavement
+    # step (the bridge-run rule of the loop below; empty on most boards)
+    bridges = _board_move_sets(board)[3] if not backward else ()
+    just_stood = stand_cost > 0
     if ends_only:
         ends = []
         for node in accepted.values():
@@ -165,6 +169,10 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
             if (run_blocked and mp > walk_mp
                     and not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost)):
                 continue        # the legality rule of the loop below
+            if (bridges and mp > walk_mp and not bridges.isdisjoint(path)
+                    and _runs_onto_bridge_off_pavement(board, bridges, sx, sy, sf, path,
+                                                       walk_mp, just_stood)):
+                continue        # the bridge-run rule of the loop below
             ends.append((x, y, f, mp + stand_cost))
         return ends
     bfs_pass = "backward" if backward else "forward"
@@ -183,6 +191,18 @@ def _longest_paths(unit: Unit, board: Board, enemy_xy, backward: bool,
             # for a unit that starts prone)
             if not (len(path) == 1 and f == sf and bmask == 0 and mp == first_cost):
                 continue
+        if (bridges and mp > walk_mp and not bridges.isdisjoint(path)
+                and _runs_onto_bridge_off_pavement(board, bridges, sx, sy, sf, path,
+                                                   walk_mp, just_stood)):
+            # a run step onto a bridge deck over water off the bridge's exits
+            # (not a pavement step) and not her first step: "can't run into
+            # water" (MoveStep.isMovementPossible, MoveStep.java:4238-4247),
+            # illegal with every step after it, so PathEnumerator's isMoveLegal
+            # filter (PathEnumerator.java:414-421) drops the node whose longest
+            # path this is -- after the search, which kept the path and let it
+            # win the node. The RL list's rule (movement._search_outputs) applies
+            # it before the choice; docs/experiments/2026-12-16-port-t601-bridges.md
+            continue
         if psr != 1.0:
             # the search multiplies the raw water-entry odds; her ranker
             # forgives each (T-334; a path with none, or only certain ones, is 1.0)
@@ -668,6 +688,56 @@ def _climb_off_landings(moves: list[dict], unit: Unit, board: Board) -> None:
             m["climb_off"] = True
 
 
+def _java_coords_set_order(hexes) -> list:
+    """The iteration order of a ``HashSet<Coords>`` filled with *hexes* in
+    order (``MovePath.getCoordsSet``, MovePath.java:319-338): ``Coords
+    .hashCode`` is ``Objects.hash(x, y)`` = 961 + 31 x + y (Coords.java:
+    535-541; below 2^16 on any board, so ``HashMap.hash`` spreads nothing),
+    the table 16 buckets doubled while the set holds more than 0.75 of them,
+    a bucket ``hash & (n - 1)``, a bucket's entries in insertion order (a
+    resize splits a bucket keeping its order; no bucket of such a set is
+    ever treeified)."""
+    seen: dict = {}
+    for h in hexes:
+        seen.setdefault((h[0], h[1]), len(seen))
+    n = 16
+    while len(seen) > n * 3 // 4:
+        n *= 2
+    return sorted(seen, key=lambda c: ((961 + 31 * c[0] + c[1]) & (n - 1), seen[c]))
+
+
+def _mark_bridge_climbs(moves: list[dict], unit: Unit, board: Board) -> None:
+    """``PathEnumerator.adjustPathsForBridges`` (PathEnumerator.java:626-660)
+    on her ground and prone paths, a board with a bridge only: the first
+    bridge hex of the path's coordinate set (the hexes of its steps, her
+    start hex when a step is there: ``_java_coords_set_order``) decides --
+    when its current CF holds her weight, the path is rebuilt as
+    ``CLIMB_MODE_ON`` + its steps + ``CLIMB_MODE_OFF``. Her climb mode is on
+    already (``GUIPreferences`` default, ``ClimbingHelper
+    .getDefaultClimbMode``), so the steps compile as before; what changes is
+    that the path now has a step on her start hex: the collapse rule and the
+    water hazard read that hex (``will_building_collapse``,
+    ``princess_hazard.path_hazard``), with her pose at the start
+    (``"climb_start"``, as a long-range path's). Its last step being out of
+    climb mode matters only to a jump's landing on a deck
+    (``_climb_off_landings``). Jumps are left to that function: their
+    collapse and hazard read the landing hex only."""
+    bridge = board._bridge_cf
+    weight = unit.template.tonnage
+    start = (unit.x, unit.y)
+    for m in moves:
+        if m.get("is_jump") or m.get("climb_start"):
+            continue
+        hexes = list(m.get("path", ()))
+        if _starts_with_a_step_on_the_start_hex(m, unit, board):
+            hexes.insert(0, start)
+        for x, y in _java_coords_set_order(hexes):
+            if bridge[x][y] > 0:
+                if bridge[x][y] >= weight:
+                    m["climb_start"] = True
+                break
+
+
 def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
                      occupants: dict | None = None, sprint: bool = False) -> list[dict]:
     # *occupants*: hex -> the stacking_occupant values of the units there
@@ -706,6 +776,9 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
             if m["mp_used"] > walk_mp and not m.get("is_jump"):
                 m["success_probability"] *= run_p
     _climb_off_landings(moves, unit, board)
+    if any(map(any, board._bridge_cf)):
+        # PathEnumerator.worryAboutBridges: a board with a bridge
+        _mark_bridge_climbs(moves, unit, board)
 
     # PathRanker.getMovePathSuccessProbability caches by MovePath.getKey(): end
     # hex, facing and prone / jumping / other -- not by path. Every path gets
@@ -828,19 +901,21 @@ def _starts_with_a_step_on_the_start_hex(m: dict, unit: Unit, board: Board) -> b
 def will_building_collapse(m: dict, unit: Unit, board: Board,
                            others: dict | None,
                            enemy_xy: tuple[int, int] | None = None) -> bool:
-    """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) for a
-    Princess path, a bridge being a building (``Board.getBuildingAt``).
+    """``PathRanker.willBuildingCollapse`` (PathRanker.java:885-950, megamek
+    ``6463b6e96d``) for a Princess path, a bridge being a building
+    (``Board.getBuildingAt``).
 
-    A jumping path: its final hex only (:538-553). Any other path: the hex of
-    every step (:557-571) -- the hex a forward or backward step enters, and
+    A jumping path: its final hex only (:892-907). Any other path: the hex of
+    every step (:911-948) -- the hex a forward or backward step enters, and
     her start hex when the path has a step there (a turn, ``GET_UP``, the
     ``CLIMB_MODE_ON`` of a long-range path:
     ``_starts_with_a_step_on_the_start_hex``); the empty path has no step. A
     hex's building collapses when her weight + 10 plus the weight of every
-    unit in or on the building at that hex (``BotClient
-    .getMassOfAllInBuilding``, BotClient.java:753-770: every entity of the
-    hex at or below the roof / the bridge deck, **herself on her start hex**)
-    is above its current CF.
+    other unit in or on the building at that hex (``BotClient
+    .getMassOfAllInBuilding(..., entity)``, BotClient.java:1165-1182: every
+    entity of the hex at or below the roof / the bridge deck but the mover,
+    PathRanker.java:904 for a jump, :940-942 for a step) is above its
+    current CF.
 
     *others*: hex -> total weight of the units standing there, herself left
     out. None: unknown, an error when a step is on *enemy_xy* in a building.
@@ -861,9 +936,11 @@ def will_building_collapse(m: dict, unit: Unit, board: Board,
         cf = bldg[hx][hy] or bridge[hx][hy]
         if cf <= 0:
             continue
+        # her weight + 10, once: upstream leaves the mover out of the others'
+        # mass (getMassOfAllInBuilding(..., entity), PathRanker.java:940-942,
+        # megamek 784453a636, issue #9574; the sim's former rule counted her
+        # again on her start hex; docs/TODO.md T-338)
         mass = own + 10
-        if hx == sx and hy == sy:
-            mass += own
         if others is None:
             if (hx, hy) == enemy_xy:
                 raise ValueError("will_building_collapse: a step on the enemy's hex in a "

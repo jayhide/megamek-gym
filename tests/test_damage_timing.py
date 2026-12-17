@@ -119,7 +119,8 @@ def test_control_hit_counted_at_once(monkeypatch):
 # guess's two predicates, and again after review with three more states --
 # a jet hit then its torso breached, the right arm destroyed / blown off with
 # no other weapon left -- and torsoJumpJets, getMaxWeaponRange and isReady per
-# weapon), against the sim's readers of the same state.
+# weapon; re-run 2026-12-16 on the merged upstream Java, megamek 6463b6e96d:
+# byte-identical), against the sim's readers of the same state.
 # ---------------------------------------------------------------------------
 
 OBS_PROBE = Path(__file__).parent / "data" / "damage_timing_obs_probe.txt"

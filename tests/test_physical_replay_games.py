@@ -1,46 +1,47 @@
 """Stored ``physical_trebuchet_jenner`` games replayed on Java's dice (no JVM).
 
-61 real-Princess games of the physical fixture ``physical_trebuchet_jenner``
+211 real-Princess games of the physical fixture ``physical_trebuchet_jenner``
 (``tests/sim_validation/physical_exchange.py``: a weaponless Trebuchet kicks
-and punches a thin-armored Jenner on the Woodland hilltop), collected
-2026-12-09 on megamek ``9d1d9e9efe`` by looping
-``collect_physical_trace`` (seed 1 on every other game, the rest
-``100 + 10 * worker + game``; Princess's games are not reproducible from a
-seed) and stored with ``physical_exchange.game_record``
-(``tests/data/physical_trebuchet_jenner_games.json.gz``). Every game is
+and punches a thin-armored Jenner on the Woodland hilltop), re-collected
+2026-12-16 on the merged upstream Java (megamek ``6463b6e96d``) by
+``tools/validation/physical_games.py`` (``collect_physical_trace`` with game
+*k*'s dice seed ``101 + k``, tag ``g{k}_s{101+k}``; Princess's games are not
+reproducible from a seed) and stored with ``physical_exchange.game_record``
+(``tests/data/physical_trebuchet_jenner_games.json.gz``; entry
+docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md). Every game is
 replayed through the JVM test's own validator (``validate_physical_trace``)
-in both role directions, and must be exact.
+in both role directions, and must be exact (``KNOWN`` is empty).
 
-Four of them failed the replay before 2026-12-09, each for one cause:
+The rules the seeded controls take out, each failing exactly its games:
 
-* ``w2_g13_s133``, ``w3_g09_s139``: a kick / punch takes a leg's last
-  structure and its critical roll is a 12. Java blows a leg off only while it
-  has structure (``TWGameManager.criticalEntity``, TWGameManager.java:23059-23066;
-  the structure is set to 0 before the critical rolls and the location
-  destroyed after them, TWDamageManager.java:1007, 1032-1043, 1168-1171): the
-  leg is destroyed, its slots hit rather than missing, so the end-of-phase
-  piloting roll has no +2 for its hip (BipedMek.java:315-330). The sim blew it
-  off (base roll 7 instead of 5).
-* ``w2_g06_s1``: a 12 on the center torso of a Jenner with two engine hits
-  hits the gyro and the engine twice. Java keeps an engine slot hittable until
-  it is hit (``CriticalSlot.isHittable``, CriticalSlot.java:161-163), a third
-  engine hit or not; the sim's pool dropped the engine slots at three hits.
-* ``w4_g10_s1``: a punch's transferred critical roll on the right torso was
-  matched by the replay to a later fall's ammunition roll on the same torso
-  (``fire_exchange._next_crit_record`` looked past the fall's piloting and
-  hit-location records for an explosion's outer record).
+* ``LEG_AT_ZERO``: a kick / punch takes a leg's last structure and its
+  critical roll is a 12. Java blows a leg off only while it has structure
+  (``TWGameManager.criticalEntity``; the structure is set to 0 before the
+  critical rolls and the location destroyed after them): the leg is
+  destroyed, its slots hit rather than missing, so the end-of-phase piloting
+  roll has no +2 for its hip (``LEG_AT_ZERO_FALL``: base roll 5, not 7).
+* ``BLOWN_OFF``: a limb Java blew off on a 12.
+* ``UNCONSCIOUS_FALL``: the pilot is knocked out earlier in the phase, then the
+  unit falls; Java's roll to avoid the fall's pilot damage is an automatic
+  failure (``crew.avoid_target_now``).
+* Engine slots: Java keeps an engine slot hittable until it is hit
+  (``CriticalSlot.isHittable``), a third engine hit or not. No game of this
+  set reaches it (an engine hit on a unit with three already): its control is
+  pinned to no game here; the live ``physical_engine_slots`` fixture of
+  test_val_physical_exchange.py reaches it in every session (coverage floor,
+  seeded control ``engine_slots_closed_at_three``).
 
-Ammunition explosions: the eight of the fixture (a Jenner's SRM bin,
-from kicks, punches and a fall) go through the sim's own explosion -- armor
-skipped, a critical roll per location with structure hit, the rest inward --
-and every one of Java's rolls inside them is made by the sim, in order
+Ammunition explosions: the 35 of the fixture (a Jenner's SRM bin, from kicks,
+punches and falls) go through the sim's own explosion -- armor skipped, a
+critical roll per location with structure hit, the rest inward -- and every
+one of Java's rolls inside them is made by the sim, in order
 (``fire_exchange._own_record``: the records of an explosion's damage come
 before the record of the roll that set it off), the unit's state after
-compared like any other. ``test_explosions_replayed`` adds the six
-``physical_stream_games`` explosions in four games' last rounds (records
-only: no Java state after them), a Hunchback's chain of two AC/20 bins among
-them. Seeded errors: no transfer inward, no critical roll of the explosion's
-own, a roll on a location at 0 structure, Java's explosion records ignored.
+compared like any other. ``test_explosions_replayed`` adds the three
+``physical_stream_games`` explosions (each a game's last round, compared in
+full: the game's terminal observation). Seeded errors: no transfer inward, no
+critical roll of the explosion's own, a roll on a location at 0 structure,
+Java's explosion records ignored.
 """
 
 from __future__ import annotations
@@ -59,13 +60,22 @@ from tests.sim_validation.physical_exchange import trace_from_record, validate_p
 
 FIXTURE = Path(__file__).parent / "data" / "physical_trebuchet_jenner_games.json.gz"
 
-# the games that failed before 2026-12-09, by cause (module docstring)
-LEG_AT_ZERO = ("w2_g13_s133", "w3_g09_s139")
-ENGINE_SLOTS = ("w2_g06_s1",)
-NESTED_SEARCH = ("w4_g10_s1",)
-# a limb Java blew off on a 12 (fire_exchange.java_blows_limb_off: every one an arm)
-BLOWN_OFF = ("w1_g03_s113", "w2_g06_s1", "w2_g07_s127", "w2_g09_s129", "w3_g03_s133",
-             "w3_g11_s141")
+# a leg taken to 0 structure by a kick / punch, then a 12 on it (module docstring)
+LEG_AT_ZERO = ("g103_s204", "g108_s209", "g116_s217", "g178_s279", "g179_s280", "g25_s126",
+               "g47_s148", "g55_s156", "g60_s161")
+# ... of them, those whose end-of-phase piloting roll shows the hip's +2
+LEG_AT_ZERO_FALL = ("g103_s204", "g108_s209", "g25_s126", "g47_s148")
+# a limb Java blew off on a 12 (fire_exchange.java_blows_limb_off)
+BLOWN_OFF = ("g141_s242", "g154_s255", "g183_s284", "g190_s291", "g30_s131", "g33_s134",
+             "g51_s152", "g90_s191")
+# a pilot knocked out earlier in the phase by an ammunition explosion's
+# pilot damage and a failed automatic ejection, then a fall at the phase's
+# end: Java's roll to avoid the fall's pilot damage is an automatic failure
+# (``crew.avoid_target_now``, TWGameManager.java:25309-25312)
+UNCONSCIOUS_FALL = ("g11_s112", "g27_s128", "g61_s162")
+# Replay errors pinned by owner (game -> first error), both directions: none
+KNOWN: dict[str, str] = {}
+KNOWN_OWNER = "none"
 
 
 @pytest.fixture(scope="module")
@@ -82,9 +92,17 @@ def _replay(record, swap):
 
 
 def test_fixture_shape(games):
-    assert len(games) == 61
-    for tag in LEG_AT_ZERO + ENGINE_SLOTS + NESTED_SEARCH + BLOWN_OFF:
+    assert len(games) == 211
+    for tag in LEG_AT_ZERO + BLOWN_OFF + UNCONSCIOUS_FALL + tuple(KNOWN):
         assert tag in games
+
+
+def _new_errors(errors: list[str], tag: str) -> list[str]:
+    """*errors* without the game's pinned ``KNOWN`` error (and its attack line)."""
+    if tag not in KNOWN:
+        return errors
+    i = errors.index(KNOWN[tag])
+    return errors[:i] + errors[i + 2:]
 
 
 @pytest.mark.parametrize("swap", [False, True], ids=["princess", "swapped"])
@@ -92,26 +110,27 @@ def test_every_game_exact(games, swap):
     """Every stored game, both role directions: no error, and the replay
     covers what it covered when the fixture was stored (a validator that
     silently skips more would otherwise pass)."""
-    failed = {}
+    failed, known = {}, {}
     totals = dict(rounds=0, physical=0, physical_hits=0, crit_rolls=0, blown_off=0,
                   blown_off_checked=0, limb_mounts_compared=0, falls=0, states_compared=0,
                   heat_compared=0, explosions=0, nested_rolls=0)
     for tag, rec in games.items():
         res = _replay(rec, swap)
         if res.errors:
-            failed[tag] = res.errors[:4]
+            known[tag] = res.errors[0]
+            if _new_errors(res.errors, tag):
+                failed[tag] = res.errors[:4]
         for k in totals:
             totals[k] += getattr(res, k)
     assert failed == {}
+    assert known == KNOWN, KNOWN_OWNER
     assert totals == EXPECTED_TOTALS
 
 
-# summed over the 61 games, either direction (the same phases are replayed);
-# states_compared 864 -> 872 since the explosion damage port: the unit of each of the eight
-# explosions, compared on ``destroyed`` only before, is compared in full
-EXPECTED_TOTALS = dict(rounds=436, physical=630, physical_hits=275, crit_rolls=336, blown_off=9,
-                       blown_off_checked=8, limb_mounts_compared=296, falls=72, states_compared=872,
-                       heat_compared=822, explosions=8, nested_rolls=12)
+# summed over the 211 games, either direction (the same phases are replayed)
+EXPECTED_TOTALS = dict(rounds=1263, physical=1429, physical_hits=977, crit_rolls=1328,
+                       blown_off=19, blown_off_checked=17, limb_mounts_compared=1306, falls=247,
+                       states_compared=2505, heat_compared=2318, explosions=35, nested_rolls=48)
 
 
 # ---------------------------------------------------------------------------
@@ -154,11 +173,18 @@ def _old_engine_pool():
 
 
 # the games with an ammunition explosion
-EXPLODED = ("w1_g05_s115", "w1_g09_s119", "w2_g01_s121", "w2_g05_s125", "w3_g05_s135",
-            "w4_g01_s141", "w4_g09_s149", "w4_g10_s1")
+EXPLODED = ("g03_s104", "g101_s202", "g115_s216", "g11_s112", "g122_s223", "g131_s232",
+            "g136_s237", "g138_s239", "g149_s250", "g14_s115", "g154_s255", "g156_s257",
+            "g162_s263", "g166_s267", "g168_s269", "g169_s270", "g200_s301", "g201_s302",
+            "g204_s305", "g207_s308", "g21_s122", "g24_s125", "g27_s128", "g30_s131", "g40_s141",
+            "g47_s148", "g50_s151", "g54_s155", "g61_s162", "g65_s166", "g67_s168", "g70_s171",
+            "g74_s175", "g82_s183", "g85_s186")
 # ... of them, those whose bin's location the hit had already taken to 0
 # structure: the explosion rolls no critical there (TWDamageManager.java:903)
-EXPLODED_AT_ZERO = ("w1_g09_s119", "w2_g01_s121", "w3_g05_s135", "w4_g09_s149")
+EXPLODED_AT_ZERO = ("g03_s104", "g101_s202", "g115_s216", "g136_s237", "g149_s250", "g14_s115",
+                    "g154_s255", "g166_s267", "g169_s270", "g204_s305", "g21_s122", "g24_s125",
+                    "g30_s131", "g47_s148", "g50_s151", "g54_s155", "g65_s166", "g67_s168",
+                    "g70_s171", "g74_s175", "g82_s183", "g85_s186")
 
 
 @contextmanager
@@ -226,28 +252,49 @@ def _explosions_ignored():
         fire_exchange._own_record = orig
 
 
-@pytest.mark.parametrize("control, tags, message", [
-    (_old_leg_rule, LEG_AT_ZERO, "base roll sim 7 java 5"),
-    (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True"),
-    (_no_blow_off, BLOWN_OFF, "Java's rule blows the limb off: True, the sim: False"),
-    (_old_engine_pool, ENGINE_SLOTS, "'Engine' (engine): no such slot in the sim's pool"),
-    (_no_explosion_transfer, EXPLODED, "not made by the sim"),
-    (_no_explosion_crit, EXPLODED, "not made by the sim"),
-    (_crit_at_zero_structure, EXPLODED_AT_ZERO, "where Java's next record is"),
-    (_explosions_ignored, EXPLODED, "not made by the sim"),
+@contextmanager
+def _conscious_avoid():
+    """Undo the rule: the pilot rolls to avoid a fall's damage on the
+    assembled target even when unconscious."""
+    from megamek_gym.sim import crew
+    orig = crew.avoid_target_now
+    crew.avoid_target_now = lambda unit, target: target
+    try:
+        yield
+    finally:
+        crew.avoid_target_now = orig
+
+
+@pytest.mark.parametrize("control, tags, message, shown", [
+    (_old_leg_rule, LEG_AT_ZERO, "base roll sim 7 java 5", LEG_AT_ZERO_FALL),
+    (_old_leg_rule, LEG_AT_ZERO, "Java's rule blows the limb off: False, the sim: True",
+     LEG_AT_ZERO),
+    (_no_blow_off, BLOWN_OFF, "Java's rule blows the limb off: True, the sim: False", BLOWN_OFF),
+    (_old_engine_pool, (), "", ()),     # no game reaches it (module docstring)
+    (_no_explosion_transfer, EXPLODED, "not made by the sim", EXPLODED),
+    (_no_explosion_crit, EXPLODED, "not made by the sim", EXPLODED),
+    (_crit_at_zero_structure, EXPLODED_AT_ZERO, "where Java's next record is", EXPLODED_AT_ZERO),
+    (_explosions_ignored, EXPLODED, "not made by the sim", EXPLODED),
+    (_conscious_avoid, UNCONSCIOUS_FALL, "Java 2147483646", UNCONSCIOUS_FALL),
 ], ids=["leg-at-zero", "leg-at-zero-blown-off", "no-blow-off", "engine-slots",
      "explosion-no-transfer", "explosion-no-crit", "explosion-crit-at-zero",
-     "explosion-records-ignored"])
-def test_control(games, control, tags, message):
+     "explosion-records-ignored", "unconscious-avoid"])
+def test_control(games, control, tags, message, shown):
+    """The control's games fail with errors beyond their ``KNOWN`` one, and
+    only those; *message* is among the errors of the games *shown*."""
+    base = {tag: _replay(games[tag], swap).errors for tag in KNOWN for swap in (False, True)}
     failed = {}
     with control():
         for tag, rec in games.items():
             for swap in (False, True):
                 res = _replay(rec, swap)
-                if res.errors:
-                    failed.setdefault(tag, []).extend(res.errors)
+                errors = res.errors
+                if tag in KNOWN and errors == base[tag]:
+                    continue
+                if errors:
+                    failed.setdefault(tag, []).extend(errors)
     assert sorted(failed) == sorted(tags)
-    for tag in tags:
+    for tag in shown:
         assert any(message in e for e in failed[tag]), failed[tag][:4]
 
 
@@ -267,7 +314,7 @@ def test_blown_off_in_javas_own_record(games, monkeypatch):
     with _no_blow_off():
         hits = {tag for tag, rec in games.items() for swap in (False, True)
                 if any("mounts of a lost location" in e for e in _replay(rec, swap).errors)}
-    assert hits == {"w2_g06_s1", "w2_g07_s127", "w3_g03_s133", "w3_g11_s141"}
+    assert hits == {"g141_s242", "g154_s255", "g190_s291", "g33_s134"}
 
 
 # ---------------------------------------------------------------------------
@@ -278,27 +325,26 @@ STREAM = Path(__file__).parent / "data" / "physical_stream_games.json.gz"
 
 
 def test_explosions_replayed(games):
-    """The 8 explosions of this fixture and the 6 of ``physical_stream_games``
-    (four games' last rounds: the records, no Java state after them; one
-    Hunchback's two AC/20 bins, the second set off inside the first's blast,
-    and a Hunchback whose two bins go off in two rolls), every one replayed on
-    Java's dice through ``firing.apply_damage(.., ammo_explosion=True)`` with
-    every critical record inside it made by the sim, in order."""
+    """The 35 explosions of this fixture and the 3 of ``physical_stream_games``
+    (each a game's last round), every one replayed on Java's dice through
+    ``firing.apply_damage(.., ammo_explosion=True)`` with every critical record
+    inside it made by the sim, in order. The stream games' terminal
+    observation carries Java's state after them, so none is records only."""
     with gzip.open(STREAM, "rt") as f:
         stream = json.load(f)["games"]
     got = {}
     for tag, rec in {**games, **stream}.items():
         res = _replay(rec, False)
-        assert not res.errors, (tag, res.errors[:4])
+        assert not _new_errors(res.errors, tag), (tag, res.errors[:4])
         if res.explosions:
             got[tag] = (res.explosions, res.nested_rolls, res.records_only)
-    assert got == {
-        "w1_g05_s115": (1, 2, 0), "w1_g09_s119": (1, 1, 0), "w2_g01_s121": (1, 1, 0),
-        "w2_g05_s125": (1, 2, 0), "w3_g05_s135": (1, 1, 0), "w4_g01_s141": (1, 2, 0),
-        "w4_g09_s149": (1, 1, 0), "w4_g10_s1": (1, 2, 0),
-        "physical_punch_left_3": (1, 2, 1), "physical_punch_left_4": (2, 3, 1),
-        "physical_punch_right_2": (1, 2, 1), "physical_preta_hunchback_2": (2, 3, 1),
-    }
+    two = {"g11_s112", "g27_s128", "g40_s141", "g61_s162", "g122_s223", "g131_s232",
+           "g138_s239", "g156_s257", "g162_s263", "g168_s269", "g200_s301", "g201_s302",
+           "g207_s308"}
+    want = {tag: (1, 2 if tag in two else 1, 0) for tag in EXPLODED}
+    want.update({"physical_punch_left_4": (1, 2, 0), "physical_punch_right_1": (1, 2, 0),
+                 "physical_preta_hunchback_2": (1, 2, 0)})
+    assert got == want
 
 
 # ---------------------------------------------------------------------------
@@ -331,7 +377,7 @@ def _phase(crits, explosions=()):
                                 explosions=fire_exchange.explosion_records(list(explosions)))
 
 
-# w4_g10_s1 round 6: a punch's damage moves from the destroyed right leg to the
+# w4_g10_s1 round 6 (the 2026-12-09 set, megamek 9d1d9e9efe): a punch's damage moves from the destroyed right leg to the
 # right torso (roll 6, seq 25); then the end-of-phase piloting roll (26), the
 # fall's location (27), and the fall's 12 on the right torso (36) exploding the
 # SRM bin: its pilot damage (28), then its own rolls (34, 35), written before 36

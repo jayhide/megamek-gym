@@ -847,7 +847,7 @@ LIVE_SEARCHED: dict = {('BattleForce', 'Hunchback'): (0, 0),
 LIVE_LIST: dict = {('BattleForce', 'Hunchback'): (0, 0),
  ('BattleForce', 'Jenner'): (5, 0),
  ('BattleForce', 'Locust'): (9, 0),
- ('BattleForce', 'Preta'): (5, 1),
+ ('BattleForce', 'Preta'): (5, 0),
  ('BattleForce', 'Trebuchet'): (3, 0),
  ('BattleForce', 'UrbanMech'): (6, 0),
  ('Desert', 'Hunchback'): (1, 0),
@@ -869,14 +869,11 @@ LIVE_LIST: dict = {('BattleForce', 'Hunchback'): (0, 0),
  ('Woodland', 'Trebuchet'): (3, 0),
  ('Woodland', 'UrbanMech'): (0, 0)}
 LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
- ('BattleForce', 'Jenner'): {'ok': 36, 'unit paths': 44},
- ('BattleForce', 'Locust'): {'ok': 37,
-                             'set: long-range list': 2,
-                             'set: unit paths ranked': 1,
-                             'unit paths': 2},
- ('BattleForce', 'Preta'): {'ok': 34, 'unit paths': 10},
- ('BattleForce', 'Trebuchet'): {'ok': 33, 'unit paths': 3},
- ('BattleForce', 'UrbanMech'): {'ok': 58, 'unit paths': 1},
+ ('BattleForce', 'Jenner'): {'ok': 78, 'unit paths': 2},
+ ('BattleForce', 'Locust'): {'ok': 40, 'set: long-range list': 1, 'unit paths': 1},
+ ('BattleForce', 'Preta'): {'ok': 43, 'unit paths': 1},
+ ('BattleForce', 'Trebuchet'): {'ok': 36},
+ ('BattleForce', 'UrbanMech'): {'ok': 59},
  ('Desert', 'Hunchback'): {'ok': 35, 'unit paths': 3},
  ('Desert', 'Jenner'): {'ok': 43, 'set: long-range list': 1, 'unit paths': 8},
  ('Desert', 'Locust'): {'ok': 107},
@@ -885,14 +882,13 @@ LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
  ('Desert', 'UrbanMech'): {'ok': 79},
  ('Downtown', 'Hunchback'): {'ok': 80, 'unit paths': 1},
  ('Downtown', 'Jenner'): {'ok': 33, 'set: long-range list': 2, 'unit paths': 1},
- ('Downtown', 'Locust'): {'behavior': 5,
-                          'ok': 46,
-                          'set: long-range list': 4,
-                          'set: unit paths ranked': 14,
+ ('Downtown', 'Locust'): {'ok': 55,
+                          'set: long-range list': 3,
+                          'set: unit paths ranked': 11,
                           'unit paths': 7},
  ('Downtown', 'Preta'): {'ok': 126, 'unit paths': 1},
  ('Downtown', 'Trebuchet'): {'behavior': 1, 'ok': 94, 'set: long-range list': 2, 'unit paths': 2},
- ('Downtown', 'UrbanMech'): {'ok': 45, 'set: unit paths ranked': 2, 'unit paths': 1},
+ ('Downtown', 'UrbanMech'): {'ok': 47, 'unit paths': 1},
  ('Woodland', 'Hunchback'): {'ok': 31, 'unit paths': 1},
  ('Woodland', 'Jenner'): {'ok': 32, 'unit paths': 1},
  ('Woodland', 'Locust'): {'ok': 54, 'unit paths': 1},
@@ -902,7 +898,6 @@ LIVE_DECISIONS: dict = {('BattleForce', 'Hunchback'): {'ok': 25},
 # Per cell, (seed, round) of each list with a differing decoration multiset ->
 # (the terrain of the end hexes only one side holds, owner)
 LIVE_DECO_TERRAIN: dict = {
-    ("BattleForce", "Preta"): {(4, 4): (("bridge",), "T-601")},
     ("Desert", "Jenner"): {(1, 8): (("open",), "T-604")},
     ("Downtown", "Hunchback"): {(2, 12): (("building",), "T-522")},
     ("Downtown", "Jenner"): {(1, 5): (("building",), "T-522"), (3, 7): (("building",), "T-522"),
@@ -911,63 +906,51 @@ LIVE_DECO_TERRAIN: dict = {
     ("Downtown", "Trebuchet"): {(4, 5): (("building",), "T-522")},
 }
 # The end-to-end outcomes other than ok / unit paths, with owner: the Locust
-# on BattleForce 2's bridge (T-601); Downtown ranked sets with equal unit
-# paths (T-338), the RL unit at (0, 5) beside the 2-level building (T-521),
-# the unmoved RL unit's end positions (T-451); open-board residuals (T-604);
-# reached since Princess's roof turns and weak-roof jumps are Java's
-# (2026-12-16-port-roof-steps): the Locust mirror's seed 2, a building that
-# fell (T-009), the UrbanMech on the roof at (2, 7) whose paths Java ranks and
-# the sim's collapse rule drops (T-642), the Jenner's decorated lists (T-522).
+# mirror's seed 2, a building that fell (T-009); the unmoved RL unit's end
+# positions (T-451); open-board residuals (T-604); the Jenner's decorated
+# lists (T-522); two Downtown Trebuchet long-range lists (T-680). Java's
+# since her collapse rule counts her once and her runs onto the BattleForce 2
+# bridge deck off its exits are illegal (2026-12-16-port-t601-bridges): the
+# Locust on the bridge (BattleForce 2 seed 0 rounds 5 and 6), her paths from
+# a Downtown roof (Locust seeds 0, 2, 3, UrbanMech seed 3; formerly T-338,
+# T-642) and the Locust beside the RL unit's 2-level building (seed 4,
+# formerly T-521).
 LIVE_KNOWN: dict = {
-    ("BattleForce", "Locust", 0, 5, 0): ("set: long-range list", "T-601"),
-    ("BattleForce", "Locust", 0, 6, 0): ("set: unit paths ranked", "T-601"),
     ("BattleForce", "Locust", 3, 3, 0): ("set: long-range list", "T-604"),
     ("Desert", "Jenner", 3, 16, 0): ("set: long-range list", "T-604"),
     ("Downtown", "Jenner", 1, 5, 0): ("set: long-range list", "T-522"),
     ("Downtown", "Jenner", 3, 7, 0): ("set: long-range list", "T-522"),
-    ("Downtown", "Locust", 0, 12, 0): ("set: unit paths ranked", "T-338"),
-    ("Downtown", "Locust", 2, 9, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 9, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 10, 0): ("set: unit paths ranked", "T-009"),
-    ("Downtown", "Locust", 2, 12, 0): ("set: unit paths ranked", "T-338"),
-    ("Downtown", "Locust", 2, 15, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 12, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 16, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 17, 0): ("set: unit paths ranked", "T-009"),
-    ("Downtown", "Locust", 2, 19, 0): ("set: unit paths ranked", "T-338"),
     ("Downtown", "Locust", 2, 20, 0): ("set: unit paths ranked", "T-009"),
-    ("Downtown", "Locust", 2, 21, 0): ("set: long-range list", "T-338"),
-    ("Downtown", "Locust", 2, 22, 0): ("set: unit paths ranked", "T-338"),
+    ("Downtown", "Locust", 2, 21, 0): ("set: long-range list", "T-009"),
+    ("Downtown", "Locust", 2, 22, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 23, 0): ("set: unit paths ranked", "T-009"),
-    ("Downtown", "Locust", 2, 24, 0): ("set: unit paths ranked", "T-338"),
-    ("Downtown", "Locust", 2, 26, 0): ("behavior", "T-338"),
-    ("Downtown", "Locust", 2, 28, 0): ("behavior", "T-338"),
+    ("Downtown", "Locust", 2, 28, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 29, 0): ("set: unit paths ranked", "T-009"),
-    ("Downtown", "Locust", 2, 30, 0): ("set: long-range list", "T-338"),
+    ("Downtown", "Locust", 2, 30, 0): ("set: long-range list", "T-009"),
     ("Downtown", "Locust", 2, 31, 0): ("set: unit paths ranked", "T-009"),
     ("Downtown", "Locust", 2, 32, 0): ("set: long-range list", "T-009"),
-    ("Downtown", "Locust", 3, 8, 0): ("behavior", "T-338"),
-    ("Downtown", "Locust", 4, 7, 0): ("set: unit paths ranked", "T-521"),
-    ("Downtown", "Locust", 4, 8, 0): ("set: long-range list", "T-521"),
-    ("Downtown", "Locust", 4, 9, 0): ("behavior", "T-521"),
     ("Downtown", "Trebuchet", 2, 12, 0): ("behavior", "T-451"),
-    ("Downtown", "Trebuchet", 2, 17, 0): ("set: long-range list", "T-338"),
-    ("Downtown", "Trebuchet", 2, 26, 0): ("set: long-range list", "T-338"),
-    ("Downtown", "UrbanMech", 3, 13, 0): ("set: unit paths ranked", "T-642"),
-    ("Downtown", "UrbanMech", 3, 14, 0): ("set: unit paths ranked", "T-642"),
+    ("Downtown", "Trebuchet", 2, 17, 0): ("set: long-range list", "T-680"),
+    ("Downtown", "Trebuchet", 2, 26, 0): ("set: long-range list", "T-680"),
 }
 # test_ranks_and_pick_of_the_long_range_list
-LIVE_RANKS: dict = {"decisions": 164, "exact": 152, "stored paths": 2931, "no valid unit path": 0,
-                    "stored units later than the decision": 2,
-                    "a stored path is not in the sim's list": 5}
+LIVE_RANKS: dict = {"decisions": 167, "exact": 159, "stored paths": 3071, "no valid unit path": 0,
+                    "stored units later than the decision": 3,
+                    "a stored path is not in the sim's list": 2}
 # BattleForce 2 Locust seed 3 round 3: a sim-only long-range path is first
 # (LIVE_KNOWN); Downtown Preta seed 0 round 8: expected damage off
 # (test_princess_unmoved FOUR_BOARD_OFF); the Locust mirror's seed 2 (a
-# building fell, T-009) and seed 3 (rounds 9 / 10: paths onto the roof
-# (13, 14) 0.67 off, T-038's building hazard; round 16: a stored end state
-# listed more often than in the sim's list, T-650)
+# building fell, T-009; round 30 exact since her building hazard is ported,
+# integ-1217a, as are seed 3 rounds 9 / 10, whose paths onto the roof
+# (13, 14) were 0.67 off) and seed 3 round 16 (a stored end state listed more
+# often than in the sim's list, T-650)
 LIVE_RANKS_BAD: dict = {("BattleForce", "Locust", 3, 3, 0): ("pick", "T-604"),
                         ("Downtown", "Locust", 2, 11, 0): ("ranks", "T-009"),
-                        ("Downtown", "Locust", 3, 9, 0): ("ranks", "T-038"),
-                        ("Downtown", "Locust", 3, 10, 0): ("ranks", "T-038"),
                         ("Downtown", "Locust", 3, 16, 0): ("ranks", "T-650"),
                         ("Downtown", "Preta", 0, 8, 0): ("ranks", "T-451")}
 # Her damage at range 1 off the sim's (Java's, the sim's): a replay artifact,
@@ -1167,13 +1150,16 @@ class TestRules:
         assert damage_differs == 1
 
     def test_collapse_rule_counts_every_step_and_every_unit(self):
-        """``PathRanker.willBuildingCollapse`` (PathRanker.java:531-573) with
-        ``BotClient.getMassOfAllInBuilding`` (BotClient.java:753-770): every
-        step's hex, her weight + 10 plus the weight of the units in the
-        building — herself on her start hex. A Locust (20 t) on a CF 40 roof
-        (Downtown Locust seed 0 rounds 7-9 of the fixture): 20 + 10 + 20 > 40,
-        so every path with a step on the start hex goes, and what is left
-        starts with a hex step or is the empty path."""
+        """``PathRanker.willBuildingCollapse`` (PathRanker.java:885-948) with
+        ``BotClient.getMassOfAllInBuilding(..., entity)`` (BotClient.java:
+        1165-1182): every step's hex, her weight + 10 plus the weight of the
+        *other* units in the building -- she is counted once, also on her
+        start hex (upstream 784453a636, issue #9574; TODO.md T-338). A Locust
+        (20 t) on a CF 40 roof (Downtown Locust seed 0 rounds 7-9 of the
+        fixture): 20 + 10 <= 40, so paths with a step on the start hex pass
+        (the sim's former rule, 20 + 10 + 20 > 40, dropped them all); on a
+        CF 25 roof, or with another 20 t unit on it, they go, and what is
+        left starts with a hex step or is the empty path."""
         b = _board(DOWNTOWN).snapshot()
         g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b)
         g.reset(seed=0)
@@ -1184,14 +1170,18 @@ class TestRules:
         cands = pp.candidate_paths(opp, b, [rl])
         on_start = [m for m in cands if pp._starts_with_a_step_on_the_start_hex(m, opp, b)]
         assert on_start and len(on_start) < len(cands)
-        valid = pp.validate_paths(cands, opp, b, None, others={})
-        assert valid and not any(m in on_start for m in valid)
-        assert all(m.get("path") for m in valid)                # each starts with a hex step
+        # counted once: the roof carries her paths (control: counting her
+        # again on her start hex drops every one of them)
+        assert any(m in on_start for m in pp.validate_paths(cands, opp, b, None, others={}))
+        for others in ({(0, 9): 20}, None):
+            if others is None:
+                b._bldg_cf[0][9] = 25                            # 30 > 25
+                others = {}
+            valid = pp.validate_paths(cands, opp, b, None, others=others)
+            assert valid and not any(m in on_start for m in valid)
+            assert all(m.get("path") for m in valid)            # each starts with a hex step
         stand = {"dest_x": 0, "dest_y": 9, "facing": 0, "mp_used": 0, "path": ()}
         assert not pp.will_building_collapse(stand, opp, b, {})    # the empty path has no step
-        # a building that carries her twice over: the same paths pass again
-        b._bldg_cf[0][9] = 50
-        assert any(m in on_start for m in pp.validate_paths(cands, opp, b, None, others={}))
 
         # the steps on the start hex, read off the move
         opp.x, opp.y, opp.facing = 8, 16, 0

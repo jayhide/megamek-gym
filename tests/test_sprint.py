@@ -104,7 +104,9 @@ class TestSprintMovement:
     def test_one_legged_prone_mek_sprints_after_getting_up(self):
         """A mek on one leg (walk 1, run 1, sprint 2: its hip hit is in the
         lost leg) lying down: GET_UP (1 MP) + one hex is a sprint in Java's
-        list (stored Java sprint 2:Jenner:0:5 of tests/data/sprint_states);
+        list (Java sprint 2:Jenner:0:5 of the sprint set collected on the
+        megamek branch rl-sprint; the set re-collected 2026-12-16 holds
+        other moves under that id);
         the sim offered none (the walk / run search has no MP left after the
         get-up)."""
         from megamek_gym.sim.unit import Location

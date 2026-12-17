@@ -3,7 +3,7 @@ merged (upstream) Java, live (T-210).
 
 Dual-bot hold duels on City (Downtown), both units firing with Princess's fire
 control, one or both seated inside a building on the server's copy
-(``tests/sim_validation/building_fire.py``: the seven B4 duels, the
+(``tests/sim_validation/building_fire.py``: the B4 duels, the
 floor-apart duel and ``COVER_FIRE_FIXTURES``). What Java does, and the sim
 must:
 

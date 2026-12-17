@@ -33,12 +33,14 @@ fields) and keeps what a sprint does:
   among them: Java's Princess sprints only in her long-range list's
   decorations (PathDecorator.java:132), never next to the enemy in these games.
 
-    poetry run python tools/validation/sprint_states.py collect --out DIR --megamek-dir MM --port 22400
-    poetry run python tools/validation/sprint_states.py collect-melee --out DIR/melee --megamek-dir MM --port 34000
+    poetry run python tools/validation/sprint_states.py collect --out DIR --megamek-dir MM [--port P]
+    poetry run python tools/validation/sprint_states.py collect-melee --out DIR/melee --megamek-dir MM [--port P]
     poetry run python tools/validation/sprint_states.py build DIR --melee DIR/melee --write   # tests/data/sprint_states.json.gz
 
 ``MM`` must be a megamek tree with the ``rl-sprint`` branch (the bridge sends
-no sprint otherwise). The cells and seeds of the stored fixture are ``CELLS``.
+no sprint otherwise; megamek main since 2026-12-07). ``--port``: the first JVM
+port, 3 apart per game (default: a block leased from the workstation's
+registry, else 52000). The cells and seeds of the stored fixture are ``CELLS``.
 Dual-bot games are reproducible from their dice seed (no Princess movement).
 """
 
@@ -113,8 +115,16 @@ def _play(job):
     return f"{board} {unit} seed {seed}: {len(trace.steps)} observations"
 
 
-def collect(out: str, megamek_dir: str, port: int, workers: int) -> None:
+def _first_port(port: int | None) -> int:
+    if port is not None:
+        return port
+    from megamek_gym import workstation
+    return workstation.lease_port_blocks() or 52000
+
+
+def collect(out: str, megamek_dir: str, port: int | None, workers: int) -> None:
     os.makedirs(out, exist_ok=True)
+    port = _first_port(port)
     jobs = []
     for board, unit, s0, s1 in CELLS:
         for seed in range(s0, s1):
@@ -205,8 +215,9 @@ def _play_melee(job):
             f"{pas} physical attacks, {len(rec['phys'] or [])} Princess decisions")
 
 
-def collect_melee(out: str, megamek_dir: str, port: int, workers: int) -> None:
+def collect_melee(out: str, megamek_dir: str, port: int | None, workers: int) -> None:
     os.makedirs(out, exist_ok=True)
+    port = _first_port(port)
     jobs = []
     for unit, opp, s0, s1 in MELEE_CELLS:
         for seed in range(s0, s1):
@@ -422,12 +433,12 @@ def main() -> None:
     c = sub.add_parser("collect")
     c.add_argument("--out", required=True)
     c.add_argument("--megamek-dir", required=True)
-    c.add_argument("--port", type=int, required=True)
+    c.add_argument("--port", type=int, default=None)
     c.add_argument("--workers", type=int, default=4)
     m = sub.add_parser("collect-melee")
     m.add_argument("--out", required=True)
     m.add_argument("--megamek-dir", required=True)
-    m.add_argument("--port", type=int, required=True)
+    m.add_argument("--port", type=int, default=None)
     m.add_argument("--workers", type=int, default=3)
     b = sub.add_parser("build")
     b.add_argument("src")

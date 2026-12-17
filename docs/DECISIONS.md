@@ -4,6 +4,7 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-16 | Downtown opponent starts: leave out every start from which Java's Princess is shown to park, without the 0.3 margin between start groups (the rule exists to deal with that behaviour). The list is written after the re-measure on the sim with the bridge port | [T-400](TODO.md) |
 | 2026-12-15 | At most one Fable agent at a time (was two): the usage window ran out with two running. With only Opus agents running, up to three at once | — |
 | 2026-12-15 | Workstation resource plan phase 1 approved on its recommendations: 22 GB job budget with 6 GB reserved and no swap for jobs, unit suite default `-n 6`, a project hook denying `pkill -f` / `killall`, the memory-pressure reaper stays on, `.wslconfig` unchanged | [plan](workstation-resource-plan.md) |
 | 2026-12-15 | Upstream MegaMek comes next, ahead of melee: finish and merge the code in flight, then bring the `../megamek` fork up to date, review upstream's changes and port them to the sim; all effort goes there | [survey](experiments/2026-12-15-upstream-megamek-survey.md) |

@@ -107,6 +107,26 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
+#: integ-1217a, megamek_gym last changed in b849aff -- port-t601-bridges merged:
+#: Princess's runs onto a bridge deck off its exits are illegal, she is counted
+#: once in her collapse mass, her paths over a bridge start with CLIMB_MODE_ON
+#: (T-601, T-338), and her building hazard (calcBuildingHazard) is ported;
+#: docs/experiments/2026-12-16-port-t601-bridges.md. 62 / 320 and 21 / 88
+#: games changed against 14e5c70 (BattleForce 2 56 and 13, Downtown 6 and 8); the
+#: digest folds repr(move dict), so the new unit-path key ``climb_start``
+#: alone changes some: with it stripped, 50 / 320 and 19 / 88 (BattleForce 2
+#: 44 and 11, ``urbie_bf2`` unmoved); of those the building hazard moves 2
+#: (locust_downtown), the bridge and collapse rules the rest; compiled and
+#: pure Python identical; before, branch
+#: integ-1216d, megamek_gym last changed in 14e5c70 -- the merge of fix-p4-rules:
+#: an unconscious pilot's roll to avoid a fall's pilot damage fails without a
+#: roll (T-661), so the dice after it shift; a fall without a roll during a
+#: unit's own move takes the pre-move base roll (T-660); Princess scores her
+#: physical attacks at absolute levels (T-213); 12 / 320 and 3 / 88 games
+#: changed against bda6138, each with an unconscious pilot falling, and every
+#: one back to bda6138's digests with the T-661 rule alone undone (T-213 / T-660
+#: move no reference game); compiled and pure Python identical; entry
+#: docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md; before, branch
 #: t640-roof-steps, megamek_gym last changed in bda6138 -- Princess's backward
 #: pass takes no turn on a roof it backed onto and her jumps keep weak roofs,
 #: T-640 / T-641, docs/experiments/2026-12-16-port-roof-steps.md; 76 / 320 and
@@ -128,7 +148,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "bda6138"
+REFERENCE_SIM = "b849aff"
 
 
 def test_reference_covers_the_cells(reference):

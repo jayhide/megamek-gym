@@ -30,7 +30,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### Reply channels
 
 - **D-008** Oracle column on the seeded trainer (Preta / Hunchback Desert): kzero-to-oracle gap (1.6 / 6.6) is read across deploys, pre-seeding-fix. *Next:* 4 reachreply runs on current deploy; ~40-60 lane-h. [2026-12-08](2026-12-08-known-reply.md) [B-399](BACKLOG-archive.md#b-399)
-- **D-028** Known reply on the unmeasured cells (Trebuchet Desert, Locust, Jenner / Preta Woodland, Downtown, BF2): breadth found gains or flat, never below reach, in 7 cells. *Next:* the next full retrain's kzero column if the user adopts it, else Trebuchet + Locust Desert, ~35 lane-h. [2026-12-09](2026-12-09-known-reply-breadth.md)
+- **D-028** Known reply on the unmeasured cells (Trebuchet Desert, Locust, Jenner / Preta Woodland, Downtown, BF2): breadth found gains or flat, never below reach, in 7 cells. *Next:* the next full retrain's kzero column if the user adopts it, else Trebuchet + Locust Desert, ~35 lane-h. [2026-12-09](2026-12-09-known-reply-breadth.md) (prepared: [2026-12-16](2026-12-16-known-reply-new-princess.md))
 
 ### Firing control
 
@@ -51,7 +51,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### PPO and architecture
 
 - **D-014** Feed base features to dest_head and widen the CNN receptive field: dest_head never sees the 187 base features (armor, heat, round/cap) and has a 7x7 field; destination is where oracle regret sits. *Next:* config-flagged FiLM/broadcast of base + dilated/global block; A/B 2 seeds on 2-3 cells; ~1 day code + box runs. [B-174](BACKLOG-archive.md#b-174)
-- **D-029** Linear entropy anneal (`ent_coef_end` 0.005) on the new Princess and other units: confirmed +3.1 win / +6.2 W - L on 3 Jenner / Trebuchet cells vs the pre-`66c6f3b` Princess. *Next:* only if the user does not fold it into the retrain: const vs lin, 3 other low-draw cells x 2 seeds on master, ~70 lane-h box. [2026-12-15](2026-12-15-ent-coef-anneal.md) (running: [2026-12-16](2026-12-16-ent-anneal-new-princess.md))
 
 ## Parked
 

@@ -148,24 +148,39 @@ def fall_avoid_target(unit: "Unit", failed_target: int | None) -> int:
     number) or a fall without a roll of its own (``None``: a bridge collapse,
     which uses the base roll): an automatic base first
     (``automatic_base_avoid_target``), else the failed target, else the base.
-    """
+    A fall without a roll takes Java's ``getBasePilotingRoll()`` (e.g.
+    BuildingCollapseHandler.java:302), which reads ``Entity.moved``: during
+    the unit's own move the type it had before the move, so a sprint's +2 is
+    not in it (``Unit.java_moved``)."""
     auto = automatic_base_avoid_target(unit)
     if auto is not None:
         return auto
     if failed_target is not None and failed_target < AUTOMATIC_FAIL:
         return failed_target
-    base = unit.base_piloting_target()
+    base = unit.base_piloting_target(unit.java_moved() if failed_target is None else None)
     return base if base < AUTOMATIC_FAIL else unit.template.piloting
+
+
+def avoid_target_now(unit: "Unit", avoid_target: int) -> int:
+    """The roll to avoid a fall's pilot damage as Java makes it, after the
+    fall's damage: ``AUTOMATIC_FAIL`` "Pilot unconscious" whenever the pilot is
+    unconscious at that moment (``checkPilotAvoidFallDamage``,
+    TWGameManager.java:25309-25312), whatever the roll was assembled from --
+    a pilot knocked out earlier in the phase, or by the fall's own damage (an
+    ammunition explosion, a failed automatic ejection); else *avoid_target*."""
+    return AUTOMATIC_FAIL if unit.unconscious else avoid_target
 
 
 def pilot_avoid_fall_damage(unit: "Unit", avoid_target: int, fall_height: int,
                             rng=None) -> dict:
     """Java ``checkPilotAvoidFallDamage`` + ``resolvePilotDamageFromFall`` for a
-    mek: +1 per level fallen beyond the first; ``IMPOSSIBLE`` or
-    ``AUTOMATIC_FAIL`` takes the hit without a roll (TWGameManager.java:25322);
-    otherwise 2d6, the hit on a roll below the target."""
+    mek: an unconscious pilot takes the hit (``avoid_target_now``); +1 per
+    level fallen beyond the first; ``IMPOSSIBLE`` or ``AUTOMATIC_FAIL`` takes
+    the hit without a roll (TWGameManager.java:25322); otherwise 2d6, the hit
+    on a roll below the target. Every fall of the sim rolls here (movement,
+    skids, displacement, basements, water, the phases' piloting rolls)."""
     r = rng or random
-    target = avoid_target
+    target = avoid_target_now(unit, avoid_target)
     if target < AUTOMATIC_FAIL and fall_height > 1:
         target += fall_height - 1
     if target >= AUTOMATIC_FAIL:

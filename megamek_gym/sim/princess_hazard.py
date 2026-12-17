@@ -1,4 +1,4 @@
-"""Princess's water hazard: the hazard term of a path's expected damage.
+"""Princess's water and building hazards: the hazard term of a path's expected damage.
 
 Java's ``BasicPathRanker.rankPath`` starts the damage a path is expected to
 cost her with ``checkPathForHazards(pathCopy, movingUnit, game)``
@@ -43,10 +43,20 @@ buildings and a bridge; this module is the **water** term, ``waterHazard``
 A breached location is not looked at (it scores like any other location
 without armor), nor is rear armor.
 
-Not ported (``docs/sim-status.md`` "Princess AI Fidelity"): the building term
-(``calcBuildingHazard``, :2939-2964: every non-jump step in a building hex)
-and the bridge term for a unit below a deck (``calcBridgeHazard``,
-:2966-2978; no such unit in the sim). The other hazard terrains (fire, magma,
+The **building** term (``calcBuildingHazard``, BasicPathRanker.java:2948-2973,
+megamek ``6463b6e96d``; ``building_hazard``): every hex of a non-jump path's
+steps that holds a building (counted as the water term counts its hexes: her
+start hex when the path has a step there) adds the building's current CF there
+/ 10 times the chance to fail a piloting roll at her raw piloting skill,
+``1 - oddsAbove(piloting) / 100`` -- on a roof as well as inside; a jumping
+path adds nothing (:2960-2962, its landing is ``validatePaths``'s), nor does
+the empty path. Her collapse check stays in ``princess_paths``
+(``will_building_collapse``).
+
+Not ported: the bridge term for a unit below a deck (``calcBridgeHazard``,
+:2975-2987; no such unit in the sim) and the rubble term (``calcRubbleHazard``,
+:3645-3675: a hex of rubble, which the sim's boards hold only after a
+collapse; TODO.md T-038). The other hazard terrains (fire, magma,
 ice, snow, swamp, mud, tundra, hazardous liquid, ultra sublevel; pavement
 only with black ice) are on none of the sim's boards.
 
@@ -61,6 +71,7 @@ from types import SimpleNamespace
 
 from megamek_gym.sim import movement
 from megamek_gym.sim.board import Board
+from megamek_gym.sim.firing import to_hit_probability
 from megamek_gym.sim.movement import _PSR_PROBS
 from megamek_gym.sim.princess_paths import _starts_with_a_step_on_the_start_hex
 
@@ -134,17 +145,22 @@ def standing_hazard(depth: int, prone: bool, bare: frozenset[int]) -> float:
 class HazardContext:
     """One Princess decision's inputs of the hazard term: her bare locations,
     her start state, the water hexes of the board as it stands (depth by
-    hex; a hex with a standing bridge left out) and her base piloting target
+    hex; a hex with a standing bridge left out; empty when no location is
+    bare: the water term is then 0), her base piloting target
     (``unit_obs["piloting_target"]``, ``Unit.base_piloting_target``; read
-    only by a fall-contingent breach)."""
-    __slots__ = ("bare", "water", "start", "board", "unit_obs")
+    only by a fall-contingent breach) and, on a board with a building, her
+    chance to fail a piloting roll at her raw skill (``bldg_fail``; None
+    without a building)."""
+    __slots__ = ("bare", "water", "start", "board", "unit_obs", "bldg_fail")
 
-    def __init__(self, bare: frozenset[int], water: dict, start, board: Board, unit_obs: dict):
+    def __init__(self, bare: frozenset[int], water: dict, start, board: Board, unit_obs: dict,
+                 bldg_fail: float | None = None):
         self.bare = bare
         self.water = water
         self.start = start
         self.board = board
         self.unit_obs = unit_obs
+        self.bldg_fail = bldg_fail
 
     def fall(self, depth: int, jump: bool):
         """``waterEntryFallProbability`` (BasicPathRanker.java:3219-3233) of
@@ -175,38 +191,60 @@ def _water_hexes(board: Board) -> dict:
     return got[1]
 
 
+def building_fail(piloting: int) -> float:
+    """``calcBuildingHazard``'s odds (BasicPathRanker.java:2965): the chance
+    to fail a piloting roll at the raw skill, ``1 - oddsAbove(piloting) /
+    100`` on Java's rounded table."""
+    return 1.0 - to_hit_probability(piloting)
+
+
+def building_hazard(board: Board, x: int, y: int, fail: float) -> float:
+    """``calcBuildingHazard`` of a non-jump step in hex (x, y)
+    (BasicPathRanker.java:2948-2973, :2968): the building's current CF there / 10
+    times *fail*; 0 without a building."""
+    cf = board.building_cf(x, y)
+    return cf / 10.0 * fail if cf > 0 else 0.0
+
+
 def hazard_context(unit_obs: dict, board: Board) -> HazardContext | None:
     """The decision's context, or None when the term is 0 for every path: no
-    location without armor, or no water on the board."""
+    building on the board (or no board: a scoring call without one), and no
+    location without armor or no water."""
     bare = bare_locations(unit_obs)
-    if not bare:
+    if board is None:
         return None
-    water = _water_hexes(board)
-    if not water:
+    water = _water_hexes(board) if bare else {}
+    bldg = board.has_any_building
+    if not water and not bldg:
         return None
     start = SimpleNamespace(x=unit_obs["x"], y=unit_obs["y"], facing=unit_obs["facing"],
                             prone=bool(unit_obs.get("prone", False)))
-    return HazardContext(bare, water, start, board, unit_obs)
+    fail = building_fail(int(unit_obs["piloting"])) if bldg else None
+    return HazardContext(bare, water, start, board, unit_obs, fail)
 
 
 def path_hazard(move: dict, ctx: HazardContext | None) -> float:
     """``checkPathForHazards`` of a Princess path (a move dict of
-    ``princess_paths`` / ``princess_longrange``), water term."""
+    ``princess_paths`` / ``princess_longrange``): the water and building
+    terms."""
     if ctx is None:
         return 0.0
-    water, bare = ctx.water, ctx.bare
+    water, bare, fail, board = ctx.water, ctx.bare, ctx.bldg_fail, ctx.board
     if move.get("is_jump"):
-        # the landing hex with the last step (not prone), the jump's roll
+        # the landing hex with the last step (not prone), the jump's roll; a
+        # jump landing has no building term (:2960-2962)
         d = water.get((move["dest_x"], move["dest_y"]), 0)
         return hex_hazard(d, False, bare, ctx.fall(d, True)) if d else 0.0
     start = ctx.start
     total = 0.0
     prev = None
-    if _starts_with_a_step_on_the_start_hex(move, start, ctx.board):
+    if _starts_with_a_step_on_the_start_hex(move, start, board):
         prev = (start.x, start.y)
         d = water.get(prev, 0)
         if d:
             total += hex_hazard(d, _first_step_prone(move, start), bare, ctx.fall(d, False))
+        if fail is not None:
+            total += building_hazard(board, start.x, start.y, fail)
     for h in move.get("path", ()):
         h = (h[0], h[1])
         if h == prev:
@@ -216,6 +254,8 @@ def path_hazard(move: dict, ctx: HazardContext | None) -> float:
         if d:
             # a hex is entered standing
             total += hex_hazard(d, False, bare, ctx.fall(d, False))
+        if fail is not None:
+            total += building_hazard(board, h[0], h[1], fail)
     if prev is None:
         # no step: she stays in her hex (T-334)
         d = water.get((start.x, start.y), 0)

@@ -741,6 +741,22 @@ def _expected_kick(attacker: Unit, target: Unit, leg_idx: int, board: Board,
     return (dmg + coll) - self_dmg, tn
 
 
+def _scoring_tables(attacker: Unit, target: Unit, board: Board) -> tuple[str, str]:
+    """(punch table, kick table) Princess scores her attacks on
+    (``PhysicalCalculator.getBestPhysicalAttack0``, PhysicalCalculator.java:
+    448-467, 505-516): the units' absolute levels (``Entity.getElevation()`` +
+    the hex level, :451-454), a punch on the kick table when the target stands
+    one level above, a kick on the punch table when it stands one level below,
+    the normal table for a prone target. Her estimate only: the table an attack
+    is resolved on is the rules' (``physical_hit_table``)."""
+    if target.prone:
+        return "normal", "normal"
+    a_lvl = _base_level(attacker, board)
+    t_lvl = _base_level(target, board)
+    return ("kick" if t_lvl == a_lvl + 1 else "punch",
+            "punch" if t_lvl == a_lvl - 1 else "kick")
+
+
 def physical_options(
     attacker: Unit, target: Unit, board: Board,
     arms_fired: set[int] | None = None,
@@ -758,15 +774,7 @@ def physical_options(
     fall terms -- what the expected-damage reward reads."""
     out = []
     arc = threat_hit_arc(target, attacker)
-    a_elev = unit_elevation(attacker, board)
-    t_elev = unit_elevation(target, board)
-    # The location table Princess scores on: from the units' elevations above
-    # their hex surfaces (Entity.getElevation), not their absolute levels.
-    if target.prone:
-        punch_table = kick_table = "normal"
-    else:
-        punch_table = "kick" if t_elev == a_elev + 1 else "punch"
-        kick_table = "punch" if t_elev == a_elev - 1 else "kick"
+    punch_table, kick_table = _scoring_tables(attacker, target, board)
 
     def punch_tn(arm):
         if not can_punch(attacker, target, arm, board, arms_fired=arms_fired,
@@ -978,13 +986,7 @@ def building_attack_options(
     out = []
     x, y = target.x, target.y
     arc = threat_hit_arc(target, attacker)
-    a_elev = unit_elevation(attacker, board)
-    t_elev = unit_elevation(target, board)
-    if target.prone:
-        punch_table = kick_table = "normal"
-    else:
-        punch_table = "kick" if t_elev == a_elev + 1 else "punch"
-        kick_table = "punch" if t_elev == a_elev - 1 else "kick"
+    punch_table, kick_table = _scoring_tables(attacker, target, board)
     able = {arm: can_punch_building(attacker, x, y, arm, board, arms_fired=arms_fired,
                                     secondary_facing=secondary_facing,
                                     arms_flipped=arms_flipped) for arm in (0, 1)}

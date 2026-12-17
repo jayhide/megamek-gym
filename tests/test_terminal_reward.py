@@ -321,19 +321,21 @@ JENNER = "Jenner JR7-D"
 # engine's +5 per hit added in ``_resolve_heat`` since melee-parity). Found by a
 # scan of seeds 0-400 on retrain-batch (2026-12-09); a sim change that moves
 # these games changes the pins, not the rule checked. The Hunchback's moved
-# with the upstream melee and crippled rules (port-melee-getup, T-209 /
-# T-301): seeds 0-1000
+# with the upstream melee and crippled rules (port-melee-getup): seeds 0-1000
 # rescanned, 624 is the first heat ending. Rescanned (seeds 0-1000, the first
 # of each kind) with Princess's closing incentive (T-214, 2026-12-16): her
 # moves changed, so did every game. Rescanned again (the first of each kind)
 # since the 2026-12-16 upstream-port integration: seeds 0-1000 for the
 # UrbanMech and the Jenner; the Hunchback has no heat ending in 0-1000, 3330 is
-# the first in 0-4000.
+# the first in 0-4000. The UrbanMech's heat ending rescanned (seeds 0-4000) on
+# integ-1216d: an unconscious pilot's fall no longer rolls (fix-p4-rules), so
+# seed 74's dice moved; none in 0-1000, 1295 is the first (an ammunition
+# explosion of a unit with engine hits).
 LATE_ENDINGS = [
     pytest.param(URBIE, 83, "right_punch", id="urbie-right-punch-83"),
     pytest.param(HBK, 3330, "heat", id="hbk-heat-3330"),
     pytest.param(JENNER, 144, "heat", id="jenner-heat-144"),
-    pytest.param(URBIE, 74, "heat", id="urbie-heat-74"),
+    pytest.param(URBIE, 1295, "heat", id="urbie-heat-1295"),
 ]
 
 

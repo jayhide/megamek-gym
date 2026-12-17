@@ -4,7 +4,9 @@ Every ``Reply`` field of every destination, on every decision of a few
 seeded games per cell (four boards, with and without ``allow_sprint``, a
 jumper, the ghost variant), hashed per cell and compared with
 ``tests/data/reply_digests.json``, recorded on the code before the reply
-oracle's long-range search was shared between destinations. A moved digest
+oracle's long-range search was shared between destinations; ``downtown-sprint``
+re-recorded on integ-1216d (fix-p4-rules: the pre-move base roll of a rollless
+fall and an unconscious pilot's fall move its games, 93 -> 94 decisions). A moved digest
 means the oracle's output changed: a speed-up must leave it alone.
 
 Re-record (only for an intended change of the oracle's output):

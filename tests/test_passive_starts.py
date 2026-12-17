@@ -444,10 +444,14 @@ class TestMeasurement:
         ``pre_tie_port``; each hex differs without ``posture``, and without
         ``bsteps``: ``test_the_building_steps_differ``) until the file is
         re-measured after the rank-term batch (TODO.md T-400, T-385; with it:
-        143 and 119 games, one more each than stored)."""
+        143 and 119 games, one more each than stored). Also before her building
+        hazard (``princess_hazard.building_hazard``, integ-1217a): switched off
+        here, with it (12, 16) holds 102 games of one count, not 101."""
         from tests.sim_validation.pre_merge import pre_merge_rules
         pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True,
                         bsteps=True)
+        from megamek_gym.sim import princess_hazard
+        monkeypatch.setattr(princess_hazard, "building_hazard", lambda *a: 0.0)
         from tests.sim_validation.pre_merge import pre_merge_longrange
         pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
         from tests.sim_validation.pre_tie_port import old_tie_rule
