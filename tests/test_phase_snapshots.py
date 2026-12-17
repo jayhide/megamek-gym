@@ -167,11 +167,14 @@ class TestPhaseIsolation:
 
 
 class TestEarlyTermination:
-    """Verify partial phase_snapshots on early game end."""
+    """The terminal round's phase snapshots (T-012)."""
 
-    def test_terminal_round_has_partial_snapshots(self):
-        """If game ends mid-round, only completed phases have snapshots."""
-        # Run many seeds to find a game that ends before round limit
+    def test_terminal_round_has_all_four_snapshots(self):
+        """A game that ends before the round limit ends at its round's END
+        check: every phase of the terminal round was played and snapshotted,
+        whichever phase the kill came in (Java checks victory only in the END
+        phase, TWPhaseEndManager.java:341-367; before T-012 a kill in the
+        movement phase ended the sim's game there, with fewer snapshots)."""
         for seed in range(50):
             g = Game(
                 rl_start=(8, 5),
@@ -188,13 +191,12 @@ class TestEarlyTermination:
 
             if g.terminated and g.round_log:
                 last = g.round_log[-1]
+                assert last["round"] == g.round
                 snaps = last["phase_snapshots"]
-                # Terminal round may have fewer than 4 phases
-                # (game ended during or after one of the phases)
-                assert len(snaps) >= 1, "Terminal round should have at least one snapshot"
-                # All present phases should have valid unit lists
+                assert list(snaps) == ["post_movement", "post_firing", "post_physical",
+                                       "post_heat"]
                 for phase, units in snaps.items():
                     assert len(units) == 1 + len(g.opp_units)
                 return  # Found and validated a terminal game
 
-        pytest.skip("No early termination found in 50 seeds")
+        raise AssertionError("no game ended before the round limit in 50 seeds")

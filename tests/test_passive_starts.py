@@ -469,15 +469,18 @@ class TestMeasurement:
         board, _, _ = load_board(DOWNTOWN)
         g = play(board, HBK, (12, 15), (8, 0), max_rounds=40, seed=1)
         assert g["first_los"] is None and g["rounds"] >= 40 and g["outcome"] == "DRAW"
-        # (10, 13) since the MoveToContact port (2026-11-28): she keeps moving
-        # inside the pocket; (9, 12) or (10, 12) before
-        assert tuple(g["opp_end"]) == (10, 13)
+        # (9, 12) since T-880 (Java's deployment facings and initiative roll:
+        # other dice); (10, 13) from the MoveToContact port (2026-11-28): she
+        # keeps moving inside the pocket; (9, 12) or (10, 12) before
+        assert tuple(g["opp_end"]) == (9, 12)
 
     def test_normal_start_comes_into_sight(self):
         from tools.analysis.princess_start_hexes import load_board, play
         board, _, _ = load_board(DOWNTOWN)
         g = play(board, HBK, (3, 16), (8, 0), max_rounds=40, seed=1)
-        assert g["first_los"] is not None and g["first_los"] <= 12
+        # round 15 since T-880 (Java's deployment facings and initiative
+        # roll); within 12 before
+        assert g["first_los"] == 15
 
     def test_spread_and_strips(self):
         from tools.analysis.princess_start_hexes import load_board, spread, zone_pairs
@@ -510,10 +513,24 @@ class TestMeasurement:
 
     # one hex per test item: the two run on separate xdist workers
     @pytest.mark.parametrize("unit, hx", REPRODUCE_HEXES)
-    def test_data_file_reproduces_the_tool(self, unit, hx):
+    def test_data_file_reproduces_the_tool(self, unit, hx, monkeypatch):
         """Two Downtown south hexes re-measured with the file's settings (k,
         rounds, dice streams) give the stored counts exactly, on the merged sim
-        with no old-rule switch (P6, docs/experiments/2026-12-16-recollect-p6-passive-starts.md)."""
+        with no old-rule switch (P6, docs/experiments/2026-12-16-recollect-p6-passive-starts.md).
+
+        The file was measured before T-880: the units deployed facing each
+        other, no deployment initiative rolled. That deployment is put back
+        here (the counts it gives are the file's provenance); the sim's own
+        deployment moves them (re-measure: TODO.md T-882)."""
+        from megamek_gym.reward import hex_bearing
+        from megamek_gym.sim import game as game_mod
+
+        def facing_each_other(width, height, rl_hex, opp_hexes, rl_deploys_first, princess=True):
+            rl = round(hex_bearing(*rl_hex, *opp_hexes[0]) / 60) % 6
+            return rl, [round(hex_bearing(*h, *rl_hex) / 60) % 6 for h in opp_hexes]
+
+        monkeypatch.setattr(game_mod, "deployment_facings", facing_each_other)
+        monkeypatch.setattr(game_mod.Game, "_roll_deployment_initiative", lambda self: False)
         from tools.analysis.princess_start_hexes import hex_stats, load_board, measure_hex, zone_pairs
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
         board, w, h = load_board(DOWNTOWN)

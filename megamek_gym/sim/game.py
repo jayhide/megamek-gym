@@ -7,6 +7,7 @@ import random
 
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.breach import set_locations_exposure
+from megamek_gym.sim.deploy import deployment_facings
 from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import RL_PHYSICAL_MODES, CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
@@ -164,6 +165,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # on its hex nor facing its deployment facing.
         self.deploy_hexes: list[tuple[int, int]] = []
         self.deploy_facings: list[int] = []
+        # The deployment initiative of the current game (T-880): its rolls,
+        # and whether the RL unit deployed first
+        self.deploy_initiative: dict = {}
+        self.rl_deploys_first: bool = False
 
     #: MegaMekConfig.obs_los_rule (set by MegaMekSimEnv): the observation's line
     #: of sight / cover at the firing rule's heights (sim/obs_los.py) instead of
@@ -244,18 +249,22 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         else:
             opp_positions = list(opp_starts)
 
-        # Deploy RL unit facing first opponent
-        first_opp_pos = opp_positions[0] if opp_positions else rl_pos
-        rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
+        # Java's deployment phase (round 0, T-880): its own initiative roll
+        # decides who deploys first; the RL unit faces the board centre, a
+        # Princess unit the RL unit if it has deployed, else the centre
+        # (deploy.deployment_facings). The round-1 initiative follows.
+        self.rl_deploys_first = self._roll_deployment_initiative()
+        opp_hexes = [tuple(opp_positions[i] if i < len(opp_positions) else opp_positions[-1])
+                     for i in range(len(self.opp_units))]
+        rl_facing, opp_facings = deployment_facings(
+            self.board.width, self.board.height, tuple(rl_pos), opp_hexes,
+            self.rl_deploys_first, self.princess_controls_opponents)
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
         place_unit(self.rl_unit, self.board, rl_pos[0], rl_pos[1])
         self.deploy_hexes = [(rl_pos[0], rl_pos[1])]
         self.deploy_facings = [rl_facing]
 
-        # Deploy each opponent facing the RL unit
-        for i, opp in enumerate(self.opp_units):
-            opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
-            opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+        for opp, opp_pos, opp_facing in zip(self.opp_units, opp_hexes, opp_facings):
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
             place_unit(opp, self.board, opp_pos[0], opp_pos[1])
             self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
@@ -379,7 +388,8 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         self._fire_target = fire_target
         # the firing report the observation this step returns carries is this
-        # step's own: none for a round that ends in its movement phase or a
+        # step's own: none when a side was destroyed before the firing phase
+        # (nothing fires; the round is still played to its END, T-012) or on a
         # step after the game ended (the reward reads it: ExpectedDamageReward)
         self._last_firing_report = None
         if self.terminated or self.truncated:
@@ -394,6 +404,14 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
             action = max(0, min(action, len(rl_moves) - 1))
 
         # --- Movement phase (order depends on initiative) ---
+        # A unit destroyed or pushed off the board in the movement phase does
+        # not end the game there (T-012): Java checks victory only in the END
+        # phase (TWPhaseEndManager.java:341-367), so the units still to move
+        # move (a dead unit's turn is gone: the server removes it from every
+        # client at the end of its move, MovePathHandler.java:2095-2099; a
+        # unit a skid destroys or pushes off the board before its turn loses
+        # the turn, TWGameManager.java:5329-5333, 9801-9810), and the round is
+        # played to its END check (_finish_round).
         if self._opp_moved:
             # Opponents lost initiative and moved before the observation
             # (_open_round); the RL unit answers their move.
@@ -402,33 +420,33 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         elif self.rl_moves_first:
             # RL lost initiative → moves first (disadvantaged)
             rl_move_info, action = self._move_rl(rl_moves, action)
-            if self._check_game_end():
-                self._append_round_log(rl_move_info, [], {}, [])
-                return self._build_terminal_observation()
             opp_move_infos = self._move_all_opponents(rl_has_moved=True)
-            if self._check_game_end():
-                self._append_round_log(rl_move_info, opp_move_infos, {}, [])
-                return self._build_terminal_observation()
         else:
             # Only when a caller set ``rl_moves_first = False`` by hand after
             # the observation was built (tests, tools): the opponents move
-            # now, and the RL action is from the list enumerated before.
+            # now, and the RL action is from the list enumerated before. An
+            # RL unit they destroyed has no turn left.
             opp_move_infos = self._move_all_opponents(rl_has_moved=False)
-            if self._check_game_end():
-                self._append_round_log(None, opp_move_infos, {}, [])
-                return self._build_terminal_observation()
-            rl_move_info, action = self._move_rl(rl_moves, action)
+            rl_move_info = None
+            if not self.rl_unit.destroyed:
+                rl_move_info, action = self._move_rl(rl_moves, action)
+        return self._finish_round(rl_move_info, opp_move_infos)
+
+    def _finish_round(self, rl_move_info: dict | None,
+                      opp_move_infos: list[dict | None]) -> dict:
+        """The round after every unit has moved: the movement phase's end,
+        firing, physical, heat and the END check; then the next round up to
+        the RL unit's movement turn (``_open_round``), or the terminal
+        observation.  A unit destroyed earlier in the round takes no part:
+        Java removes it from the game at the next phase change
+        (``resetEntityPhase``, TWGameManager.java:1540-1580, called from
+        TWPhasePreparationManager.java:215)."""
         self._opp_moved = False
         self._pending_opp_move_infos = []
 
         # End of the movement phase: its piloting rolls (20+ damage, a leg
         # flooded by a hull breach)
         self._resolve_movement_end(rl_move_info, opp_move_infos)
-
-        # Check if fall damage killed anyone during movement
-        if self._check_game_end():
-            self._append_round_log(rl_move_info, opp_move_infos, {}, [])
-            return self._build_terminal_observation()
 
         # Capture post-movement enemy positions
         for i, opp in enumerate(self.opp_units):
@@ -444,16 +462,17 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         rl_firing, opp_firings = self._resolve_firing()
         phase_snapshots["post_firing"] = self._snapshot_all_units()
 
-        # A side destroyed in the firing or physical phase does not end the
-        # game there: Java checks victory only in the END phase
+        # A side destroyed in any phase of the round does not end the game
+        # there: Java checks victory only in the END phase
         # (TWPhaseEndManager END: resetEntityPhase, then gameManager.victory(),
-        # TWPhaseEndManager.java:277-290; the RL harness ends the episode on
+        # TWPhaseEndManager.java:341-367; the RL harness ends the episode on
         # the VICTORY phase, RLGameRunner gamePhaseChange -> notifyGameOver,
-        # and RewardCalculator.computeEpisodeReward reads the units still in
-        # the game). The survivors play the rest of the round: the physical
-        # phase (nothing to attack in it), the heat phase (shutdown, the ammo
-        # roll at 19+, life-support damage) and the end phase (suffocation,
-        # wake-up), so a hot killer can still lose its unit: a draw.
+        # RLGameRunner.java:538-541, and RewardCalculator.computeEpisodeReward
+        # reads the units still in the game). The survivors play the rest of
+        # the round: the physical phase (nothing to attack in it), the heat
+        # phase (shutdown, the ammo roll at 19+, life-support damage) and the
+        # end phase (suffocation, wake-up), so a hot killer can still lose its
+        # unit: a draw.
 
         # Physical attack phase (after firing, before heat)
         # the RL unit's fire of this round, read by its physical turn (arms
@@ -512,9 +531,15 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         consecutive end-of-round states (``MegaMekSimEnv._reward_view``), so
         a step is paid for its own round and nothing of the next.
 
-        If the opponents' move ends the game (a fall), the terminal
-        observation is returned instead and the round is logged with no RL
-        movement.
+        An opponent destroyed in its move (a fall, a breach, pushed off the
+        board) does not end the game here (T-012): the RL unit is still asked
+        for its move, as Java asks the RL bot (the stored dual-bot games:
+        ``tests/test_round_end.py``), with the destroyed enemy in the
+        observation (Java's client has removed it: the sim keeps the unit,
+        flagged ``destroyed``, as in every terminal observation). When the
+        opponents' move destroys the RL unit, Java takes its turn away and the
+        round plays out without it: the terminal observation is returned and
+        the round is logged with no RL movement.
         """
         self._opp_moved = False
         self._pending_opp_move_infos = []
@@ -539,13 +564,13 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         }
         self._pending_opp_move_infos = self._move_all_opponents(rl_has_moved=False)
         self._opp_moved = True
-        if self._check_game_end():
-            self._append_round_log(None, self._pending_opp_move_infos, {}, [])
-            self._opp_moved = False
-            self._pending_opp_move_infos = []
-            obs = self._build_terminal_observation()
+        if self.rl_unit.destroyed:
+            # the RL unit has no turn left (a skid into it, pushed off the
+            # board: TWGameManager.java:5329-5333, 9801-9810): the round plays
+            # out to its END check, which ends the game
+            obs = self._finish_round(None, self._pending_opp_move_infos)
             # the step is paid for the round it closed: the line of sight
-            # that round ended with, before the opponents' move ended the game
+            # that round ended with, before the opponents' move
             obs["round_end"] = {k: round_end[k] for k in
                                 ("has_los_current", "has_los_current_per_enemy")}
             return obs
@@ -621,6 +646,19 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         if treeified:
             entry["princess_heatmap_treeified"] = treeified
         self.round_log.append(entry)
+
+    def _roll_deployment_initiative(self) -> bool:
+        """The deployment phase's initiative (Java rolls one before round 1:
+        TWPhaseEndManager INITIATIVE_REPORT -> DEPLOYMENT, then INITIATIVE
+        again): 2d6 per side, RL unit first, both rerolled on a tie. The lower
+        roll deploys first (``TurnOrdered.generateTurnOrder``). Returns whether
+        the RL unit deploys first; the rolls stay in ``deploy_initiative``."""
+        while True:
+            rl_roll = d6(2, self.rng)
+            opp_roll = d6(2, self.rng)
+            if rl_roll != opp_roll:
+                self.deploy_initiative = {"rl_roll": rl_roll, "opp_roll": opp_roll}
+                return rl_roll < opp_roll
 
     def _roll_initiative(self) -> None:
         while True:

@@ -71,10 +71,16 @@ def _unit(name=HBK) -> Unit:
     return Unit(template=UNIT_TEMPLATES[name], entity_id=1, owner=0)
 
 
-def _game(unit=HBK, rl=(8, 8), opp=(8, 11), seed=2):
+def _game(unit=HBK, rl=(8, 8), opp=(8, 11), seed=2, rl_facing=None):
+    """A game after ``reset``; *rl_facing*: the RL unit turned to it and its
+    legal moves listed again (the deployment facing is Java's since T-880:
+    toward the board centre)."""
     game = Game(rl_unit_name=unit, opponent_unit_names=unit, rl_start=rl, opp_starts=opp,
                 board=C.board_for(BF2))
     game.reset(seed=seed)
+    if rl_facing is not None:
+        game.rl_unit.facing = rl_facing
+        game._build_observation()
     return game
 
 
@@ -460,7 +466,7 @@ class TestBreachedLocation:
         assert u.leg_actuator_hits[0] == 3
 
     def test_no_kick_with_a_flooded_hip(self):
-        g = _game(rl=(8, 8), opp=(8, 9))
+        g = _game(rl=(8, 8), opp=(8, 9), rl_facing=3)
         u, e = g.rl_unit, g.opp_units[0]
         assert can_kick(u, e, g.board)
         breach.breach_location(_wet(u), L.LL, "exposure")
@@ -531,7 +537,7 @@ class TestBreachedLocation:
 
 class TestMovement:
     def test_walking_into_water_with_a_bare_leg(self):
-        g = _game(rl=BANK, opp=(12, 14))
+        g = _game(rl=BANK, opp=(12, 14), rl_facing=2)
         u = g.rl_unit
         u.armor[L.LL][0] = 0
         moves = g._cached_rl_moves
@@ -572,7 +578,7 @@ class TestMovement:
         mek stepping off a level bank into depth-1 water takes round(50 / 10)
         = 5, all of it under water, not the 2 of a fall in place. (On Java's
         dice: tests/test_breach_replay.py::TestMoveReplay.)"""
-        g = _game(rl=BANK, opp=(12, 14))
+        g = _game(rl=BANK, opp=(12, 14), rl_facing=2)
         u = g.rl_unit
         ct = u.armor[L.CT][0]
         # entry roll 2 (fails), facing die 0 (front), location 7 (CT), breach
@@ -622,7 +628,7 @@ class TestMovement:
         """The move's type is its path's (the MP before the move): a walk at
         full walk MP stays a walk when a leg floods on the way and halves the
         MP (Java ``moved``: tests/test_breach_replay.py, the firing report)."""
-        g = _game(rl=BANK, opp=(12, 14))
+        g = _game(rl=BANK, opp=(12, 14), rl_facing=2)
         u = g.rl_unit
         u.armor[L.LL][0] = 0
         moves = g._cached_rl_moves

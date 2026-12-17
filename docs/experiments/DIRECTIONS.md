@@ -32,7 +32,6 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 ### Reply channels
 
 - **D-008** Oracle column on the seeded trainer (Preta / Hunchback Desert): kzero-to-oracle gap (1.6 / 6.6) is read across deploys, pre-seeding-fix. *Next:* 4 reachreply runs on current deploy; ~40-60 lane-h. [2026-12-08](2026-12-08-known-reply.md) [B-399](BACKLOG-archive.md#b-399)
-- **D-028** Known reply on the unmeasured cells (Trebuchet Desert, Locust, Jenner / Preta Woodland, Downtown, BF2): breadth found gains or flat, never below reach, in 7 cells. *Next:* the next full retrain's kzero column if the user adopts it, else Trebuchet + Locust Desert, ~35 lane-h. [2026-12-09](2026-12-09-known-reply-breadth.md) (prepared: [2026-12-16](2026-12-16-known-reply-new-princess.md))
 
 ### Firing control
 

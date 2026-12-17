@@ -257,3 +257,16 @@ def test_the_suites_conftest_releases_test_module_caches(monkeypatch):
     assert conftest._release_test_caches(keep=kept) >= 1
     assert gone.load.cache_info().currsize == 0
     assert kept.load.cache_info().currsize == 1 and other.load.cache_info().currsize == 1
+
+
+def test_runs_is_never_collected():
+    """Whatever the rootdir (``--megamek-dir ../megamek`` moves it above the
+    checkout, so ``norecursedirs`` is not read): nothing under this checkout's
+    ``runs/`` (pinned code copies with their own tests), everything else as
+    pytest decides."""
+    root = Path(plugin.__file__).resolve().parents[1]
+    ignore = plugin.pytest_ignore_collect
+    assert ignore(root / "runs") is True
+    assert ignore(root / "runs" / "x" / "code-1" / "tests" / "test_ammo.py") is True
+    for p in (root, root / "tests", root / "tests" / "test_ammo.py", root.parent / "runs"):
+        assert ignore(p) is None

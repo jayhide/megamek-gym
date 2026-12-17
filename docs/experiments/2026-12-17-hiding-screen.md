@@ -234,7 +234,15 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
 
 ## Runs
 
+- 2026-12-17 09:30 UTC: master `b08f455` deployed after D-028 drained (no cell "hurts", so the files keep known reply);
+  daemon restarted, compiled pathfinder `d7c9b24c4bdd4180`, both game-hash references IDENTICAL in the image; smoke
+  `docker-smoke__614731393__20261217_093108` completed on that commit.
+- 2026-12-17 09:31 UTC: dispatched as `99zf-hiding-screen.yaml`, queue `runs/queue__20261217_093144`; the eight Locust
+  runs first, every `run.json` on `b08f455` (clean), compiled. At update 1: 100-104 SPS, ETA ~2 h 40.
+
 ## Results
+
+- *Carried from [D-028](2026-12-16-known-reply-new-princess.md) (not this screen's runs):* Hunchback Desert 3M, new Princess, this entry's reading (`loss_anatomy.py run --arm base`, env seeds 1–1,000, `standoff_score.py`) at `f75a1c2`: s reach 4.1 / 3.7 %, kzero 6.5 / 9.0 % (seeds 9401 / 9402); W − L +41.6 / +41.4, +48.4 / +44.2.
 
 ## Conclusion
 

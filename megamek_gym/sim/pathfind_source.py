@@ -6,9 +6,12 @@
 HashMap order (``_java_node_order`` / ``_java_hash_coords_facing``), the depth
 cap of ``water_psr_modifier``, the step constants, and ``Board.on_bridge_deck``
 (as ``bridge_cf > 0``); ``movement._compiled_search`` builds its arguments from
-``Board``'s tables. A build is therefore valid only for the exact bytes of
-``_pathfind.c``, ``movement.py`` and ``board.py`` it was compiled from: the
-fingerprint below covers all three files whole, so any edit to them (a rule in
+``Board``'s tables; and since T-772 the queue of ``inside.search`` and the
+choice of ``inside.best_paths`` / ``sprint_paths`` (with the skid factors of
+``movement._SkidFactors`` / ``skid_probability``). A build is therefore valid
+only for the exact bytes of ``_pathfind.c``, ``movement.py``, ``board.py`` and
+``inside.py`` it was compiled from: the fingerprint below covers all four
+files whole, so any edit to them (a rule in
 ``_step_target``, a tie-break, a table, even a comment) makes an existing build
 stale and ``movement`` runs the Python body until it is rebuilt.
 
@@ -30,7 +33,7 @@ import hashlib
 from pathlib import Path
 
 #: The files a build belongs to, relative to megamek_gym/sim/.
-MIRRORED_SOURCES = ("_pathfind.c", "movement.py", "board.py")
+MIRRORED_SOURCES = ("_pathfind.c", "movement.py", "board.py", "inside.py")
 _VERSION = b"megamek-pathfind-fingerprint-v1"
 
 

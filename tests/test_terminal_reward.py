@@ -5,8 +5,8 @@ Until 2026-12-08 ``Game._build_terminal_observation`` carried no
 ``reward_mode: expected`` the step that closed the game (a kill in the firing,
 physical or heat phase, the round cap) paid no ``ExpectedDamageReward`` and,
 with ``cover_requires_los``, no ``CoverReward``. The terminal observation now
-carries the firing report of the step's own firing phase (none when the round
-ended in movement, and the report of an earlier round never leaks into it) and
+carries the firing report of the step's own firing phase (none when a unit
+was destroyed before the firing phase, and the report of an earlier round never leaks into it) and
 the line of sight the game ended with in ``round_end`` (read by
 ``MegaMekSimEnv._reward_view`` only: the observation's own ``has_los_current``
 stays False, so the observation vector is unchanged).
@@ -26,9 +26,9 @@ stays False, so the observation vector is unchanged).
   terminal placeholder (False). That the games themselves are master's is the
   game-hash gate's (``tools/validation/game_hash.py check``: game digests
   IDENTICAL, reward digests differ), not this file's;
-- a game ended by the opponents' opening move (a fall): the step that closed
-  the previous round is paid for the line of sight that round ended with
-  (``Game._open_round``'s override), cover included;
+- an opponent destroyed in its opening move (a fall): the RL unit is still
+  asked (T-012), and the step that closed the previous round is paid for the
+  line of sight that round ended with, cover included;
 - games ending in the physical phase (a right-arm punch's kill, the punch's
   second roll) or the heat phase (ammunition explosions with engine heat
   added in the heat phase) under the melee-parity rules, ``rl_physical:
@@ -148,7 +148,11 @@ def _play_checked(env, seed, error=False):
             done = term or trunc
             paid = {n: w for n, _, w in env._reward_fn.last_details}
             entry = next(e for e in game.round_log if e["round"] == played)
-            fired = "post_firing" in entry["phase_snapshots"]
+            # a firing phase with both sides alive when it began (a unit
+            # destroyed in the movement phase leaves nothing to fire at, T-012)
+            snap = entry["phase_snapshots"].get("post_movement")
+            fired = snap is not None and not snap[0]["destroyed"] and not all(
+                o["destroyed"] for o in snap[1:])
             ed = _expected(reports[played], game) if fired else 0.0
             rows.append((done, paid["ExpectedDamageReward"], ed,
                          paid["CoverReward"], _cover(entry, game), bool(trunc)))
@@ -202,8 +206,9 @@ class TestConstructedEndings:
         assert obs["has_los_current"] is False
 
     def test_kill_in_movement_carries_no_report(self):
-        """A round that ends in its movement phase fired nothing: the previous
-        round's report must not ride along (it was paid in its own step)."""
+        """A round whose enemy is destroyed in its movement phase fires
+        nothing (the round is played out, T-012): the previous round's report
+        must not ride along (it was paid in its own step)."""
         env = MegaMekSimEnv(config=_cfg())
         game = env._game
         n = 0
@@ -224,7 +229,9 @@ class TestConstructedEndings:
             del game._move_rl
             assert term
             assert "firing_report" not in env._last_raw_obs
-            assert game.round_log[-1]["phase_snapshots"] == {}
+            assert set(game.round_log[-1]["phase_snapshots"]) == {
+                "post_movement", "post_firing", "post_physical", "post_heat"}
+            assert game.round_log[-1]["rl_firing"] == {}
             paid = {name: w for name, _, w in env._reward_fn.last_details}
             assert paid["ExpectedDamageReward"] == 0.0 and paid["CoverReward"] == 0.0
             n += 1
@@ -330,12 +337,16 @@ JENNER = "Jenner JR7-D"
 # the first in 0-4000. The UrbanMech's heat ending rescanned (seeds 0-4000) on
 # integ-1216d: an unconscious pilot's fall no longer rolls (fix-p4-rules), so
 # seed 74's dice moved; none in 0-1000, 1295 is the first (an ammunition
-# explosion of a unit with engine hits).
+# explosion of a unit with engine hits). Rescanned (the first of each kind)
+# since T-880 (Java's deployment facings and initiative roll: other dice and
+# starting facings), from seed 0: UrbanMech punch 148 (83 before), Hunchback
+# heat 246 (3330 before), Jenner heat 33 (144 before), UrbanMech heat 557
+# (1295 before).
 LATE_ENDINGS = [
-    pytest.param(URBIE, 83, "right_punch", id="urbie-right-punch-83"),
-    pytest.param(HBK, 3330, "heat", id="hbk-heat-3330"),
-    pytest.param(JENNER, 144, "heat", id="jenner-heat-144"),
-    pytest.param(URBIE, 1295, "heat", id="urbie-heat-1295"),
+    pytest.param(URBIE, 148, "right_punch", id="urbie-right-punch-148"),
+    pytest.param(HBK, 246, "heat", id="hbk-heat-246"),
+    pytest.param(JENNER, 33, "heat", id="jenner-heat-33"),
+    pytest.param(URBIE, 557, "heat", id="urbie-heat-557"),
 ]
 
 
@@ -426,15 +437,15 @@ class TestAddedFieldsStayOutOfTheObservation:
         assert n_diff >= 1
 
 
-class TestOpeningMoveEnding:
+class TestOpeningMoveKill:
     def test_closed_round_line_of_sight_pays_cover(self):
-        """The opponent dies in its opening move (a fall, constructed): the
-        terminal observation comes back from the step that closed the previous
-        round, and that step is paid for the line of sight the closed round
-        ended with (``Game._open_round`` overrides the terminal builder's
-        line of sight, which no longer sees a live enemy), cover included.
-        The RL unit walks to covered hexes, so some endings have a line of
-        sight and a cover value."""
+        """The opponent dies in its opening move (a fall, constructed): the RL
+        unit is still asked (T-012), and the step that closed the previous
+        round, which returns that decision, is paid for the line of sight the
+        closed round ended with (``round_end``, the state before the
+        opponents' move), cover included; the next step ends the game (a WIN).
+        The RL unit walks to covered hexes, so some closed rounds have a line
+        of sight and a cover value."""
         env = MegaMekSimEnv(config=_cfg())
         game = env._game
         board_w = game.board.width
@@ -461,7 +472,7 @@ class TestOpeningMoveEnding:
             los_before.clear()
             rng = np.random.default_rng(seed)
             done = False
-            while not done:
+            while not done and not game.opp_unit.destroyed:
                 m = env.action_masks()
                 hexes = np.flatnonzero(m["dest_mask"])
                 cov = [h for h in hexes if (h % board_w, h // board_w) in covered]
@@ -469,19 +480,23 @@ class TestOpeningMoveEnding:
                 f = int(rng.choice(np.flatnonzero(m["facing_mask"][h])))
                 _, _, term, trunc, _ = env.step(np.array([h, f]))
                 done = term or trunc
-            if not (term and game.round_log[-1]["rl_movement"] is None):
+            if done or not los_before:
                 continue
             n += 1
             obs = env._last_raw_obs
+            assert not obs["terminated"] and obs["units"][1]["destroyed"]
             assert len(los_before) == 1
             los, (x, y) = los_before[0]
-            assert obs["round_end"] == {"has_los_current": los,
-                                        "has_los_current_per_enemy": [los]}
-            assert obs["has_los_current"] is False
+            assert obs["round_end"]["has_los_current"] == los
+            assert obs["round_end"]["has_los_current_per_enemy"] == [los]
             paid = {name: w for name, _, w in env._reward_fn.last_details}
             want = 0.05 * cover_value(game.board_hexes, x, y) if los else 0.0
             assert paid["CoverReward"] == pytest.approx(want, abs=1e-12)
             n_paid += want > 0
+            m = env.action_masks()
+            h = int(np.flatnonzero(m["dest_mask"])[0])
+            _, _, term, _, info = env.step(np.array([h, int(np.flatnonzero(m["facing_mask"][h])[0])]))
+            assert term and info["game_outcome"] == 1
             if n_paid >= 3:
                 break
         assert n_paid >= 3, (n, n_paid)

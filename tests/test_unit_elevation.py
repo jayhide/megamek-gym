@@ -84,10 +84,15 @@ def assert_seated(game: Game, *units) -> None:
         assert u.elevation == hex_elevation(game.board, u.x, u.y), (u.entity_id, u.x, u.y)
 
 
-def _move_to(game: Game, unit: Unit, dest, jump=None, rolls=()):
+def _move_to(game: Game, unit: Unit, dest, jump=None, rolls=(), wrong_elevation=None):
     """Execute the unit's legal move to *dest* (any facing; *jump*: only a
-    jump / only a ground move) on high dice."""
+    jump / only a ground move) on high dice. *wrong_elevation*: stored on the
+    unit after the list is made, for the move to overwrite (on a board with
+    buildings the list itself is Java's step search from the unit's own
+    elevation, T-741: a nonsense start elevation makes nonsense paths)."""
     moves = enumerate_moves(unit, game.board)
+    if wrong_elevation is not None:
+        unit.elevation = wrong_elevation
     idx = next(i for i, m in enumerate(moves) if (m["dest_x"], m["dest_y"]) == dest
                and (jump is None or bool(m.get("is_jump")) == jump))
     game.rng = ReplayRng(list(rolls) or [6] * 40)
@@ -228,8 +233,7 @@ class TestEveryPositionSetter:
         if dest == LOW_ROOF:
             g.board._bldg_cf[dest[0]][dest[1]] = 90      # strong enough to climb
             g.board._rebuild_cost_entries(*dest)
-        u.elevation = 99                                 # a wrong value to overwrite
-        _move_to(g, u, dest, jump=False)
+        _move_to(g, u, dest, jump=False, wrong_elevation=99)     # a wrong value to overwrite
         assert (u.x, u.y) == dest and not u.prone
         assert u.elevation == EXPECTED.get(dest, 0)
         assert_seated(g)
@@ -341,8 +345,7 @@ class TestEveryPositionSetter:
         g = _game(rl=LOCUST, rl_start=(4, 6))
         u = g.rl_unit
         u.armor[Location.CT] = [0 for _ in u.armor[Location.CT]]
-        u.elevation = 99
-        info = _move_to(g, u, WATER2, jump=False)
+        info = _move_to(g, u, WATER2, jump=False, wrong_elevation=99)
         assert info["hull_breach"] and u.destroyed and (u.x, u.y) == WATER2
         assert u.elevation == -2
         assert_seated(g, u)

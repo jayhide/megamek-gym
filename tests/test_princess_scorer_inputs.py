@@ -36,8 +36,17 @@ SEEDS = range(6)
 # unit with a sink lost or a leg destroyed.
 KNOWN_GAPS = {"water_bonus_1": ("T-511", lambda rec: rec["crit_state"]["heat_sinks_destroyed"] > 0 or any(
     a["location"] in ("RL", "LL") and a["internal"] < 0 for a in rec["armor"]))}
-# decisions (unit views) on which a known gap shows in these games
-KNOWN_GAP_COUNT = 3
+# T-883: Java's observation carries no hand actuator (ObservationBuilder
+# writeCritState: shoulder, upper and lower arm only), so the replay rebuilds a
+# destroyed hand as working (``arm_state`` entry 4). Accepted where that is the
+# only difference of an arm.
+KNOWN_VALUE_GAPS = {"arms": ("T-883", lambda want, have: all(
+    w[:4] == h[:4] and (w[4] == h[4] or (not w[4] and h[4])) for w, h in zip(want, have)))}
+# decisions (unit views) on which a known gap shows in these games; since T-880
+# (Java's deployment facings and initiative roll: other games) T-511 0 (3
+# before), T-883 4 (new: the first games with a hand actuator lost)
+KNOWN_GAP_COUNT = 0
+KNOWN_HAND_GAP_COUNT = 4
 
 
 def _record(u) -> dict:
@@ -126,7 +135,10 @@ def test_replay_builds_the_live_scorer_inputs():
                     if isinstance(want, dict):
                         diff = {k for k in set(want) | set(have) if want.get(k) != have.get(k)}
                         known = {k for k in diff if k in KNOWN_GAPS and KNOWN_GAPS[k][1](d[side])}
-                        n.update(KNOWN_GAPS[k][0] for k in known)
+                        known |= {k for k in diff if k in KNOWN_VALUE_GAPS
+                                  and KNOWN_VALUE_GAPS[k][1](want[k], have[k])}
+                        n.update(KNOWN_GAPS[k][0] if k in KNOWN_GAPS else KNOWN_VALUE_GAPS[k][0]
+                                 for k in known)
                         assert not diff - known, (unit, board, d["opp"]["x"], d["opp"]["y"], name,
                                                   sorted(diff))
                     else:
@@ -137,3 +149,4 @@ def test_replay_builds_the_live_scorer_inputs():
                 n["location lost"] += any(a["internal"] < 0 for a in d["rl"]["armor"] + d["opp"]["armor"])
     assert all(n[k] > 0 for k in ("moved", "unmoved", "elevated", "enemy prone", "location lost")), n
     assert n["T-511"] == KNOWN_GAP_COUNT, n
+    assert n["T-883"] == KNOWN_HAND_GAP_COUNT, n

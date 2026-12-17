@@ -169,3 +169,31 @@ Default run: 5 tests, ~9 s at `-n 0` (states ~2.6 s, the played moves ~3 s), ~10
 3. When T-741 merges: re-record the `DOWNTOWN` block on that branch.
 4. When T-023 / T-007 / `obs_los_rule` land with the retrain: their classes go to 0 and the pins
    are re-recorded.
+
+## Addendum 2026-12-17: T-780 and T-781 fixed (branch `t780-reply-damage`)
+
+- **T-780**: `reply.expected_damage` prices a weapon at its expected damage on a hit
+  (`reply.damage_on_hit`): a cluster rack at `princess_hold.expected_cluster_hits` (the 2d6 mean of
+  its `unit.CLUSTER_HITS` row, no second table) x per-missile damage, SRM 6 4.00 x 2 = 8, SRM 4
+  95/36 x 2 = 5.28 (it was 2, one missile); other weapons at range as before. The target's AMS is
+  left out: which attack it meets depends on which hit, and the sim has no rule for that
+  expectation (no trained pairing puts an SRM carrier against the Preta). `ExpectedDamageReward` is
+  unchanged (D-031); the `expected_damage` pair now differs by its static convention only and is
+  re-pinned under that cause (`D-031 reward static damage: cluster rack`, same counts).
+- **T-781**: `reply._ghost` of a prone unit's move that spends MP and does not keep it down
+  (`move_stays_down`) carries one stand-up attempt (+1 heat) and takes `_stand_movement_type`
+  (a run-MP-1 get-up is a run). The `T-781` classes are 0 on the pinned states and in the
+  `-m exhaustive` sweep of the end-state pairs; their pins and branches are gone.
+- **Effect** (seeded random play, 4 games per cell, Woodland and BattleForce 2 mirrors,
+  `princess_reply_channels`): largest expected-damage plane value 0.95 -> 1.55 (Trebuchet: 31
+  points at to-hit 2; the Hunchback already reaches 1.60, so /20 is kept), Jenner 1.01 -> 1.16;
+  mean per-decision maximum Trebuchet 0.54 -> 0.88 (to the RL unit), Jenner 0.50 -> 0.55.
+  Hunchback, Preta, Locust, UrbanMech: every observation bit-identical on decisions with no unit
+  prone (1 BattleForce 2 Hunchback decision with a unit prone moved); `known_reply_channels`
+  likewise; the default observation identical on all 12 cells. `predict_replies` digests:
+  six cells re-recorded, non-cluster cells moved only on decisions with a unit prone, no reply hex
+  moved. `game_hash.py check`: the long reference identical; the default one differs in its two
+  reply-block cells only (`jenner_bf2_reply` 8 games, `preta_woodland_reply` 1 on a prone decision;
+  games, steps and rewards unchanged): both re-recorded on `f6ac5ab`, compiled and pure Python
+  identical. Speed: no measurable change (Jenner oracle ~310-340 ms per state either way on a loaded
+  workstation).

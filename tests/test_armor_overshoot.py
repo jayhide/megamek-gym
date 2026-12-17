@@ -175,6 +175,10 @@ class TestAimedShotThreshold:
                     opp_starts=((8, 11),))
         game.reset(seed=2)
         shooter, target = game.opp_unit, game.rl_unit
+        # face to face: the front table (T-880 deploys the RL unit on the
+        # centre hex facing north-west)
+        shooter.x, shooter.y, shooter.facing = 8, 11, 0
+        target.facing = 3
         target.shutdown = True
         loc = aimed_shot_location(target, [shooter.template.weapons[0]], False)
         target.armor[loc][0] = 0

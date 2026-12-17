@@ -516,13 +516,21 @@ def test_observation_flag_of_a_blown_off_limbs_weapon():
 # Seeded Jenner mirror games (random legal moves, max 40 rounds) that end with
 # damage taken in their last phase still marked hit: seed -> what is pending
 # (unit index 0 = RL, 1 = opponent; weapons hit, jets hit per location).
-# Seeds 60 / 183 since the 2026-12-16 upstream-port integration (37 / 74 after
-# Princess's closing incentive, T-214, 2026-12-16; until then 39 / 137; the same
-# pending sets throughout): the opponent's SRM 4 pending with jets in both
-# torsos (60) and in the center torso alone (183).
+# Seeds 14 / 456 since T-012 (2026-12-17; seeds 0-1500 scanned): 60 / 183 were
+# games whose last round ended in its movement phase (an opening-move death, a
+# fall), with the hits of that phase pending; the round is now played out, and
+# the firing phase applies them. Seed 14 (unchanged by T-012: an ammunition
+# explosion in the heat phase, a DRAW) leaves the opponent's SRM 4 pending with
+# jets in the right and center torsos, seed 456 the RL unit's. (Seeds 60 / 183
+# since the 2026-12-16 upstream-port integration, 37 / 74 after Princess's
+# closing incentive, T-214, 2026-12-16; until then 39 / 137.)
+# Seed 96 since T-880 (Java's deployment facings and initiative roll: other
+# dice; 14 before): again a heat-phase ammunition explosion of the opponent
+# after the RL unit's death in the firing phase, a DRAW, its SRM 4 pending with
+# jets in the center torso and two in the right torso. Seed 456 unchanged.
 TERMINAL_PENDING = {
-    60: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
-    183: {1: ((4,), {Location.CT: 1})},
+    96: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
+    456: {0: ((4,), {Location.CT: 1, Location.RT: 1})},
 }
 
 

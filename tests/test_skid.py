@@ -24,7 +24,9 @@ from megamek_gym.sim.movement import (
 )
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
-from tests.sim_validation.reconstruct import java_armor as java_armor_of, reconstruct_unit
+from tests.sim_validation.reconstruct import (
+    as_rl_list_move, java_armor as java_armor_of, reconstruct_unit,
+)
 from tools.validation.skid_states import FIXTURE, SKID_TRIGGER, fixture_megamek, load_fixture
 
 LOCUST = "Locust LCT-1V"
@@ -89,7 +91,9 @@ def replay(rec, megamek_dir):
     me = reconstruct_unit(before, rec["unit"])
     game.rl_unit = me
     game.opp_units = [reconstruct_unit(other, rec["unit"])]
-    move = dict(rec["move"], path=tuple(map(tuple, rec["move"]["path"])))
+    # (a Downtown street / roof move with its step elevations, as the RL list
+    # carries it since T-741)
+    move = as_rl_list_move(rec["move"], me, board)
     game.rng = rng = _JavaDice(_dice(rec), me)
     info = game._execute_move(me, [move], 0, (other["x"], other["y"]))
     return me, info, rng.remaining, game

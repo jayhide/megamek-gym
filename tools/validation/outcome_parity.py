@@ -460,7 +460,13 @@ def _sim_board(name: str):
     return _SIM_BOARDS[name]
 
 
-def _unit_view(unit) -> dict:
+def _unit_view(unit) -> dict | None:
+    """The policy's view of a unit; None for a destroyed one: Java's client
+    has removed a unit destroyed in the movement phase by the time the other
+    side is asked (MovePathHandler.java:2095-2099), and the Java driver's
+    policy then sees no enemy (T-012)."""
+    if unit.destroyed:
+        return None
     return {"x": unit.x, "y": unit.y, "facing": unit.facing, "prone": unit.prone}
 
 
@@ -497,7 +503,11 @@ def _play_sim_game(cell: dict, seed: int) -> dict:
     obs = game.reset(seed=seed)
     while not (obs.get("terminated") or obs.get("truncated")):
         rnd = game.round
-        log.snapshot(rnd, norm_sim(rl), norm_sim(opp))
+        if not opp.destroyed:
+            # the Java driver snapshots a round only from an observation with
+            # both units (a decision after the opponent was destroyed in its
+            # opening move has the RL unit alone, T-012)
+            log.snapshot(rnd, norm_sim(rl), norm_sim(opp))
         seen = (opp.x, opp.y)
         moved_first = bool(game.rl_moves_first)
         moves = obs["legal_moves"]
@@ -515,7 +525,9 @@ def _play_sim_game(cell: dict, seed: int) -> dict:
                 # it (ported in scope step B4: nothing flags it now; older records)
                 rolls["bldg_attack_opp_unported"] += 1
             snap = entry.get("phase_snapshots", {}).get("post_movement")
-            if snap:
+            # a firing phase with both units (Java's firing report; none after
+            # a unit was destroyed in the movement phase, T-012)
+            if snap and not (snap[0]["destroyed"] or snap[1]["destroyed"]):
                 log.fire_range[rnd] = hex_distance(snap[0]["x"], snap[0]["y"],
                                                    snap[1]["x"], snap[1]["y"])
                 if not moved_first:

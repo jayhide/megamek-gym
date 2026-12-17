@@ -106,7 +106,34 @@ def _replay(cell, reference, n):
     return got
 
 
+#: Recorded whole on branch t880-deploy-facings, megamek_gym last changed in
+#: 56c2767: Java's deployment facings and deployment initiative roll (T-880);
+#: every game moves (the extra dice); with the roll on a side stream exactly
+#: the 181 / 320 and 52 / 88 games whose start facings changed differ.
+#: Before that recorded whole on branch t012-round-end, megamek_gym last changed in
+#: 9cdb2d3 (recorded as 14f7e0f, the same sim tree before a rebase onto
+#: master 2afd8ae; header fields set to 9cdb2d3, check IDENTICAL after): a
+#: unit destroyed in the movement phase no longer ends the game, the round is
+#: played out (T-012); 37 / 320 default and 14 / 88 long games changed, every
+#: one a game the sim ended in a movement phase before (the RL unit's own
+#: move 16, the movement phase's end rolls 28, between two opponents' moves
+#: 7), no outcome changed, two long games one step longer; compiled and pure
+#: Python identical; docs/experiments/2026-12-17-t012-round-end.md. Before:
+#: spliced on branch t741-step-search (master 958c4c0 merged), header left
+#: alone: the RL list on City (Downtown) from Java's step search and its moves
+#: played along their step elevations (T-741) re-recorded 44 / 320 default
+#: games (hbk_downtown 6, jenner_downtown 8, jenner_downtown_sprint 8,
+#: locust_downtown 8, preta_downtown 7, treb_downtown 7) and 14 / 88 long ones
+#: (hbk_downtown_long 5, locust_downtown_long 8, urbie_downtown_long seed
+#: 1001); with ``movement._building_step_search`` off both references are
+#: IDENTICAL, every other cell identical.
 #: the sim both references were recorded on (games and rewards: branch
+#: t780-reply-damage, f6ac5ab -- against 0591e75's references only the two
+#: reply-block cells changed: jenner_bf2_reply 8 games (T-780: the SRM 4 at its
+#: expected cluster hits in the expected-damage planes), preta_woodland_reply
+#: seed 1006 (T-781: the ghost of the RL unit's get-up, on a decision with it
+#: prone); steps, enumerations and rewards identical, the long reference
+#: identical; compiled and pure Python identical; before, branch
 #: recollect-p6 with master 7476de8 merged, 0591e75 -- against the references
 #: below, locust_bf2_long seed 1002 alone changed: one fall from a bridge deck
 #: in it (master's skid fall from a deck's height, 05075f7; with that rule off
@@ -160,7 +187,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "0591e75"
+REFERENCE_SIM = "56c2767"
 
 
 def test_reference_covers_the_cells(reference):

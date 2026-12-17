@@ -233,10 +233,34 @@ class MovementPhaseMixin:
 
     def _resolve_movement_psrs(self, unit: Unit, move: dict,
                                enemy_xy: tuple[int, int] | frozenset | None,
-                               just_stood: bool = False) -> dict | None:
+                               just_stood: bool = False,
+                               events: dict | None = None) -> dict | None:
         """Walk the stored path hex-by-hex, rolling PSR at elevation changes and water entry.
 
         Returns fall info dict if a fall occurred, None if the move succeeds.
+
+        *events* (a dict of lists ``walls`` / ``collapses`` / ``basements``,
+        filled here): the move carries Java's step elevations (``elevations``:
+        the RL list on a board with buildings from a street or roof start,
+        ``inside.rl_moves``, T-741) and is played with them, in
+        ``MovePathHandler``'s order as ``_inside_move_steps`` plays a move
+        from inside (MovePathHandler.java at megamek 6463b6e96d): the
+        basement roll of a building hex entered on the ground (:3610-3619),
+        the skid check (:3727), the water-entry roll (:4233-4246; a fall
+        from the step's elevations, ``moving_fall_from``), "moving backwards
+        over an elevation change" (:4749-4773, a fall that ends the move),
+        ``passBuildingWall`` for a step that ends below the roof
+        (:4775-4823), the collapse check of a roof step (:4828-4853); the
+        step's MP from ``inside.step_cost`` where a building is involved.
+        One order differs: Java sets the step's exposure
+        (``setLocationsExposure``, :4277) before the backward, wall and
+        collapse rolls, the sim after them. It matters only for a step that
+        takes one of those rolls in water deep enough to expose a location
+        that has no armor left (a breach before the roll in Java, after it
+        here); no record has one (T-770).
+        Everything else (the recovery after a water fall, a hull breach, a
+        bridge) as for any move; the unit is left where the caller puts it
+        (``end_elevation``).
         Its ``hexes_moved`` is Java's ``Entity.delta_distance`` after the move:
         the fall step's ``MoveStep.distance`` (MovePathHandler.java:2144, the
         step is processed up to the fall and the turn ends there, :472), plus
@@ -271,14 +295,20 @@ class MovementPhaseMixin:
         # (MovePathHandler: the unit is up when the step is processed).
         # (the path's own probability: Princess's ``success_probability`` is
         # the one her ranker's cache gave its end state, princess_paths)
+        elevs = move.get("elevations") if events is not None else None
+        bldg = self.board._bldg_cf
         if not skids and move.get("psr_raw", move.get("success_probability", 1.0)) >= 1.0:
             depth = self.board._depth
             if not any(self.board.has_bridge(hx, hy)
-                       or (just_stood and depth[hx][hy] > 0) for hx, hy in path):
+                       or (just_stood and depth[hx][hy] > 0)
+                       or (elevs is not None and bldg[hx][hy] > 0) for hx, hy in path):
                 return None
 
         start_x, start_y = unit.x, unit.y
         prev_x, prev_y = start_x, start_y
+        # the elevation of the step before (``lastElevation``) when the move
+        # plays its steps' elevations
+        prev_e = unit_elevation(unit, self.board) if elevs is not None else 0
         mp_spent = 0
         bmask = move.get("backward_mask", 0)
         step_dist = java_step_distances(len(path), bmask)
@@ -301,6 +331,14 @@ class MovementPhaseMixin:
                 prev_x, prev_y = hx, hy
                 continue
 
+            e = elevs[step_i] if elevs is not None else 0
+            if elevs is not None and bldg[hx][hy] > 0 and e < 1:
+                # entering a building hex on the ground: its basement, if
+                # unknown (MovePathHandler.java:3610-3619)
+                rec = self._roll_basement(hx, hy)
+                if rec is not None:
+                    events["basements"].append(dict(rec, hex=(hx, hy)))
+
             if step_i in skids:
                 # Java checks for a skid before anything else happens in the
                 # step (MovePathHandler.java:2547-2550; the hex is not entered
@@ -311,11 +349,18 @@ class MovementPhaseMixin:
                 unit.facing = step_facing
                 passed, skid_target, skid_roll = self._roll_psr(unit, skid_mod)
                 if not passed:
+                    if elevs is not None:
+                        # the skid starts where the steps left the unit
+                        unit.place(prev_x, prev_y, prev_e)
                     return self._skid(unit, prev_x, prev_y, prev_facing, before,
                                       step_bwd, skid_target, skid_roll, skid_mod)
                 unit.facing = start_facing      # :2614-2618
 
-            cost = mc_table[prev_x][prev_y][step_dir]
+            if elevs is not None and (bldg[hx][hy] > 0 or bldg[prev_x][prev_y] > 0):
+                from megamek_gym.sim.inside import step_cost
+                cost = step_cost(self.board, prev_x, prev_y, prev_e, hx, hy, e)
+            else:
+                cost = mc_table[prev_x][prev_y][step_dir]
             if cost > 0:
                 mp_spent += cost
 
@@ -374,7 +419,14 @@ class MovementPhaseMixin:
                 # the hex entered. The step's MP and distance stay counted
                 # when the unit falls back into the hex it left
                 # (MovePathHandler.java:2144-2146, :3651-3657).
-                (hx, hy), to_floor = self.moving_fall((prev_x, prev_y), (hx, hy))
+                if elevs is not None and (bldg[hx][hy] > 0 or bldg[prev_x][prev_y] > 0):
+                    # from the steps' elevations (_inside_move_steps)
+                    (hx, hy), to_floor = self.moving_fall_from((prev_x, prev_y), (hx, hy),
+                                                               prev_e, e)
+                    if bldg[hx][hy] > 0:
+                        unit.place(hx, hy, e)
+                else:
+                    (hx, hy), to_floor = self.moving_fall((prev_x, prev_y), (hx, hy))
                 fall_info = self._apply_fall(unit, hx, hy, 0, 0,
                                              psr_target=psr_target, to_floor=to_floor)
                 fall_info["mp_at_fall"] = mp_spent
@@ -499,6 +551,52 @@ class MovementPhaseMixin:
 
                 return fall_info
 
+            if elevs is not None:
+                b = self.board
+                if step_bwd and b._elev[prev_x][prev_y] + prev_e != b._elev[hx][hy] + e:
+                    # "moving backwards over an elevation change" (:4749-4773;
+                    # as _inside_move_steps: the fall ends the move)
+                    passed, target, roll = self._roll_psr(unit)
+                    if not passed:
+                        unit.place(prev_x, prev_y, prev_e)
+                        if b._elev[hx][hy] < b._elev[prev_x][prev_y]:
+                            (fx, fy), h = self.moving_fall_from((hx, hy), (hx, hy), e, e)
+                        else:
+                            (fx, fy), h = self.moving_fall_from((prev_x, prev_y),
+                                                                (prev_x, prev_y), prev_e, e)
+                        if bldg[fx][fy] > 0:
+                            unit.place(fx, fy, e)
+                        info = self._apply_fall(unit, fx, fy, 0, 0, psr_target=target,
+                                                to_floor=h)
+                        info.update(mp_at_fall=mp_spent,
+                                    psr_reason="backwards_elevation_change",
+                                    psr_target=target, psr_roll=roll, stood_up=False,
+                                    recovery_dest=(fx, fy), mp_spent=mp_spent,
+                                    hexes_moved=hexes_moved)
+                        return info
+                if bldg[hx][hy] > 0 and e < b._bldg_elev[hx][hy]:
+                    # a step that ends inside the building: passBuildingWall
+                    # (:4775-4823), no fall; a unit it destroys stops
+                    rec = self._pass_building_wall(unit, (hx, hy), step_bwd,
+                                                   distance=hexes_moved)
+                    events["walls"].append(dict(rec, hex=(hx, hy), distance=hexes_moved))
+                    if unit.destroyed:
+                        unit.place(hx, hy, e)
+                        return {"stood_up": False, "recovery_dest": (hx, hy),
+                                "mp_at_fall": mp_spent, "mp_spent": mp_spent,
+                                "hexes_moved": hexes_moved, "destroyed_by_wall": True}
+                if bldg[hx][hy] > 0 and e == b._bldg_elev[hx][hy]:
+                    # a roof step: the building's collapse check with the
+                    # unit on it (:4828-4853)
+                    unit.place(hx, hy, e)
+                    rec = self._check_for_collapse(hx, hy, True)
+                    if len(rec) > 1:
+                        events["collapses"].append(rec)
+                    if unit.prone or unit.destroyed:
+                        return {"stood_up": False, "recovery_dest": (unit.x, unit.y),
+                                "mp_at_fall": mp_spent, "mp_spent": mp_spent,
+                                "hexes_moved": hexes_moved}
+
             # The step's exposure, after its water-entry roll (Java
             # MovePathHandler.java:3019 after :2973-2987): the legs of a mek
             # walking into depth-1 water, every location in depth 2+, are WET
@@ -507,12 +605,15 @@ class MovementPhaseMixin:
             # further (the step loop stops for a doomed entity, :1518).
             set_locations_exposure(unit, self._fall_water_depth(hx, hy), prone=False)
             if unit.destroyed:
-                place_unit(unit, self.board, hx, hy)
+                if elevs is not None:
+                    unit.place(hx, hy, e)
+                else:
+                    place_unit(unit, self.board, hx, hy)
                 return {"hull_breach": True, "stood_up": False,
                         "recovery_dest": (hx, hy), "mp_at_fall": mp_spent,
                         "mp_spent": mp_spent, "hexes_moved": hexes_moved}
 
-            prev_x, prev_y = hx, hy
+            prev_x, prev_y, prev_e = hx, hy, e
 
         return None  # All PSRs passed
 
@@ -1910,13 +2011,21 @@ class MovementPhaseMixin:
         # steps with Java's elevations (_inside_move_steps).
         from_inside = (bool(move.get("path")) and self.board.has_any_building
                        and in_building(unit, self.board))
+        # a move of the RL list on a board with buildings from the street or
+        # a roof carries Java's step elevations and is played with them
+        # (T-741; ``_resolve_movement_psrs`` *events*)
+        with_elevations = (not from_inside and bool(move.get("path"))
+                           and move.get("elevations") is not None)
         events = None
         if from_inside:
             fall_result, events = self._inside_move_steps(
                 unit, move, enemy_xy, just_stood=was_prone and not stays_down)
         else:
+            if with_elevations:
+                events = {"walls": [], "collapses": [], "basements": []}
             fall_result = self._resolve_movement_psrs(
-                unit, move, enemy_xy, just_stood=was_prone and not stays_down)
+                unit, move, enemy_xy, just_stood=was_prone and not stays_down,
+                events=events)
         if fall_result is not None:
             # Unit state already updated by _resolve_movement_psrs
             unit.mp_used = fall_result["mp_spent"]
@@ -1959,6 +2068,8 @@ class MovementPhaseMixin:
         # building stays inside.
         if from_inside:
             pass        # placed by _inside_move_steps at its last step's elevation
+        elif with_elevations:
+            unit.place(move["dest_x"], move["dest_y"], move["elevations"][-1])
         elif not move.get("path") and (move["dest_x"], move["dest_y"]) == (unit.x, unit.y):
             unit.place(unit.x, unit.y, unit_elevation(unit, self.board))
         else:
@@ -2182,8 +2293,9 @@ class MovementPhaseMixin:
             all_opp_hexes.add((opp.x, opp.y))
             if opp_move_info is not None and opp_move_info.get("skid_units"):
                 all_opp_hexes = {(o.x, o.y) for _, _, o in alive_opps if not o.destroyed}
-            if self._check_game_end():
-                return opp_move_infos
+            # no game end here (T-012): the units still to move move, as in
+            # Java, which checks victory only in the END phase
+            # (TWPhaseEndManager.java:341-367)
         return opp_move_infos
 
     # Where the opponent's moves come from (``_opponent_moves``): "princess",
@@ -2283,7 +2395,9 @@ class MovementPhaseMixin:
         (non-Princess) opponent chooses from (``opponent_move_source =
         "legal"``), and the pool of the uniform ``opponent_move_epsilon``
         pick."""
-        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint)
+        # the default search on a board with buildings (step_search off): T-761
+        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint,
+                               step_search=False)
 
     def _compute_opp_friends_coords(
         self, exclude: Unit | None = None,

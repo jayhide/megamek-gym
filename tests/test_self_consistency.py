@@ -48,11 +48,14 @@ Movement
   facing, MP used, hexes moved, elevation (``elevation.move_end_elevation``), prone
   (``obs_los.move_ends_prone``), and the movement type and movement heat the reply blocks'
   ghost gives the move (``reply._ghost``; its fire plan is heat-constrained by it) against
-  ``heat.movement_heat`` of the played unit. The ghost misses the stand-up's heat and a run-MP-1
-  stand-up's run type (T-781).
+  ``heat.movement_heat`` of the played unit. Equal (the ghost's stand-up heat and run-MP-1
+  stand-up type, T-781, fixed on branch ``t780-reply-damage``).
 * ``success_prob``: the RL list's ``success_probability`` against Princess's ``psr_raw`` for the
   same path (end hex, facing, steps, gear, MP, jump, prone, bridge climb flags): equal but on
-  paths into water, where she forgives each water-entry roll (T-334, PathRanker.java:576-584).
+  paths into water, where she forgives each water-entry roll (T-334, PathRanker.java:576-584),
+  and on City (Downtown) on a backward step that changes the absolute height: the RL list's
+  step search rolls "moving backwards over an elevation change", her default search does not
+  (her street / roof candidates are not on the step search, T-008); checked per move.
 * ``end_states``: ``princess_paths.candidate_end_states`` against the end states of
   ``candidate_paths``, both units of every decision state. Equal.
 
@@ -64,18 +67,18 @@ Expected damage and to-hit
   count and the declaration drops (Compute.java:2457, 2611 ``isFiringFromArmAlready``).
 * ``expected_damage``: ``ExpectedDamageReward`` on the firing report against the reply blocks'
   ``reply.expected_damage`` for the same attacker and target: they differ by the damage per hit
-  only -- a cluster rack whole in the reward (the observation's ``damage``: rack x per-missile
-  damage) and one missile in the reply blocks; a variable-damage weapon at its range in the
-  reply blocks only (T-780).
+  only, the reward's static convention (D-031: the observation's ``damage``, a cluster rack
+  whole, a variable-damage weapon at short range) against the reply blocks' expected damage on
+  a hit (a rack's expected cluster hits x per-missile damage, the variable-damage weapon at its
+  range; T-780 fixed the reply side, which counted one missile).
 
 Covered elsewhere, not repeated: compiled against Python pathfinder (tests/test_pathfind_ext.py,
 test_pathfind_moves.py, test_pathfind_exhaustive.py, game_hash); the eager, cached and lazy LOS
 tables (test_los_cache.py, test_lazy_los.py); the observation against ``unit_los`` under
 ``obs_los_rule`` (test_obs_los_rule.py).
 
-City (Downtown): its move list and execution from streets and roofs are being replaced
-(branch ``t741-step-search``, T-741). Its counts live in ``DOWNTOWN`` below, apart from the
-other boards' and not diagnosed: a branch that changes them re-records that block only.
+City (Downtown): the RL list and its execution from streets and roofs come from Java's step
+search since T-741. Its counts live in ``DOWNTOWN`` below, apart from the other boards'.
 
 Re-record after a sim change that moves games: ``python tests/test_self_consistency.py``
 prints the table (``--exhaustive``: the sweep's). Never to make a difference pass: a difference
@@ -95,7 +98,7 @@ import pytest
 from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import ExpectedDamageReward, hit_probability
 from megamek_gym.sim import elevation, firing, game_combat, heat, los as L, movement, obs_los
-from megamek_gym.sim import princess, princess_paths, reply
+from megamek_gym.sim import princess, princess_hold, princess_paths, reply
 from megamek_gym.sim.unit import Location, weapon_damage_at_range
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -462,20 +465,7 @@ def _end_state_classes(unit, m, exp: dict, got: dict) -> list[str]:
         # a get-up that cannot succeed (obs_los.move_ends_prone): offered, rolled and failed as
         # Java's server would, the unit lies where it lay and its turns never happen
         return ["get-up cannot succeed: " + k for k in bad]
-    out = []
-    for k in bad:
-        if (k == "heat" and unit.prone and not exp["prone"] and exp["type"] == got["type"]
-                and got["heat"] == exp["heat"] + 1):
-            # the stand-up attempt's +1 (heat.movement_heat: Unit.standup_attempts;
-            # MovePathHandler.java:3133), which the ghost does not carry (T-781)
-            out.append("T-781 ghost: stand-up heat")
-        elif k in ("type", "heat") and unit.prone and unit.run_mp == 1 and got["type"] == "run":
-            # a mek with run MP 1 stands up as a run (MoveStep.java:2717-2721,
-            # game_movement._stand_movement_type); the ghost types the move by walk MP (T-781)
-            out.append("T-781 ghost: run-MP-1 stand-up " + k)
-        else:
-            out.append("other: " + k)
-    return out
+    return ["other: " + k for k in bad]
 
 
 def _fire_cover_plus(a, d, b, t) -> bool:
@@ -579,6 +569,23 @@ def _raw_water_psr(path, b, piloting: int) -> float:
     return p
 
 
+def _backward_level_rolls(u, b, m: dict) -> int:
+    """How many "moving backwards over an elevation change" rolls the RL list's move *m*
+    carries: its backward hex steps whose absolute height (level + the step's elevation,
+    ``elevations``: the step search) differs from the step before's (inside.step,
+    MovePathHandler.java:4749-4773). 0 for a move without step elevations."""
+    elevs = m.get("elevations")
+    if not elevs:
+        return 0
+    prev = b._elev[u.x][u.y] + elevation.unit_elevation(u, b)
+    n = 0
+    for i, ((x, y), e) in enumerate(zip(m.get("path") or (), elevs)):
+        cur = b._elev[x][y] + e
+        n += bool(m.get("backward_mask", 0) >> i & 1) and cur != prev
+        prev = cur
+    return n
+
+
 def pair_success_prob(S: States) -> collections.Counter:
     out = collections.Counter()
     for g in S.decisions:
@@ -600,6 +607,12 @@ def pair_success_prob(S: States) -> collections.Counter:
                         and a == _raw_water_psr(path, b, pil)
                         and p == princess_paths._forgiven_water_psr(path, b, pil)):
                     out["T-334 water forgiveness"] += 1
+                elif (n := _backward_level_rolls(u, b, rl[k])) and a == p * movement._PSR_PROBS.get(
+                        movement.sprint_piloting(u.base_piloting_target()) if rl[k].get("is_sprint")
+                        else u.base_piloting_target(), 0.0) ** n:
+                    # the step search's backward elevation-change roll, which Princess's
+                    # default search (her street / roof candidates, T-008) does not roll
+                    out["T-008 backward elevation change"] += 1
                 else:
                     out["other"] += 1
     return out
@@ -700,8 +713,10 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
     """Why the reward's ``r`` and the reply blocks' ``p`` differ, term by term (no tolerance):
     each side's terms, P(hit) x damage per weapon, summed in that side's own order, must give
     its value exactly; then the weapons and to-hit numbers must be the same, and a term may
-    differ only by the damage per hit -- the reward's (the observation's ``damage``, a cluster
-    rack whole) against the reply blocks' (one missile; a variable-damage weapon at its range).
+    differ only by the damage per hit -- the reward's static damage (the observation's
+    ``damage``: a cluster rack whole, a variable-damage weapon at short range; D-031) against the
+    reply blocks' expected damage on a hit (expected cluster hits x per-missile damage, written
+    out here from ``princess_hold.expected_cluster_hits``; the variable-damage weapon at range).
     Equal terms in another order: the floating-point sum's order alone."""
     dist = c.board.hex_distance(a.x, a.y, d.x, d.y)
     weapons = a.template.weapons
@@ -715,7 +730,9 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
     for wi in firing.select_weapons_under_heat(a, d, c.board, c.los_table):
         tn = firing.compute_to_hit(a, d, weapons[wi], c.board, c.los_table)
         if tn is not None:
-            pt[wi] = (tn, weapon_damage_at_range(weapons[wi], dist))
+            w = weapons[wi]
+            pt[wi] = (tn, princess_hold.expected_cluster_hits(w.cluster_size) * w.damage
+                      if w.is_cluster else weapon_damage_at_range(w, dist))
 
     def total(terms):
         s = 0.0
@@ -733,7 +750,7 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
             causes.add("cluster rack" if weapons[wi].is_cluster else "variable damage")
     if not causes:
         return "summation order"
-    return "T-780 " + " + ".join(sorted(causes))
+    return "D-031 reward static damage: " + " + ".join(sorted(causes))
 
 
 PAIRS = {
@@ -766,89 +783,84 @@ def survey(exhaustive: bool = False) -> dict:
     return {board: {name: measure(name, board, exhaustive) for name in PAIRS} for board in BOARDS}
 
 # ---------------------------------------------------------------------------
-# Pinned: Woodland, Desert Mountain 2, BattleForce 2 (the default states)
+# Pinned: Woodland, Desert Mountain 2, BattleForce 2 (the default states); re-recorded since
+# T-880 (Java's deployment facings and initiative roll: other dice)
 # ---------------------------------------------------------------------------
 
 PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
               'los_only': {'n': 1000},
-              'java_los': {'T-023 divided line: cover': 1, 'n': 1174},
-              'rule_fire': {'n': 176},
-              'table_rule': {'n': 176, 'obs_los_rule/prone': 4},
-              'gate_fire': {'T-007/prone': 1, 'n': 88},
-              'princess_rule': {'n': 176},
-              'obs_fire': {'T-023 divided line: defensive cover': 4,
-                           'T-023 divided line: offensive cover': 1,
-                           'n defensive cover': 793,
-                           'n los': 1081,
-                           'n offensive cover': 793},
-              'rl_end_state': {'T-781 ghost: run-MP-1 stand-up heat': 1,
-                               'T-781 ghost: run-MP-1 stand-up type': 1,
-                               'n': 1081},
-              'princess_end_state': {'T-781 ghost: stand-up heat': 16, 'n': 681},
-              'success_prob': {'n': 20358},
-              'end_states': {'n': 60},
-              'to_hit': {'n': 313, 'prone: second arm': 23},
-              'expected_damage': {'T-780 cluster rack': 23, 'n': 113}},
+              'java_los': {'T-023 divided line: cover': 1, 'n': 1190},
+              'rule_fire': {'n': 192},
+              'table_rule': {'n': 192, 'obs_los_rule/prone': 8},
+              'gate_fire': {'T-007/prone': 1, 'n': 96},
+              'princess_rule': {'n': 192},
+              'obs_fire': {'T-023 divided line: defensive cover': 2,
+                           'n defensive cover': 845,
+                           'n los': 1135,
+                           'n offensive cover': 845},
+              'rl_end_state': {'n': 1135},
+              'princess_end_state': {'n': 916},
+              'success_prob': {'n': 23195},
+              'end_states': {'n': 68},
+              'to_hit': {'n': 347, 'prone: second arm': 23},
+              'expected_damage': {'D-031 reward static damage: cluster rack': 33, 'n': 124}},
  'desert': {'table_standing': {'n': 1000},
             'los_only': {'n': 1000},
-            'java_los': {'n': 1210},
-            'rule_fire': {'n': 212},
-            'table_rule': {'n': 212, 'obs_los_rule/prone': 3},
-            'gate_fire': {'T-007/prone': 1, 'n': 106},
-            'princess_rule': {'n': 212},
-            'obs_fire': {'n defensive cover': 237, 'n los': 696, 'n offensive cover': 237},
-            'rl_end_state': {'n': 696},
-            'princess_end_state': {'n': 596},
-            'success_prob': {'n': 16781},
-            'end_states': {'n': 72},
-            'to_hit': {'n': 239, 'prone: second arm': 12},
-            'expected_damage': {'T-780 cluster rack': 20, 'n': 84}},
+            'java_los': {'n': 1198},
+            'rule_fire': {'n': 200},
+            'table_rule': {'n': 200},
+            'gate_fire': {'n': 100},
+            'princess_rule': {'n': 200},
+            'obs_fire': {'n defensive cover': 289, 'n los': 758, 'n offensive cover': 289},
+            'rl_end_state': {'n': 758},
+            'princess_end_state': {'n': 587},
+            'success_prob': {'n': 16394},
+            'end_states': {'n': 68},
+            'to_hit': {'n': 245, 'prone: second arm': 25},
+            'expected_damage': {'D-031 reward static damage: cluster rack': 27, 'n': 76}},
  'bf2': {'table_standing': {'n': 1000},
          'los_only': {'n': 1000},
-         'java_los': {'n': 1104},
-         'rule_fire': {'n': 174},
-         'table_rule': {'n': 174, 'obs_los_rule/prone': 6},
-         'gate_fire': {'T-007/prone': 3, 'n': 87},
-         'princess_rule': {'n': 174},
-         'obs_fire': {'n defensive cover': 597,
-                      'n los': 678,
-                      'n offensive cover': 597,
-                      'obs_los_rule/prone: defensive cover': 14,
-                      'obs_los_rule/water: defensive cover': 26},
-         'rl_end_state': {'T-781 ghost: run-MP-1 stand-up heat': 2,
-                          'T-781 ghost: run-MP-1 stand-up type': 2,
-                          'T-781 ghost: stand-up heat': 65,
-                          'n': 678},
-         'princess_end_state': {'T-781 ghost: stand-up heat': 26, 'n': 582},
-         'success_prob': {'T-334 water forgiveness': 47, 'n': 16616},
-         'end_states': {'n': 64},
-         'to_hit': {'n': 325, 'prone: second arm': 23},
-         'expected_damage': {'T-780 cluster rack': 22, 'n': 131}}}
+         'java_los': {'n': 1072},
+         'rule_fire': {'n': 138},
+         'table_rule': {'n': 138, 'obs_los_rule/prone': 8},
+         'gate_fire': {'T-007/prone': 4, 'n': 69},
+         'princess_rule': {'n': 138},
+         'obs_fire': {'n defensive cover': 641,
+                      'n los': 769,
+                      'n offensive cover': 641,
+                      'obs_los_rule/water: defensive cover': 25},
+         'rl_end_state': {'n': 769},
+         'princess_end_state': {'n': 508},
+         'success_prob': {'T-334 water forgiveness': 16, 'n': 15317},
+         'end_states': {'n': 52},
+         'to_hit': {'n': 277, 'prone: second arm': 26},
+         'expected_damage': {'D-031 reward static damage: cluster rack': 25, 'n': 95}}}
 
 # ---------------------------------------------------------------------------
-# City (Downtown): its move list and execution from streets and roofs are being replaced
-# (T-741, branch t741-step-search). Re-recorded by that branch, not diagnosed here.
+# City (Downtown): the RL list from Java's step search (T-741); re-recorded on its merge and
+# since T-880 (Java's deployment facings and initiative roll: other dice).
 # ---------------------------------------------------------------------------
 
 DOWNTOWN: dict = {'table_standing': {'n': 1000},
  'los_only': {'n': 1000},
- 'java_los': {'n': 1205},
- 'rule_fire': {'n': 270},
- 'table_rule': {'n': 270},
- 'gate_fire': {'n': 135},
- 'princess_rule': {'n': 270},
- 'obs_fire': {'n defensive cover': 21, 'n los': 754, 'n offensive cover': 21},
- 'rl_end_state': {'n': 754},
- 'princess_end_state': {'n': 254},
- 'success_prob': {'n': 14317},
- 'end_states': {'n': 92},
- 'to_hit': {'n': 115, 'prone: second arm': 7},
- 'expected_damage': {'T-780 cluster rack': 7, 'n': 49}}
+ 'java_los': {'n': 1161},
+ 'rule_fire': {'n': 226},
+ 'table_rule': {'n': 226},
+ 'gate_fire': {'n': 113},
+ 'princess_rule': {'n': 226},
+ 'obs_fire': {'n defensive cover': 51, 'n los': 529, 'n offensive cover': 51},
+ 'rl_end_state': {'n': 529},
+ 'princess_end_state': {'n': 229},
+ 'success_prob': {'n': 11338},
+ 'end_states': {'n': 84},
+ 'to_hit': {'n': 155, 'prone: second arm': 13},
+ 'expected_damage': {'D-031 reward static damage: cluster rack': 12, 'n': 58}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
 KNOWN_CAUSES = ("T-023 divided line", "obs_los_rule/", "T-007/", "java floor table",
-                "T-781 ghost", "get-up cannot succeed", "T-334 water forgiveness",
-                "prone: second arm", "T-780 ", "summation order")
+                "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
+                "T-008 backward elevation change",
+                "D-031 reward static damage: ", "summation order")
 
 
 def _differences(got: dict) -> dict:
@@ -1028,6 +1040,39 @@ def test_seeded_errors_fail():
         if not [k for k in seeded if k.startswith("other")]:
             missed[name] = (dict(base), dict(seeded))
     assert not missed, missed
+
+
+def test_backward_elevation_change_class():
+    """The ``T-008 backward elevation change`` class of ``success_prob``, on a Downtown state of
+    the exhaustive sweep (a Locust on the street at (10, 12) facing north, backward paths onto
+    the roof of (13, 14) / (13, 15)): those moves carry the step search's roll and are classed;
+    with the RL side's probability on them off by 1 % they are ``other``, so the class is
+    checked per move, not a catch-all."""
+    from megamek_gym.sim.game import Game
+    from tests.sim_validation.corpus import board_for
+    b = board_for(BOARDS["downtown"])
+    g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b,
+             rl_start=(10, 12), opp_starts=(1, 1))
+    g.reset(seed=0)
+    g.rl_unit.place(10, 12, 0)
+    g.rl_unit.facing = 0
+    g.rl_unit.prone = False
+    S = States("downtown", [g], [], DEFAULT)
+    got = pair_success_prob(S)
+    assert got["T-008 backward elevation change"] > 0 and not got["other"], dict(got)
+    with pytest.MonkeyPatch.context() as mp:
+        orig = movement.enumerate_moves
+
+        def f(unit, board, *a, **k):
+            out = orig(unit, board, *a, **k)
+            for m in out:
+                if _backward_level_rolls(unit, board, m):
+                    m["success_probability"] *= 0.99
+            return out
+        mp.setattr(movement, "enumerate_moves", f)
+        seeded = pair_success_prob(S)
+    assert not seeded["T-008 backward elevation change"]
+    assert seeded["other"] == got["T-008 backward elevation change"], (dict(got), dict(seeded))
 
 
 def _literal(d: dict) -> str:

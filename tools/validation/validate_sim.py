@@ -38,7 +38,7 @@ ALL_TESTS = [
     ("los", 1, "Line of sight"),
     ("legal_moves", 1, "Legal move enumeration"),
     ("distances", 1, "Hex distance cross-validation"),
-    ("to_hit_components", 1, "To-hit modifier tables"),
+    ("to_hit_components", 1, "To-hit heat / movement modifiers vs stored Java to-hit descriptions"),
     ("damage", 2, "Damage consistency (armor deltas)"),
     ("heat", 2, "Heat consistency"),
     ("princess_behavior", 2, "Princess AI move selection comparison"),
@@ -255,19 +255,26 @@ def test_distances(trace, verbose: bool) -> bool:
 
 
 def test_to_hit_components(trace, verbose: bool) -> bool:
-    """Tier 1: To-hit modifier table validation."""
-    from tests.sim_validation.test_to_hit import validate_to_hit_components
+    """Tier 1: heat and target-movement to-hit modifiers against Java's to-hit
+    descriptions in the stored firing reports (tests/sim_validation/to_hit_java.py)."""
+    from megamek_gym.sim.firing import target_movement_modifier
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    from tests.sim_validation.to_hit_java import heat_mismatches, scan, tmm_mismatches
 
-    result = validate_to_hit_components()
-    _print_info(f"Checked {result.component_checks} component values")
+    def sim_heat(h):
+        u = Unit(template=UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=99, owner=0)
+        u.heat = h
+        return u.gunnery_modifier
 
-    if result.component_mismatches:
-        _print_fail("to_hit_components", f"{len(result.component_mismatches)} mismatches")
-        for m in result.component_mismatches:
+    cases = scan().cases
+    bad = heat_mismatches(cases, sim_heat) + tmm_mismatches(cases, target_movement_modifier)
+    _print_info(f"Checked {len(cases)} stored Java to-hit descriptions")
+    if bad:
+        _print_fail("to_hit_components", f"{len(bad)} mismatches")
+        for m in bad[:20]:
             _print_info(f"  {m}")
         return False
-
-    _print_pass("to_hit_components", f"{result.component_checks} values correct")
+    _print_pass("to_hit_components", f"{len(cases)} cases match")
     return True
 
 

@@ -35,7 +35,7 @@ def java_path(move):
             sum(1 << i for i, s in enumerate(steps) if s["step_type"] == "BACKWARDS"))
 
 
-def check_probes(probes, megamek_dir, unit, java_only=None):
+def check_probes(probes, megamek_dir, unit):
     """Per probe (a pristine *unit* on a hex with a facing) and Java legal
     ground move:
 
@@ -47,10 +47,7 @@ def check_probes(probes, megamek_dir, unit, java_only=None):
       carries Java's path its success probability is Java's.
 
     Returns (counts, failures). ``diff_path``: variants whose sim path is not
-    Java's (the sim's search order, not the rule). *java_only*: a dict that,
-    when given, takes the Java end states missing from the sim's list,
-    ``{probe (x, y, facing): {(x, y, facing, jump?)}}``, instead of the
-    failure list (the caller compares them with a pin)."""
+    Java's (the sim's search order, not the rule)."""
     from tests.conftest import load_board_for_trace
     from tests.sim_validation.reconstruct import extract_unit_state, reconstruct_unit
 
@@ -76,10 +73,7 @@ def check_probes(probes, megamek_dir, unit, java_only=None):
         for jm in obs["legal_moves"]:
             k = _key(jm)
             if k[:3] + k[5:] not in ends:
-                if java_only is not None:
-                    java_only.setdefault((probe.x, probe.y, probe.facing), set()).add(k[:3] + k[5:])
-                else:
-                    failures.append(f"{where}: Java-only end state {k}")
+                failures.append(f"{where}: Java-only end state {k}")
             if jm.get("jumping"):
                 continue
             n["java_moves"] += 1
@@ -109,72 +103,11 @@ def check_probes(probes, megamek_dir, unit, java_only=None):
     return dict(n), failures
 
 
-#: City (Downtown): Java end states (hex, facing, jump?) missing from the
-#: sim's list, per roof probe (x, y, facing) and verified cause -- path
-#: identity among paths with the same MP and hexes moved under Java's collapse
-#: filter (``tests/sim_validation/roof_paths.py``; ``tests/test_val_downtown.py``
-#: ``ROOF_PATH_IDENTITY`` counts the same residual by (hex, facing) over ground
-#: moves and jumps together, so a ground end state the Jenner can also jump to
-#: is counted here only). Exact, keyed by the other unit's hex (the harness
-#: seats the probed unit on either side from run to run). Trebuchet: 21 in 8
-#: probes / 21 in 9; Jenner: 65 in 9 / 68 in 9.
-DOWNTOWN_ROOF_JAVA_ONLY = {
-    "Trebuchet TBT-5S": {
-        (1, 15): {
-            (2, 1, 3): {"turn": 4},
-            (3, 0, 3): {"turn": 4},
-            (3, 11, 3): {"turn": 1},
-            (4, 12, 3): {"return": 1},
-            (5, 11, 3): {"turn": 1},
-            (6, 11, 3): {"turn": 7},
-            (11, 15, 3): {"turn": 1},
-            (13, 3, 3): {"turn": 2},
-        },
-        (13, 1): {
-            (0, 15, 3): {"turn": 1},
-            (2, 1, 3): {"turn": 4},
-            (3, 0, 3): {"turn": 4},
-            (3, 11, 3): {"turn": 1},
-            (4, 12, 3): {"return": 1},
-            (5, 11, 3): {"turn": 1},
-            (6, 11, 3): {"turn": 7},
-            (11, 15, 3): {"turn": 1},
-            (13, 3, 3): {"turn": 1},
-        },
-    },
-    "Jenner JR7-D": {
-        (1, 15): {
-            (0, 1, 3): {"turn": 2},
-            (0, 11, 3): {"turn": 1},
-            (2, 1, 3): {"turn": 5},
-            (3, 0, 3): {"turn": 3},
-            (3, 11, 3): {"turn": 3},
-            (4, 8, 3): {"turn": 13},
-            (6, 11, 3): {"turn": 29},
-            (12, 4, 3): {"turn": 1},
-            (13, 3, 3): {"turn": 8},
-        },
-        (13, 1): {
-            (0, 1, 3): {"turn": 2},
-            (0, 11, 3): {"turn": 1},
-            (2, 1, 3): {"turn": 5},
-            (3, 0, 3): {"turn": 3},
-            (3, 11, 3): {"turn": 3},
-            (4, 8, 3): {"turn": 13},
-            (6, 11, 3): {"turn": 29},
-            (12, 4, 3): {"turn": 6},
-            (13, 3, 3): {"turn": 6},
-        },
-    },
-}
-
-
 @pytest.mark.validation
 class TestSkidSuccessProbability:
     """City (Downtown) (90 paved-road hexes) and BattleForce 2 (17 and the
     bridge), every hex and facing. Exact: the rule on each of Java's paths,
-    no Java end state missing from the sim's list (on Downtown but for the
-    pinned roof probes, ``DOWNTOWN_ROOF_JAVA_ONLY``), Java's probability where
+    no Java end state missing from the sim's list (roofs included), Java's probability where
     the sim's move carries Java's path. Reported, not asserted: ``diff_path``,
     the variants whose sim path is not Java's (1-10 %: the search's queue
     order, docs/TODO.md T-054 / T-035). Java's lists differ a little from run to run (the other
@@ -182,31 +115,18 @@ class TestSkidSuccessProbability:
     542,353 Java moves over the five fixtures, 74,460 with a skid check."""
 
     @staticmethod
-    def _check(probes, megamek_dir, unit, min_skid_moves, roof_pin=None):
-        java_only = None if roof_pin is None else {}
-        n, failures = check_probes(probes, megamek_dir, unit, java_only)
+    def _check(probes, megamek_dir, unit, min_skid_moves):
+        n, failures = check_probes(probes, megamek_dir, unit)
         print(f"\n{unit} / {probes.config.board}: {n}")
         assert not failures, f"{len(failures)} differences:\n" + "\n".join(failures[:20])
         assert n["probes"] >= 250 and n["java_skid_moves"] >= min_skid_moves, n
         assert n["common"] >= 0.99 * n["java_moves"], n
-        if roof_pin is not None:
-            from tests.conftest import load_board_for_trace
-            from tests.sim_validation.roof_paths import java_only_by_cause, other_unit_hex
-            board = load_board_for_trace(probes, megamek_dir)
-            roof_pin = roof_pin[other_unit_hex(probes)]
-            got = java_only_by_cause(probes, board, unit, by_mode=True)
-            assert got == roof_pin
-            # ... and they are every Java end state check_probes found missing
-            assert {k: len(v) for k, v in java_only.items()} == {
-                k: sum(v.values()) for k, v in roof_pin.items()}
 
     def test_downtown_trebuchet(self, downtown_trebuchet_probes, megamek_dir):
-        self._check(downtown_trebuchet_probes, megamek_dir, "Trebuchet TBT-5S", 9000,
-                    DOWNTOWN_ROOF_JAVA_ONLY["Trebuchet TBT-5S"])
+        self._check(downtown_trebuchet_probes, megamek_dir, "Trebuchet TBT-5S", 9000)
 
     def test_downtown_jenner(self, downtown_jenner_probes, megamek_dir):
-        self._check(downtown_jenner_probes, megamek_dir, "Jenner JR7-D", 20000,
-                    DOWNTOWN_ROOF_JAVA_ONLY["Jenner JR7-D"])
+        self._check(downtown_jenner_probes, megamek_dir, "Jenner JR7-D", 20000)
 
     def test_bf2_trebuchet(self, bf2_trebuchet_probes, megamek_dir):
         self._check(bf2_trebuchet_probes, megamek_dir, "Trebuchet TBT-5S", 3000)

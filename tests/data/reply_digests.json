@@ -1,52 +1,52 @@
 {
  "battleforce": {
-  "decisions": 76,
-  "digest": "b0e2fd494ca40263f0872d307e61d18215719f959567248362d984b8b87271a1",
-  "predicted": 37
+  "decisions": 82,
+  "digest": "d6e4b3fdb34bc6b74ce29b8754a6942215022e162818d24ff992b8e3c27002c6",
+  "predicted": 45
  },
  "battleforce-sprint": {
-  "decisions": 96,
-  "digest": "6f71ff62bde24f584e173bdd6792a9829375be58b0452321a27ec4fb2bed32b3",
-  "predicted": 50
- },
- "desert": {
-  "decisions": 104,
-  "digest": "d15d79ac283b7a7151d02efc1e85c1f84c2b8765dbc58cf9f2c4881b9e90a018",
-  "predicted": 53
- },
- "desert-sprint": {
-  "decisions": 80,
-  "digest": "407df2b2215f4f59ec3378048a3c89033d8614d4447bedb2a85f716ee1e9d2a1",
+  "decisions": 82,
+  "digest": "9563a10be418c374fda58fc46a957644a9f08430045a2d71547a227439a414bb",
   "predicted": 41
  },
+ "desert": {
+  "decisions": 91,
+  "digest": "aa5dfcd99c2b92b30f0b03e002c3fafe6e34dac7f07557c3c84a14efd65bf221",
+  "predicted": 54
+ },
+ "desert-sprint": {
+  "decisions": 102,
+  "digest": "a741273db150efc28ccd043041707ed954e10579f50c0879e2476447351eae75",
+  "predicted": 59
+ },
  "downtown": {
-  "decisions": 105,
-  "digest": "70c5b2f60b5771000c5ac1cc8b5ad9e11fe627d28b0d5801355d5d3a940fca71",
-  "predicted": 49
- },
- "downtown-sprint": {
-  "decisions": 94,
-  "digest": "044844db6ed5bf18522b84d6a2f8b28a73a5049c8ec293deedb35cafbef29bf2",
-  "predicted": 40
- },
- "ghost-battleforce": {
-  "decisions": 74,
-  "digest": "891be7e8724c1922be2491fec0483e5524846d8f2955b7c9663be196d4cbbfb5",
-  "predicted": 45
- },
- "jenner-desert": {
-  "decisions": 83,
-  "digest": "a37dc6bb58afe3e08f4b46cf91250b023734fa78cdcdd61a6de0dbd271a2f012",
+  "decisions": 92,
+  "digest": "dc88050180b27e8bf983139a3a3401b3eaf222e6fe18d9cffb82acf3c39952cf",
   "predicted": 46
  },
- "woodland": {
+ "downtown-sprint": {
   "decisions": 77,
-  "digest": "01938630993a0af240d7df9fb9a2b6392bc70a8a974a0031f01694d12665d4d4",
-  "predicted": 44
+  "digest": "8726466b843efd32dfc3ac8f7805d2d86f6a7407d80eeadb3246a37d3786bf5d",
+  "predicted": 37
+ },
+ "ghost-battleforce": {
+  "decisions": 71,
+  "digest": "3d63a96b28875ade093bcfffe6d816721e8117dd1230dffd5fc18123cc7b2bae",
+  "predicted": 33
+ },
+ "jenner-desert": {
+  "decisions": 70,
+  "digest": "b1055cfef2ec4c6a37037eafc05d6e58a62fd410d0c018f1e9808402faacc3dc",
+  "predicted": 43
+ },
+ "woodland": {
+  "decisions": 89,
+  "digest": "feb625cd8341298e364eb3937d210b7a6a7e81539abf63051ec685584c495cb5",
+  "predicted": 45
  },
  "woodland-sprint": {
-  "decisions": 80,
-  "digest": "8d12f3a2b334ef1f7a2d9ea7dcdeefc8bb915064ba584da22e9352185602f9d7",
-  "predicted": 45
+  "decisions": 86,
+  "digest": "04b552155b7056f4ead4c9e69225e56afbc8745a61181507a74ad2d0b6779deb",
+  "predicted": 50
  }
 }

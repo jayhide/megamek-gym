@@ -76,55 +76,54 @@ def _mechanisms(with_buildings: bool):
 # success-probability difference of the fixture is on such a path,
 # test_probability_differences_are_rubble_rolls). M-rubble: units standing on
 # rubble -- the same roll, and sim-only variants Java refuses as a building
-# collapse (TODO.md T-234). M-building-rubble: sim-only variants through a hex
+# collapse (TODO.md T-234); 66 of them in topup/downtown_preta_preta_s1_4 obs 5
+# since T-741: a building hex at CF 0 that still stands (5, 4), which Java's
+# collapse filter drops every path through and the sim's step search reads as
+# no building (TODO.md T-763). M-building-rubble: sim-only variants through a hex
 # that is rubble in Java, which Java's rubble roll takes under the fall
 # tolerance (8 in topup/downtown_treb_treb_s0_0 obs 24, 1 in
-# downtown_preta_preta_s1_1 obs 22; T-009). M-superset: 1, unverified.
-WITH = {"M-prob": 409, "M-rubble": 265, "M-path": 64, "M-variant": 16, "M-building-rubble": 9,
-        "M-superset": 1}
+# downtown_preta_preta_s1_1 obs 22; T-009). Before T-741 (Java's step search
+# for every start): M-prob 409, M-rubble 265, M-path 64, M-variant 16,
+# M-superset 1, 33 states variant-exact.
+WITH = {'M-prob': 371, 'M-rubble': 321, 'M-building-rubble': 9, 'M-path': 6, 'M-variant': 4}
 WITH_STATES = {
-"move:topup/downtown_hbk_hbk_s0_3.json.gz:16": {"M-prob": 15},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:18": {"M-prob": 13},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:19": {"M-prob": 4},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:20": {"M-rubble": 1},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:25": {"M-path": 2, "M-rubble": 1},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:27": {"M-prob": 8},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:29": {"M-path": 3, "M-rubble": 1},
-    "move:topup/downtown_hbk_hbk_s0_3.json.gz:30": {"M-path": 2, "M-rubble": 1},
-    "move:topup/downtown_preta_hbk_s2_0.json.gz:12": {"M-rubble": 1},
-    "move:topup/downtown_preta_hbk_s2_0.json.gz:6": {"M-path": 3, "M-rubble": 2},
-    "move:topup/downtown_preta_hbk_s2_0.json.gz:8": {"M-prob": 1},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:21": {"M-path": 1, "M-prob": 34},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:23": {"M-prob": 42, "M-variant": 3},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:25": {"M-path": 1, "M-prob": 53},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:31": {"M-path": 8, "M-prob": 16},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:34": {"M-path": 10, "M-prob": 30},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:35": {"M-rubble": 82},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:36": {"M-variant": 1},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:37": {"M-path": 2, "M-rubble": 141},
-    "move:topup/downtown_preta_preta_s0_3.json.gz:38": {"M-prob": 26},
-    "move:topup/downtown_preta_preta_s1_1.json.gz:19": {"M-rubble": 4},
-    "move:topup/downtown_preta_preta_s1_1.json.gz:21": {"M-path": 10, "M-prob": 41, "M-variant": 2},
-    "move:topup/downtown_preta_preta_s1_1.json.gz:22": {"M-building-rubble": 1, "M-path": 1, "M-prob": 11},
-    "move:topup/downtown_preta_preta_s1_1.json.gz:23": {"M-prob": 14},
-    "move:topup/downtown_preta_preta_s1_4.json.gz:5": {"M-path": 5, "M-rubble": 1},
-    "move:topup/downtown_treb_treb_s0_0.json.gz:24": {"M-building-rubble": 8, "M-path": 1, "M-prob": 10, "M-superset": 1, "M-variant": 6},
-    "move:topup/downtown_treb_treb_s0_0.json.gz:25": {"M-prob": 51, "M-variant": 2},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:26": {"M-prob": 18},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:28": {"M-prob": 22, "M-variant": 2},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:29": {"M-path": 5, "M-rubble": 6},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:31": {"M-path": 5, "M-rubble": 14},
-    "move:topup/downtown_treb_treb_s0_2.json.gz:34": {"M-path": 5, "M-rubble": 10},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:16': {'M-prob': 15},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:18': {'M-prob': 13},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:19': {'M-prob': 4},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:20': {'M-rubble': 1},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:25': {'M-rubble': 1},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:27': {'M-prob': 8},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:29': {'M-rubble': 1},
+    'move:topup/downtown_hbk_hbk_s0_3.json.gz:30': {'M-rubble': 1},
+    'move:topup/downtown_preta_hbk_s2_0.json.gz:8': {'M-prob': 1},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:21': {'M-prob': 34},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:23': {'M-prob': 42},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:25': {'M-prob': 42},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:31': {'M-prob': 4},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:34': {'M-prob': 27},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:35': {'M-rubble': 82},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:37': {'M-rubble': 141},
+    'move:topup/downtown_preta_preta_s0_3.json.gz:38': {'M-prob': 24},
+    'move:topup/downtown_preta_preta_s1_1.json.gz:21': {'M-prob': 31},
+    'move:topup/downtown_preta_preta_s1_1.json.gz:22': {'M-building-rubble': 1, 'M-prob': 11},
+    'move:topup/downtown_preta_preta_s1_1.json.gz:23': {'M-prob': 14},
+    'move:topup/downtown_preta_preta_s1_4.json.gz:5': {'M-path': 6, 'M-rubble': 67},
+    'move:topup/downtown_treb_treb_s0_0.json.gz:24': {'M-building-rubble': 8, 'M-prob': 10, 'M-variant': 4},
+    'move:topup/downtown_treb_treb_s0_0.json.gz:25': {'M-prob': 51},
+    'move:topup/downtown_treb_treb_s0_2.json.gz:26': {'M-prob': 18},
+    'move:topup/downtown_treb_treb_s0_2.json.gz:28': {'M-prob': 22},
+    'move:topup/downtown_treb_treb_s0_2.json.gz:29': {'M-rubble': 4},
+    'move:topup/downtown_treb_treb_s0_2.json.gz:31': {'M-rubble': 13},
+    'move:topup/downtown_treb_treb_s0_2.json.gz:34': {'M-rubble': 10},
 }
-WITH_COUNTS = {"compared": 42, "variant-exact both ways": 33, "unit inside": 7,
-               "unit inside, variant-exact": 7}
+WITH_COUNTS = {'compared': 42, 'variant-exact both ways': 39, 'unit inside': 7, 'unit inside, variant-exact': 7}
 # The control: the same states on the board file (the comparator before
 # T-016): units on rubble then read as inside a building.
-WITHOUT = {"M-inside": 2407, "M-building": 345, "M-path": 52, "M-prob": 42, "M-variant": 127,
-           "M-superset": 1}
+# (M-path 52, M-prob 42, M-variant 127, M-superset 1 before T-741)
+WITHOUT = {'M-inside': 2407, 'M-path': 31, 'M-building': 345, 'M-variant': 108, 'M-prob': 29}
 # test_probability_differences_are_rubble_rolls: shared variants (same path)
 # whose success probability differs
-PROB_DIFFS = 602
+PROB_DIFFS = 624      # 602 before T-741 (more shared variants)
 WITHOUT_COUNTS = {"compared": 42, "variant-exact both ways": 0, "unit inside": 22,
                   "unit inside, variant-exact": 0}
 

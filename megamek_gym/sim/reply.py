@@ -55,10 +55,12 @@ from megamek_gym.sim.obs_los import move_ends_prone
 from megamek_gym.sim.princess import (
     _hex_direction, _order_keys, _sum_weapon_damage, select_move,
 )
+from megamek_gym.sim.princess_hold import expected_cluster_hits
 from megamek_gym.sim.princess_longrange import ranked_list
 from megamek_gym.sim.princess_paths import RoundPaths, max_weapon_range
 from megamek_gym.sim.princess_physical import obs_with_elevation
 from megamek_gym.sim.elevation import move_end_elevation
+from megamek_gym.sim.game_movement import _stand_movement_type, move_stays_down
 
 REPLY_CHANNELS = 4  # dist / LOS / expected damage to RL / expected damage to enemy
 DAMAGE_SCALE = 20.0
@@ -80,9 +82,24 @@ class Reply:
                 self.exp_to_rl / DAMAGE_SCALE, self.exp_to_opp / DAMAGE_SCALE)
 
 
+def damage_on_hit(w, dist: int) -> float:
+    """Expected damage of weapon ``w`` when it hits at ``dist``: a cluster rack's
+    expected missiles on an unmodified 2d6 cluster roll (``unit.CLUSTER_HITS``, as
+    ``princess_hold.expected_cluster_hits``) x its damage per missile; any other
+    weapon its damage at range (``weapon_damage_at_range``: the variable-damage
+    Snub-Nose PPC by bracket).  The target's anti-missile system (-4 to the
+    cluster roll of one attack a phase, ``firing.assign_ams``) is left out: which
+    attack it meets depends on which hit, and the sim has no rule for that
+    expectation (T-780)."""
+    if w.is_cluster:
+        return expected_cluster_hits(w.cluster_size) * weapon_damage_at_range(w, dist)
+    return weapon_damage_at_range(w, dist)
+
+
 def expected_damage(attacker, target, board, los_table) -> float:
     """Expected damage from ``attacker`` to ``target`` this firing phase:
-    the heat-constrained weapon set × P(hit) × damage at range."""
+    the heat-constrained weapon set × P(hit) × expected damage on a hit
+    (``damage_on_hit``)."""
     idxs = select_weapons_under_heat(attacker, target, board, los_table)
     if not idxs:
         return 0.0
@@ -93,13 +110,19 @@ def expected_damage(attacker, target, board, los_table) -> float:
         tn = compute_to_hit(attacker, target, w, board, los_table)
         if tn is None:
             continue
-        total += hit_probability(tn) * weapon_damage_at_range(w, dist)
+        total += hit_probability(tn) * damage_on_hit(w, dist)
     return total
 
 
 def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
     """A shallow copy of ``unit`` standing at (x, y, facing) with the movement
-    state ``move`` would leave (for TMM / attacker movement modifiers).
+    state ``move`` would leave (for TMM / attacker movement modifiers, and the
+    movement heat its fire plan is held to), as the game plays the move when
+    every roll passes: a prone unit's move that spends MP and does not keep it
+    down (``game_movement.move_stays_down``) stands up first, one attempt
+    (+1 heat, ``Unit.standup_attempts``; MovePathHandler.java:3133), and a
+    walk / run get-up takes the stand-up's type (``_stand_movement_type``: a
+    mek with run MP 1 stands as a run, MoveStep.java:2717-2721) (T-781).
     Only scalar attributes are written, so the copy never mutates the live
     unit's lists."""
     g = copy.copy(unit)
@@ -125,6 +148,10 @@ def _ghost(unit, x: int, y: int, facing: int, move: dict | None):
         g.movement_type = "walk"
     else:
         g.movement_type = "run"
+    if unit.prone and mp > 0 and not move_stays_down(unit, move):
+        g.standup_attempts = unit.standup_attempts + 1
+        if g.movement_type in ("walk", "run"):
+            g.movement_type = _stand_movement_type(unit, mp)
     return g
 
 
@@ -216,7 +243,8 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
     # the ghost variant guesses her movement state from her legal moves, as
     # the predicted-reply block does (pred_reply.enemy_legal_moves)
     by_hex = cheapest_moves_by_hex(
-        enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint)
+        enumerate_moves(opp, board, None, allow_sprint=game.allow_sprint,
+                        step_search=False)     # T-760
     ) if (ghost and predict) else {}
 
     out: dict[tuple[int, int], Reply] = {}

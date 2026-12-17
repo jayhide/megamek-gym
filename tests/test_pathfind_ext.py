@@ -490,10 +490,12 @@ def test_a_build_from_other_sources_is_not_used(monkeypatch):
 
 
 def test_the_fingerprint_covers_the_mirrored_python(tmp_path):
-    """A change to movement.py or board.py (not only _pathfind.c) makes a build stale."""
+    """A change to movement.py, board.py or inside.py (whose search and choice
+    ``step_search`` / ``choose_paths`` mirror, T-772), not only _pathfind.c,
+    makes a build stale."""
     from megamek_gym.sim.pathfind_source import MIRRORED_SOURCES, source_fingerprint
     sim = Path(mv.__file__).parent
-    assert set(MIRRORED_SOURCES) == {"_pathfind.c", "movement.py", "board.py"}
+    assert set(MIRRORED_SOURCES) == {"_pathfind.c", "movement.py", "board.py", "inside.py"}
     for name in MIRRORED_SOURCES:
         shutil.copy(sim / name, tmp_path / name)
     assert source_fingerprint(tmp_path) == source_fingerprint(sim)
@@ -761,7 +763,8 @@ def _tree_with_builder(tmp_path, name):
 
 
 def test_a_rebuild_after_editing_mirrored_python_takes(pathfind_builder, tmp_path):
-    """The reviewer's case: build, edit only movement.py (or board.py), rebuild
+    """The reviewer's case: build, edit only movement.py (or board.py, or
+    inside.py), rebuild
     into the same directory. setuptools alone skipped that build (the .so newer
     than _pathfind.c) and left the stale module; the rebuild must take, and the
     tree must run the compiled form."""
@@ -783,7 +786,7 @@ def test_a_rebuild_after_editing_mirrored_python_takes(pathfind_builder, tmp_pat
 
     assert build().returncode == 0
     assert status()["form"] == "compiled"
-    for name in ("movement.py", "board.py"):
+    for name in ("movement.py", "board.py", "inside.py"):
         f = t / "megamek_gym" / "sim" / name
         f.write_text(f.read_text() + "\n# edited after the build\n")
         assert status()["form"] == "python"                 # stale until rebuilt
