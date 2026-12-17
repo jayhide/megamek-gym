@@ -35,6 +35,9 @@ def sub(fn, old, new, count=1):
 
 
 # --- first round (the audit) ---
+# to-hit: a prone target adjacent -1 instead of -2
+sub("firing.py", "tn -= 2  # Easier to hit prone target adjacent",
+    "tn -= (1 if MUT == 'tohit_prone' else 2)  # Easier to hit prone target adjacent")
 # to-hit: TMM bracket 5-6 -> 6 hexes gives +3
 sub("firing.py", "    elif hexes_moved <= 6:\n        tmm = 2",
     "    elif hexes_moved <= (5 if MUT == 'tohit_tmm' else 6):\n        tmm = 2")

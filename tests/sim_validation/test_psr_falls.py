@@ -4,6 +4,15 @@ Validates that prone transitions, fall triggers, stand-up conditions, and
 movement point reductions from crit damage are consistent with BattleTech
 rules. Uses deterministic state injection (gyro_hits, hip actuator damage)
 for guaranteed outcomes rather than relying on stochastic dice rolls.
+
+Harness check (T-931): the functions here compare Java's observations and roll
+log with each other and with rules typed in the test, so a sim error cannot
+fail them (``validate_no_elevation_psr`` excepted: it calls the sim's
+``enumerate_moves``). The sim's PSR target numbers, falls (side, facing,
+damage) and stand-ups are compared with Java on Java's dice by the stored
+replays (``test_continued_turn``, ``test_breach_replay``,
+``test_buildings_fire`` duels) and the fire / physical exchange duels (seeded:
+the fall side table mirrored, the 20-damage PSR from 22: both caught there).
 """
 
 from __future__ import annotations

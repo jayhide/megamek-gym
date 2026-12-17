@@ -4,6 +4,14 @@ Validates that crit-related state transitions in Java observations are
 internally consistent (monotonicity, side effects, MP correlation).
 Since crits are stochastic, we can't compare exact outcomes — only
 check that the rules hold.
+
+Harness check (T-931): Java against Java, so a sim error cannot fail it. The
+sim's critical rolls, slot choice and side effects are compared with Java on
+Java's dice by the stored replays (``test_breach_replay``,
+``test_physical_replay_games``, ``test_crit_slot_stream``, the exchange duels);
+a through-armor critical in a location destroyed earlier in the phase has no
+Java case there (seeded ``crit_tac_carry``: only the sim's own unit test
+``test_damage_resolution`` fails; T-935).
 """
 
 from __future__ import annotations
