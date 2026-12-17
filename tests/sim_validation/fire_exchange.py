@@ -932,7 +932,8 @@ def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
 
     One rule depends on the other shots of the plan and is not in the
     telemetry (each weapon evaluated alone): a prone biped fires from one arm
-    only, so an arm weapon declared after a weapon of the other arm is
+    only, so an arm weapon declared after any weapon of the other arm (that
+    one possible or not) is
     impossible when the server resolves it (Compute.getProneMods,
     Compute.java:2449-2464, ``isFiringFromArmAlready`` 2491-2511, over the
     actions in the order sent) and is never fired; it is left out of Java's
@@ -943,16 +944,19 @@ def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
     tel = {w["weapon_index"]: w for w in fr.get("rl_weapons") or []}
     prone = bool((fr.get("rl_entity") or {}).get("prone"))
     arms = {int(Location.RA), int(Location.LA)}
-    armed: set[int] = set()     # arms already fired from, in plan order
+    armed: set[int] = set()     # arms declared from so far, in plan order
     out = []
     for w in plan["weapons"]:
         loc = int(w["location"])
         if prone and loc in arms:
-            if armed - {loc}:
+            blocked = bool(armed - {loc})
+            # every earlier declared attack counts, fired or not (T-934: the
+            # first arm's weapons after the other arm's are impossible too)
+            armed.add(loc)
+            if blocked:
                 if impossible is not None:
                     impossible.append((w["weapon_name"], loc))
                 continue
-            armed.add(loc)
         t = tel.get(w["weapon_index"])
         if t is None or t.get("impossible") or t.get("to_hit_value") is None:
             errors.append(f"{where}: Java declared {w['weapon_name']} (index "
