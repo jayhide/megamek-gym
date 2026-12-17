@@ -175,16 +175,22 @@ class TestProneJump:
     def test_no_jump_without_the_get_up_mp(self):
         """Control, sim-only: the get-up step's MP left out of the jump (the
         jump reaches its whole jump MP) -- states get moves Java does not offer."""
-        real = movement._enumerate_jump_moves
+        from megamek_gym.sim import inside
+        real, real_inside = movement._enumerate_jump_moves, inside.jump_moves
 
         def no_cost(st):
-            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None):
-                return real(unit, board, enemy_xy=enemy_xy, stand_cost=0, occupant=occupant)
-            movement._enumerate_jump_moves = fn
+            # (on a board with buildings the jumps are ``inside.jump_moves``', T-741)
+            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None, **kw):
+                return real(unit, board, enemy_xy=enemy_xy, stand_cost=0, occupant=occupant, **kw)
+
+            def fn_inside(unit, board, enemy_xy=None, stand_cost=0, occupant=None, **kw):
+                return real_inside(unit, board, enemy_xy=enemy_xy, stand_cost=0,
+                                   occupant=occupant, **kw)
+            movement._enumerate_jump_moves, inside.jump_moves = fn, fn_inside
             try:
                 return _sim_moves(st)
             finally:
-                movement._enumerate_jump_moves = real
+                movement._enumerate_jump_moves, inside.jump_moves = real, real_inside
         diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], no_cost)
         assert sum(bool(sim_only) for sim_only, _ in diff.values()) == 97
 
@@ -192,17 +198,23 @@ class TestProneJump:
         """Control, Java-only: no jump for a prone unit (the rule before
         2026-11-29) -- every state Java offers a jump in misses moves, and no
         state gains one."""
-        real = movement._enumerate_jump_moves
+        from megamek_gym.sim import inside
+        real, real_inside = movement._enumerate_jump_moves, inside.jump_moves
 
         def old_rule(st):
-            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None):
+            # (on a board with buildings the jumps are ``inside.jump_moves``', T-741)
+            def fn(unit, board, enemy_xy=None, stand_cost=0, occupant=None, **kw):
                 return [] if unit.prone else real(unit, board, enemy_xy=enemy_xy,
-                                                  occupant=occupant)
-            movement._enumerate_jump_moves = fn
+                                                  occupant=occupant, **kw)
+
+            def fn_inside(unit, board, enemy_xy=None, stand_cost=0, occupant=None, **kw):
+                return [] if unit.prone else real_inside(unit, board, enemy_xy=enemy_xy,
+                                                         occupant=occupant, **kw)
+            movement._enumerate_jump_moves, inside.jump_moves = fn, fn_inside
             try:
                 return _sim_moves(st)
             finally:
-                movement._enumerate_jump_moves = real
+                movement._enumerate_jump_moves, inside.jump_moves = real, real_inside
         diff = _jump_diff([st for st in _fixture()["prone_jump"] if st["jumps"]], old_rule)
         assert sum(bool(java_only) for _, java_only in diff.values()) == 97
         assert all(not sim_only for sim_only, _ in diff.values())
@@ -670,16 +682,20 @@ def _old_collapse_rule(st):
 #: a building topping level 2): Java-only -150 and sim-only +5, both in two
 #: decisions of topup/downtown_locust_locust_s1_5 (the +5: variants Java drops for
 #: building_collapse on the one path it keeps -- the path a move carries).
-STRUCTURE_LEFT = {"on-deck": (85, 50, 20), "on-roof": (471, 534, 443)}       # of 99 / 574 states
+#: On a roof (471, 534, 443) before Java's step search for every start on a
+#: board with buildings (T-741): every roof decision is exact since.
+STRUCTURE_LEFT = {"on-deck": (85, 50, 20), "on-roof": (574, 0, 0)}       # of 99 / 574 states
 #: test_list_filter_is_the_rule_per_move: moves judged, dropped, and lists no move of
 #: which can be dropped (returned as they are)
 #: (2603414, 961711, 305) before the deck-to-water steps and runs into water after a
 #: turn were no longer enumerated (2026-12-01; (2598829, 960208, 305) on batch-1201) and
 #: before the level-aware stacking check (B2 review L2; (2601896, 962097, 305) on
-#: buildings-b4): the moves that reach the filter changed with both
-LIST_FILTER_COUNTS = (3023165, 718129, 641)
-#: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2
-STRUCTURE_OLD_SIM_ONLY = {"on-deck": 14786, "on-roof": 11808}
+#: buildings-b4): the moves that reach the filter changed with both; (3023165, 718129,
+#: 641) before T-741 (Java's step search searches the weak buildings the filter drops)
+LIST_FILTER_COUNTS = (3509546, 1267551, 641)
+#: on-deck 27787 until 2026-12-01 (deck-to-water); on-roof 16526 before B2 review L2,
+#: 11808 before T-741
+STRUCTURE_OLD_SIM_ONLY = {"on-deck": 14786, "on-roof": 10025}
 
 
 class TestStructureMass:
@@ -742,9 +758,9 @@ class TestStructureMass:
         assert len(states) == 80
         base = _ground_diff(states)
         seeded = _ground_diff(states, always)
-        # (sim-only, Java-only) ground (hex, facing) on the 80 states: as the list is,
-        # and with the start hex checked for every move
-        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (125, 65)
+        # (sim-only, Java-only) ground (hex, facing) on the 80 states: as the list is
+        # ((125, 65) before T-741), and with the start hex checked for every move
+        assert (sum(d[0] for d in base.values()), sum(d[1] for d in base.values())) == (0, 0)
         assert (sum(d[0] for d in seeded.values()), sum(d[1] for d in seeded.values())) == (0, 1240)
 
     def test_list_filter_is_the_rule_per_move(self):

@@ -674,3 +674,22 @@ def compute_firing_damage_from_roll_log(
             total += dmg
 
     return total
+
+
+def as_rl_list_move(move: dict, unit: Unit, board) -> dict:
+    """A stored Java RL move as the sim's RL list carries it: since T-741 a
+    ground move from a street or roof start on a board with buildings carries
+    the elevation of each hex step (``inside.rl_moves``), and the sim plays it
+    along them (``game_movement._execute_move_steps``: the basement rolls,
+    walls, roof collapse checks of the path); the elevations are the ones
+    Java compiles the path to (``inside.path_elevations``, the searches'
+    elevations: tests/test_buildings_inside.py). A move from inside a building,
+    a jump, an empty path or a board without buildings is returned as is."""
+    from megamek_gym.sim.elevation import in_building, unit_elevation
+    from megamek_gym.sim.inside import path_elevations
+    move = dict(move, path=tuple(map(tuple, move.get("path", ()))))
+    if (board.has_any_building and move["path"] and not move.get("is_jump")
+            and move.get("elevations") is None and not in_building(unit, board)):
+        move["elevations"] = path_elevations(board, unit.x, unit.y,
+                                             unit_elevation(unit, board), move["path"])
+    return move

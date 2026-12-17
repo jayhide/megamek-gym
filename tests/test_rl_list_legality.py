@@ -99,11 +99,17 @@ ANOTHER_PATH = "judged end state still offered but on another path"
 # offered; only the carried path (and its probability) changed: it is the 1 of
 # ANOTHER_PATH on Downtown. Re-judging that path with Java's path judge
 # (path_legality.py, megamek rl-path-judge) is left for buildings step B8.
+#
+# t741-step-search (2026-12-16): Downtown legal 1447 -> 3, ANOTHER_PATH 1 -> 0.
+# The RL list on a board with buildings is Java's step search for every start
+# (inside.rl_moves, T-741): 1,445 of the judged moves -- legal paths Java's
+# one-path-per-node search does not keep -- are no longer offered, as in Java's
+# list, and the one carried on another path is gone with them.
 PINNED = {
     ("M-superset", "BattleForce 2", "legal"): 8658,
-    ("M-superset", "City (Downtown)", "legal"): 1447,
+    ("M-superset", "City (Downtown)", "legal"): 3,
     ("M-superset", "BattleForce 2", ANOTHER_PATH): 164,
-    ("M-superset", "City (Downtown)", ANOTHER_PATH): 1,
+    ("M-superset", "City (Downtown)", ANOTHER_PATH): 0,
     ("M-bridge-entry", "BattleForce 2", ANOTHER_PATH): 46,
     ("M-superset", "BattleForce 2", RUN_INTO_WATER): 0,
     ("M-superset", "City (Downtown)", RUN_INTO_WATER): 0,
@@ -187,12 +193,12 @@ def test_judged_moves_against_java():
     assert not bad, bad[:5]
     assert dict(counts) == {k: n for k, n in PINNED.items() if n}
     # The judged moves the sim carries on another path skip the probability
-    # check above (164 + 1 + 46; 176 + 63 + 46 with the searches entering weak
-    # buildings, branch t234-rubble-collapse, TODO.md T-234): pinned as one
-    # figure too, so a growth of the unchecked share shows.
+    # check above (164 + 46; 164 + 1 + 46 before T-741; 176 + 63 + 46 with the
+    # searches entering weak buildings, branch t234-rubble-collapse, TODO.md
+    # T-234): pinned as one figure too, so a growth of the unchecked share shows.
     unchecked = sum(n for (_m, _b, verdict), n in counts.items()
                     if verdict.startswith(ANOTHER_PATH))
-    assert unchecked == 211, unchecked
+    assert unchecked == 210, unchecked
 
 
 def test_illegal_moves_have_no_legal_path_to_their_end_state():
@@ -212,9 +218,12 @@ def test_illegal_moves_have_no_legal_path_to_their_end_state():
 def test_seeded_errors_are_caught():
     states = _fixture()["states"]
     sims = _all_sim_moves()
-    k = next(i for i, st in enumerate(states) if any(e["legal"] for e in st["judged"]))
+    # (a judged legal move the sim offers on its judged path)
+    k = next(i for i, st in enumerate(states) if any(
+        e["legal"] and tuple(e["v"]) + (tuple(e["path"]), e["bm"]) in sims[i] for e in st["judged"]))
     wrong = copy.deepcopy(states[k])
-    e = next(e for e in wrong["judged"] if e["legal"])
+    e = next(e for e in wrong["judged"]
+             if e["legal"] and tuple(e["v"]) + (tuple(e["path"]), e["bm"]) in sims[k])
     e["java"][2] = e["java"][2] / 2 + 0.01            # another probability
     _, bad = compare([wrong], [sims[k]])
     assert bad

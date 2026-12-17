@@ -8,11 +8,12 @@
   is free (``Compute.isEnemyIn``), so sprints pass and end there; under a
   height-1 roof the hex is refused. Seeded-error control: the roof rule
   (``blocked_ok=None``) loses those sprints.
-* A unit inside a building gets no sprint tier (pinned): its moves come from
-  ``inside.rl_moves``, a search to run MP. Java's RL list
-  (``RLBotClient.addSprintPaths``) does offer one there (the same
-  ``LongestPathFinder`` search to sprint MP from wherever the unit stands);
-  docs/TODO.md T-048, "Sprint from inside a building".
+* A unit on a board with buildings -- inside one too -- gets its sprint
+  tier from ``inside.rl_moves`` (T-048 with T-741): Java's RL list
+  (``RLBotClient.addSprintPaths``, RLBotClient.java:1918-1948) searches again
+  to sprint MP from wherever the unit stands and keeps per end state the best
+  ``MOVE_SPRINT`` path that moves more hexes than the forward pass's walk and
+  run there.
 """
 from megamek_gym.sim import movement
 from megamek_gym.sim.elevation import in_building
@@ -67,11 +68,30 @@ class TestSprintSearchAgainstAnEnemyInside:
         assert any(k[:2] == _ENEMY for k in fixed) and not any(k[:2] == _ENEMY for k in roof)
 
 
-def test_no_sprint_tier_inside_a_building():
-    """Pinned, not Java: Java's list has a sprint tier for a unit inside a
-    building; the sim's ``inside.rl_moves`` has none."""
+def test_sprint_tier_inside_a_building():
+    """Java's list has a sprint tier for a unit inside a building
+    (``addSprintPaths``): past run MP, within sprint MP, each carrying its
+    steps' elevations, and each one moving more hexes than every walk or run
+    of the forward pass to its end state. Without sprinting, none."""
+    from megamek_gym.sim import inside
     g, b, me, you = _setup(2)
     assert in_building(me, b)
     moves = enumerate_moves(me, b, [you], allow_sprint=True)
-    assert moves and not _sprints(moves)
-    assert max(m["mp_used"] for m in moves if not m.get("is_jump")) <= me.run_mp
+    sprints = _sprints(moves)
+    assert sprints
+    assert all(me.run_mp < m["mp_used"] <= me.sprint_mp and m["elevations"]
+               and m["bfs_pass"] == "forward" for m in sprints)
+    fwd = {}
+    for m in inside.rl_moves(me, b, [you]):
+        if m.get("bfs_pass") == "forward":
+            k = (m["dest_x"], m["dest_y"], m["facing"])
+            fwd[k] = max(fwd.get(k, -1), m["hexes_moved"])
+    assert all(m["hexes_moved"] > fwd.get((m["dest_x"], m["dest_y"], m["facing"]), -1)
+               for m in sprints)
+    assert not _sprints(enumerate_moves(me, b, [you], allow_sprint=False))
+    # the walk / run tiers are the list without sprinting
+    plain = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"])
+             for m in enumerate_moves(me, b, [you])}
+    assert {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"], m["hexes_moved"])
+            for m in moves if not m.get("is_sprint")} == plain
+
