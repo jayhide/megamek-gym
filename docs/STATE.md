@@ -11,7 +11,7 @@ Last updated: 2026-12-17.
 
 ## Prepared, not dispatched
 
-- Nothing. D-028 (known reply, new Princess) drained 2026-12-17 09:29 UTC: no cell hurts, none reaches the gain bar; close-out on branch `d028-closeout`. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
+- Nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -27,12 +27,12 @@ Last updated: 2026-12-17.
 ## In flight and held branches
 
 - `recollect-p6` merged 2026-12-16: 21 Downtown starts on the default strip are left out (was 12), where Java's Princess parks in two thirds of at least 3 games. Nine more Java games settle three corner starts (T-750).
-- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` merged: crit slots and to-hit checked against stored Java, TMM at 18+ hexes fixed. `t098-self-consistency` merged; `t780-reply-damage` merged (reply planes price the whole rack), on the box since D-030. `recollect-parity` (`d7fcda0`, held until the table is recorded): 31 of 33 groups agree with the new Java; the other two close once auto-wake is off on the Java side (`t361-auto-wake-off`, `52176fd`, held with it). All 13,200 games are being re-collected without it (`runs/outcome_parity/javaref-6463b6e96d-nowake/`, resume with its `start.sh`, about 10:00 PST); then rebuild, gate, review, `--record`, merge both. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix is built on `t741-step-search` (`dd8d873`, reviewed, exact on 542 live probes, pins being updated; Downtown training speed about -15 % Locust, -8 % Trebuchet).
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` merged: crit slots and to-hit checked against stored Java, TMM at 18+ hexes fixed. `t098-self-consistency` merged; `t780-reply-damage` merged (reply planes price the whole rack), on the box since D-030. `recollect-parity` (`d7fcda0`, held until the table is recorded): 31 of 33 groups agree with the new Java; the other two close once auto-wake is off on the Java side (`t361-auto-wake-off`, `52176fd`, held with it). All 13,200 games are being re-collected without it (`runs/outcome_parity/javaref-6463b6e96d-nowake/`, resume with its `start.sh`, about 10:00 PST); then rebuild, gate, review, `--record`, merge both. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix (`t741-step-search`) merged 2026-12-17, not on the box: exact on 542 live probes; Downtown checkpoints see different legal moves; training speed there about -15 % Locust, -8 % Trebuchet until the compiled search (`t772-compiled-search`, in progress). Also in progress: `t012-round-end` (play the round out after a death in movement), `t097-behaviour-diff` (tool). Waiting for JVMs (the collection holds them): T-750, T-084, T-702, T-771.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
 ## Retrain recipe, decided 2026-12-16
 
-- `ent_coef_end: 0.005`; known reply zero fill if D-028 agrees; one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683).
+- `ent_coef_end: 0.005`; known reply zero fill (D-028 agrees only in part, T-260: back to the user with the D-030 result; lean keep); one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683).
 
 ## Waiting on the user
 
