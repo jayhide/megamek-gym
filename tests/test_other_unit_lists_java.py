@@ -276,3 +276,293 @@ def test_her_jumps_from_the_group_roof_fail(monkeypatch):
                     ("Downtown", "UrbanMech", 5, 15, 0): (0, 18),
                     ("Downtown", "UrbanMech", 6, 15, 0): (0, 12),
                     ("Downtown", "UrbanMech", 6, 27, 0): (0, 12)}
+
+
+# ---------------------------------------------------------------------------
+# The readers' own calls (review of 2026-12-17: the tests above check the
+# search each reader asks for, then run it themselves; these run Java's states
+# through the readers, so the unit, the units blocking and the sprint switch
+# each reader passes are checked too)
+# ---------------------------------------------------------------------------
+
+def _probe_states():
+    """(collection, probe, Java's rows, the unit, the other unit) of every
+    Downtown position probe, the units as Java sent them."""
+    for name in ("downtown_trebuchet", "downtown_jenner"):
+        coll = _probes()["collections"][name]
+        board = C.board_for(coll["board"])
+        for row in coll["probes"]:
+            obs = observation(coll, row)
+            me = reconstruct_unit(extract_unit_state(obs, coll["rl_owner"]), coll["unit"])
+            other = next(reconstruct_unit(u, coll["opponent"]) for u in obs["units"]
+                         if u["owner"] != coll["rl_owner"] and u.get("crit_state") is not None)
+            yield name, tuple(row["probe"]), {tuple(m) for m in row["moves"]}, board, me, other
+
+
+def _as_enemy(game, board, unit, other, allow_sprint=False):
+    """*game* with *unit* as the enemy (the opponent the readers enumerate for)
+    and *other* as the RL unit, moving first."""
+    game.board = board
+    game.opp_units = [unit]
+    game.rl_unit = other
+    game.rl_moves_first = True
+    game.allow_sprint = allow_sprint
+    return game
+
+
+@lru_cache(maxsize=1)
+def _readers_on_probes() -> dict:
+    env, game = _downtown_game()
+    out = {}
+    try:
+        for name, probe, java, board, me, other in _probe_states():
+            g = _as_enemy(game, board, me, other)
+            out[(name, probe)] = {
+                "java": java, "enemy_hex": (other.x, other.y),
+                "reach": reach.enemy_reachable_hexes(g),
+                "pred_reply": {(m["dest_x"], m["dest_y"])
+                               for m in pred_reply.enemy_legal_moves(g)},
+                "scripted_opponent": variants(g._opponent_legal_moves(me)),
+            }
+    finally:
+        env.close()
+    return out
+
+
+def test_scripted_opponent_is_javas_list_on_the_probes():
+    """``Game._opponent_legal_moves`` run on each probe (the probe's unit as
+    the scripted opponent, the other unit as the RL unit): Java's rows
+    exactly, the RL unit's hex blocked as Java's second ``RLBotClient`` has
+    it (catches a list that leaves the RL unit out)."""
+    got = _readers_on_probes()
+    bad = [k for k, v in got.items() if v["scripted_opponent"] != v["java"]]
+    assert len(got) == 542 and not bad, bad[:5]
+
+
+@pytest.mark.parametrize("name", ["reach", "pred_reply"])
+def test_enemy_blocks_on_the_probes(name):
+    """The enemy reach and predicted-reply readers run on each probe (the
+    probe's unit as the enemy): the hexes of Java's rows plus, by the
+    documented shortcut (reach.py: no hex blocked), the RL unit's own hex
+    where the enemy reaches it with that hex open -- 39 of the 542 probes,
+    nothing else. A reader that blocks the RL unit's hex gives Java's hexes
+    everywhere and fails the count."""
+    got = _readers_on_probes()
+    n_open = 0
+    for k, v in got.items():
+        java_hexes = {(r[0], r[1]) for r in v["java"]}
+        hexes = v[name]
+        assert java_hexes <= hexes, k
+        assert hexes - java_hexes <= {v["enemy_hex"]}, (k, hexes - java_hexes)
+        n_open += v["enemy_hex"] in hexes
+    assert n_open == 39
+
+
+def _java_sprints():
+    from tools.validation.sprint_states import FIXTURE as SPRINT_FIXTURE, load_fixture
+    if not SPRINT_FIXTURE.exists():
+        pytest.skip("sprint fixture missing")
+    return [r for r in load_fixture()["moves"]
+            if r["other"] is not None and not r["before"]["crew_unconscious"]
+            and r["before"]["mp_used"] == 0]
+
+
+@pytest.mark.parametrize("name", ["reach", "pred_reply"])
+def test_enemy_blocks_hold_javas_sprints(name):
+    """Every sprint Java played in the dual-bot sprint games
+    (``tests/data/sprint_states.json.gz``, megamek ``6463b6e96d``) is in the
+    reader's list of that unit, the game's ``allow_sprint`` on: the hex for
+    reach, (hex, facing) among the sprints of the predicted-reply list (catches a reader that drops the sprint switch)."""
+    env, game = _downtown_game()
+    missing, n = [], 0
+    try:
+        for r in _java_sprints():
+            board = C.board_for(r["board"])
+            me = reconstruct_unit(r["before"], r["unit"])
+            other = reconstruct_unit(r["other"], r["unit"])
+            g = _as_enemy(game, board, me, other, allow_sprint=True)
+            m = r["move"]
+            n += 1
+            if name == "reach":
+                ok = (m["dest_x"], m["dest_y"]) in reach.enemy_reachable_hexes(g)
+            else:
+                # (hex, facing) of a sprint: the reader leaves the other
+                # unit's hex open, so a path's MP can differ from Java's
+                # (8 of the 382 here), its end state not
+                ok = (m["dest_x"], m["dest_y"], m["facing"]) in {
+                    (s["dest_x"], s["dest_y"], s["facing"])
+                    for s in pred_reply.enemy_legal_moves(g) if s.get("is_sprint")}
+            if not ok:
+                missing.append(r["id"])
+    finally:
+        env.close()
+    assert n == 382
+    assert missing == []
+
+
+def test_reply_ghost_call():
+    """The reply ghost's list (``reply.predict_replies(ghost=True)``) is built
+    inside the reply oracle, whose output is not the list: no Java record
+    compares to it, so its call is checked by a spy on a Downtown game with
+    sprint on -- the enemy's list, no unit blocking, the game's sprint switch."""
+    env, game = _downtown_game()
+    game.allow_sprint = True
+    calls = []
+    real = enumerate_moves
+
+    def spy(*a, **kw):
+        calls.append((a, kw))
+        return real(*a, **kw)
+
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(reply, "enumerate_moves", spy)
+        reply.predict_replies(game, real(game.rl_unit, game.board, game.opp_unit), ghost=True)
+    finally:
+        mp.undo()
+        env.close()
+    assert len(calls) == 1
+    (unit, board, enemy), kw = calls[0][0][:3], calls[0][1]
+    assert unit is game.opp_unit and board is game.board and enemy is None
+    assert kw.get("allow_sprint") is True and kw.get("step_search", True) is True
+
+
+# ---------------------------------------------------------------------------
+# The scripted opponent's moves played along their step elevations (T-761)
+# ---------------------------------------------------------------------------
+# Java plays any entity's path with the server's ``MovePathHandler``, whichever
+# client sent it (a dual-bot game's second ``RLBotClient`` included), so a move
+# of the scripted opponent's list is played exactly as the same move of the RL
+# unit: the same rolls in the same order (the backward elevation-change roll
+# of a roof step, MovePathHandler.java:4749-4773, among them) and the same end.
+# No Java record holds such an opponent move (TODO.md T-771), so it is pinned
+# against the RL unit's play, which the T-741 replays pin. The control: the
+# same moves without their elevations play otherwise on some of them, so the
+# comparison sees the elevations.
+
+def _played(game, unit, move, enemy):
+    info = game._execute_move(unit, [move], 0, (enemy.x, enemy.y))
+    from megamek_gym.sim.elevation import unit_elevation
+    return (game.rng.getstate(), unit_elevation(unit, game.board), repr(unit.to_obs_dict()),
+            repr(info))
+
+
+def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
+    """A prone scripted opponent standing up and stepping over the roofs (the
+    moves of the dual Trebuchet Downtown games where the elevations change the
+    play: 2 of 2,000 measured): played as the RL unit plays them, on several
+    dice streams."""
+    from megamek_gym.sim.elevation import hex_elevation
+    env, game = _downtown_game()
+    try:
+        game.opponent_move_source = "legal"
+        board, rl = game.board, game.rl_unit
+        n = elevations_matter = 0
+        for x in range(board.width):
+            for y in range(board.height):
+                if (x, y) == (rl.x, rl.y):
+                    continue
+                opp = game.opp_unit
+                opp.place(x, y, hex_elevation(board, x, y))
+                opp.facing, opp.prone = 0, True
+                for m in game._opponent_legal_moves(opp):
+                    if (m.get("is_jump") or not m.get("elevations")
+                            or not any(board._bldg_cf[hx][hy] > 0 for hx, hy in m["path"])):
+                        continue
+                    n += 1
+                    bare = {k: v for k, v in m.items() if k != "elevations"}
+                    for seed in range(3):
+                        a = game.clone(seed)
+                        as_opp = _played(a, a.opp_unit, m, a.rl_unit)
+                        b = game.clone(seed)
+                        b.rl_unit, b.opp_units = b.opp_units[0], [b.rl_unit]
+                        assert _played(b, b.rl_unit, m, b.opp_unit) == as_opp, ((x, y), m["path"])
+                        c = game.clone(seed)
+                        elevations_matter += _played(c, c.opp_unit, bare, c.rl_unit) != as_opp
+    finally:
+        env.close()
+    assert n > 100, n
+    assert elevations_matter > 0, "no move where the step elevations change the play"
+
+
+# ---------------------------------------------------------------------------
+# reachable_closure over (hex, elevation) states (T-762)
+# ---------------------------------------------------------------------------
+# No Java record of the closure (a sim construct); its deployment zones are the
+# same with or without the floors (2026-12-17-t760-step-search-readers), so
+# the states it expands are checked against the rule: every move of the RL
+# list is continued from where it leaves the unit -- its last step's elevation
+# (Java's ``Entity.calcElevation``), the hex's for a jump. Today no move from
+# a street or roof start ends off its hex's elevation on Downtown (0 of about
+# 350,000 ground moves of six units, 2026-12-17 review; climb mode is the
+# sim's only mode) and the closure starts on a street or roof, so continuing
+# every move from its hex's elevation gives the same states: the test can see
+# that error only once a start inside a building can occur.
+
+def test_closure_continues_from_each_move_end():
+    from megamek_gym.sim.elevation import hex_elevation, unit_elevation
+    board = C.board_for(DOWNTOWN)
+    called, ends = set(), set()
+    real = enumerate_moves
+
+    def spy(unit, *a, **kw):
+        out = real(unit, *a, **kw)
+        called.add((unit.x, unit.y, unit_elevation(unit, board)))
+        for m in out:
+            e = m.get("elevations")
+            ends.add((m["dest_x"], m["dest_y"],
+                      e[-1] if e and not m.get("is_jump")
+                      else unit_elevation(unit, board) if (m["dest_x"], m["dest_y"]) == (unit.x, unit.y)
+                      else hex_elevation(board, m["dest_x"], m["dest_y"])))
+        return out
+
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(movement, "enumerate_moves", spy)
+        movement.reachable_closure(UNIT_TEMPLATES["Locust LCT-1V"], board, (3, 10))
+    finally:
+        mp.undo()
+    assert ends <= called
+    assert len(called) > 100
+
+
+# ---------------------------------------------------------------------------
+# The order of her jumps from a roof lower than its group's (T-764)
+# ---------------------------------------------------------------------------
+# The stored Java sets keep no list order on Downtown (the rank-term and path
+# fixtures store sets; the tie-order fixture is Woodland / Desert only), so the
+# order is pinned against the rule: Java's jump search admits a step up to
+# entity elevation + start hex level + available jump MP (MoveStep.java:
+# 4295-4304, megamek 6463b6e96d; the building test MovePath.java:569-582
+# likewise from the entity's elevation), so ``java_jump_order``'s node order is
+# the search capped there, not at the group's highest roof.
+
+def test_her_jump_order_from_a_lower_roof():
+    from megamek_gym.sim import princess_paths as pp
+    from megamek_gym.sim.elevation import hex_elevation
+    from megamek_gym.sim.movement import jump_mp_with_terrain
+    from megamek_gym.sim.unit import Unit
+    board = C.board_for(DOWNTOWN)
+    poses = [(x, y) for x in range(board.width) for y in range(board.height)
+             if board._bldg_cf[x][y] > 0 and board._bldg_roof[x][y] > board._bldg_elev[x][y]]
+    assert poses
+    differ = 0
+    for x, y in poses:
+        for facing in range(6):
+            u = Unit(UNIT_TEMPLATES["Jenner JR7-D"], 2, 1)
+            u.place(x, y, hex_elevation(board, x, y))
+            u.facing = facing
+            moves = pp._jump_paths(u, board, None, None)
+            avail = jump_mp_with_terrain(u, board)
+            own = board._elev[x][y] + board._bldg_elev[x][y]
+            group = board._elev[x][y] + board._bldg_roof[x][y]
+            last = len(moves)
+
+            def by(cap):
+                order = pp._jump_node_order(board, x, y, facing, u.jump_mp, cap + avail, avail)
+                return sorted(moves, key=lambda m: order.get(
+                    (m["dest_x"], m["dest_y"], m["facing"]), last))
+            got = pp.java_jump_order(list(moves), u, board)
+            assert got == by(own), (x, y, facing)
+            differ += by(group) != got
+    assert differ > 0, "no pose where the group roof would order her jumps otherwise"

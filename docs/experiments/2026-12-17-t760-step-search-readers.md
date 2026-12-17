@@ -49,7 +49,8 @@ failed):
 - **T-762**: `reachable_closure` runs over (hex, elevation) states: a move ending at a building floor continues
   from that floor (`elevation.move_end_elevation`), the start is seated with `Unit.place` at `hex_elevation`
   (its `UNSEATED_OK` exception in `tests/test_unit_elevation.py` removed). Pathfinder fingerprint
-  `01c7b9d41b523feb` -> `197860ef6bb761bc` (`movement.py`), rebuilt; the C is unchanged.
+  `01c7b9d41b523feb` -> `197860ef6bb761bc` (`movement.py`), rebuilt; the C is unchanged. The review's
+  comment-only docstring edit (branch `t760-tests`) moves it to `0d549d9e3973a716`.
 - **T-764**: `princess_paths._jump_paths`: on a board with buildings her jumps (candidates and the unmoved
   enemy's end states, `candidate_end_states`) come from `inside.jump_moves` (no collapse margin), and
   `java_jump_order`'s altitude cap starts at her own elevation. Elsewhere the old code, unchanged.

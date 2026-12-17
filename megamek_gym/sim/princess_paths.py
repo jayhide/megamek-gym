@@ -647,7 +647,8 @@ def _jump_paths(unit: Unit, board: Board, enemy_xy, occupant) -> list[dict]:
     """Her jumps from the street or a roof (one per landing hex and facing),
     with no collapse margin (T-641). On a board with buildings Java's jump
     search from her own elevation (``inside.jump_moves``: MoveStep.java:
-    3524-3541 counts the altitude from the entity's elevation, so a jump off a
+    4296-4304 at megamek 6463b6e96d counts the altitude from the entity's
+    elevation, MovePath.java:569-582 the building height too, so a jump off a
     roof lower than its building's highest starts at her roof); elsewhere
     ``movement._enumerate_jump_moves``, whose start is the hex's."""
     if board.has_any_building and _own_elevation_jumps:
@@ -669,8 +670,8 @@ def java_jump_order(moves: list[dict], unit: Unit, board: Board) -> list[dict]:
     from megamek_gym.sim.movement import jump_mp_with_terrain
     sx, sy = unit.x, unit.y
     if board.has_any_building and _own_elevation_jumps:
-        # her own elevation (MoveStep.java:3527: entity.getElevation() + hex
-        # level + jump MP), as ``inside.jump_search``
+        # her own elevation (MoveStep.java:4297-4300 at megamek 6463b6e96d:
+        # entity.getElevation() + hex level + jump MP), as ``inside.jump_search``
         from megamek_gym.sim.elevation import unit_elevation
         start_elev = board._elev[sx][sy] + unit_elevation(unit, board)
     else:

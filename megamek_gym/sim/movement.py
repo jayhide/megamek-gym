@@ -1053,9 +1053,11 @@ def enumerate_moves(unit: Unit, board: Board,
     ``end_elevation`` and is played with them
     (``Game._resolve_movement_psrs``). Elsewhere the default search, which
     puts a unit on every roof it reaches (T-741). *step_search* False keeps
-    the default search for a unit that is not inside a building: the readers
-    that ask for another unit's moves and have not followed yet (enemy
-    reach, the reply blocks, a scripted opponent's list; docs/TODO.md).
+    the default search for a unit that is not inside a building: no reader
+    asks for it since T-760 / T-761 / T-762 (enemy reach, the reply blocks, a
+    scripted opponent's list and ``reachable_closure`` take the default
+    True); the seeded-error controls of tests/test_other_unit_lists_java.py
+    do.
     """
     if unit.destroyed or not unit.deployed:
         return []
