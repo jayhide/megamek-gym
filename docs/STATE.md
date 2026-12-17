@@ -7,7 +7,7 @@ Last updated: 2026-12-16.
 ## Box
 
 - Running D-028 since 2026-12-16 21:03 UTC on master `f75a1c2` (deployed 21:01, compiled pathfinder, smoke ok): `99ze-known-reply-np.yaml`, `runs/queue__20261216_210309`, known reply (kzero) vs reach on Locust / Preta Woodland, Trebuchet Desert and the Hunchback Desert anchor × 2 seeds against the new Princess, 16 runs + 32 chained evals, 8 lanes. First SPS: Locust kzero 85, Preta reach 140; ETA ≈ 11:00–11:30 UTC 2026-12-17. Close-out: apply the decision rule in the [entry](experiments/2026-12-16-known-reply-new-princess.md). The director session of 2026-12-16 watches it; if that session is gone, check `box_status.py --brief` by hand.
-- **RAID degraded since 2026-12-13:** `nvme0n1` no longer answers its controller (`smartctl` identify fails); `md1` / `md2` run on `nvme1n1` alone. Needs a Hetzner disk replacement (downtime, covers the pending reboot), then partition copy, re-add and bootloader. The user chose to train meanwhile (2026-12-14); the swap interrupts the queue, which the daemon resumes from `active/`. `runs/BOX_ALERT.txt` stays until the mirror is whole.
+- **RAID still on one disk:** the failed `nvme0n1` was replaced on 2026-12-17 (01:57 UTC); the queue resumed by itself. The new disk is blank: the user is adding it to `md0` / `md1` / `md2` (partition copy, `mdadm --add`, EFI partition, boot entry after PXE). `runs/BOX_ALERT.txt` on the box is deleted once the mirror is whole.
 
 ## Prepared, not dispatched
 
@@ -39,7 +39,7 @@ Last updated: 2026-12-16.
 
 Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
 
-3. Box disk replacement (request for `nvme0n1` sent to Hetzner by the user 2026-12-16, date unknown; keep dispatching as usual and restart what it interrupts, user), with the reboot. Before the swap check, on the admin account: `nvme1n1` SMART; that its EFI partition holds a bootloader (the mounted `/boot/efi` is on the dead disk); and that a missing `/boot/efi` does not stop the boot.
+3. Box mirror: run the commands that add the new disk (given 2026-12-16), then SMART of `nvme1n1`.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
