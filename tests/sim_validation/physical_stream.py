@@ -161,6 +161,12 @@ class StreamResult:
     # placement, those that reproduce Java's record)
     windows: dict = field(default_factory=dict)
     searchlight: dict = field(default_factory=dict)   # where -> the target's searchlight in the best placement, if not up
+    # where -> the stretches [start, end) that the placements placing as many
+    # phases as the best one give a phase the best one places: which of them
+    # is Java's the count cannot tell (the first in stream order is not:
+    # docs/experiments/2026-12-16-test-gaps-1.md, T-070; crit_slot_stream.py
+    # reads the starts in them)
+    placed_window: dict = field(default_factory=dict)
 
     def summary(self) -> str:
         return (f"placed {dict(self.placed)} of {dict(self.phases)} ({self.chains} initiative "
@@ -352,6 +358,7 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
     cache: dict = {}
     best: set = set()
     best_lights: dict = {}
+    ties: list = []             # the chains that place as many phases as the best
     for chain in chains:
         placed, light, lights = set(), {}, {}
         for k in sorted(unseen):
@@ -374,7 +381,9 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
                 if (iters[e] > 0 or e in destroyed) and light.get(e, True) is not False:
                     light[e] = None
         if len(placed) > len(best):
-            best, best_lights = placed, lights
+            best, best_lights, ties = placed, lights, []
+        if placed and len(placed) == len(best):
+            ties.append((placed, chain))
     bounded = {k for k in phases if any(k in c for c in chains)}
     for k, ph in sorted(phases.items()):
         if k not in bounded:
@@ -387,6 +396,7 @@ def stream_physical_game(obs: list[dict], seed: int, board) -> StreamResult:
             out.searchlight[ph.where] = best_lights[k]
         if k in best:
             out.placed[ph.kind] += 1
+            out.placed_window[ph.where] = sorted({c[k] for p, c in ties if k in p})
         else:
             out.unplaced.append((ph.where, ph.kind))
     out.chains = len(chains)

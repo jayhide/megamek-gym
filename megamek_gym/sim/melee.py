@@ -17,7 +17,8 @@ from megamek_gym.sim.los import _degree, _mek_elevation
 from megamek_gym.sim.elevation import base_level as _base_level, in_building, unit_elevation
 from megamek_gym.sim.firing import (
     apply_damage, d6, determine_hit_side, effective_distance, in_same_building,
-    roll_hit_location, target_movement_modifier, to_hit_probability,
+    roll_hit_location, target_movement_modifier, target_movement_type_modifier,
+    to_hit_probability,
 )
 from megamek_gym.sim.unit import (
     AUTOMATIC_FAIL,
@@ -301,10 +302,7 @@ def _common_modifiers(attacker: Unit, target: Unit, board: Board | None,
         tn -= 4
     tn += target_movement_modifier(target.moved_hexes,
                                    is_jump=(target.movement_type == "jump"))
-    if target.movement_type == "skid":
-        tn += 2     # "target skidded" (Compute.getTargetMovementModifier, Compute.java:2987-2989)
-    elif target.movement_type == "sprint":
-        tn -= 1     # "target sprinted" (Compute.getTargetMovementModifier, Compute.java:2991-2995)
+    tn += target_movement_type_modifier(target.movement_type)
     if target.prone:
         tn -= 2
     # "target has partial cover": a standing mek at elevation -1 in water
