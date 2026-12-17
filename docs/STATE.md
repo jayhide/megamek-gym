@@ -11,7 +11,7 @@ Last updated: 2026-12-16.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box file: D-030 as a screen of short parallel runs (no-contact cost variants on the new recipe, Desert mirrors; user, 2026-12-16: short and parallel before long runs), the winner confirmed at 3M, after D-028 closes.
+- **D-030 hiding screen, next on the box** (merged, reviewed): `configs/queue_hiding_screen_1217.yaml`, 32 runs at 1M + 64 evals, ~7.5 h. When D-028 drains: apply its rule; if it says "breaks", `tools/analysis/hiding_screen_configs.py --reply reach` and commit; then `git push box master`, restart the daemon, compiled pathfinder, smoke, inbox as `99zf-hiding-screen.yaml` ([entry](experiments/2026-12-17-hiding-screen.md)). After it: the split discount ([design](split-discount-design.md); the user is asked whether they write its core).
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
