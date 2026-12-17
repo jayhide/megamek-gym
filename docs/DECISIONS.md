@@ -4,6 +4,7 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-16 | Follow Java wherever it does not cause a significant problem such as a performance hit; a difference is ported without asking, and comes to the user only with a measured cost. Settles T-012 (play the round out after a movement-phase kill) and T-361 (auto-wake off by default; the option stays, it is meant for a possible mode where AI-run mechs play without pilot mechanics) | [TODO](TODO.md) |
 | 2026-12-16 | Close known test gaps first: T-581, T-070, T-073, T-012, T-720, T-084, T-098, T-097, T-083 lead *Now* | [TODO](TODO.md#now) |
 | 2026-12-16 | A training detail that could matter is A/B tested on one or a few matchups instead of being brought as a question; short or parallel runs that explore new directions come before long ones | [D-030](experiments/DIRECTIONS.md) |
 | 2026-12-16 | The batch retrain's recipe takes the linear entropy anneal (`ent_coef_end: 0.005`), no constant twin | [entry](experiments/2026-12-16-ent-anneal-new-princess.md) |

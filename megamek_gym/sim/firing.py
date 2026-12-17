@@ -39,7 +39,10 @@ def d6(n: int = 1, rng: random.Random | None = None) -> int:
 def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
     """TMM based on number of hexes moved (+ jump bonus).
 
-    Java adds +1 TMM when the target jumped (Compute.java:3056).
+    Java ``Compute.getTargetMovementModifier``, Total Warfare branch
+    (Compute.java:3243-3255): 0-2 hexes 0, 3-4 1, 5-6 2, 7-9 3, 10-17 4,
+    18-24 5, 25+ 6; +1 when the target jumped (:3262-3263). No supported unit
+    moves 18 hexes (the 18-24 / 25+ rows were missing until T-073).
     """
     if hexes_moved <= 2:
         tmm = 0
@@ -49,11 +52,28 @@ def target_movement_modifier(hexes_moved: int, is_jump: bool = False) -> int:
         tmm = 2
     elif hexes_moved <= 9:
         tmm = 3
-    else:
+    elif hexes_moved <= 17:
         tmm = 4
+    elif hexes_moved <= 24:
+        tmm = 5
+    else:
+        tmm = 6
     if is_jump:
         tmm += 1
     return tmm
+
+
+def target_movement_type_modifier(movement_type: str) -> int:
+    """The target's movement-type terms of Java's
+    ``Compute.getTargetMovementModifier(Game, int)`` (Compute.java:3192-3201):
+    "target skidded" +2, on top of the modifier for the hexes moved before the
+    skid (``delta_distance``); "target sprinted" -1 (TacOps). Checked against
+    Java's stored to-hit descriptions in ``tests/test_to_hit_java.py``."""
+    if movement_type == "skid":
+        return 2
+    if movement_type == "sprint":
+        return -1
+    return 0
 
 
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
@@ -147,11 +167,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
     # Target movement modifier (TMM)
     tn += target_movement_modifier(target.moved_hexes,
                                    is_jump=(target.movement_type == "jump"))
-    if target.movement_type == "sprint":
-        tn -= 1  # Sprint penalty: easier to hit (TacOps)
-    elif target.movement_type == "skid":
-        tn += 2  # "target skidded" (Compute.java:2987-2989), on top of the
-        #          modifier for the hexes moved before the skid (delta_distance)
+    tn += target_movement_type_modifier(target.movement_type)
 
     # Heat modifier
     tn += attacker.gunnery_modifier

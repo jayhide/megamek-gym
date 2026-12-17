@@ -9,6 +9,7 @@ checkpoint loading with the extra channels.
 from __future__ import annotations
 
 import dataclasses
+import random
 
 import numpy as np
 import pytest
@@ -342,3 +343,113 @@ class TestGhostVariant:
         for (x, y), r in predict_replies(game, game._cached_rl_moves, ghost=True).items():
             np.testing.assert_allclose(board[base:base + 4, y, x], r.channels(), rtol=1e-6)
         e.close()
+
+
+# ---------------------------------------------------------------------------
+# The exchange's damage per hit (T-780) and the ghost of a get-up (T-781)
+# ---------------------------------------------------------------------------
+
+def _facing_off(attacker: str, missiles_only: int | None = None):
+    """A ``Game`` with two pristine *attacker* meks three hexes apart, in the open, both
+    unmoved: every weapon fires at to-hit 4 (gunnery 4, short range). ``missiles_only``:
+    keep only the cluster weapons, the first ``missiles_only`` of them."""
+    from megamek_gym.sim.game import Game
+    g = Game(rl_unit_name=attacker, opponent_unit_names=attacker, rl_start=(8, 8),
+             opp_starts=((8, 11),))
+    g.reset(seed=2)
+    a = g.rl_unit
+    if missiles_only is not None:
+        kept = 0
+        for i, w in enumerate(a.template.weapons):
+            keep = w.is_cluster and kept < missiles_only
+            kept += keep
+            a.weapon_destroyed[i] = not keep
+    return g, a, g.opp_unit
+
+
+class TestClusterExpectedDamage:
+    """``reply.expected_damage`` prices a cluster rack at its expected hits on the cluster
+    table x damage per missile (T-780), not at one missile."""
+
+    def test_srm6_hand_value(self):
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.reply import expected_damage
+        g, a, t = _facing_off("Trebuchet TBT-5S", missiles_only=1)
+        (wi,) = firing.select_weapons_under_heat(a, t, g.board, g.los_table)
+        assert a.template.weapons[wi].name == "SRM 6"
+        assert firing.compute_to_hit(a, t, a.template.weapons[wi], g.board, g.los_table) == 4
+        # P(2d6 >= 4) = 33/36; SRM 6 row 2,2,3,3,4,4,4,5,5,6,6 -> 144/36 = 4 missiles of 2
+        # damage: 33/36 x 8 = 7.333
+        assert expected_damage(a, t, g.board, g.los_table) == (33 / 36) * (144 / 36.0 * 2)
+        assert round(expected_damage(a, t, g.board, g.los_table), 3) == 7.333
+
+    def test_two_srm6_hand_value(self):
+        from megamek_gym.sim.reply import expected_damage
+        g, a, t = _facing_off("Trebuchet TBT-5S", missiles_only=2)
+        assert round(expected_damage(a, t, g.board, g.los_table), 3) == 14.667
+
+    def test_srm4_hand_value(self):
+        from megamek_gym.sim import firing
+        from megamek_gym.sim.reply import expected_damage
+        g, a, t = _facing_off("Jenner JR7-D", missiles_only=1)
+        (wi,) = firing.select_weapons_under_heat(a, t, g.board, g.los_table)
+        assert a.template.weapons[wi].name == "SRM 4"
+        assert firing.compute_to_hit(a, t, a.template.weapons[wi], g.board, g.los_table) == 4
+        # SRM 4 row 1,2,2,2,2,3,3,3,3,4,4 -> 95/36 = 2.639 missiles of 2: 33/36 x 95/18 = 4.838
+        assert expected_damage(a, t, g.board, g.los_table) == (33 / 36) * (95 / 36.0 * 2)
+        assert round(expected_damage(a, t, g.board, g.los_table), 3) == 4.838
+
+    def test_lasers_unchanged(self):
+        from megamek_gym.sim.reply import expected_damage
+        g, a, t = _facing_off("Trebuchet TBT-5S")
+        for i, w in enumerate(a.template.weapons):
+            a.weapon_destroyed[i] = w.is_cluster
+        # three Medium Lasers at to-hit 4: 3 x 33/36 x 5
+        assert round(expected_damage(a, t, g.board, g.los_table), 3) == 13.75
+
+
+class _SixDice(random.Random):
+    """Every die a 6: every roll that can pass passes."""
+
+    def randint(self, a, b):
+        return b
+
+    def random(self):
+        return 0.999999
+
+    def choice(self, seq):
+        return seq[0]
+
+
+class TestGhostGetUp:
+    """``reply._ghost`` of a prone unit's move equals the unit after the game plays it
+    (every die a 6): the stand-up attempt's +1 heat (MovePathHandler.java:3133) and a run
+    MP 1 mek's get-up as a run (MoveStep.java:2717-2721) (T-781)."""
+
+    @pytest.mark.parametrize("unit,leg_off", [("Trebuchet TBT-5S", False),
+                                              ("UrbanMech UM-R60", True)])
+    def test_ghost_equals_played(self, unit, leg_off):
+        from megamek_gym.sim import heat
+        from megamek_gym.sim.game import Game
+        from megamek_gym.sim.reply import _ghost
+        from megamek_gym.sim.unit import Location
+        g = Game(rl_unit_name=unit, opponent_unit_names="Trebuchet TBT-5S", rl_start=(8, 8),
+                 opp_starts=((8, 13),))
+        g.reset(seed=2)
+        rl = g.rl_unit
+        rl.prone = True
+        if leg_off:
+            rl.loc_destroyed[Location.LL] = True
+            assert (rl.walk_mp, rl.run_mp) == (1, 1)
+        g._build_observation()
+        moves = g._cached_rl_moves
+        assert any(m["mp_used"] > 0 for m in moves)
+        for i, m in enumerate(moves):
+            gh = _ghost(rl, m["dest_x"], m["dest_y"], m["facing"], m)
+            c = g.clone(seed=1)
+            c.rng = _SixDice()
+            c._move_rl(moves, i)
+            u = c.rl_unit
+            assert (gh.movement_type, gh.mp_used, heat.movement_heat(gh)) == (
+                u.movement_type, u.mp_used, heat.movement_heat(u)), m
+        assert rl.standup_attempts == 0      # the live unit is untouched

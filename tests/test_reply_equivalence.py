@@ -6,9 +6,11 @@ jumper, the ghost variant), hashed per cell and compared with
 ``tests/data/reply_digests.json``, recorded on the code before the reply
 oracle's long-range search was shared between destinations; ``downtown-sprint``
 re-recorded on integ-1216d (fix-p4-rules: the pre-move base roll of a rollless
-fall and an unconscious pilot's fall move its games, 93 -> 94 decisions) and on
-t741-step-search (the RL list on Downtown from Java's step search: its sprints
-move the games, 94 -> 89 decisions; IDENTICAL with the search switched off). A moved digest
+fall and an unconscious pilot's fall move its games, 93 -> 94 decisions); six cells
+re-recorded on t780-reply-damage (T-780: a cluster rack's expected hits in the
+expected-damage planes, the Trebuchet and Jenner cells; T-781: the ghost's stand-up heat and
+type, only on decisions with a unit prone, battleforce-sprint 1, downtown 2,
+downtown-sprint 1 of 96 / 105 / 94; no reply hex moved). A moved digest
 means the oracle's output changed: a speed-up must leave it alone.
 
 Re-record (only for an intended change of the oracle's output):

@@ -478,13 +478,10 @@ def _compare_decisions(path_hazard=None):
             sim_r.setdefault(key, []).append((k[0], k0[0]))
         java_h: dict = {}
         java_r: dict = {}
-        in_building = set()
-        for packed, rank, hz, _seq, _jump, building in java:
+        for packed, rank, hz, _seq, _jump, _building in java:
             java_h.setdefault(packed, Counter())[hz] += 1
             java_r.setdefault(packed, []).append((rank, hz))
-            if building:
-                in_building.add(packed)
-        common = (set(sim_h) & set(java_h)) - in_building
+        common = set(sim_h) & set(java_h)
         if any(set(sim_h[k]) != set(java_h[k]) for k in common):
             hazard_diff.append(_ident(d))
         elif any(java_h[k] - sim_h[k] for k in common):
@@ -580,7 +577,10 @@ COVERAGE = {'1000 by [0, 1]': 1,
 # a water hazard, scored under the posture Java logged (204 of the 480
 # decisions DEFEND). Rank: per end state Java's bit for bit, or another term
 # of her score is off for the path. Old-Java set under its rules: 136 / 153
-# decisions with every rank exact of 141 / 171 compared.
+# decisions with every rank exact of 141 / 171 compared. Since P6 the end
+# states of Java's 79 paths with a building step are compared too (they
+# were left out): every one rank-exact, Downtown end states with a hazard
+# 2356 -> 2435, rank-exact 2303 -> 2382; NO_TERM_FAULTS 7591 -> 7670.
 SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
                  'compared, unit paths': 198,
                  'decisions': 238,
@@ -598,8 +598,8 @@ SIM_DECISIONS = {'BattleForce': {'compared, long-range list': 34,
               'decisions': 151,
               'decisions with every rank exact': 129,
               "end state listed more often in Java's list": 13,
-              'end states with a hazard': 2356,
-              'end states with a hazard: rank exact': 2303,
+              'end states with a hazard': 2435,
+              'end states with a hazard: rank exact': 2382,
               'end states without a hazard': 15013,
               'end states without a hazard: rank exact': 14589,
               "not compared: behaviour is not Java's": 1}}
@@ -678,7 +678,7 @@ FAULT_DECISIONS = [('bridge', 'Hunchback', 0, 2, 0),
 FAULTS = 16
 # test_control_sim_side: with the term out of the score, the end states
 # whose rank is then the term's fault
-NO_TERM_FAULTS = 7591
+NO_TERM_FAULTS = 7670
 
 
 class TestAgainstJava:

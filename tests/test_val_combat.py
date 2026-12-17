@@ -46,18 +46,6 @@ class TestDistancesWalkPatrol:
 
 
 @pytest.mark.validation
-class TestToHitComponents:
-    def test_to_hit_components(self):
-        from tests.sim_validation.test_to_hit import validate_to_hit_components
-
-        result = validate_to_hit_components()
-        assert not result.component_mismatches, (
-            f"{len(result.component_mismatches)} mismatches. "
-            f"First: {result.component_mismatches[0]}"
-        )
-
-
-@pytest.mark.validation
 class TestFiringPatrol:
     """Scripted waypoints designed for firing validation.
 

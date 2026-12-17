@@ -26,9 +26,8 @@ Last updated: 2026-12-16.
 
 ## In flight and held branches
 
-- `recollect-p6` (`74d9b0a`, in review): 21 Downtown starts on the default strip are left out where Java's Princess parks in two thirds of at least 3 games (was 12); starts that split in half stay in.
-- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` (in progress): T-070, T-073, the T-012 count. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix T-741 + T-740 is in progress on `t741-step-search`.
-- `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
+- `recollect-p6` merged 2026-12-16: 21 Downtown starts on the default strip are left out (was 12), where Java's Princess parks in two thirds of at least 3 games. Nine more Java games settle three corner starts (T-750).
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` merged: crit slots and to-hit checked against stored Java, TMM at 18+ hexes fixed. `t098-self-consistency` merged; `t780-reply-damage` merged (reply planes price the whole rack), goes to the box with D-030. `recollect-parity` (`d7fcda0`, held until the table is recorded): 31 of 33 groups agree with the new Java; Princess Trebuchet Downtown and dual UrbanMech BF2 differ, probably from auto-wake on the Java side: `t361-auto-wake-off` switches it off and re-collects. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix is built on `t741-step-search` (`dd8d873`, in review; Downtown training speed about -15 % Locust, -8 % Trebuchet).
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
 ## Retrain recipe, decided 2026-12-16
@@ -40,5 +39,4 @@ Last updated: 2026-12-16.
 Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
 
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
-13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
