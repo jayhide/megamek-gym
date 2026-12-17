@@ -49,6 +49,58 @@ Trebuchet, 20 for the Locust, Preta and UrbanMech (streams 1 .. 9 / 19 measured 
 commit and added with the tool's `merge`). The file is built from the merged cells; the other boards keep one
 stream (no Java parking hex there, nothing can be cut). The rule, threshold and margin are unchanged.
 
+### Design change 2 (2026-12-16, after merging master `9b011a9` + docs into this branch as `f5c6b15`; before any new sim cell or Java game)
+
+The user's decision (`docs/DECISIONS.md`, 2026-12-16): leave out every Downtown start from which Java's
+Princess is shown to park, without the 0.3 margin. Committed here before the re-measure; the old rule
+(threshold, margin, `JAVA_PARKING` / `JAVA_PARKING_STARTS`) no longer decides anything.
+
+- **Parked Java game**: Princess (megamek `6463b6e96d`, real Princess, firing on, forced withdrawal off) from the
+  start against the RL unit standing still on a hex of the strip opposite the start's strip, and the game
+  **runs to the 40-round cap without contact**: no line of sight between the two units at any recorded decision
+  (the sim's LOS table, as before) and no damage to either. The director's wording added "and ends in one of
+  her known parking spots"; that clause is dropped: a 40-round game with no contact against a unit that never
+  moves is a game she never comes to (the key's meaning), and the clause would need a hand-kept hex list. The
+  end hex of every game is still stored, and the entry reports which cut starts end elsewhere than the three
+  named groups (cul-de-sac (9,12) / (10,12) / (10,13), (1,15), the north-west bowl (4,3) / (4,4) / (5,3)).
+  A game that ends early (a unit destroyed, e.g. by falls) is not parked.
+- **Rule**: a (unit, strip, start) of Downtown is cut when it has at least 3 Java games and at least
+  **two thirds** of them parked (`3 * parked >= 2 * games`). A game counts for every strip whose opposite strip
+  holds its stationary hex (a corner start is on two strips). Every Downtown strip, not only south (north
+  matters with `swap_start_sides`, west / east with `deploy_axis: ew`). The sim measurement selects which
+  starts Java is asked about and is stored next to the Java counts; it does not decide.
+- **Which starts get Java games, and how many**: (a) every (unit, strip, start) already in `runs/p6_java`,
+  filled to 3 games (the corners with one shared game: the two other hexes of `spread(opposite, 3)`, seed 1);
+  (b) every Downtown (unit, strip, start) whose new sim no-contact share is >= 0.5 and that has no Java game,
+  3 games (`spread(opposite, 3)`, seed 1); (c) every start whose first 3 games are split (1 or 2 parked of
+  3) gets 3 more on the same three hexes (seed 2: Java's Princess is not reproducible run to run, so a
+  repeat is a new sample) and is judged on 6 (cut at 4 or more). At 3 of 6 the split is reported with the
+  counts and the start stays in the zone. From the existing records (already seen) (c) is today: Hunchback
+  south (9,15) (10,15) (11,16) (12,15) (12,16) (13,16) (3,16) (9,16), north (6,0), west (0,13) (1,2) (0,3),
+  east (14,13) (15,13) (15,16); Preta north (4,1) (6,0), south (12,15) (4,15) (8,16) (11,16) (12,16)
+  (13,16), east (14,12) (14,4) (15,16); Trebuchet north (4,1) (6,0), south (10,15) (12,15) (12,16) (6,16)
+  (7,15), west (1,1); UrbanMech north (1,1) (3,1) (4,1) (1,0) (5,0), south (9,15) (10,15) (11,16) (12,15)
+  (12,16) (13,16) (9,16), west (1,0) (1,2), east (15,6) (15,7) (15,8) (15,9) (15,16); Locust north (15,0);
+  plus whatever (a) and (b) leave split.
+- **Sim** (stored, selects (b)): from a clean detached worktree at the commit of this design, compiled pathfinder
+  built there: Downtown 10 dice streams for Hunchback / Jenner / Trebuchet, 20 for Locust / Preta / UrbanMech;
+  BattleForce 2, Woodland and Desert Mountain 2 one stream (Woodland / Desert re-measured, not carried over,
+  to show they did not move); Grasslands: the Preta cell re-measured and compared game by game with
+  `716c0d3`, the other three carried over only if it is identical. The file records each cell's commit.
+- Not cut off Downtown (the decision is Downtown's); sim-passive starts elsewhere are listed in the entry.
+
+## Prediction 2 (before any new measurement)
+
+1. South strip: the ~20 starts of the director's count stay cut (Hunchback 6, Trebuchet 5, UrbanMech the
+   six cul-de-sac starts and (0,16), Preta (10,15) (12,15)); the repeats of the 2-of-3 starts end at 4 or more
+   of 6 (the unparked game is the one against the north strip's east end, which sees her in round 3 in Java
+   and the sim alike). Preta (12,15) is the least certain. Nothing new on the south strip from (b).
+2. North / west / east: the north-west group (parking in (4,3) / (4,4) / (5,3)) is cut for the Hunchback,
+   Preta, Trebuchet and UrbanMech, and the east-edge UrbanMech starts (15,6) .. (15,9) and Hunchback (15,14);
+   these only change `swap_start_sides` / `deploy_axis: ew` configs.
+3. Sim: the Downtown no-contact shares move by less than 0.05 on most hexes from `716c0d3`; Woodland, Desert
+   and the Grasslands Preta reproduce `716c0d3` exactly.
+
 ## Prediction (written before any measurement; three trial games seen: Hunchback (12,15) and (0,16) and UrbanMech (12,15) never in sight)
 
 1. The cut stays Downtown south only: Hunchback 6 and Trebuchet 5 (each list within one hex of the old
