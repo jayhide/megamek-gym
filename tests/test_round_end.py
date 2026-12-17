@@ -175,6 +175,172 @@ class TestJavaRecord:
         assert sorted(differ) == sorted(KNOWN_LIST_DIFFERENCES)
 
 
+def _unit_record(o: dict, eid: int) -> dict | None:
+    return next((u for u in (o.get("units") or []) + (o.get("final_units") or [])
+                 if u["id"] == eid), None)
+
+
+def _java_move(m: dict) -> dict:
+    """A Java legal move (with its path) as the sim's move record."""
+    steps = m.get("path_steps") or []
+    return {"dest_x": m["dest_x"], "dest_y": m["dest_y"], "facing": m["facing"],
+            "mp_used": m["mp_used"], "hexes_moved": m["hexes_moved"],
+            "success_probability": m.get("success_probability", 1.0),
+            "is_jump": bool(m.get("jumping")),
+            "path": tuple((st["x"], st["y"]) for st in steps),
+            "backward_mask": sum(1 << n for n, st in enumerate(steps)
+                                 if st["step_type"] == "BACKWARDS")}
+
+
+class TestJavaDrawReplay:
+    """Java's DRAW (``topup/bf2_jenner_jenner_s0_7``, round 16), played
+    through the sim on Java's dice: the stored round (``draw_round``: its
+    observations from the first movement turn to VICTORY) from the units as
+    the round began.
+
+    * Initiative on Java's two rolls (8 / 9): unit 1 moves first.
+    * Unit 1, prone, its pilot unconscious, tries to get up three times, each
+      a movement turn of its own in Java (a further turn after a fall,
+      MovePathHandler.java:1084-1094); each is the move Java's records
+      identify (``breach_replay.own_move``) handed to ``Game._execute_move``
+      on Java's records in ``seq`` order (``breach_replay._java_dice``: the
+      get-up roll, the fall's hit location and critical roll, the pilot's
+      dice-less avoid roll, damage, consciousness) and compared with the unit
+      in Java's next observation; the third fall's pilot hit is the sixth and
+      kills the pilot. The sim plays a unit's further turns inside one call
+      (``_stand_up``) and gives an unconscious pilot no get-up at all (its
+      list is the stay alone, docs/TODO.md T-361), so each turn is played as
+      one call, the unit carried from turn to turn (``breach_replay._one_turn``).
+    * Unit 2, asked alone, runs; its turn on pavement fails (target 6, roll
+      4), it skids into depth-2 water and its centre torso and right arm,
+      without rear / front armor, breach: the unit is destroyed. Its move is
+      the only one of Java's 472 that replays Java's records.
+    * The rest of the round (``Game._finish_round``: the movement phase's end,
+      firing, physical, heat, END) rolls no die, and the game ends a DRAW in
+      round 16, as Java's."""
+
+    def _replay(self, survivor_move: int | None = None):
+        import copy
+
+        from tests.sim_validation import breach_replay as R
+        from tests.sim_validation.corpus import board_for
+        g = next(g for g in _fixture()["games"] if g["outcome_for_survivor"] == "DRAW")
+        obs = g["draw_round"]
+        assert [(o["phase"], o["active_entity_id"]) for o in obs] == [
+            ("MOVEMENT", 1), ("MOVEMENT", 1), ("MOVEMENT", 1), ("MOVEMENT", 2), ("VICTORY", -1)]
+        board = board_for(g["board"])
+        errors: list[str] = []
+        game = Game(rl_unit_name="Jenner JR7-D", opponent_unit_names="Jenner JR7-D", board=board)
+        game.reset(seed=0)
+        u1, u2 = (R.start_unit({"start": R.trim_unit(_unit_record(obs[0], e))}) for e in (1, 2))
+        for u in (u1, u2):
+            u.clear_turn_state()
+        game.rl_unit, game.opp_units, game.round = u1, [u2], obs[0]["round"]
+        assert u1.unconscious and u1.pilot_hits == 3 and u1.prone
+
+        # initiative: Java's rolls, player 0 (unit 1) and player 1
+        rolls = {r["player_id"]: r["roll"] for r in obs[0]["roll_log"]["initiative"]["rolls"]}
+        dice = R._Dice(R._Stream([], errors, "initiative"))
+        dice.push2d6(rolls[0])
+        dice.push2d6(rolls[1])
+        game.rng = dice
+        game._roll_initiative()
+        assert game.rl_moves_first is obs[0]["rl_moves_first"] is True and not dice.q
+
+        def check(unit, java: dict, where: str):
+            errors.extend(f"{where}: {e}" for e in R.compare_end(
+                copy.deepcopy(unit), R.trim_unit(java), board, apply_marks=False))
+            for k in ("x", "y", "facing", "prone", "destroyed"):
+                if getattr(unit, k) != java[k]:
+                    errors.append(f"{where}: {k}: sim {getattr(unit, k)}, Java {java[k]}")
+
+        # unit 1: three get-up turns
+        info1 = None
+        for t in range(3):
+            where = f"unit 1 turn {t + 1}"
+            o, nxt = obs[t], obs[t + 1]
+            recs = R.unit_records(nxt["roll_log"], 1)
+            after = _unit_record(nxt, 1) or _unit_record(obs[-1], 1)
+            mv, why = R.own_move(obs, t + 1, 1, recs, R.trim_unit(_unit_record(o, 1)),
+                                 R.trim_unit(after))
+            assert mv is not None and mv.get("any"), (where, why)
+            stream = R._Stream(recs, errors, where)
+            dice = R._Dice(stream)
+            dice.unit = u1
+            game.rng = dice
+            with R._java_dice(stream, dice, {w["name"] for w in _unit_record(o, 1)["weapons"]}), \
+                    R._one_turn(game, dice, errors, where):
+                info1 = game._execute_move(u1, [dict(mv, path=tuple(map(tuple, mv["path"])))], 0)
+            errors.extend(f"{where}: Java record not used: {k} {r}" for k, r in stream.q)
+            errors.extend([f"{where}: Java's dice not used"] if dice.q else [])
+            check(u1, after, where)
+        assert u1.destroyed and u1.pilot_hits == 6
+
+        # unit 2: the survivor's move, alone
+        o = obs[3]
+        assert [u["id"] for u in o["units"]] == [2]
+        recs = R.unit_records(obs[4]["roll_log"], 2)
+        java2 = _unit_record(obs[4], 2)
+        names = {w["name"] for w in _unit_record(o, 2)["weapons"]}
+
+        def move2(index: int, unit, errs: list[str]):
+            stream = R._Stream(recs, errs, f"unit 2 move {index}")
+            dice = R._Dice(stream)
+            dice.unit = unit
+            game.rng = dice
+            targets: list = []
+            orig = game._roll_psr
+
+            def roll_psr(u, modifier=0):
+                out = orig(u, modifier)
+                targets.append(out)
+                return out
+            game._roll_psr = roll_psr
+            try:
+                with R._java_dice(stream, dice, names):
+                    info = game._execute_move(unit, [_java_move(o["legal_moves"][index])], 0)
+            finally:
+                del game._roll_psr
+            errs.extend(f"Java record not used: {k} {r}" for k, r in stream.q)
+            errs.extend(["Java's dice not used"] if dice.q else [])
+            java_psrs = [(r["passed"], r["target_number"], r["roll"]) for k, r in recs if k == "psrs"]
+            if targets != java_psrs:
+                errs.append(f"piloting rolls: sim {targets}, Java {java_psrs}")
+            return info
+
+        if survivor_move is None:
+            # the move Java's records identify: the only one of the list
+            # whose replay uses them exactly and leaves the unit as Java's
+            fits = []
+            for m in o["legal_moves"]:
+                u, errs = copy.deepcopy(u2), []
+                game.opp_units = [u]
+                move2(m["index"], u, errs)
+                errs += R.compare_end(copy.deepcopy(u), R.trim_unit(java2), board)
+                if not errs and (u.x, u.y) == (java2["x"], java2["y"]):
+                    fits.append(m["index"])
+            game.opp_units = [u2]
+            assert fits == [116], fits
+            survivor_move = fits[0]
+        errs: list[str] = []
+        info2 = move2(survivor_move, u2, errs)
+        errors.extend(f"unit 2: {e}" for e in errs)
+        check(u2, java2, "unit 2")
+        assert u2.destroyed and u2.loc_breached(Location.CT)
+
+        # the rest of the round: no die
+        game.rng = R._Dice(R._Stream([], errors, "rest of the round"))
+        out = game._finish_round(info1, [info2])
+        return errors, out, g
+
+    def test_the_round_on_javas_dice(self):
+        errors, out, g = self._replay()
+        assert not errors, errors
+        assert out["terminated"] and out["game_outcome"] == "DRAW"
+        assert out["round"] == g["end"]["round"] == 16
+        assert g["draw_round"][-1]["game_outcome"] == "DRAW"
+
+
 # ---------------------------------------------------------------------------
 # The sim: constructed endings
 # ---------------------------------------------------------------------------
@@ -373,3 +539,150 @@ def test_env_decision_with_the_enemy_destroyed(kw):
     flat2, reward, term, trunc, info = env.step(np.array([h, f]))
     assert term and not trunc and info["game_outcome"] == 1
     assert np.all(np.isfinite(flat2)) and np.isfinite(reward)
+
+
+# ---------------------------------------------------------------------------
+# The policy's input at the survivor's turn, rebuilt from Java's message
+# ---------------------------------------------------------------------------
+
+def _dead_enemy_inputs(**kw):
+    """Java's 85 survivor states through the checkpoint-parity rebuild: the
+    rebuild from Java's message (``policy_inputs.with_destroyed_enemies``: the
+    dead unit as the survivor's last observation showed it, at
+    ``prev_round_enemy_*``'s hex, posture from its falls in the roll log; a
+    unit never seen at its deployment, ``pristine_record``) against the sim's
+    encoding of the same decision, the dead unit as it died (Java's terminal
+    record of it, which the sim keeps in the enemy slot). Returns (states,
+    states whose masks or lookup differ, segment -> states that differ in it,
+    checked under *kw*'s observation blocks)."""
+    import warnings
+    from collections import Counter
+
+    from tests.sim_validation import corpus as C
+    from tests.sim_validation import policy_inputs as P
+    envs: dict = {}
+    n = masks = 0
+    diff: Counter = Counter()
+    for g in _fixture()["games"]:
+        if g["board"] not in envs:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                cfg = MegaMekConfig(backend="sim", board=g["board"], max_game_rounds=40, **kw)
+                envs[g["board"]] = (MegaMekSimEnv(config=cfg), cfg)
+        env, cfg = envs[g["board"]]
+        board = C.board_for(g["board"])
+        segs = P.input_segments(cfg, env.board_width, env.board_height)
+        for s in g["states"]:
+            jobs = dict(P.jobs_from_corpus(s["obs"]), **s["prev"],
+                        roll_log={"psrs": s["dead_rolls"].get("psrs", [])})
+            if s["dead_last_seen"] is not None:
+                seen = P.unit_from_corpus(s["dead_last_seen"])
+            else:
+                # dead before the survivor's first turn (round 1): the tool
+                # knows its deployment hex and facing and its unit
+                b = s["dead_before"]
+                assert g["round"] == 1 and b["mp_used"] == 0, g["file"]
+                seen = P.pristine_record(P.unit_name(b), b["id"], b["owner"], b["x"], b["y"],
+                                         b["facing"], board)
+            rebuilt = P.with_destroyed_enemies(jobs, {g["dead"]: seen})
+            assert [u["id"] for u in rebuilt["units"]] == [g["survivor"], g["dead"]]
+            assert rebuilt["units"][1]["destroyed"] is True
+            sim = dict(jobs, units=jobs["units"]
+                       + [dict(P.unit_from_corpus(s["dead_final"]), destroyed=True)])
+            ga, oa = P.rebuilt_observation(rebuilt, board, cfg)
+            gb, ob = P.rebuilt_observation(sim, board, cfg)
+            ea, eb = P.encode(env, ga, oa), P.encode(env, gb, ob)
+            n += 1
+            masks += bool(P.compare_masks(ea.masks, eb.masks) or ea.lookup != eb.lookup)
+            diff.update(P.compare_inputs(ea.obs, eb.obs, segs).keys())
+    return n, masks, dict(diff)
+
+
+#: Input segments that differ between the two (``_dead_enemy_inputs``, the
+#: pilot's blocks: reach + known reply, zero fill) -> states, of 85. Each is fed
+#: by an item of ``policy_inputs.DEAD_ENEMY_NOT_IN_JAVA_OBS``; the tactical
+#: block and the best-range plane read the dead unit because the observation
+#: falls back to the first enemy when none is alive. Engine / gyro hits: in 28
+#: of the 32 / 30 states the terminal record of the destroyed unit counts every
+#: engine and gyro slot (6 / 4), where the sim's dead unit keeps the hits it
+#: took; the terminal record stands in for the sim's state there.
+DEAD_ENEMY_DIFFERENCES = {
+    "board.best_rl_range_quality": 45,
+    "enemy1.armor0.armor": 7, "enemy1.armor0.internal": 1,
+    "enemy1.armor1.armor": 34, "enemy1.armor1.gone": 12, "enemy1.armor1.internal": 29,
+    "enemy1.armor1.rear": 18,
+    "enemy1.armor2.armor": 9, "enemy1.armor2.gone": 9, "enemy1.armor2.internal": 18,
+    "enemy1.armor2.rear": 10,
+    "enemy1.armor3.armor": 17, "enemy1.armor3.gone": 3, "enemy1.armor3.internal": 9,
+    "enemy1.armor3.rear": 3,
+    "enemy1.armor4.armor": 16, "enemy1.armor4.gone": 5, "enemy1.armor4.internal": 8,
+    "enemy1.armor5.armor": 16, "enemy1.armor5.gone": 2, "enemy1.armor5.internal": 4,
+    "enemy1.armor6.armor": 9, "enemy1.armor6.internal": 5,
+    "enemy1.armor7.armor": 15, "enemy1.armor7.gone": 2, "enemy1.armor7.internal": 4,
+    "enemy1.cover": 2, "enemy1.elevation": 1,
+    "enemy1.engine_hits": 32, "enemy1.gyro_hits": 30, "enemy1.sensor_hits": 2,
+    "enemy1.facing0": 8, "enemy1.facing1": 9, "enemy1.facing2": 9, "enemy1.facing3": 6,
+    "enemy1.facing4": 11, "enemy1.facing5": 11,
+    "enemy1.heat": 16, "enemy1.prone": 3,
+    "enemy1.mp_jump": 9, "enemy1.mp_run": 12, "enemy1.mp_walk": 12,
+    "enemy1.weapon0.unusable": 7, "enemy1.weapon1.unusable": 3, "enemy1.weapon2.unusable": 4,
+    "enemy1.weapon3.unusable": 2,
+    "enemy1.x": 36, "enemy1.y": 37,
+    "tac.enemy_range_quality": 34, "tac.hex_distance": 36, "tac.relative_elevation": 1,
+    "tac.rl_range_quality": 30,
+}
+
+
+class TestDeadEnemyInput:
+    """The survivor's turn of ``tools/validation/checkpoint_parity.py``'s Java
+    arm: the checkpoint answers it from a rebuilt decision whose enemy slot
+    holds the dead unit as far as Java's message tells it. What the message
+    cannot tell (``DEAD_ENEMY_NOT_IN_JAVA_OBS``: the unit's hex, facing and
+    damage after the survivor last saw it) is pinned here, segment by segment;
+    every other value of the input, the masks and the move lookup are the
+    sim's, bit for bit."""
+
+    def test_only_what_java_does_not_send_differs(self):
+        from fnmatch import fnmatch
+
+        from tests.sim_validation.policy_inputs import DEAD_ENEMY_NOT_IN_JAVA_OBS
+        n, masks, diff = _dead_enemy_inputs(enemy_reach_channels=True,
+                                            known_reply_channels=True, known_reply_fill="zero")
+        assert n == 85 and masks == 0
+        pats = [p for _why, segs in DEAD_ENEMY_NOT_IN_JAVA_OBS.values() for p in segs]
+        assert not [k for k in diff if not any(fnmatch(k, p) for p in pats)], diff
+        assert diff == DEAD_ENEMY_DIFFERENCES
+
+    @pytest.mark.parametrize("blocks", ["default", "kzero"])
+    def test_with_the_dead_units_record_the_input_is_the_sims(self, blocks):
+        """A live sim decision with the enemy destroyed in its opening move,
+        exported in Java's format without the dead unit (as Java's client has
+        removed it) and rebuilt with that unit's own record as the last one
+        seen: the network input, masks and move lookup are the live env's, bit
+        for bit (and the export with the unit, the sim arm's round trip, too)."""
+        from tests.sim_validation import policy_inputs as P
+        kw = ({} if blocks == "default" else
+              dict(enemy_reach_channels=True, known_reply_channels=True, known_reply_fill="zero"))
+        cfg = MegaMekConfig(backend="sim", rl_unit=TBT, opponent_unit=[TBT],
+                            board="Map Set 6/16x17 Woodland", randomize_start=True,
+                            max_game_rounds=40, **kw)
+        env = MegaMekSimEnv(config=cfg)
+        game = env._game
+        for seed in range(60):
+            game.__dict__.pop("_execute_move", None)
+            _kill_on_move(game, lambda u: u is game.opp_unit)
+            flat, info = env.reset(seed=seed)
+            if game.opp_unit.destroyed:
+                break
+        else:
+            raise AssertionError("no seed where the opponent moves first")
+        segs = P.input_segments(cfg, env.board_width, env.board_height)
+        jobs = P.export_java_obs(game, env._last_raw_obs)
+        dead = next(u for u in jobs["units"] if u["destroyed"])
+        java = dict(jobs, units=[u for u in jobs["units"] if not u["destroyed"]])
+        for full in (jobs, P.with_destroyed_enemies(java, {dead["id"]: dead})):
+            g2, od2 = P.rebuilt_observation(full, game._pristine_board, cfg)
+            enc = P.encode(env, g2, od2)
+            assert P.compare_inputs(flat, enc.obs, segs) == {}
+            assert not P.compare_masks(info["action_mask"], enc.masks)
+            assert enc.lookup == env._hex_move_lookup

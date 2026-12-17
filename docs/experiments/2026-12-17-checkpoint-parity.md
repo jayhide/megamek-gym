@@ -125,8 +125,10 @@ Deviations:
   opponent was gone from Java's observation mid-round (most likely destroyed by a fall in its own
   move; Java plays the round out and asks the RL unit, the sim ends the game there, T-012) and the
   known-reply block reads `game.opp_unit`. The game was replayed from the same start (a LOSS); the
-  aborted one was most likely a win, so the Java win share is 82-83. The tool now answers such a
-  turn without the policy (`no_enemy`, the unit stays) and stores a failed game's decisions.
+  aborted one was most likely a win, so the Java win share is 82-83. The tool now stores a failed game's
+  decisions and, since T-012 (the sim asks the RL unit there too), lets the policy answer such a turn from the
+  rebuilt decision with the dead enemy added (`no_enemy`; `policy_inputs.with_destroyed_enemies`,
+  [T-012 entry](2026-12-17-t012-round-end.md)).
 - **Facings.** Java's harness deploys the RL unit facing the board centre and Princess facing the
   enemy if it is already deployed, else the centre; the sim turns each unit to the other. 28 of 100
   Java games started with another RL facing, 7 of the 51 where Princess's facing was seen before

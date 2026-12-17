@@ -258,6 +258,10 @@ class JavaGame:
         c = Counter()
         decisions = self.decisions = []
         prone_at_round_start: dict[int, bool] = {}
+        # each enemy's record in the last observation that showed it: the
+        # dead enemy of a turn Java asks with no enemy left
+        # (P.with_destroyed_enemies)
+        last_seen: dict[int, dict] = {}
         first = None
         try:
             while True:
@@ -277,14 +281,45 @@ class JavaGame:
                 rec = {"round": rnd, "rl_moves_first": jobs["rl_moves_first"],
                        "n_java": len(jobs["legal_moves"])}
                 prone_at_round_start.setdefault(rnd, bool(me.get("prone")))
-                if not enemies:
-                    # the opponent is gone in this round's movement phase (a fall):
-                    # Java plays the round out, the sim ends the game at the fall
-                    # (sim CLAUDE.md "Early termination"); the game is decided, the
-                    # unit stays
-                    idx = continued_turn_move(jobs, False)
-                    rec.update(kind="no_enemy", sent=idx)
+                for u in enemies:
+                    last_seen[u["id"]] = u
+                if not enemies and me.get("mp_used", 0) == 0:
+                    # the opponent was destroyed in its move earlier in this
+                    # round (a fall, a breach, pushed off the board): Java's
+                    # client removed it and asks the RL unit all the same, and
+                    # so does the sim since T-012, with the enemy in its slot,
+                    # flagged destroyed. The policy answers from the rebuilt
+                    # decision with that enemy added as far as Java's message
+                    # tells it (P.with_destroyed_enemies; what it cannot:
+                    # P.DEAD_ENEMY_NOT_IN_JAVA_OBS), one it never saw at its
+                    # deployment hex
+                    if not last_seen:
+                        own = {u["owner"] for u in jobs["units"]}
+                        eid = max(u["id"] for u in jobs["units"]) + 1
+                        last_seen[eid] = P.pristine_record(
+                            cfg.opponent_unit[0] if isinstance(cfg.opponent_unit, list)
+                            else cfg.opponent_unit, eid, 1 if 0 in own else 0,
+                            *self.starts[1], self.starts[3], pol.board)
+                    full = P.with_destroyed_enemies(jobs, last_seen)
+                    game, od = P.rebuilt_observation(full, pol.board, cfg)
+                    enc = P.encode(pol.env, game, od)
+                    chk = P.java_side_check(full, game, od, enc, cfg.jump_mode)
+                    _, key, sidx = pol.act(enc)
+                    jl = P.java_lookup(jobs, cfg.jump_mode)
+                    idx, status = P.match_move(key, od["legal_moves"][sidx], jl,
+                                               jobs["legal_moves"], game.rl_unit)
                     c["no_enemy"] += 1
+                    c["no_enemy_move_" + status] += 1
+                    if chk["mask"] or chk["java_only"] or chk["sim_only"]:
+                        c["no_enemy_mask_differs"] += 1
+                    rec.update(kind="no_enemy", key=list(key), status=status, sent=idx,
+                               dead_enemy=[u["id"] for u in full["units"]
+                                           if u["id"] not in {v["id"] for v in jobs["units"]}])
+                elif not enemies:
+                    # a continued turn after a fall with no enemy left
+                    idx = continued_turn_move(jobs, prone_at_round_start[rnd])
+                    rec.update(kind="no_enemy_continued", sent=idx)
+                    c["no_enemy_continued"] += 1
                 elif me.get("mp_used", 0) > 0:
                     idx = continued_turn_move(jobs, prone_at_round_start[rnd])
                     rec.update(kind="continued", sent=idx)

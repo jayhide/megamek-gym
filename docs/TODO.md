@@ -54,6 +54,7 @@ Test gaps first (user, 2026-12-16), in this order.
 ### Princess fidelity
 
 - **T-840** Princess moving with no enemy left (since T-012 the round is played out after the RL unit dies in its own move): Java's client has removed the unit, so her behaviour falls back to `MoveToContact` on an empty enemy list (BotClient.java:749-765, UnitBehavior.java:128-136); the sim's stub ranks her paths against the destroyed unit. Needs a Java collection of her decisions after the RL unit dies first in a round ([entry](experiments/2026-12-17-t012-round-end.md)).
+- **T-841** 1vN: `_move_all_opponents` (game_movement.py) keeps the hex of a friend destroyed in its own move in `all_opp_hexes`, so it still blocks later friends' end hexes; Java's doomed unit is not targetable (Entity.java:2426). Reachable since T-012 plays the phase on after such a death ([entry](experiments/2026-12-17-t012-round-end.md)).
 - **T-250** Princess forward search on BF2 keeps four run paths entering the deck (2,6) from (1,5) that Java's list lacks (`north` Locust 17/35); their skid roll seeds the cache of same-key walks (+42). *Next:* replay that node's deque against Java's `[rl-paths-in]` order; ~2 h. [2026-12-15](experiments/2026-11-30-princess-los-state.md#addendum-2026-12-15-b-t-232-and-t-233-closed)
 
 ### Validation and tests

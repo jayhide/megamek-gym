@@ -379,7 +379,8 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         """
         self._fire_target = fire_target
         # the firing report the observation this step returns carries is this
-        # step's own: none for a round that ends in its movement phase or a
+        # step's own: none when a side was destroyed before the firing phase
+        # (nothing fires; the round is still played to its END, T-012) or on a
         # step after the game ended (the reward reads it: ExpectedDamageReward)
         self._last_firing_report = None
         if self.terminated or self.truncated:
