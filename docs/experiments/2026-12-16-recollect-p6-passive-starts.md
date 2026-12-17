@@ -1,11 +1,11 @@
 # Re-collection P6: passive opponent starts on the merged sim and the merged Java
 
-> **Bottom line** — *P6 re-collection: passive opponent starts, merged sim and Java* · kind `validation` · verdict `in-progress`
-> **Q:** Which opponent start hexes does the merged sim's Princess never fight from, and does the merged Java's Princess park there too?
-> **A:** Running.
+> **Bottom line** — *P6 re-collection: passive opponent starts, merged sim and Java* · kind `validation` · verdict `measured`
+> **Q:** From which Downtown starts is Java's merged Princess shown to park (two thirds of >= 3 games without contact), the user's new rule?
+> **A:** 57 start / strip pairs, 21 on the south strip that default configs use (Hunchback 6, Trebuchet 5, UrbanMech 7, Preta 3; was 12). 435 Java games; the sim picks which starts are asked.
 
-Date: 2026-12-16 · Status: in-progress
-Git: megamek-gym branch `recollect-p6` (on master `4cdafd3`), megamek `6463b6e96d` (main, the merged upstream)
+Date: 2026-12-16 · Status: concluded
+Git: megamek-gym branch `recollect-p6`: sim cells on `8a9ced1` (master `9b011a9` merged), data file and tests on the branch head; megamek `6463b6e96d` (main, the merged upstream)
 
 ## Question
 
@@ -113,9 +113,123 @@ Princess is shown to park, without the 0.3 margin. Committed here before the re-
 
 Rejected if any of 1-3 fails; the file is written from the measurement either way.
 
-## Results
+## Results (design change 2: sim `8a9ced1`, megamek `6463b6e96d`)
 
-**Interim (2026-12-16; not final).** The coordinator held the close-out: branch `port-t601-bridges` (Princess's
+Records (gitignored): sim cells `runs/princess_starts_p6_8a9ced1/` (from a clean detached worktree at `8a9ced1`,
+compiled pathfinder built there, fingerprint `d7c9b24c4bdd4180`); Java games `runs/p6_java/` (256, carried over: the
+same megamek build, played before this design) and `runs/p6_java2/` (179 new: 161 split repeats, 12 corner fills, 6
+asked by the new sim measurement); scripts and the evidence tables `runs/analysis/p6/scripts2/`,
+`runs/analysis/p6/java_evidence_final.json`. The data file is built by the tool:
+`princess_start_hexes.py build runs/princess_starts_p6_8a9ced1 --java runs/p6_java runs/p6_java2 --write`.
+
+### The list (measured)
+
+Every Downtown start / strip Java was asked about, with Java parked / games and the sim's no-contact share (the
+tool's `measured` / `java` in the data file). Jenner: no start has a sim share >= 1/2 (highest 0.16), none asked.
+Cut = at least 3 games, two thirds parked. **South** is the strip the opponent starts on in default configs
+(`swap_start_sides` adds north, `deploy_axis: ew` uses west / east).
+
+| Unit | Strip | Cut: hex (Java parked / games, sim share) | Asked, kept |
+|---|---|---|---|
+| Hunchback | south | (9,15) 4/6, 0.79; (10,15) 4/6, 0.86; (11,16) 4/6, 0.79; (12,15) 4/6, 0.78; (12,16) 4/6, 0.82; (13,16) 4/6, 0.79 | (3,16) 2/6, 0.36; (9,16) 2/6, 0.52; (15,16) 3/5, 0.29 |
+| Hunchback | north | (1,0) 3/3, 1.00; (1,1) 3/3, 1.00; (3,1) 3/3, 1.00; (4,1) 3/3, 1.00; (5,0) 3/3, 0.95 | (6,0) 3/6, 0.52 |
+| Hunchback | west | (0,2) 3/3, 0.92; (0,13) 4/6, 0.58; (1,0) 3/3, 0.98; (1,1) 3/3, 0.99 | (0,3) 3/6, 0.63; (1,2) 3/6, 0.73 |
+| Hunchback | east | (14,13) 4/6, 0.61; (15,13) 4/6, 0.67; (15,14) 3/3, 0.62; (15,16) 5/7, 0.51 | — |
+| Trebuchet | south | (10,15) 4/6, 0.93; (11,16) 3/3, 0.79; (12,15) 4/6, 0.71; (12,16) 4/6, 0.88; (13,16) 3/3, 0.79 | (3,16) 0/3, 0.37; (6,15) 0/3, 0.51; (6,16) 1/6, 0.48; (7,15) 1/6, 0.38; (9,15) 0/3, 0.48 |
+| Trebuchet | north | (1,0) 3/3, 0.98; (1,1) 4/4, 0.98; (3,1) 3/3, 1.00; (4,1) 4/6, 0.92 | (6,0) 3/6, 0.45 |
+| Trebuchet | west | (1,0) 3/3, 1.00 | (0,2) 0/3, 0.61; (1,1) 2/6, 0.87 |
+| Preta | south | (8,16) 4/6, 0.72; (10,15) 3/3, 0.92; (12,15) 4/6, 0.63 | (4,15) 2/6, 0.41; (4,16) 0/3, 0.51; (9,15) 0/3, 0.52; (11,16) 2/6, 0.68; (12,16) 3/6, 0.64; (13,16) 2/6, 0.68; (15,16) 1/5, 0.12 |
+| Preta | north | (1,0) 3/3, 0.91; (1,1) 3/3, 0.91; (3,1) 3/3, 0.92; (4,1) 4/6, 0.89 | (6,0) 3/6, 0.57 |
+| Preta | west | (1,0) 3/3, 0.99; (1,1) 3/3, 0.88 | (0,2) 0/3, 0.51 |
+| Preta | east | — | (14,4) 1/6, 0.45; (14,12) 2/6, 0.42; (15,16) 1/7, 0.39 |
+| UrbanMech | south | (0,16) 3/3, 0.84; (9,15) 4/6, 0.82; (10,15) 4/6, 0.90; (11,16) 4/6, 0.87; (12,15) 4/6, 0.89; (12,16) 4/6, 0.83; (13,16) 4/6, 0.86 | (9,16) 2/6, 0.53; (15,16) 3/5, 0.39 |
+| UrbanMech | north | (1,1) 4/6, 0.97; (3,1) 4/6, 0.97; (4,1) 4/6, 0.99 | (1,0) 2/6, 0.42; (5,0) 2/6, 0.93 |
+| UrbanMech | west | (0,16) 3/4, 0.43; (1,0) 4/6, 0.55; (1,1) 4/4, 0.95; (1,2) 4/6, 0.54 | — |
+| UrbanMech | east | (15,6) 5/6, 0.58; (15,7) 4/6, 0.64; (15,8) 4/6, 0.51; (15,9) 4/6, 0.50; (15,16) 5/7, 0.63 | (15,5) 0/3, 0.53 |
+| Locust | south | — | (10,15) 0/3, 0.53; (11,16) 0/3, 0.53; (12,16) 0/3, 0.42 |
+| Locust | north | — | (6,0) 0/3, 0.48; (12,0) 0/3, 0.41; (15,0) 1/6, 0.43 |
+
+South, 21 (was 12: Hunchback 6, Trebuchet 5, UrbanMech (0,16)): the Hunchback's and Trebuchet's lists are unchanged;
+the UrbanMech gains its six cul-de-sac starts (the 0.3 margin had kept them), the Preta (8,16), (10,15), (12,15).
+North 16, west 11, east 9 (none before). Every parked game from a cut Hunchback or UrbanMech south start ends in
+the cul-de-sac (or on (1,15) from (0,16)), the Trebuchet's in it but for one each from (11,16) and (13,16) (on (13,11));
+of the unparked games from the cut south starts 28 of 34 are the ones against the north strip's east end (15,1)
+(contact in round 2 .. 9), the rest against (8,0) or (1,0).
+
+**Which new Java games changed the list** (against reading the first three games with the same two-thirds rule):
+Hunchback west (1,2) 2/3 -> 3/6, out; Preta east (14,12) 2/3 -> 2/6, out; Preta south (8,16) 1/3 -> 4/6, in;
+UrbanMech west (0,16) 1/1 -> 3/4, in. The other 51 of the 54 split starts kept their side (every 2-of-3 south cul-de-sac start
+4/6). The six corner (15,16) starts filled from one game: south Hunchback 3/5, UrbanMech 3/5, Preta 1/5 (kept), east
+Hunchback and UrbanMech 5/7 (cut), Preta 1/7.
+
+**Even splits** (the director's stop condition, per start): six starts end at exactly 3 of 6 -- Hunchback north (6,0),
+west (0,3), (1,2); Preta north (6,0), south (12,16); Trebuchet north (6,0) -- and two at 3 of 5 (south (15,16) of the
+Hunchback and UrbanMech). By the committed rule they stay in the zone. Only Preta south (12,16) and the two (15,16) are
+on the default strip. In each of the six even splits one stationary hex parks in both games, one in neither and one
+in one of two (Preta (12,16): against (15,1) 2 / 2, (8,0) 0 / 2, (1,0) 1 / 2): she parks against part of the opposite
+strip, and on one hex the outcome is a coin.
+
+**The "known parking spot" clause** (dropped in design change 2): with it, a parked game would also have to end in
+the cul-de-sac, (1,15) or the north-west bowl. That removes Preta south (8,16) (3 of its 4 parked games end in the
+cul-de-sac, one on (14,13)) and, off the default strip, Hunchback west (0,13) and east (15,14) (15,16), UrbanMech
+west (0,16) and its five east-edge starts (they park on the east edge (15,6) .. (15,9) or at (9,3) / (11,4)).
+
+### Sim (measured, `8a9ced1`)
+
+Against the earlier cells on `716c0d3` (same k, streams, seeds): Downtown Hunchback 18 of 11,880 games differ (one
+hex's count), Jenner 476 / 14,220 (6 hexes), Trebuchet 90 / 11,880 (19), Preta 549 / 23,760 (35; north (12,0)
+0.30 -> 0.22), UrbanMech 717 / 28,440 (10), **Locust 12,299 / 23,760** (67 hexes; south (10,15) 0.35 -> 0.53,
+(11,16) 0.36 -> 0.53, (13,16) 0.36 -> 0.46, which asked Java about two new starts: 0 / 3 each; not traced, the merged
+P4 rules / bridge port). BattleForce 2, Woodland, Desert Mountain 2: every count identical, 3-300 games per cell
+differ after contact. Grasslands: the Preta cell has every count identical but 72 of 22,642 games differ (after
+contact), so by the design the other three cells were re-measured too: every count identical again (24 .. 69 games
+per cell differ after contact); all 28 cells of the file are on `8a9ced1`. Nothing off Downtown is cut (the decision is
+Downtown's); sim shares >= 1/2 off Downtown, none asked of Java: BattleForce 2 Hunchback north (2,0) (3,0) (4,0)
+0.53; Desert Mountain 2 west strip, Hunchback (0,1) 0.50, (1,0) 0.74, (1,1) 0.53, Trebuchet (0,1) 0.50, (1,0) 0.53,
+UrbanMech (0,0) 0.53, (0,1) 0.50, (1,0) 0.56, (1,1) 0.53 (the Desert standoff of
+`2026-12-04-desert-princess-parking.md`); Woodland and Grasslands none.
+
+**Sim against Java** on the asked starts: the sim's share and Java's parked fraction agree in direction on most, with
+these exceptions (`docs/TODO.md` T-713): UrbanMech north (5,0) sim 0.93, Java 2 / 6; Trebuchet west (1,1) 0.87
+vs 2 / 6; Preta south (11,16) / (13,16) 0.68 vs 2 / 6; the other way, UrbanMech west (0,16) 0.43 vs 3 / 4 and the
+Hunchback's east (15,16) 0.51 vs 5 / 7. The sim measures against 100 stationary hexes, Java against three, so part of
+this is the sample; the rest is not traced.
+
+### Against the predictions
+
+1. South strip: the 20 predicted starts are cut, every 2-of-3 south repeat ended at 4 of 6 (confirmed), but the
+   Preta also loses (8,16) (1 of 3 parked, then 3 of 3 more): one start more than predicted (21, not 20).
+2. North / west / east: the north-west group is cut for all four units, the east-edge UrbanMech starts and Hunchback
+   (15,14) too (confirmed); not predicted: Hunchback west (0,13), east (14,13) (15,13) (15,16), UrbanMech east (15,16)
+   and west (0,16), (1,0), (1,2); Trebuchet west keeps (1,1).
+3. Sim: Downtown shares moved by < 0.05 on every hex but 11 (confirmed except the Locust, whose games changed for
+   half its starts); Woodland / Desert counts reproduce exactly, their games not all (after contact; the prediction
+   said exactly).
+
+## Conclusion
+
+The file now records the user's rule: per Downtown strip and opponent unit, the starts with at least three Java
+games, two thirds of them 40 rounds without contact, with [parked, games] beside each asked hex and the sim's
+measurement beside every hex. Default configs (opponent south) lose 21 starts (12 before): the UrbanMech's six
+cul-de-sac starts and three Preta starts are new. Configs with `swap_start_sides` or `deploy_axis: ew` lose the
+north-west and east-edge starts as well (36 more). Configs saved before the key existed still load with it off.
+Training-facing: Downtown Preta and UrbanMech opponent zones change (game-hash cells `preta_downtown`,
+`urbie_downtown*`), the Hunchback's and Trebuchet's south zones do not. The old-rule switches
+(`pre_merge` `unmoved` / `posture` / `bsteps` / `longrange`, `pre_tie_port`) are gone: the file is re-measured on
+the merged sim, and `tests/test_passive_starts.py` reproduces two of its hexes with no switch.
+
+## Next steps
+
+- `docs/TODO.md` T-713: the starts where the sim's share and Java's parked fraction disagree (table above); replay
+  the Java games in the sim on the same stationary hexes to find the first differing decision.
+- Open for the user: the six even 3-of-6 splits stay in the zone by the committed rule; more Java games (cheap, 30 s
+  each) would only move the line on a coin. The "known parking spot" clause would drop Preta south (8,16) and, off the
+  default strip, nine starts (section above).
+
+## Earlier measurement (sim `716c0d3`; superseded by the results above)
+
+
+**Interim (2026-12-16).** The coordinator held the close-out: branch `port-t601-bridges` (Princess's
 building-collapse check without the mover's weight; a bridge rule) moves Downtown and BattleForce 2 games, so the
 Downtown cells are to be re-measured once on the merged sim. No JSON written, no test re-pinned yet. Records
 (gitignored): `runs/princess_starts_p6_716c0d3/` (28 cells, one stream), `..._ext/` (Downtown streams 1 .. 9 / 19),
