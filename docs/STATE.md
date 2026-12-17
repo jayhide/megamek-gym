@@ -6,12 +6,12 @@ Last updated: 2026-12-17.
 
 ## Box
 
-- Idle since 2026-12-17 08:57 PST, deployed and checked on master `ff46b4e` (compiled pathfinder `01c7b9d41b523feb`, both game-hash references IDENTICAL in the image, smoke ok): ready for a queue file. D-030 (hiding screen) finished on `b08f455`: 32 runs + 64 evals, `runs/queue__20261217_093144`; its close-out (branch `d030-closeout`, readings at `b08f455`) names the next file.
+- Running the D-030 confirmation since 2026-12-17 17:27 UTC on `1b7f6a9` (compiled pathfinder `01c7b9d41b523feb`, reference games IDENTICAL in the image): `99zg-hiding-confirm-nc-grace.yaml`, `runs/queue__20261217_172747`, 24 runs at 3M + 48 evals, about 17-20 h (Fri 2026-12-18 about 02:30-05:30 PST). The 1M screen (32 runs, `b08f455`) chose the constant charge `nc`; `grace` missed by one game and runs as a declared secondary arm. Reading: the [entry](experiments/2026-12-17-hiding-screen.md) "Confirmation file"; the screen's close-out is on branch `d030-closeout`.
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- D-030's next file, one per rule outcome (S, or a 3M confirmation of grace / fade / nc; none for N or no arm), branch `d030-next`: 3M on seeds 9405 / 9406, 62-95 lane-h; the deploy is done (`ff46b4e`); drop the file as in the [entry](experiments/2026-12-17-hiding-screen.md) "Next files".
+- D-010 / D-011 (missing unit state as observation planes), branch `d010-state-block`, in review: `99zh-unit-state.yaml`, 32 runs at 1M, about 63 lane-h, 8 h wall; next box file after the confirmation; needs a merge and a deploy first.
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
