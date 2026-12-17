@@ -4,7 +4,8 @@ Offline, no training. Two readings of the same quantity, the change in a side's 
 (win +1, draw 0, loss -1, from that side's view) when one of its units falls:
 
 ``obs`` (observational, Java and sim records): the outcome-parity per-round ``trace`` of every game
-(``outcome_parity.GameLog``: state at the RL unit's turn of each round). A *transition* is a side
+(``outcome_parity.GameLog``: state at the RL unit's turn of each round in the Princess arm, at the
+round's start in the dual arm, 2026-12-17-dual-opponent-falls.md). A *transition* is a side
 from one row to the next with the game still running after it; it is eligible when the side
 stood and was not shut down before, is not shut down after, and lost no leg in between (a leg
 loss or a shutdown falls by rule: no comparison exists). Treated: prone after. Matching is
@@ -13,8 +14,8 @@ maximum, legs gone, enemy prone, pilot hits, range band and the side's damage ta
 (0 / 1-9 / 10-19 / 20+: the 20-damage roll), all *after* the round, so the damage the reward's
 term already pays is held equal (``post``); ``pre`` matches on the row before the round (no damage
 band): the total effect of the round in which the fall happened. ``raw`` is the unmatched mean
-difference. Only the RL side's rows are clean: the opponent's snapshot is taken after its own
-move in rounds it moves first, so it can stand up unseen (its rows are reported, not used).
+difference. Only the RL side's rows are clean: in the Princess arm the opponent's snapshot is taken
+after its own move in rounds it moves first, so it can stand up unseen (its rows are reported, not used).
 
 ``dice`` (sim only, records of ``sim``): every piloting roll a *standing* unit makes, recorded by
 a record-only wrap of ``Game._resolve_pending_psrs`` (the phase-end batch: 20 damage, kicked,

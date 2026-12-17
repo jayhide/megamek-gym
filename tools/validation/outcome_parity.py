@@ -362,7 +362,11 @@ def outcome_from(rl_cause: str, opp_cause: str) -> str:
 
 class GameLog:
     """Accumulates per-round snapshots of both units and turns them into the
-    per-game record. A snapshot is the state the mover sees at its turn."""
+    per-game record. A snapshot is the state at the round's first observation
+    on the Java side: the RL unit's turn in the Princess arm (only the RL
+    client is asked), the first mover's turn, before anyone moves, in the
+    dual arm (both clients are; the sim's dual row is taken where the
+    movement phase opens; docs/experiments/2026-12-17-dual-opponent-falls.md)."""
 
     def __init__(self):
         self.rows: dict[int, dict] = {}     # round -> {"rl": norm, "opp": norm}
@@ -417,7 +421,7 @@ class GameLog:
                 "final_heat": states[-1]["heat"],
             }
         ranges = list(self.fire_range.values())
-        # per-round rows (state at the mover's turn; the last row is the final
+        # per-round rows (state at the round's first observation, as above; the last row is the final
         # state) so that further quantities can be derived without replaying
         trace = []
         for r, row in zip(rounds + [final_round + 1], seq):
@@ -500,10 +504,26 @@ def _play_sim_game(cell: dict, seed: int) -> dict:
 
     log = GameLog()
     rolls = Counter()
+    if arm == "dual":
+        # Java's dual arm snapshots a round at its first observation: the
+        # first mover's turn, before anyone moves (JavaLane.play). Take the
+        # sim's row where the movement phase opens, so that an opponent that
+        # moved first is seen as the round found it (at the RL unit's turn an
+        # opponent that fell, then got up first thing next round, was never
+        # seen prone: docs/experiments/2026-12-17-dual-opponent-falls.md). The
+        # Princess arm keeps the RL unit's turn: Java's Princess arm has only
+        # the RL client's observations.
+        open_round = game._open_round
+
+        def _open_round_snapshot():
+            if not (opp.destroyed or rl.destroyed):
+                log.snapshot(game.round, norm_sim(rl), norm_sim(opp))
+            return open_round()
+        game._open_round = _open_round_snapshot
     obs = game.reset(seed=seed)
     while not (obs.get("terminated") or obs.get("truncated")):
         rnd = game.round
-        if not opp.destroyed:
+        if not opp.destroyed and rnd not in log.rows:
             # the Java driver snapshots a round only from an observation with
             # both units (a decision after the opponent was destroyed in its
             # opening move has the RL unit alone, T-012)
