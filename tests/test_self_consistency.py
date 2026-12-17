@@ -52,7 +52,10 @@ Movement
   stand-up type, T-781, fixed on branch ``t780-reply-damage``).
 * ``success_prob``: the RL list's ``success_probability`` against Princess's ``psr_raw`` for the
   same path (end hex, facing, steps, gear, MP, jump, prone, bridge climb flags): equal but on
-  paths into water, where she forgives each water-entry roll (T-334, PathRanker.java:576-584).
+  paths into water, where she forgives each water-entry roll (T-334, PathRanker.java:576-584),
+  and on City (Downtown) on a backward step that changes the absolute height: the RL list's
+  step search rolls "moving backwards over an elevation change", her default search does not
+  (her street / roof candidates are not on the step search, T-008); checked per move.
 * ``end_states``: ``princess_paths.candidate_end_states`` against the end states of
   ``candidate_paths``, both units of every decision state. Equal.
 
@@ -74,9 +77,8 @@ test_pathfind_moves.py, test_pathfind_exhaustive.py, game_hash); the eager, cach
 tables (test_los_cache.py, test_lazy_los.py); the observation against ``unit_los`` under
 ``obs_los_rule`` (test_obs_los_rule.py).
 
-City (Downtown): its move list and execution from streets and roofs are being replaced
-(branch ``t741-step-search``, T-741). Its counts live in ``DOWNTOWN`` below, apart from the
-other boards' and not diagnosed: a branch that changes them re-records that block only.
+City (Downtown): the RL list and its execution from streets and roofs come from Java's step
+search since T-741. Its counts live in ``DOWNTOWN`` below, apart from the other boards'.
 
 Re-record after a sim change that moves games: ``python tests/test_self_consistency.py``
 prints the table (``--exhaustive``: the sweep's). Never to make a difference pass: a difference
@@ -567,6 +569,23 @@ def _raw_water_psr(path, b, piloting: int) -> float:
     return p
 
 
+def _backward_level_rolls(u, b, m: dict) -> int:
+    """How many "moving backwards over an elevation change" rolls the RL list's move *m*
+    carries: its backward hex steps whose absolute height (level + the step's elevation,
+    ``elevations``: the step search) differs from the step before's (inside.step,
+    MovePathHandler.java:4749-4773). 0 for a move without step elevations."""
+    elevs = m.get("elevations")
+    if not elevs:
+        return 0
+    prev = b._elev[u.x][u.y] + elevation.unit_elevation(u, b)
+    n = 0
+    for i, ((x, y), e) in enumerate(zip(m.get("path") or (), elevs)):
+        cur = b._elev[x][y] + e
+        n += bool(m.get("backward_mask", 0) >> i & 1) and cur != prev
+        prev = cur
+    return n
+
+
 def pair_success_prob(S: States) -> collections.Counter:
     out = collections.Counter()
     for g in S.decisions:
@@ -588,6 +607,12 @@ def pair_success_prob(S: States) -> collections.Counter:
                         and a == _raw_water_psr(path, b, pil)
                         and p == princess_paths._forgiven_water_psr(path, b, pil)):
                     out["T-334 water forgiveness"] += 1
+                elif (n := _backward_level_rolls(u, b, rl[k])) and a == p * movement._PSR_PROBS.get(
+                        movement.sprint_piloting(u.base_piloting_target()) if rl[k].get("is_sprint")
+                        else u.base_piloting_target(), 0.0) ** n:
+                    # the step search's backward elevation-change roll, which Princess's
+                    # default search (her street / roof candidates, T-008) does not roll
+                    out["T-008 backward elevation change"] += 1
                 else:
                     out["other"] += 1
     return out
@@ -813,28 +838,28 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
          'expected_damage': {'D-031 reward static damage: cluster rack': 22, 'n': 131}}}
 
 # ---------------------------------------------------------------------------
-# City (Downtown): its move list and execution from streets and roofs are being replaced
-# (T-741, branch t741-step-search). Re-recorded by that branch, not diagnosed here.
+# City (Downtown): the RL list from Java's step search (T-741); re-recorded on its merge.
 # ---------------------------------------------------------------------------
 
 DOWNTOWN: dict = {'table_standing': {'n': 1000},
  'los_only': {'n': 1000},
- 'java_los': {'n': 1205},
- 'rule_fire': {'n': 270},
- 'table_rule': {'n': 270},
- 'gate_fire': {'n': 135},
- 'princess_rule': {'n': 270},
- 'obs_fire': {'n defensive cover': 21, 'n los': 754, 'n offensive cover': 21},
- 'rl_end_state': {'n': 754},
- 'princess_end_state': {'n': 254},
- 'success_prob': {'n': 14317},
- 'end_states': {'n': 92},
- 'to_hit': {'n': 115, 'prone: second arm': 7},
- 'expected_damage': {'D-031 reward static damage: cluster rack': 7, 'n': 49}}
+ 'java_los': {'n': 1243},
+ 'rule_fire': {'n': 308},
+ 'table_rule': {'n': 308},
+ 'gate_fire': {'n': 154},
+ 'princess_rule': {'n': 308},
+ 'obs_fire': {'n defensive cover': 61, 'n los': 1057, 'n offensive cover': 61},
+ 'rl_end_state': {'n': 1057},
+ 'princess_end_state': {'n': 299},
+ 'success_prob': {'n': 18123},
+ 'end_states': {'n': 104},
+ 'to_hit': {'n': 158, 'prone: second arm': 10},
+ 'expected_damage': {'D-031 reward static damage: cluster rack': 17, 'n': 58}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
 KNOWN_CAUSES = ("T-023 divided line", "obs_los_rule/", "T-007/", "java floor table",
                 "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
+                "T-008 backward elevation change",
                 "D-031 reward static damage: ", "summation order")
 
 
@@ -1015,6 +1040,39 @@ def test_seeded_errors_fail():
         if not [k for k in seeded if k.startswith("other")]:
             missed[name] = (dict(base), dict(seeded))
     assert not missed, missed
+
+
+def test_backward_elevation_change_class():
+    """The ``T-008 backward elevation change`` class of ``success_prob``, on a Downtown state of
+    the exhaustive sweep (a Locust on the street at (10, 12) facing north, backward paths onto
+    the roof of (13, 14) / (13, 15)): those moves carry the step search's roll and are classed;
+    with the RL side's probability on them off by 1 % they are ``other``, so the class is
+    checked per move, not a catch-all."""
+    from megamek_gym.sim.game import Game
+    from tests.sim_validation.corpus import board_for
+    b = board_for(BOARDS["downtown"])
+    g = Game(rl_unit_name="Locust LCT-1V", opponent_unit_names="Locust LCT-1V", board=b,
+             rl_start=(10, 12), opp_starts=(1, 1))
+    g.reset(seed=0)
+    g.rl_unit.place(10, 12, 0)
+    g.rl_unit.facing = 0
+    g.rl_unit.prone = False
+    S = States("downtown", [g], [], DEFAULT)
+    got = pair_success_prob(S)
+    assert got["T-008 backward elevation change"] > 0 and not got["other"], dict(got)
+    with pytest.MonkeyPatch.context() as mp:
+        orig = movement.enumerate_moves
+
+        def f(unit, board, *a, **k):
+            out = orig(unit, board, *a, **k)
+            for m in out:
+                if _backward_level_rolls(unit, board, m):
+                    m["success_probability"] *= 0.99
+            return out
+        mp.setattr(movement, "enumerate_moves", f)
+        seeded = pair_success_prob(S)
+    assert not seeded["T-008 backward elevation change"]
+    assert seeded["other"] == got["T-008 backward elevation change"], (dict(got), dict(seeded))
 
 
 def _literal(d: dict) -> str:

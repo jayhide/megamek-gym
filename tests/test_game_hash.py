@@ -106,6 +106,14 @@ def _replay(cell, reference, n):
     return got
 
 
+#: Spliced on branch t741-step-search (master 958c4c0 merged), header left
+#: alone: the RL list on City (Downtown) from Java's step search and its moves
+#: played along their step elevations (T-741) re-recorded 44 / 320 default
+#: games (hbk_downtown 6, jenner_downtown 8, jenner_downtown_sprint 8,
+#: locust_downtown 8, preta_downtown 7, treb_downtown 7) and 14 / 88 long ones
+#: (hbk_downtown_long 5, locust_downtown_long 8, urbie_downtown_long seed
+#: 1001); with ``movement._building_step_search`` off both references are
+#: IDENTICAL, every other cell identical.
 #: the sim both references were recorded on (games and rewards: branch
 #: t780-reply-damage, f6ac5ab -- against 0591e75's references only the two
 #: reply-block cells changed: jenner_bf2_reply 8 games (T-780: the SRM 4 at its
