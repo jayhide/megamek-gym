@@ -37,14 +37,9 @@ Last updated: 2026-12-16.
 
 ## Waiting on the user
 
-2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
+Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
+
 3. Box disk replacement (the user is writing the Hetzner request for `nvme0n1`), with the reboot. Before the swap check, on the admin account: `nvme1n1` SMART; that its EFI partition holds a bootloader (the mounted `/boot/efi` is on the dead disk); and that a missing `/boot/efi` does not stop the boot.
-4. Expected-melee charge on a firing-phase kill. Recommend: keep, i.e. no change (the user's argument, 2026-12-16: an expected reward charges what was likely before the dice; dropping it lets the fire's dice back in). No training run ever compared the two.
-5. `target_kl` reads the last minibatch (recommend: keep).
-6. The 6M training budget: the user prefers discouraging hiding to longer training (2026-12-16); stays 3M, D-030 tests the no-contact cost on the new recipe.
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
-9. Static weapon damage in the expected-damage reward (measured, D-025): switching mostly rescales the term per unit (Trebuchet x0.79, Jenner x0.93, others ~1) and changes the preferred move on at most 2 % of decisions ([entry](experiments/2026-12-16-expected-weapon-damage.md)). Recommend: keep.
-8. Roadmap after melee; Downtown retrain timing.
-12. Enemy falls in the reward before learned melee trains (D-027): a kicked fall costs 10.5 W − L points, about 0 beyond the next three rounds' damage ([entry](experiments/2026-12-15-knockdown-value.md)). Recommend: no new term; at most an opt-in symmetric key as an arm.
 13. `auto_wake_pilot` against the new Java (T-361): Java offers a prone knocked-out RL unit a conscious pilot's moves (a get-up that cannot succeed: +1 heat, fall, pilot hit), the sim offers the stay; 53 of 2,122 random-policy decisions. Recommend: auto-wake off by default.
 10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.

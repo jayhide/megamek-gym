@@ -4,6 +4,7 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-16 | A training detail that could matter is A/B tested on one or a few matchups instead of being brought as a question; short or parallel runs that explore new directions come before long ones | [D-030](experiments/DIRECTIONS.md) |
 | 2026-12-16 | The batch retrain's recipe takes the linear entropy anneal (`ent_coef_end: 0.005`), no constant twin | [entry](experiments/2026-12-16-ent-anneal-new-princess.md) |
 | 2026-12-16 | Known reply (zero fill) joins the retrain recipe **if D-028 agrees** on the new Princess | [entry](experiments/2026-12-16-known-reply-new-princess.md) |
 | 2026-12-16 | Observation LOS / cover and the Cover reward follow Java's one-sided rule on divided lines, from the batch retrain on | [T-023](TODO.md) |
