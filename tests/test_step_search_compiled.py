@@ -42,6 +42,14 @@ def load_boards(megamek_dir):
             for name in (DOWNTOWN, BF2)}
 
 
+@pytest.fixture(autouse=True)
+def _fresh_step_memo(monkeypatch):
+    """The step memo is shared by the whole process: each test starts with an
+    empty one, so that what it counts or corrupts does not depend on the
+    searches of earlier tests in the same worker."""
+    monkeypatch.setattr(ins, "_STEP_MEMOS", {})
+
+
 @pytest.fixture(scope="module")
 def boards(megamek_dir, megamek_boards_dir):
     return load_boards(megamek_dir)
