@@ -169,3 +169,15 @@ class TestInitialFacing:
         assert not result.mismatches, (
             f"Initial facing mismatch: {', '.join(result.mismatches)}"
         )
+
+    def test_initial_facing_one_v_two(self, one_v_two_trace):
+        """1 vs 2 (T-880): both Princess units face the RL unit, or both the
+        board centre, as the deployment initiative fell."""
+        from tests.sim_validation.test_unit_template import validate_initial_facing
+
+        first_obs = one_v_two_trace.steps[0].raw_obs
+        result = validate_initial_facing(first_obs, one_v_two_trace.rl_owner_id,
+                                         template_name="Hunchback HBK-4G")
+        assert not result.mismatches, (
+            f"Initial facing mismatch: {', '.join(result.mismatches)}"
+        )

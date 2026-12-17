@@ -107,6 +107,33 @@ def deployment_zones(board: Board, width: int, height: int, axis: str, templates
     return {"rl": (zone_a, zone_b), "opp": (opp_a, opp_b)}
 
 
+def deployment_facings(width: int, height: int, rl_hex: tuple[int, int],
+                       opp_hexes: list[tuple[int, int]], rl_deploys_first: bool,
+                       princess_opponents: bool = True) -> tuple[int, list[int]]:
+    """The facings Java's harness deploys the units with (T-880): the RL unit's
+    and each opponent's.
+
+    - The RL unit faces the board centre (``RLBotClient.fallbackDeploy``:
+      ``Coords(width / 2, height / 2)``, integer division).
+    - A Princess unit faces the RL unit when it has deployed already, else the
+      centre (``Princess.getDeploymentFacing``: the first deployed enemy, else
+      the centre). In 1 vs N the deployment initiative's loser deploys all its
+      units first (``TurnOrdered.generateTurnOrder``), so the opponents face
+      the RL unit together or the centre together.
+    - In a dual-bot game (*princess_opponents* False: the opponent is an RL
+      bot) every unit faces the centre.
+
+    Directions are ``Coords.direction`` (fdlibm's arctangent, ``Math.round``
+    half up: 5 on the centre hex itself). Checked against every stored Java
+    start: ``tests/test_deploy_facings.py``.
+    """
+    from megamek_gym.sim.princess_longrange import java_direction
+    cx, cy = width // 2, height // 2
+    rl_facing = java_direction(*rl_hex, cx, cy)
+    target = rl_hex if (princess_opponents and rl_deploys_first) else (cx, cy)
+    return rl_facing, [java_direction(*h, *target) for h in opp_hexes]
+
+
 def zone_summary(zones: dict, axis: str, exclude_passive: bool) -> dict:
     """What a run / eval record keeps of the deployment zones: the flag, the strip
     sizes, the hexes cut per strip and a short hash of every list (two records

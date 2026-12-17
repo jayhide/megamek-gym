@@ -29,15 +29,18 @@ class InitialFacingResult:
 def validate_initial_facing(
     raw_obs: dict,
     rl_owner_id: int,
-    rl_start: tuple[int, int] = (14, 1),
-    opp_start: tuple[int, int] = (1, 15),
     template_name: str = "Trebuchet TBT-5S",
+    princess: bool = True,
 ) -> InitialFacingResult:
     """Compare initial unit facings between sim Game and Java observation.
 
-    Creates a sim Game with the same starting positions, resets it, and
-    compares the resulting facings against Java's deployment_state (captured
-    before any movement, regardless of initiative order).
+    Deploys a sim Game on Java's deployment hexes (``deployment_state``,
+    captured before any movement, regardless of initiative order) once for
+    each deployment order and compares its deployment facings with Java's
+    (T-880). The order is not in the observation (Java's round-0 initiative
+    roll is overwritten by round 1's), so Java's facings must be the sim's for
+    one of the two orders; in a dual-bot game (*princess* False) the order
+    does not matter. Any number of opponents.
     """
     from megamek_gym.sim.game import Game
 
@@ -51,36 +54,32 @@ def validate_initial_facing(
         )
         return result
 
-    # Run sim game to get its initial facings
-    game = Game(
-        rl_unit_name=template_name,
-        opponent_unit_names=template_name,
-        rl_start=rl_start,
-        opp_starts=opp_start,
-    )
-    game.reset()
+    rl = [u for u in deployment if u.get("owner") == rl_owner_id]
+    opps = sorted((u for u in deployment if u.get("owner") != rl_owner_id), key=lambda u: u["id"])
+    if len(rl) != 1 or not opps:
+        result.mismatches.append(f"deployment_state: {len(rl)} RL units, {len(opps)} opponents")
+        return result
+    java = [rl[0]["facing"]] + [u["facing"] for u in opps]
 
-    # Compare against deployment-time facings (pre-movement).  The sim's
-    # opponent may already have moved in round 1 (it moves before the RL
-    # unit's first observation when it loses initiative), so the sim side is
-    # the recorded deployment facing, not the unit's current one.
-    for u in deployment:
-        owner = u.get("owner")
-        java_facing = u.get("facing")
-        if java_facing is None:
-            continue
+    by_order = {}
+    for rl_first in (True, False):
+        game = Game(
+            rl_unit_name=template_name,
+            opponent_unit_names=[template_name] * len(opps),
+            rl_start=(rl[0]["x"], rl[0]["y"]),
+            opp_starts=[(u["x"], u["y"]) for u in opps],
+        )
+        if not princess:
+            game.opponent_move_source = "legal"
+        game._roll_deployment_initiative = lambda first=rl_first: first
+        game.reset()
+        by_order[rl_first] = list(game.deploy_facings)
 
-        if owner == rl_owner_id:
-            sim_facing = game.deploy_facings[0]
-            label = "rl_unit"
-        else:
-            sim_facing = game.deploy_facings[1]
-            label = "opp_unit"
-
-        if sim_facing != java_facing:
-            result.mismatches.append(
-                f"{label} facing: sim={sim_facing} java={java_facing}"
-            )
+    if java not in by_order.values():
+        result.mismatches.append(
+            f"facings (RL unit first): java={java} sim={by_order[True]} if the RL unit "
+            f"deployed first, {by_order[False]} if it deployed last"
+        )
 
     return result
 

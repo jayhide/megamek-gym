@@ -7,6 +7,7 @@ import random
 
 from megamek_gym.sim.board import BOARD, Board
 from megamek_gym.sim.breach import set_locations_exposure
+from megamek_gym.sim.deploy import deployment_facings
 from megamek_gym.sim.firing import d6
 from megamek_gym.sim.game_combat import RL_PHYSICAL_MODES, CombatPhaseMixin
 from megamek_gym.sim.game_movement import MovementPhaseMixin
@@ -164,6 +165,10 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         # on its hex nor facing its deployment facing.
         self.deploy_hexes: list[tuple[int, int]] = []
         self.deploy_facings: list[int] = []
+        # The deployment initiative of the current game (T-880): its rolls,
+        # and whether the RL unit deployed first
+        self.deploy_initiative: dict = {}
+        self.rl_deploys_first: bool = False
 
     #: MegaMekConfig.obs_los_rule (set by MegaMekSimEnv): the observation's line
     #: of sight / cover at the firing rule's heights (sim/obs_los.py) instead of
@@ -244,18 +249,22 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         else:
             opp_positions = list(opp_starts)
 
-        # Deploy RL unit facing first opponent
-        first_opp_pos = opp_positions[0] if opp_positions else rl_pos
-        rl_facing = round(self.board.hex_bearing(*rl_pos, *first_opp_pos) / 60) % 6
+        # Java's deployment phase (round 0, T-880): its own initiative roll
+        # decides who deploys first; the RL unit faces the board centre, a
+        # Princess unit the RL unit if it has deployed, else the centre
+        # (deploy.deployment_facings). The round-1 initiative follows.
+        self.rl_deploys_first = self._roll_deployment_initiative()
+        opp_hexes = [tuple(opp_positions[i] if i < len(opp_positions) else opp_positions[-1])
+                     for i in range(len(self.opp_units))]
+        rl_facing, opp_facings = deployment_facings(
+            self.board.width, self.board.height, tuple(rl_pos), opp_hexes,
+            self.rl_deploys_first, self.princess_controls_opponents)
         self.rl_unit.deploy(rl_pos[0], rl_pos[1], rl_facing)
         place_unit(self.rl_unit, self.board, rl_pos[0], rl_pos[1])
         self.deploy_hexes = [(rl_pos[0], rl_pos[1])]
         self.deploy_facings = [rl_facing]
 
-        # Deploy each opponent facing the RL unit
-        for i, opp in enumerate(self.opp_units):
-            opp_pos = opp_positions[i] if i < len(opp_positions) else opp_positions[-1]
-            opp_facing = round(self.board.hex_bearing(*opp_pos, *rl_pos) / 60) % 6
+        for opp, opp_pos, opp_facing in zip(self.opp_units, opp_hexes, opp_facings):
             opp.deploy(opp_pos[0], opp_pos[1], opp_facing)
             place_unit(opp, self.board, opp_pos[0], opp_pos[1])
             self.deploy_hexes.append((opp_pos[0], opp_pos[1]))
@@ -637,6 +646,19 @@ class Game(PsrMixin, MovementPhaseMixin, CombatPhaseMixin):
         if treeified:
             entry["princess_heatmap_treeified"] = treeified
         self.round_log.append(entry)
+
+    def _roll_deployment_initiative(self) -> bool:
+        """The deployment phase's initiative (Java rolls one before round 1:
+        TWPhaseEndManager INITIATIVE_REPORT -> DEPLOYMENT, then INITIATIVE
+        again): 2d6 per side, RL unit first, both rerolled on a tie. The lower
+        roll deploys first (``TurnOrdered.generateTurnOrder``). Returns whether
+        the RL unit deploys first; the rolls stay in ``deploy_initiative``."""
+        while True:
+            rl_roll = d6(2, self.rng)
+            opp_roll = d6(2, self.rng)
+            if rl_roll != opp_roll:
+                self.deploy_initiative = {"rl_roll": rl_roll, "opp_roll": opp_roll}
+                return rl_roll < opp_roll
 
     def _roll_initiative(self) -> None:
         while True:
