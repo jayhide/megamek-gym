@@ -13,6 +13,8 @@ from tests.sim_validation.reconstruct import (
     extract_roll_log,
     extract_unit_state,
     extract_crit_state,
+    reconstruct_unit,
+    set_firing_state,
     with_final_units,
 )
 
@@ -139,6 +141,10 @@ class HeatGenerationResult:
     # Largest heat a validated round had to sink (prev + weapons + movement
     # + engine). A trace only tests capacity where this exceeds it.
     max_heat_to_sink: int = 0
+    # Rounds the sim's own heat rules were run on (``_sim_round_heat``): the
+    # same rounds as ``rounds_validated`` (validator audit 2026-12-17: the
+    # validator had compared Java with the hand formula above only).
+    sim_rounds: int = 0
 
     @property
     def passed(self) -> bool:
@@ -180,6 +186,25 @@ def _movement_heat(firing_report: dict, entity_key: str) -> int:
     if moved == "MOVE_WALK":
         return 1
     return 0
+
+
+def _sim_round_heat(unit_dict: dict, template_name: str, firing_entity: dict, prev_heat: int,
+                    weapon_heat: int, standups: int, prev_shutdown: bool) -> int:
+    """The round's end heat by the sim's heat rules: the unit rebuilt from the
+    observation after the round (its sinks and engine hits), its movement from
+    the firing report, ``heat.apply_heat`` (weapons + ``movement_heat``),
+    ``heat.engine_crit_heat`` for the state the unit entered the round in, and
+    ``heat.dissipate_heat`` out of water (as the hand formula)."""
+    from megamek_gym.sim import heat as sim_heat
+    u = reconstruct_unit(unit_dict, template_name)
+    set_firing_state(u, firing_entity)
+    u.standup_attempts = standups
+    u.heat = prev_heat
+    sim_heat.apply_heat(u, weapon_heat)
+    u.shutdown = prev_shutdown
+    u.heat += sim_heat.engine_crit_heat(u)
+    sim_heat.dissipate_heat(u)
+    return u.heat
 
 
 def validate_heat_generation(trace_steps: list, rl_owner_id: int,
@@ -225,6 +250,8 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
     # per observation).
     standups = 0
     our_entity_id = None
+    from tests.sim_validation.fire_plan import trace_unit_names
+    template_name = trace_unit_names(trace_steps).get(rl_owner_id)
 
     for step in trace_steps:
         obs = step.raw_obs
@@ -311,6 +338,18 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
             result.max_heat_to_sink = max(
                 result.max_heat_to_sink,
                 prev_heat + weapon_heat + move_heat + engine_heat)
+            if template_name is None:
+                result.mismatches.append(f"step {step.step_idx}: no sim template for owner "
+                                         f"{rl_owner_id}, the sim's heat rules not run")
+            else:
+                sim_heat = _sim_round_heat(unit, template_name, firing_report["rl_entity"],
+                                           prev_heat, weapon_heat, standups, prev_shutdown)
+                result.sim_rounds += 1
+                if sim_heat != curr_heat:
+                    result.mismatches.append(
+                        f"step {step.step_idx} round {curr_round}: sim heat rules give "
+                        f"{sim_heat}, Java {curr_heat} (prev={prev_heat} +wpn={weapon_heat} "
+                        f"standups={standups} moved={firing_report['rl_entity'].get('moved')})")
             if curr_heat == expected:
                 result.rounds_matched += 1
             else:
