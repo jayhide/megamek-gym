@@ -27,7 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
-- `recollect-p3`: 12 of 13 sets from the new Java, tests and data only (nothing under `megamek_gym/`); done, under independent review. Residues T-701 to T-705 on the branch.
+- `recollect-p3`: 12 of 13 sets from the new Java, tests and data only (nothing under `megamek_gym/`); done, under independent review. Its five open differences are listed in its own TODO.
 - `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
