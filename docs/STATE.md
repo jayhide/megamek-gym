@@ -11,7 +11,8 @@ Last updated: 2026-12-17.
 
 ## Prepared, not dispatched
 
-- Nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
+- D-030's next file, one per rule outcome (S, or a 3M confirmation of grace / fade / nc; none for N or no arm), branch `d030-next`: 3M on seeds 9405 / 9406, 62-95 lane-h; needs a deploy first (master moved since `b08f455`); dispatch steps in the [entry](experiments/2026-12-17-hiding-screen.md) "Next files".
+- Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
