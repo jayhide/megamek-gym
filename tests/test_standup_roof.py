@@ -1,11 +1,11 @@
-"""A prone mek that stands up and then steps onto building roofs (T-950).
+"""A prone mek that stands up and then steps onto building roofs (docs/experiments/2026-12-17-t950-standup-roof.md).
 
 Java (megamek ``6463b6e96d``): the GET_UP step sets the entity not prone
 before anything else of the move happens (``entity.setProne(false)``,
 MovePathHandler.java:3135, then the "getting up" roll in place); a roof step
 rolls nothing and checks the building for collapse with the unit on it
 (MovePathHandler.java:4828-4853), and the move ends early only when the unit
-has fallen (``!wasProne && entity.isProne()``, :5188-5194). Until T-950 the
+has fallen (``!wasProne && entity.isProne()``, :5188-5194). Until 2026-12-17 the
 sim kept the unit's ``prone`` flag until the end of the move, so its roof step
 took the standing-up unit for a fallen one: the move stopped on the first roof
 hex with the unit still prone, no roll and no damage ("fell" with no fall).
@@ -102,7 +102,7 @@ def test_every_stand_up_roof_move_ends_where_it_was_priced(board):
     """Every ground move of the RL list from a prone start on every street
     and roof hex of Downtown whose path has a roof step, played with every die a 6 (the
     get-up passes, no other roll fails): the unit ends at the move's hex,
-    facing and elevation, standing, with its MP (before T-950: stopped on the
+    facing and elevation, standing, with its MP (before 2026-12-17: stopped on the
     first roof hex, prone)."""
     g = _game(board, "Trebuchet TBT-5S", (0, 12, 4), (15, 0, 3))
     n = 0

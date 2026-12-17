@@ -1,4 +1,4 @@
-"""The RL list's price of a move against the rolls its execution makes (T-950).
+"""The RL list's price of a move against the rolls its execution makes (docs/experiments/2026-12-17-t950-standup-roof.md).
 
 The agent sees each move's ``success_probability`` as an input; Java's is
 ``RLBotClient.getMovePathSuccessProbability`` (RLBotClient.java:2007-2033):
@@ -163,8 +163,8 @@ def _classes(board_name, unit_name, stride):
     return out
 
 
-#: (board, unit): the classes of every 11th start (2026-12-17, after T-950).
-#: Before T-950 the Downtown Locust had 44 ``other: priced 1.0`` (a stand-up
+#: (board, unit): the classes of every 11th start (after the 2026-12-17 stand-up fix).
+#: Before 2026-12-17 the Downtown Locust had 44 ``other: priced 1.0`` (a stand-up
 #: stopped on its first roof step, prone) and 6 fewer ``run with damage after
 #: get-up`` (the stop came before that roll): the control.
 EXPECTED = {

@@ -1958,7 +1958,7 @@ class MovementPhaseMixin:
             # rest of the path is processed (``entity.setProne(false)``,
             # MovePathHandler.java:3135), so a later step sees a standing
             # unit and the move ends early only on a fall (``!wasProne &&
-            # entity.isProne()``, :5188-5194). Until T-950 the flag stayed
+            # entity.isProne()``, :5188-5194). Until 2026-12-17 the flag stayed
             # set to the end of the move: a roof step's collapse check took
             # the unit for a fallen one and stopped it there, prone.
             unit.prone = False

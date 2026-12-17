@@ -449,11 +449,11 @@ def _played(game, unit, move, enemy):
 
 def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
     """A prone scripted opponent standing up and stepping over the roofs (the
-    moves of the dual Trebuchet Downtown games that found T-950): played as
+    moves of the dual Trebuchet Downtown games that found the 2026-12-17 stand-up bug): played as
     the RL unit plays them, on several dice streams. The comparison sees the
     elevations: their play makes Java's collapse check on every roof step
     (``Game._check_for_collapse``, MovePathHandler.java:4828-4853), the same
-    moves without them make none. (Until T-950 the elevations also changed
+    moves without them make none. (Until 2026-12-17 the elevations also changed
     where these moves ended: the roof step stopped a unit that had just
     stood up; since then they end alike on these moves.)"""
     from megamek_gym.sim.elevation import hex_elevation

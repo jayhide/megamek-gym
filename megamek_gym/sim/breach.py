@@ -109,7 +109,7 @@ def set_locations_exposure(unit: Unit, depth: int, prone: bool | None = None) ->
     by exposure (no dice).
 
     *prone* overrides ``unit.prone`` for the call (the steps of a move: the
-    unit is up there, MovePathHandler.java:3135; since T-950 the sim's flag
+    unit is up there, MovePathHandler.java:3135; since 2026-12-17 the sim's flag
     says so too after a successful get-up roll, so the override is a guard)."""
     if prone is not None and prone != unit.prone:
         was = unit.prone
