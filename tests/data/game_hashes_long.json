@@ -1,7 +1,7 @@
 {
  "format": 2,
- "git": "4182577",
- "sim": "56c2767",
+ "git": "bc014497",
+ "sim": "510c0cc6",
  "python": "3.10.12",
  "cells": {
   "locust_bf2_long": [
@@ -42,17 +42,17 @@
    },
    {
     "seed": 1005,
-    "steps": 26,
-    "enum_calls": 79,
-    "hash": "31952b909b6b16c1b995b7eab9d46489",
-    "reward_hash": "85655d4384bf0c2f7902e2de0bea7870"
+    "steps": 23,
+    "enum_calls": 70,
+    "hash": "7701b6cf4f7edf7328cf5ed6cee75e42",
+    "reward_hash": "fea7b139e7baeb4e0ef72e8a54bf40f1"
    },
    {
     "seed": 1006,
-    "steps": 13,
-    "enum_calls": 38,
-    "hash": "2a02fb3efdf6393d40dbbe0232e34564",
-    "reward_hash": "3c7b2eebd41a22e65f8b35229cf73922"
+    "steps": 8,
+    "enum_calls": 24,
+    "hash": "5b17e135e37985138310d5b0ad95419d",
+    "reward_hash": "e82f403bcddd240139bbb559d8ab3b28"
    },
    {
     "seed": 1007,
@@ -65,10 +65,10 @@
   "jenner_desert_long": [
    {
     "seed": 1000,
-    "steps": 15,
-    "enum_calls": 45,
-    "hash": "195dd7ecaa83780e12b2c05cd1d6e6e6",
-    "reward_hash": "a069b4d7c9193ee64fe0d163d05c91d1"
+    "steps": 12,
+    "enum_calls": 36,
+    "hash": "d65eecfa5149bb2023ba9fb9f905578d",
+    "reward_hash": "78ec7c39fe6e9747ed415a00b7401c34"
    },
    {
     "seed": 1001,
@@ -109,8 +109,8 @@
     "seed": 1006,
     "steps": 9,
     "enum_calls": 28,
-    "hash": "3e0f398060b4c71daff05beb522e3c5b",
-    "reward_hash": "a8527474f8512a653ee6451d2a060b62"
+    "hash": "a872c524fd2e6b4f2c8403e0751ec2cd",
+    "reward_hash": "fcb5669bec753d39c79e630fad806be8"
    },
    {
     "seed": 1007,
@@ -339,10 +339,10 @@
    },
    {
     "seed": 1006,
-    "steps": 18,
-    "enum_calls": 36,
-    "hash": "775719abe4cf22650cf918d3a2d2627f",
-    "reward_hash": "c2f1c6139b35e9b4d199623be66283bb"
+    "steps": 13,
+    "enum_calls": 21,
+    "hash": "5ac9f4494bf747edf70aefdb795258e7",
+    "reward_hash": "c2ebe117aabe33cee1b7f44275b54021"
    },
    {
     "seed": 1007,
@@ -385,7 +385,7 @@
     "seed": 1004,
     "steps": 23,
     "enum_calls": 70,
-    "hash": "41500020d864217213740a64dd336d16",
+    "hash": "d1a1720caf32f24dab24c215e6e09185",
     "reward_hash": "9a0d0819a2058c20ed971c97f1ef8b29"
    },
    {
