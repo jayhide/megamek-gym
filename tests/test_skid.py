@@ -435,15 +435,11 @@ class TestRule:
         assert (u.movement_type, u.mp_used, u.moved_hexes) == ("skid", u.run_mp, 3)
         assert g.rng.remaining == 0
 
-    def test_skid_fall_on_a_bridge_deck_over_water(self):
-        """The failed roll's fall in place starts at ``lastElevation``
-        (MovePathHandler.java:3745-3750) and its height runs to the floor of
-        the hex (TWGameManager.java:9672-9676): elevation + water depth. On
-        BattleForce 2's deck (2, 6), at the water's surface over depth-1
-        water, the height is 1: a Locust takes round(20 / 10) x (1 + 1) = 4,
-        not the 2 of a fall at height 0 (T-705, record
-        ``bf2:Locust-Locust:55:7`` of ``test_skid_unit``)."""
-        deck = HexData(0, Terrain.WATER, depth=1, bridge_cf=40, bridge_elev=0,
+    @staticmethod
+    def _deck_skid(bridge_elev, dice):
+        """A Locust running north-east over a bridge deck at *bridge_elev*
+        over depth-1 water at (2, 6), turning on the deck after 2 hexes."""
+        deck = HexData(0, Terrain.WATER, depth=1, bridge_cf=40, bridge_elev=bridge_elev,
                        bridge_exits=(1 << 1) | (1 << 4))
         b = _flat_board(paved=[(1, 6), (0, 7)], width=16, height=17,
                         extra={(2, 6): deck})
@@ -456,14 +452,45 @@ class TestRule:
                 "hexes_moved": 3, "success_probability": 0.9,
                 "path": ((1, 6), (2, 6), (2, 5))}
         hp = sum(sum(a) for a in u.armor)
-        # the turn on the deck after 2 hexes fails (1+1); fall direction; fall
-        # hit (3+4); pilot (6+6); one skid hex x 1 damage (3+4)
-        g.rng = ReplayRng([1, 1, 0, 3, 4, 6, 6, 3, 4])
+        g.rng = ReplayRng(dice)
         info = g._execute_move(u, [move], 0, (12, 12))
-        assert info["skid"] and info["skid_distance"] == 1
-        assert info["fall_damage"] == 4 and info["skid_damage"] == 1
-        assert sum(sum(a) for a in u.armor) == hp - 5
         assert g.rng.remaining == 0
+        return info, u, hp - sum(sum(a) for a in u.armor)
+
+    def test_skid_fall_on_a_bridge_deck_over_water(self):
+        """The failed roll's fall in place starts at ``lastElevation``
+        (MovePathHandler.java:3747-3752) and its height runs to the floor of
+        the hex (TWGameManager.java:9672-9676): elevation + water depth. On
+        BattleForce 2's deck (2, 6), at the water's surface over depth-1
+        water, the height is 1: a Locust takes round(20 / 10) x (1 + 1) = 4,
+        not the 2 of a fall at height 0 (T-705, record
+        ``bf2:Locust-Locust:55:7`` of ``test_skid_unit``). The pilot's roll
+        takes fallHeight - 1 under Total Warfare (TWGameManager.java:
+        25281-25284, TWRulesPilot.java:107): +0 at height 1 as at height 0,
+        so on this deck no roll tells the two heights apart; a roll of
+        exactly the target (4) passes, as it would not with +1."""
+        # the turn on the deck after 2 hexes fails (1+1); fall direction; fall
+        # hit (3+4); pilot (2+2); one skid hex x 1 damage (3+4)
+        info, u, lost = self._deck_skid(0, [1, 1, 0, 3, 4, 2, 2, 3, 4])
+        assert info["skid"] and info["skid_distance"] == 1
+        assert info["fall_height"] == 1
+        assert info["fall_damage"] == 4 and info["skid_damage"] == 1 and lost == 5
+        assert (info["pilot_avoid_target"], info["pilot_avoid_roll"], info["pilot_hit"]) == (4, 4, False)
+        assert u.pilot_hits == 0
+
+    def test_skid_fall_from_a_higher_deck_raises_the_pilots_roll(self):
+        """The same skid on a deck at elevation 1 over depth-1 water (not on
+        a supported board: no Java record checks it): height 2, 3 x 2 = 6
+        damage in two hits (5 + 1), and the pilot's target 4 + (2 - 1) = 5, so
+        the roll of 4 that passes from height 0 or 1 is a pilot hit (its
+        consciousness roll 6+6 follows)."""
+        # skid roll (1+1); fall direction; two fall hits (3+4, 3+4); pilot
+        # (2+2); consciousness (6+6); one skid hex x 1 damage (3+4)
+        info, u, lost = self._deck_skid(1, [1, 1, 0, 3, 4, 3, 4, 2, 2, 6, 6, 3, 4])
+        assert info["fall_height"] == 2
+        assert info["fall_damage"] == 6 and info["skid_damage"] == 1 and lost == 7
+        assert (info["pilot_avoid_target"], info["pilot_avoid_roll"], info["pilot_hit"]) == (5, 4, True)
+        assert u.pilot_hits == 1
 
     def test_skid_movement_type_modifiers_and_heat(self):
         """MOVE_SKID: +3 as the attacker, +2 as the target on top of the

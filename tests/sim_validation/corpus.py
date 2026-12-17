@@ -502,6 +502,50 @@ def fire_states(game: dict):
         yield i, pre["units"], fr
 
 
+#: the last plain description of a get-up roll on rubble: Java logs a roll
+#: under ``roll.getLastPlainDesc()`` (TWGameManager.java:9293), and
+#: ``Entity.checkGetUp`` appends the hex's terrain modifiers after "getting up"
+#: (Entity.java:9142-9143, Terrain.java:372)
+_GET_UP_TERRAIN = ("Rubble", "Ultra Rubble")
+
+
+def standup_attempts(game: dict, rnd: int, entity_id: int) -> int:
+    """Java's get-up rolls of a unit in the movement phase of round *rnd*,
+    counted from the roll log (``psrs``), independently of its heat: every
+    roll the unit made between an observation of round *rnd* and the next
+    one (the corpus games are dual-bot, so every move has its own
+    observation) under the trigger "getting up", or under a terrain
+    modifier's description ("Rubble") while the unit was prone at that
+    observation. Each attempt adds 1 to ``Entity.heatBuildup``
+    (MovePathHandler.java:3123-3134; ``heat.movement_heat``). Not counted: an
+    attempt Java passes without a roll (``AUTOMATIC_SUCCESS``,
+    TWGameManager.java:9273-9275), which only a quad mek with four working
+    legs gets (Entity.java:9119-9125, QuadMek.java:318-320); the sim's
+    units are bipeds."""
+    obs = game["obs"]
+    n = 0
+    for j in range(1, len(obs)):
+        prev = obs[j - 1]
+        if prev.get("round") != rnd:
+            continue
+        for p in obs[j].get("psrs", ()):
+            if p.get("entity_id") != entity_id:
+                continue
+            t = p.get("trigger")
+            if t == "getting up":
+                n += 1
+            elif t in _GET_UP_TERRAIN:
+                u = next((u for u in prev.get("units", ()) if u.get("id") == entity_id), None)
+                n += bool(u and u.get("prone"))
+    return n
+
+
+def fire_standups(game: dict, fr: dict) -> list[int]:
+    """[attacker, target] stand-up attempts in the round a report is on."""
+    return [standup_attempts(game, fr.get("round"), fr[e]["entity_id"])
+            for e in ("rl_entity", "opp_entity")]
+
+
 # ---------------------------------------------------------------------------
 # Comparator: legal moves
 # ---------------------------------------------------------------------------
@@ -690,8 +734,10 @@ def compare_units(obs: dict, wet: dict | None = None, breach_bins: bool = True) 
 # Comparator: fire (line of sight, fireability, to-hit, cover) and fire plan
 # ---------------------------------------------------------------------------
 
-def fire_units(pre_units: list[dict], fr: dict, elev=None):
+def fire_units(pre_units: list[dict], fr: dict, standup, elev=None):
     """(attacker, target) sim units at the firing phase of a report, or None.
+    *standup*: [attacker, target] stand-up attempts of the round, from Java's
+    get-up rolls (``fire_standups``; a fixture state's ``su``).
     *elev*: Java's elevations of the two at the volley (``fire_elevations``,
     which the caller reads with the observation holding the report); None
     reads them off *pre_units*."""
@@ -705,7 +751,8 @@ def fire_units(pre_units: list[dict], fr: dict, elev=None):
     me, en = rebuild_unit(pm), rebuild_unit(pe)
     if elev is None:
         elev = fire_elevations(fr, pre_units)
-    for unit, ent, e in ((me, fr["rl_entity"], elev[0]), (en, fr["opp_entity"], elev[1])):
+    for unit, ent, e, su in ((me, fr["rl_entity"], elev[0], standup[0]),
+                             (en, fr["opp_entity"], elev[1], standup[1])):
         _apply_fire_state(unit, ent)
         if e is not None:
             # Java's elevation at the volley (the report's own, else the
@@ -721,19 +768,21 @@ def fire_units(pre_units: list[dict], fr: dict, elev=None):
         if "crew_unconscious" in ent:
             unit.unconscious = bool(ent["crew_unconscious"])
         # the stand-up attempts of the round (1 heat each, MovePathHandler.java:
-        # 3133): Java's heatBuildup at the volley less the movement type's heat
-        # (HeatResolver.addMovementHeat), the only other movement-phase term;
-        # FireControl.calcHeatTolerance reads it (heat.movement_heat; T-703).
-        # compare_plan compares the result with the report's value.
-        if "heat_buildup" in ent:
-            unit.standup_attempts = max(0, ent["heat_buildup"] - heat.movement_heat(unit))
+        # 3133), counted from Java's get-up rolls (``standup_attempts``), not
+        # from its heat: FireControl.calcHeatTolerance reads heatBuildup
+        # (heat.movement_heat; T-703), and compare_plan compares the sim's
+        # movement heat with the report's value
+        unit.standup_attempts = su
         # the usable rounds per bin at the volley (megamek rl-firectl-dump), as
         # fire_plan.validate_fire_plan_trace takes them: the observation before
         # the volley can hold a bin whose location is lost since (doomed then,
         # destroyed at the volley: its rounds are gone, the weapon it feeds is
         # crippled in FireControl.getMaxDamageAtRange; T-703)
         shots = ent.get("ammo_shots")
-        if shots is not None and len(shots) == len(unit.ammo_remaining):
+        if shots is not None:
+            if len(shots) != len(unit.ammo_remaining):
+                raise ValueError(f"round {fr.get('round')} entity {ent.get('entity_id')}: "
+                                 f"{len(shots)} Java bins, {len(unit.ammo_remaining)} sim bins")
             unit.ammo_remaining[:] = list(shots)
     return me, en
 
@@ -753,7 +802,7 @@ def _java_reason(desc: str) -> str:
     return d[:80]
 
 
-def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
+def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable, standup,
                  to_hit_fn=None, los_fn=None, elev=None) -> dict:
     """One firing report against the sim, weapon by weapon.
 
@@ -765,7 +814,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     ``java_only`` = Java gives a number, the sim rules the weapon out;
     ``los`` = "LOS blocked" on one side only; ``to_hit`` / ``cover`` = values
     differ where both fire."""
-    units = fire_units(pre_units, fr, elev)
+    units = fire_units(pre_units, fr, standup, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
@@ -832,7 +881,7 @@ def compare_fire(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
 _WATER_COVER = "target has partial cover (water)"
 
 
-def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable,
+def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTable, standup,
                  elev=None) -> dict:
     """``firing.best_firing_plan`` against Java's ``fire_plan`` (target,
     twist, arm flip, weapon set; then the firing order), plus the fire-control
@@ -841,7 +890,7 @@ def compare_plan(pre_units: list[dict], fr: dict, board: Board, los_table: LosTa
     jp = java_plan(fr)
     if jp is None:
         return {"skip": "no fire plan in the report"}
-    units = fire_units(pre_units, fr, elev)
+    units = fire_units(pre_units, fr, standup, elev)
     if units is None:
         return {"skip": "unit missing or not in the sim"}
     me, en = units
@@ -909,7 +958,7 @@ def move_record(o: dict, board: Board, i: int = -1) -> dict:
             "res": compare_moves(o, board)}
 
 
-def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), i: int = -1,
+def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, standup, wet=(), i: int = -1,
                 kinds=("fire", "plan"), elev=(None, None), collapsed=()) -> dict:
     a, t = fr["rl_entity"], fr["opp_entity"]
     rec = {"kind": "fire", "i": i, "round": fr.get("round"),
@@ -921,9 +970,9 @@ def fire_record(pre: list[dict], fr: dict, board: Board, los: LosTable, wet=(), 
            "divided": _degree(a["x"], a["y"], t["x"], t["y"]) % 60 == 30,
            "wet": tuple(wet)}
     if "fire" in kinds:
-        rec["res"] = compare_fire(pre, fr, board, los, elev=list(elev))
+        rec["res"] = compare_fire(pre, fr, board, los, standup, elev=list(elev))
     if "plan" in kinds:
-        rec["plan"] = compare_plan(pre, fr, board, los, elev=list(elev))
+        rec["plan"] = compare_plan(pre, fr, board, los, standup, elev=list(elev))
     return rec
 
 
@@ -967,7 +1016,8 @@ def compare_game(game: dict, kinds=("move", "unit", "fire", "plan")) -> list[dic
     if "fire" in kinds or "plan" in kinds:
         los = los_for(name)
         for i, pre, fr in fire_states(game):
-            out.append(fire_record(pre, fr, board, los, wet_at[i].get(fr["rl_entity"]["owner"], ()),
+            out.append(fire_record(pre, fr, board, los, fire_standups(game, fr),
+                                   wet_at[i].get(fr["rl_entity"]["owner"], ()),
                                    i, kinds, fire_elevations(fr, game["obs"][i].get("units"), pre),
                                    collapsed_hexes(game["obs"][i], board)))
     return out
@@ -1195,6 +1245,7 @@ def fixture_state(kind: str, game_rel: str, game: dict, i: int, wet=()) -> dict:
         st["fr"] = fr
         st["wet"] = list(wet)
         st["elev"] = fire_elevations(fr, o.get("units"), pre)
+        st["su"] = fire_standups(game, fr)     # stand-up attempts (fire_units)
     else:
         st["units"] = [fixture_unit(u) for u in o["units"]]
         st["wet"] = {str(k): list(v) for k, v in dict(wet).items()}
@@ -1210,8 +1261,8 @@ def state_record(st: dict) -> dict:
              "pre": st.get("pre"), "bld": st.get("bld")}
         rec = move_record(o, board, st["i"])
     elif st["k"] == "fire":
-        rec = fire_record(st["units"], st["fr"], board, los_for(st["board"]), st.get("wet", ()), st["i"],
-                          elev=st.get("elev", (None, None)))
+        rec = fire_record(st["units"], st["fr"], board, los_for(st["board"]), st["su"], st.get("wet", ()),
+                          st["i"], elev=st.get("elev", (None, None)))
     else:
         rec = {"kind": "unit", "i": st["i"],
                "res": compare_units({"units": st["units"]},

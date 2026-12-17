@@ -700,18 +700,18 @@ class MovementPhaseMixin:
               backward: bool, psr_target: int, psr_roll: int, psr_modifier: int) -> dict:
         """A failed skid check: the unit falls in the hex it was leaving and
         skids on from there. Java ``MovePathHandler`` (MovePathHandler.java:
-        2553-2611) and ``TWGameManager.processSkid`` (TWGameManager.java:
+        3727-3811) and ``TWGameManager.processSkid`` (TWGameManager.java:
         4171-4879), for a biped mek under the harness options.
 
         - The failed roll is a fall roll in place (``doSkillCheckWhileMoving``
-          with source = destination = the hex left, :2559-2560): prone, new
+          with source = destination = the hex left, :3747-3752): prone, new
           facing, fall damage, the pilot's roll (``_apply_fall``).
         - Skid distance ``round((distance - 1) / 2)`` hexes (half up), in the
           direction the unit faced before the turn, reversed for a backward
-          step (:2574-2587); ``delta_distance`` = the hexes moved before the
-          step (:2579), the skid uses up the run MP (:2600-2604), the movement
-          type is ``MOVE_SKID`` (:2582, 2607) and the turn is over (no second
-          movement turn, :2609).
+          step (:3770-3783); ``delta_distance`` = the hexes moved before the
+          step (:3775), the skid uses up the run MP (:3800-3805), the movement
+          type is ``MOVE_SKID`` (:3778, 3807) and the turn is over (no second
+          movement turn, :3809).
         - Per hex (``processSkid``): off the board, the unit is removed from
           play (``REMOVE_PUSHED``; option ``push_off_board``, default on,
           TWGameManager.java:4183-4211). Otherwise the remaining distance drops
@@ -760,18 +760,23 @@ class MovementPhaseMixin:
         (``checkForCollapse``, :4740-4745).
 
         The in-place fall of the failed roll runs from ``lastElevation`` to
-        the hex's floor (MovePathHandler.java:3745-3750 ->
+        the hex's floor (MovePathHandler.java:3747-3752 ->
         ``doEntityFallsInto``, TWGameManager.java:9672-9676): 0 on the
         ground, in water and on a roof, the deck's elevation + the water's
         depth on a bridge deck (checked on BattleForce 2's deck (2, 6),
-        ``test_skid_unit``).
+        ``test_skid_unit``). On a bridge-deck hex the rule assumes the fall is
+        onto the deck: Java decides that from the unit's elevation (the
+        step's, MovePathHandler.java:3604; ``doEntityFall`` lands it on the
+        bridge when it equals the deck's, TWGameManager.java:24909-24934).
+        That holds on BattleForce 2's (2, 6), the only deck on a supported
+        board, where the sim's unit is always on the deck.
         """
         from types import SimpleNamespace
         from megamek_gym.sim.firing import determine_hit_side
 
         board = self.board
         # the fall in place starts at lastElevation (MovePathHandler.java:
-        # 3745-3750) and runs to the hex's floor (TWGameManager.java:
+        # 3747-3752) and runs to the hex's floor (TWGameManager.java:
         # 9672-9676): elevation + water depth, 0 on the ground, in water and
         # on a roof; on a bridge deck the deck's elevation + the water under
         # it (T-705)

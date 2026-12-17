@@ -34,6 +34,7 @@ comparator must report it.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections import Counter
@@ -216,7 +217,7 @@ def _fire_counts(states, **kw) -> Counter:
     c = Counter()
     for st in states:
         board = C.board_for(st["board"])
-        res = C.compare_fire(st["units"], st["fr"], board, C.los_for(st["board"]), **kw)
+        res = C.compare_fire(st["units"], st["fr"], board, C.los_for(st["board"]), st["su"], **kw)
         if "skip" in res:
             continue
         for k in ("sim_only", "java_only", "to_hit", "cover"):
@@ -389,7 +390,7 @@ class TestControls:
 
         def n_diff():
             return sum(bool(C.compare_plan(st["units"], st["fr"], C.board_for(st["board"]),
-                                           C.los_for(st["board"])).get("plan")) for st in states)
+                                           C.los_for(st["board"]), st["su"]).get("plan")) for st in states)
         base = n_diff()
         monkeypatch.setattr(C, "sim_plan", lambda me, en, board, lt: ((None, 0, False, ()), ()))
         assert n_diff() == len(states) > base
@@ -398,29 +399,78 @@ class TestControls:
         """T-703: a unit that got up (or failed to) this round carries 1 heat
         per attempt in Java's ``heatBuildup`` (MovePathHandler.java:3133),
         which ``FireControl.calcHeatTolerance`` reads. The rebuilt unit takes
-        the attempts from the report's ``heat_buildup`` (``corpus.fire_units``),
-        and the report's value is compared as an input. On
+        the attempts Java's roll log shows (``corpus.standup_attempts``, the
+        state's ``su``), and the report's value is compared as an input. On
         ``topup/bf2_jenner_hbk_s3_1`` obs 23 (a Jenner, 2 = walk 1 + one
         stand-up) the plan matches Java's; without the attempts it does not."""
         from megamek_gym.sim import heat
         st = next(s for s in _fixture()["states"]
                   if C.state_id(s) == "fire:topup/bf2_jenner_hbk_s3_1.json.gz:23:0")
         fr, board, los = st["fr"], C.board_for(st["board"]), C.los_for(st["board"])
-        me, _en = C.fire_units(st["units"], fr)
+        assert st["su"] == [1, 0]
+        me, _en = C.fire_units(st["units"], fr, st["su"])
         assert fr["rl_entity"]["heat_buildup"] == 2
         assert heat.movement_heat(me) == 2 and me.standup_attempts == 1
-        res = C.compare_plan(st["units"], fr, board, los)
+        res = C.compare_plan(st["units"], fr, board, los, st["su"])
         assert res["plan"] is None and res["inputs"] == []
-        orig = C.fire_units
-
-        def no_attempts(*a, **k):
-            u = orig(*a, **k)
-            for unit in u:
-                unit.standup_attempts = 0
-            return u
-        monkeypatch.setattr(C, "fire_units", no_attempts)
-        res = C.compare_plan(st["units"], fr, board, los)
+        res = C.compare_plan(st["units"], fr, board, los, [0, 0])
         assert res["plan"] is not None and res["inputs"] == [("heat_buildup", 1, 2)]
+
+    def test_stand_up_attempts_from_the_roll_log(self):
+        """The attempts are Java's get-up rolls of the unit in the round, not
+        the report's heat less the sim's movement heat: on
+        ``topup/downtown_preta_preta_s1_1`` (round 10) the target Preta's two
+        get-up rolls on a rubble hex are logged under the terrain modifier
+        ("Rubble", ``roll.getLastPlainDesc()``) and count, as the report's
+        heat_buildup 4 = run 2 + 2 attempts says (one of six such states
+        on the slice). The rule on a made-up log: a "Rubble" roll counts
+        only for a unit prone at the observation before it."""
+        st = next(s for s in _fixture()["states"]
+                  if C.state_id(s) == "fire:topup/downtown_preta_preta_s1_1.json.gz:21:0")
+        assert st["su"] == [0, 2] and st["fr"]["opp_entity"]["heat_buildup"] == 4
+        _me, en = C.fire_units(st["units"], st["fr"], st["su"])
+        from megamek_gym.sim import heat
+        assert en.standup_attempts == 2 and heat.movement_heat(en) == 4
+        game = {"obs": [
+            {"round": 8, "units": [{"id": 2, "prone": True}]},
+            {"round": 8, "psrs": [{"entity_id": 2, "trigger": "Rubble"},
+                                  {"entity_id": 2, "trigger": "getting up"},
+                                  {"entity_id": 1, "trigger": "getting up"},
+                                  {"entity_id": 2, "trigger": "entering Rubble"}],
+             "units": [{"id": 2, "prone": False}]},
+            # a "Rubble" roll of a standing unit (a skid on rubble) is no get-up
+            {"round": 8, "psrs": [{"entity_id": 2, "trigger": "Rubble"}]},
+            {"round": 9, "psrs": [{"entity_id": 2, "trigger": "getting up"}]},
+            {"round": 9, "psrs": [{"entity_id": 2, "trigger": "getting up"}]},
+        ]}
+        assert [C.standup_attempts(game, r, 2) for r in (8, 9)] == [3, 1]
+
+    def test_heat_buildup_is_compared(self, monkeypatch):
+        """Seeded error: the sim's run heat 1 too low. ``heat_buildup`` is a
+        real comparison: every fire state whose attacker ran reports it (the
+        attempts come from the roll log, so they cannot absorb the shortfall,
+        as the former ``heat_buildup - movement heat`` attempts did)."""
+        from megamek_gym.sim import heat
+        states = [st for st in _fixture()["states"] if st["k"] == "fire"
+                  and C.java_plan(st["fr"]) is not None and "heat_buildup" in st["fr"]["rl_entity"]]
+
+        def inputs():
+            c = Counter()
+            for st in states:
+                res = C.compare_plan(st["units"], st["fr"], C.board_for(st["board"]),
+                                     C.los_for(st["board"]), st["su"])
+                if "skip" in res:
+                    continue
+                for key, _s, _j in res["inputs"]:
+                    if key == "heat_buildup":
+                        c[st["fr"]["rl_entity"].get("moved")] += 1
+            return c
+        assert inputs() == Counter()
+        orig = heat.movement_heat
+        monkeypatch.setattr(heat, "movement_heat",
+                            lambda u: orig(u) - (u.movement_type in ("run", "skid")))
+        seeded = inputs()
+        assert set(seeded) == {"MOVE_RUN", "MOVE_SKID"} and seeded["MOVE_RUN"] >= 100, seeded
 
     def test_fire_plan_ammo_at_the_volley(self, monkeypatch):
         """T-703: on ``topup/woodland_jenner_jenner_s1_4`` obs 38 the target's
@@ -435,20 +485,31 @@ class TestControls:
                   if C.state_id(s) == "fire:topup/woodland_jenner_jenner_s1_4.json.gz:38:0")
         fr, board, los = st["fr"], C.board_for(st["board"]), C.los_for(st["board"])
         assert fr["opp_entity"]["ammo_shots"] == [0]
-        _me, en = C.fire_units(st["units"], fr)
+        _me, en = C.fire_units(st["units"], fr, st["su"])
         assert en.ammo_remaining == [0] and all(en.weapon_inoperable(i)
                                                 for i in range(len(en.template.weapons)))
-        assert C.compare_plan(st["units"], fr, board, los)["plan"] is None
+        assert C.compare_plan(st["units"], fr, board, los, st["su"])["plan"] is None
         orig = C.fire_units
 
-        def obs_bins(pre, fr_, elev=None):
-            u = orig(pre, fr_, elev)
+        def obs_bins(pre, fr_, su, elev=None):
+            u = orig(pre, fr_, su, elev)
             pe = next(p for p in pre if p.get("owner") == fr_["opp_entity"]["owner"]
                       and p.get("crit_state") is not None)
             u[1].ammo_remaining[:] = [a["shots_remaining"] for a in pe["ammo"]]
             return u
         monkeypatch.setattr(C, "fire_units", obs_bins)
-        assert C.compare_plan(st["units"], fr, board, los)["plan"] is not None
+        assert C.compare_plan(st["units"], fr, board, los, st["su"])["plan"] is not None
+
+    def test_ammo_shots_of_another_length_is_an_error(self):
+        """The report's bins replace the observation's only bin for bin; a
+        list of another length is an error, as in the live validator
+        (``fire_plan.validate_fire_plan_trace``), never the observation's bins."""
+        st = next(s for s in _fixture()["states"]
+                  if C.state_id(s) == "fire:topup/woodland_jenner_jenner_s1_4.json.gz:38:0")
+        fr = copy.deepcopy(st["fr"])
+        fr["opp_entity"]["ammo_shots"] = [0, 0]
+        with pytest.raises(ValueError, match="2 Java bins, 1 sim bins"):
+            C.fire_units(st["units"], fr, st["su"])
 
 
 #: rule -> the states each pre-merge rule moves on the slice: by kind, and
