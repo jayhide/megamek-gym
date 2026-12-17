@@ -26,9 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 GB = ws.GB
 
 
+REAL_LISTENING_PORTS = ws.listening_ports
+
+
 @pytest.fixture
 def reg(tmp_path, monkeypatch):
     """A private registry; the process is 'outside any job'."""
+    monkeypatch.setattr(ws, "listening_ports", set)  # a private registry: the machine's real sessions do not count
     d = tmp_path / "ws"
     # Every knob of the session's environment is cleared, not a list of them:
     # a suite started with e.g. MEGAMEK_WS_ADMIT_WAIT=1800 (a long admission
@@ -211,6 +215,25 @@ def test_port_blocks_run_out_gracefully(reg):
     lo = ws.PORT_LO
     assert ws.lease_port_blocks(1, lo=lo, hi=lo + 200) == lo
     assert ws.lease_port_blocks(1, lo=lo, hi=lo + 200) is None
+
+
+def test_a_block_another_program_listens_in_is_passed_over(reg, monkeypatch):
+    """2026-12-17: a service of the workstation listens on 127.0.0.1:20241; it
+    holds none of our locks, so the block 20200 was leased and the validation
+    suite's JVM at +41 could not bind."""
+    import socket
+    monkeypatch.setattr(ws, "listening_ports", REAL_LISTENING_PORTS)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        lo = port // ws.PORT_BLOCK * ws.PORT_BLOCK
+        assert port not in ws.listening_ports()       # bound, not listening
+        s.listen()
+        assert port in ws.listening_ports()
+        assert ws.lease_port_blocks(1, lo=lo, hi=lo + ws.PORT_BLOCK) is None
+        monkeypatch.setattr(ws, "listening_ports", lambda: {port})   # this one listener only
+        assert ws.lease_port_blocks(1, lo=lo, hi=lo + 2 * ws.PORT_BLOCK) == lo + ws.PORT_BLOCK
+        assert ws.lease_port_blocks(2, lo=lo, hi=lo + 2 * ws.PORT_BLOCK) is None
 
 
 def test_a_block_with_a_leftover_jvm_is_not_handed_out_again(reg):
