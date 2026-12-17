@@ -43,3 +43,35 @@ def test_opponent_fixed_coord_args():
     assert opponent_fixed_coord_args([(5, 3), None]) == ("5,-1", "3,-1")
     fixed = MegaMekConfig(opponent_fixed_coords=(8, 14)).opponent_fixed_coords
     assert opponent_fixed_coord_args(fixed) == ("8", "14")
+
+
+def test_auto_wake_pilot_off_by_default(monkeypatch):
+    """The bridge's ``autoWakePilot`` is off unless asked for (user decision
+    2026-12-16, follow Java; T-361): in the config, the launcher and the parity
+    gate's Java lane, which passes a cell's ``java_auto_wake_pilot``."""
+    import inspect
+    import sys
+    from pathlib import Path
+
+    from megamek_gym import java_process
+    assert MegaMekConfig().auto_wake_pilot is False
+    assert inspect.signature(java_process.JavaProcess).parameters["auto_wake_pilot"].default is False
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "validation"))
+    import outcome_parity as op
+    seen = []
+
+    class Fake:
+        def __init__(self, **kw):
+            seen.append(kw["auto_wake_pilot"])
+
+        def start(self):
+            raise RuntimeError("no JVM in a unit test")
+
+    monkeypatch.setattr(java_process, "JavaProcess", Fake)
+    cell = {"arm": "princess", "rl_unit": "Trebuchet TBT-5S", "opp_unit": "Trebuchet TBT-5S",
+            "board": "Map Set 6/16x17 Woodland", "max_rounds": 5, "rl_start": [8, 1], "opp_start": [8, 16]}
+    for c in (cell, dict(cell, java_auto_wake_pilot=True)):
+        with pytest.raises(RuntimeError, match="no JVM"):
+            op.JavaLane(c, "../megamek", 1)._start()
+    assert seen == [False, True]

@@ -244,11 +244,17 @@ def write_meta(root: Path, plan: dict, megamek_dir: str, megamek: str, driver_gi
                 argv += ["--standoff", str(cell["standoff"])]
             if policy != op.ENGAGE:
                 argv += ["--policy", policy]
+            wake = bool(cell.get("java_auto_wake_pilot", False))
+            if wake:
+                argv += ["--java-auto-wake-pilot"]
             meta["runs"].append({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "argv": argv,
                                  "git": driver_git, "megamek_git": megamek,
                                  "driver": "tools/validation/parity_recollect.py", "note": note,
                                  "rules_system": "Total Warfare (checked per game in the JVM log)",
-                                 "forced_withdrawal": False})
+                                 "forced_withdrawal": False,
+                                 # the bridge's autoWakePilot (T-361 / T-800); the
+                                 # 6463b6e96d reference of 2026-12-16 had it on
+                                 "auto_wake_pilot": wake})
         p.write_text(json.dumps(meta, indent=1))
 
 

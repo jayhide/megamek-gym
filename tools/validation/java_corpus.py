@@ -154,12 +154,14 @@ def cmd_collect_skid(args) -> int:
         tr = collect_dual_game_trace(megamek_dir=str(megamek_dir), port=args.port, max_rounds=12,
                                      rl_unit=UNITS[u], opponent_unit=UNITS[u], board=BOARDS[SKID_BOARDS[b]],
                                      rl_fixed_coords=starts[0], opponent_fixed_coords=starts[1],
-                                     firing_strategy="none", rng_seed=seed, action_fn=action)
+                                     firing_strategy="none", rng_seed=seed, action_fn=action,
+                                     auto_wake_pilot=False)
         obs = [s.raw_obs for s in tr.steps]
         meta = corpus_meta(megamek_dir, set=out.name, board=BOARDS[SKID_BOARDS[b]], rl_unit=UNITS[u],
                            opp_unit=UNITS[u], rl_start=list(starts[0]), opp_start=list(starts[1]), seed=seed,
                            driver="dual, random legal moves, 0.8 preference for piloting-roll moves",
-                           firing="none", max_rounds=12, rng_seed=seed, auto_wake_pilot=True,
+                           firing="none", max_rounds=12, rng_seed=seed,
+                           auto_wake_pilot=tr.config.auto_wake_pilot,
                            fields="buildings" in (obs[0].get("board") or {}))
         C.write_game(path, meta, [C.slim_obs(o) for o in obs])
         if args.raw:
@@ -256,7 +258,7 @@ def cmd_collect(args) -> int:
             lane_cell = {"arm": "dual", "rl_unit": cell["rl_unit"], "opp_unit": cell["opp_unit"],
                          "board": cell["board"], "rl_start": cell["rl_start"], "opp_start": cell["opp_start"],
                          "max_rounds": max_rounds, "epsilon": 0.2, "standoff": None,
-                         "java_forced_withdrawal": False}
+                         "java_forced_withdrawal": False, "java_auto_wake_pilot": False}
             lane = Lane(lane_cell, str(megamek_dir), args.port)
             for s in todo:
                 for attempt in range(3):
@@ -280,7 +282,8 @@ def cmd_collect(args) -> int:
                             opp_unit=cell["opp_unit"], rl_start=cell["rl_start"], opp_start=cell["opp_start"],
                             seed=s, driver=driver,
                             firing="princess (PrincessFireProxy, both units)", forced_withdrawal=False,
-                            auto_wake_pilot=True, rng_seed=None, max_rounds=max_rounds,
+                            auto_wake_pilot=lane_cell["java_auto_wake_pilot"], rng_seed=None,
+                            max_rounds=max_rounds,
                             fields=any("bld" in o for o in lane.obs_log),
                             outcome=rec.get("outcome"), rounds=rec.get("rounds"))
                 C.write_game(out / f"{cell['tag']}_{s}.json.gz", meta, lane.obs_log)
