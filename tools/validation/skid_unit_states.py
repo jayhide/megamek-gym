@@ -194,8 +194,8 @@ def collect(out: str, megamek_dir: str, port: int, workers: int) -> None:
     jobs = []
     for board, ua, ub, s0, s1 in CELLS:
         for seed in range(s0, s1):
-            jobs.append((board, ua, ub, seed, port, out, megamek_dir))
-            port += 3
+            # three ports a game, cycling inside one leased block of 200
+            jobs.append((board, ua, ub, seed, port + 3 * (len(jobs) % 60), out, megamek_dir))
     with ThreadPoolExecutor(workers) as ex:
         for line in ex.map(_play, jobs):
             print(line, flush=True)
