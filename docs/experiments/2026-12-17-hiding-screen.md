@@ -506,6 +506,16 @@ as "hiding solved, remaining draws ammunition-limited" if its S-idle exceeds the
 above + 5 it is reported as having replaced the hiding with an in-sight stand (not solved), whatever s. The draw
 share itself is not read as hiding: on the UrbanMech about 16–20 % of games are S-fight draws (screen, `nc`).
 
+### Would closing for a kick finish them?
+
+Measured 2026-12-17 [M]: `disarmed_standoff.py run` at `b08f455`, the two `nc` checkpoints (9401 / 9402), env seeds 1-1,000,
+cap 40; `base` reproduces the records' W / L / D exactly. Princess's own kick / punch rule for the RL unit (`rlphys`)
+changes nothing: draws 33.2 → 32.9 and 30.1 → 30.2 %, W − L +0.1 / +0.7. The scripted close-and-kick (`close`: once neither
+side can shoot the other and nothing was dealt the round before) takes draws to 24.9 / 22.2 %; of the ended draws
+55 / 69 become wins and 55 / 40 losses, W − L −0.9 / +2.5 (net of every game). So a kick ends about a quarter of these
+draws as a roughly even fight: melee is worth little here unless movement trains with it. The script does not trigger
+in the Small Laser fights (class A), so it says nothing about them. Records: `runs/analysis_records/d030-close/`.
+
 ## Conclusion
 
 On the new recipe and Princess the hiding is still there at 1M (UrbanMech s 49 %, Hunchback 19 %; the Locust no
