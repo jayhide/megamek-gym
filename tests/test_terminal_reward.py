@@ -337,12 +337,16 @@ JENNER = "Jenner JR7-D"
 # the first in 0-4000. The UrbanMech's heat ending rescanned (seeds 0-4000) on
 # integ-1216d: an unconscious pilot's fall no longer rolls (fix-p4-rules), so
 # seed 74's dice moved; none in 0-1000, 1295 is the first (an ammunition
-# explosion of a unit with engine hits).
+# explosion of a unit with engine hits). Rescanned (the first of each kind)
+# since T-880 (Java's deployment facings and initiative roll: other dice and
+# starting facings), from seed 0: UrbanMech punch 148 (83 before), Hunchback
+# heat 246 (3330 before), Jenner heat 33 (144 before), UrbanMech heat 557
+# (1295 before).
 LATE_ENDINGS = [
-    pytest.param(URBIE, 83, "right_punch", id="urbie-right-punch-83"),
-    pytest.param(HBK, 3330, "heat", id="hbk-heat-3330"),
-    pytest.param(JENNER, 144, "heat", id="jenner-heat-144"),
-    pytest.param(URBIE, 1295, "heat", id="urbie-heat-1295"),
+    pytest.param(URBIE, 148, "right_punch", id="urbie-right-punch-148"),
+    pytest.param(HBK, 246, "heat", id="hbk-heat-246"),
+    pytest.param(JENNER, 33, "heat", id="jenner-heat-33"),
+    pytest.param(URBIE, 557, "heat", id="urbie-heat-557"),
 ]
 
 

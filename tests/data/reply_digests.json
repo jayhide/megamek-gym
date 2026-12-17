@@ -1,52 +1,52 @@
 {
  "battleforce": {
-  "decisions": 76,
-  "digest": "b0e2fd494ca40263f0872d307e61d18215719f959567248362d984b8b87271a1",
-  "predicted": 37
+  "decisions": 82,
+  "digest": "d6e4b3fdb34bc6b74ce29b8754a6942215022e162818d24ff992b8e3c27002c6",
+  "predicted": 45
  },
  "battleforce-sprint": {
-  "decisions": 96,
-  "digest": "78a288580ddfe0c34d762adda219ae0d983032f35c901e16151e55a62b39b726",
-  "predicted": 50
- },
- "desert": {
-  "decisions": 104,
-  "digest": "d15d79ac283b7a7151d02efc1e85c1f84c2b8765dbc58cf9f2c4881b9e90a018",
-  "predicted": 53
- },
- "desert-sprint": {
-  "decisions": 80,
-  "digest": "407df2b2215f4f59ec3378048a3c89033d8614d4447bedb2a85f716ee1e9d2a1",
+  "decisions": 82,
+  "digest": "9563a10be418c374fda58fc46a957644a9f08430045a2d71547a227439a414bb",
   "predicted": 41
  },
+ "desert": {
+  "decisions": 91,
+  "digest": "aa5dfcd99c2b92b30f0b03e002c3fafe6e34dac7f07557c3c84a14efd65bf221",
+  "predicted": 54
+ },
+ "desert-sprint": {
+  "decisions": 102,
+  "digest": "a741273db150efc28ccd043041707ed954e10579f50c0879e2476447351eae75",
+  "predicted": 59
+ },
  "downtown": {
-  "decisions": 105,
-  "digest": "70de5af4c80b2ad306e8bf12881efd54a38e1ce492f3ce26271c48f9d0c7fdb3",
-  "predicted": 49
+  "decisions": 92,
+  "digest": "dc88050180b27e8bf983139a3a3401b3eaf222e6fe18d9cffb82acf3c39952cf",
+  "predicted": 46
  },
  "downtown-sprint": {
-  "decisions": 89,
-  "digest": "13e66ef0e61fe4be234bd748671eb2a34ac69c8ab9e0c266e8b0bd0d7b311238",
+  "decisions": 77,
+  "digest": "8726466b843efd32dfc3ac8f7805d2d86f6a7407d80eeadb3246a37d3786bf5d",
   "predicted": 37
  },
  "ghost-battleforce": {
-  "decisions": 74,
-  "digest": "891be7e8724c1922be2491fec0483e5524846d8f2955b7c9663be196d4cbbfb5",
-  "predicted": 45
+  "decisions": 71,
+  "digest": "3d63a96b28875ade093bcfffe6d816721e8117dd1230dffd5fc18123cc7b2bae",
+  "predicted": 33
  },
  "jenner-desert": {
-  "decisions": 83,
-  "digest": "688ec240810079262c9dbdfb646afa8b355228923c9f39654432d1c0ef698137",
-  "predicted": 46
+  "decisions": 70,
+  "digest": "b1055cfef2ec4c6a37037eafc05d6e58a62fd410d0c018f1e9808402faacc3dc",
+  "predicted": 43
  },
  "woodland": {
-  "decisions": 77,
-  "digest": "5bada8e9fa976292d00388a4a3e43dd468754e4dba80d44979441b2b45183728",
-  "predicted": 44
+  "decisions": 89,
+  "digest": "feb625cd8341298e364eb3937d210b7a6a7e81539abf63051ec685584c495cb5",
+  "predicted": 45
  },
  "woodland-sprint": {
-  "decisions": 80,
-  "digest": "5b15fddf2ddb6acda0dbc9c988006a45b4dbc46a806be7c7b856368916e01914",
-  "predicted": 45
+  "decisions": 86,
+  "digest": "04b552155b7056f4ead4c9e69225e56afbc8745a61181507a74ad2d0b6779deb",
+  "predicted": 50
  }
 }

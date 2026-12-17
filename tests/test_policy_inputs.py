@@ -51,7 +51,9 @@ CASES = [
     ("Trebuchet TBT-5S", DESERT, "kzero", range(1, 9)),
     ("Hunchback HBK-4G", DESERT, "kzero", range(1, 9)),
     ("Preta C-PRT-O Invictus", WOODLAND, "kzero", range(1, 7)),
-    ("Jenner JR7-D", WOODLAND, "reach", range(1, 9)),
+    # episodes 3-10 since T-880 (Java's deployment facings and initiative roll:
+    # other dice; 1-8 no longer hit a jump jet in the opponent's phase); 1-8 before
+    ("Jenner JR7-D", WOODLAND, "reach", range(3, 11)),
     ("UrbanMech UM-R60", WOODLAND, "reach", range(1, 7)),
     ("Locust LCT-1V", WOODLAND, "kzero", range(1, 5)),
 ]

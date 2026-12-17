@@ -613,8 +613,10 @@ def test_princess_mode_is_the_patched_rlphys_game(monkeypatch, pair):
     if pair == ("UrbanMech UM-R60", "Hunchback HBK-4G"):
         # seeds 46, 107 and 175: the UrbanMech's kicks (range(12) alone had them until
         # the 2026-12-16 upstream-port integration; since then the Hunchback is rarely
-        # adjacent on a level the UrbanMech can kick, 8 kicks in seeds 0-509)
-        seeds += [46, 107, 175]
+        # adjacent on a level the UrbanMech can kick, 8 kicks in seeds 0-509); since
+        # T-880 (Java's deployment facings and initiative roll: other dice) seeds 209,
+        # 438 and 451, the first three with a kick (6 kicks in seeds 0-509)
+        seeds += [209, 438, 451]
     new = Game(rl_unit_name=pair[0], opponent_unit_names=pair[1], max_rounds=12,
                rl_physical="princess")
     got, attacks = [], 0

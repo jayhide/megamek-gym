@@ -102,6 +102,10 @@ def test_aimed_hit_location_dice():
     roll), otherwise the normal 2d6 location roll follows."""
     game = _game()
     shooter, target = game.opp_unit, game.rl_unit
+    # face to face, the shot on the front table (the deployment facings are
+    # Java's since T-880: the RL unit on the centre hex faces north-west)
+    shooter.x, shooter.y, shooter.facing = 8, 11, 0
+    target.facing = 3
     target.shutdown = True
     v = declare_fire(shooter, target, game.board, game.los_table, ReplayRng([6, 6]),
                      weapon_indices=[0], twist=0, aim=True)

@@ -12,7 +12,9 @@ expected-damage planes, the Trebuchet and Jenner cells; T-781: the ghost's stand
 type, only on decisions with a unit prone, battleforce-sprint 1, downtown 2,
 downtown-sprint 1 of 96 / 105 / 94; no reply hex moved); ``downtown-sprint`` re-recorded on
 t741-step-search (the RL list on Downtown from Java's step search: the games' random picks
-move, 94 -> 89 decisions; IDENTICAL with the search switched off). A moved digest
+move, 94 -> 89 decisions; IDENTICAL with the search switched off); every cell
+re-recorded on t880-deploy-facings (T-880: Java's deployment facings and the
+deployment initiative's dice move every seeded game). A moved digest
 means the oracle's output changed: a speed-up must leave it alone.
 
 Re-record (only for an intended change of the oracle's output):

@@ -770,16 +770,16 @@ def _build_sim_snapshots(game, board_dict: dict) -> list:
         m = opp_moves_r0[j] if opp_moves_r0 and j < len(opp_moves_r0) else None
         opp_start_positions.append(m["from_pos"] if m else (opp.x, opp.y))
 
-    # For round 1, compute initial facing from starting positions (toward first opponent / RL)
-    from megamek_gym.reward import hex_bearing
-    rl_start_facing = round(hex_bearing(*rl_start_pos, *opp_start_positions[0]) / 60) % 6
+    # Round 1 starts from the facings the game deployed the units with
+    # (Game.deploy_facings, RL unit first: Java's deployment rule, T-880)
+    rl_start_facing = game.deploy_facings[0]
 
     initial_states = [
         _make_fresh_unit_dict(game.rl_unit.template, 0, game.rl_unit.entity_id,
                               rl_start_pos[0], rl_start_pos[1], rl_start_facing),
     ]
     for j, opp in enumerate(game.opp_units):
-        opp_facing = round(hex_bearing(*opp_start_positions[j], *rl_start_pos) / 60) % 6
+        opp_facing = game.deploy_facings[1 + j]
         initial_states.append(
             _make_fresh_unit_dict(opp.template, 1, opp.entity_id,
                                   opp_start_positions[j][0], opp_start_positions[j][1], opp_facing),
