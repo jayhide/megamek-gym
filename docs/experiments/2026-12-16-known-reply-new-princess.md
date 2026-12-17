@@ -162,6 +162,8 @@ Per run: both eval seeds pooled (2,000 games), greedy W / L / D. Per cell and ar
 
 **Interruption.** The box went down for a disk replacement during the first eight runs (Locust and Preta Woodland, both arms, both seeds) and was back at 01:57 UTC on 2026-12-17. The daemon resumed all eight from `latest.pt`; both arms of each cell were interrupted alike. A resumed run is not bit-identical to an uninterrupted one.
 
+**Input error found during the runs (2026-12-16, before any Trebuchet result).** The reply block's expected-damage planes count one missile of a cluster rack (T-780): the Trebuchet's two SRM 6 count 2 points each on a hit instead of about 8. Only the Trebuchet Desert cell is touched; the Locust, Preta and Hunchback mirrors have no cluster weapon. Both Trebuchet kzero runs trained on the understated planes. The decision rule is unchanged; a Trebuchet reading is a reading of the block with that error, and is said to be so.
+
 ## Results
 
 ## Conclusion
