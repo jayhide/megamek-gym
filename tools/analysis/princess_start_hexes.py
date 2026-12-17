@@ -42,9 +42,10 @@ two strips).  ``java_plan`` asks Java about (a) every (unit, strip, start) that
 already has a Java game, filled to the three hexes of ``spread(opposite, 3)``
 (seed 1); (b) every one whose sim no-contact share is at least one half
 (``SIM_ASK``), the same three games; (c) every one whose first three games are
-split (one or two parked) three more on the same hexes (seed 2: seeded
-real-Princess games are not reproducible from JVM to JVM, so a repeat is a new
-sample).  ``java`` plays the plan until it is empty (resumable: a game on disk
+within one game of the threshold with fewer than ``JAVA_SETTLED`` (6) games
+(``java_split``: a 1- or 2-of-3 start, a corner start at 3 of 4 or 5) three more
+on the same hexes, seed 2, then 3, ... until it has 6 (seeded real-Princess
+games are not reproducible from JVM to JVM, so a repeat is a new sample).  ``java`` plays the plan until it is empty (resumable: a game on disk
 is not played again).
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
@@ -57,6 +58,9 @@ hex of every measured board (``measured``: [no-contact games, games]).
     poetry run python tools/analysis/princess_start_hexes.py measure --out runs/princess_starts -k 100
     poetry run python tools/analysis/princess_start_hexes.py java runs/princess_java --cells runs/princess_starts
     poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts --java runs/princess_java --write
+
+``build`` refuses Java records that name no ``megamek_commit`` (the first P6
+records predate the field) unless ``--java-commit`` names it.
 """
 
 from __future__ import annotations
@@ -239,6 +243,7 @@ def share(stats: list[int]) -> float:
 JAVA_BOARDS = ["Map Set 6/16x17 City (Downtown)"]
 JAVA_K = 3              # stationary hexes per start: spread(opposite strip, 3)
 JAVA_MIN_GAMES = 3      # a start is judged on at least this many Java games
+JAVA_SETTLED = 6        # a start within one game of the threshold is judged on at least this many
 JAVA_MAX_ROUNDS = 40
 SIM_ASK = 0.5           # sim no-contact share from which Java is asked about a start
 
@@ -250,8 +255,15 @@ def java_cut(parked: int, games: int) -> bool:
 
 
 def java_split(parked: int, games: int) -> bool:
-    """The first three games disagree: three more are played (``java_plan`` (c))."""
-    return games == JAVA_K and 0 < parked < games
+    """The start is within one game of the threshold (one of its games going
+    the other way would change ``java_cut``) and has fewer than
+    ``JAVA_SETTLED`` games: more are played (``java_plan`` (c)).  At three
+    games, a 1- or 2-of-3 start; a corner start counts 4, 5 or 7 games on a
+    strip (games against a hex on two strips count for both)."""
+    if games < JAVA_MIN_GAMES or games >= JAVA_SETTLED:
+        return False
+    cut = java_cut(parked, games)
+    return any(0 <= q <= games and java_cut(q, games) != cut for q in (parked - 1, parked + 1))
 
 
 def classify_java_game(rec: dict, los) -> dict:
@@ -305,7 +317,8 @@ def java_plan(games: list[dict], sim_table: dict, board_name: str, megamek_dir: 
     (module docstring, "Java games": (a) fill, (b) sim share >= ``SIM_ASK``,
     (c) split).  *sim_table*: ``summarize`` of the sim cells."""
     board, w, h = load_board(board_name, megamek_dir)
-    have = {(g["unit"], tuple(g["start"]), tuple(g["rl"]), g["seed"]) for g in games}
+    on_disk = {(g["unit"], tuple(g["start"]), tuple(g["rl"]), g["seed"]) for g in games}
+    have = set(on_disk)
     ev = java_evidence(games, board_name, megamek_dir)
     sim = sim_table.get(board_name, {})
     jobs: list = []
@@ -318,7 +331,13 @@ def java_plan(games: list[dict], sim_table: dict, board_name: str, megamek_dir: 
                 m = sim.get(unit, {}).get("measured", {}).get(strip, {}).get(key)
                 if e is None and not (m and share(m) >= SIM_ASK):
                     continue
-                seeds = [1] + ([2] if e and java_split(*e) else [])
+                seeds = [1]
+                if e and java_split(*e):
+                    # the next seed once every game of the highest seed played so far is on disk
+                    played = {sd for u, st, rl, sd in on_disk if u == unit and st == tuple(hx) and rl in hexes}
+                    top = max(played, default=1)
+                    full = all((unit, tuple(hx), rl, top) in on_disk for rl in hexes if rl != tuple(hx))
+                    seeds = list(range(1, top + 1 + full))
                 for seed in seeds:
                     for rl in hexes:
                         job = (unit, tuple(hx), rl, seed)
@@ -545,6 +564,11 @@ def cmd_build(args) -> int:
         print(f"error: {e}", file=sys.stderr)
         return 1
     games = load_java_games(args.java)
+    unnamed = sum(not g.get("megamek_commit") for g in games)
+    if unnamed and not args.java_commit:
+        print(f"error: {unnamed} Java records name no megamek_commit; give it with --java-commit",
+              file=sys.stderr)
+        return 1
     java = {b: java_evidence(games, b, args.megamek_dir) for b in JAVA_BOARDS
             if any(g["board"] == b for g in games)}
     excluded = excluded_from_java(java)
@@ -563,7 +587,7 @@ def cmd_build(args) -> int:
                           f"  excluded {[tuple(h) for h in cut]}")
     if args.write:
         from megamek_gym.sim.deploy import PASSIVE_STARTS_FILE
-        commits = sorted({g.get("megamek_commit") or args.java_commit or "unknown" for g in games})
+        commits = sorted({g.get("megamek_commit") or args.java_commit for g in games})
         data = {
             "criterion": (
                 "Java's Princess (real Princess, firing on, forced withdrawal off) plays the unit from the "
@@ -654,7 +678,8 @@ def main(argv=None) -> int:
     b.add_argument("--java", nargs="*", default=[], help="directories of Java game records")
     b.add_argument("--megamek-dir", default="../megamek")
     b.add_argument("--java-commit", default="",
-                   help="megamek commit of Java records that do not name theirs (recorded in the file)")
+                   help="megamek commit of Java records that do not name theirs (recorded in the file); "
+                        "build refuses such records without it")
     b.add_argument("--write", action="store_true", help="write megamek_gym/sim/passive_opponent_starts.json")
     b.add_argument("--json")
     b.set_defaults(fn=cmd_build)

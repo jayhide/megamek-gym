@@ -5,7 +5,7 @@
 > **A:** 57 start / strip pairs, 21 on the south strip that default configs use (Hunchback 6, Trebuchet 5, UrbanMech 7, Preta 3; was 12). 435 Java games; the sim picks which starts are asked.
 
 Date: 2026-12-16 · Status: concluded
-Git: megamek-gym branch `recollect-p6`: sim cells on `8a9ced1` (master `9b011a9` merged), data file and tests on the branch head; megamek `6463b6e96d` (main, the merged upstream)
+Git: megamek-gym branch `recollect-p6`: sim cells on `8a9ced1` (master `9b011a9` merged), data file and tests on the branch head (master `7476de8` merged as `0591e75` with the review's fixes); megamek `6463b6e96d` (main, the merged upstream)
 
 ## Question
 
@@ -61,7 +61,7 @@ Princess is shown to park, without the 0.3 margin. Committed here before the re-
   (the sim's LOS table, as before) and no damage to either. The director's wording added "and ends in one of
   her known parking spots"; that clause is dropped: a 40-round game with no contact against a unit that never
   moves is a game she never comes to (the key's meaning), and the clause would need a hand-kept hex list. The
-  end hex of every game is still stored, and the entry reports which cut starts end elsewhere than the three
+  end hex of every game is in its Java record (under `runs/` only, not in the data file), and the entry reports which cut starts end elsewhere than the three
   named groups (cul-de-sac (9,12) / (10,12) / (10,13), (1,15), the north-west bowl (4,3) / (4,4) / (5,3)).
   A game that ends early (a unit destroyed, e.g. by falls) is not parked.
 - **Rule**: a (unit, strip, start) of Downtown is cut when it has at least 3 Java games and at least
@@ -119,8 +119,9 @@ Records (gitignored): sim cells `runs/princess_starts_p6_8a9ced1/` (from a clean
 compiled pathfinder built there, fingerprint `d7c9b24c4bdd4180`); Java games `runs/p6_java/` (256, carried over: the
 same megamek build, played before this design) and `runs/p6_java2/` (179 new: 161 split repeats, 12 corner fills, 6
 asked by the new sim measurement); scripts and the evidence tables `runs/analysis/p6/scripts2/`,
-`runs/analysis/p6/java_evidence_final.json`. The data file is built by the tool:
-`princess_start_hexes.py build runs/princess_starts_p6_8a9ced1 --java runs/p6_java runs/p6_java2 --write`.
+`runs/analysis/p6/java_evidence_final.json`. The data file is built by the tool (the 256 records of `runs/p6_java` predate the records' `megamek_commit`
+field; `build` refuses them without `--java-commit` since the review):
+`poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts_p6_8a9ced1 --java runs/p6_java runs/p6_java2 --java-commit 6463b6e96dff1f3ef027066226625e1ddeaa9cea --write`.
 
 ### The list (measured)
 
@@ -169,10 +170,34 @@ on the default strip. In each of the six even splits one stationary hex parks in
 in one of two (Preta (12,16): against (15,1) 2 / 2, (8,0) 0 / 2, (1,0) 1 / 2): she parks against part of the opposite
 strip, and on one hex the outcome is a coin.
 
-**The "known parking spot" clause** (dropped in design change 2): with it, a parked game would also have to end in
-the cul-de-sac, (1,15) or the north-west bowl. That removes Preta south (8,16) (3 of its 4 parked games end in the
-cul-de-sac, one on (14,13)) and, off the default strip, Hunchback west (0,13) and east (15,14) (15,16), UrbanMech
-west (0,16) and its five east-edge starts (they park on the east edge (15,6) .. (15,9) or at (9,3) / (11,4)).
+**The "known parking spot" clause** (dropped in design change 2). The drop was not blind to its effect: the 256
+older Java games had already been tabulated with and without the clause when it was dropped (the evidence file
+predates commit `8a9ced1` by 78 s). The director kept the result because the user's rule is "leave out where Java
+shows her parking", and at the one default-strip start the clause decides, Preta south (8,16), all 4 no-contact
+games are parking: 3 end in the cul-de-sac, the fourth paces between two spots for 34 rounds and ends on (14,13).
+The two lists:
+
+- **A** (the file, no clause): 57 start / strip pairs, 21 on the default south strip.
+- **B** (with the clause: a parked game must also end in the cul-de-sac, (1,15) or the north-west bowl): 47 pairs,
+  south 20. It removes Preta south (8,16) and, off the default strip, Hunchback west (0,13) and east (15,14)
+  (15,16), UrbanMech west (0,16) and its five east-edge starts (they end on the east edge (15,6) .. (15,9) or at
+  (9,3) / (11,4)).
+
+Off the default strip, some no-contact games are not parking: Hunchback west (0,13) has two games that sit 2 hexes
+from the unit behind a building; UrbanMech west (0,16) one of three; six UrbanMech east games loiter. Those starts
+must be re-judged before any config uses `swap_start_sides` or `deploy_axis: ew` on Downtown (`docs/TODO.md`
+T-751).
+
+**How large the Java sample is.** A seed-2 repeat reproduces its seed-1 game's outcome (parked or not) in 145 of 161
+(start, stationary hex) pairs: Java's Princess is close to deterministic from a given start against a given hex, so
+the real sample per start is its 3 stationary hexes, not its 6 games.
+
+**Starts judged on too few games (review).** `java_split` asked for repeats only at exactly 3 games, so corner
+starts with 4, 5 or 7 games were judged without them (UrbanMech west (0,16) cut at 3 of 4). The rule is now: every
+start within one game of the threshold (one of its games going the other way would change the verdict) has at
+least 6 games. Three starts fall short and keep their present verdict until played (`docs/TODO.md` T-750; 9 seed-2
+games, no JVM in the review): Hunchback south (15,16) 3 / 5 and UrbanMech south (15,16) 3 / 5 (kept), UrbanMech west
+(0,16) 3 / 4 (cut).
 
 ### Sim (measured, `8a9ced1`)
 
@@ -216,7 +241,18 @@ Cause of all 12: T-581 (the accepted table's old-Java references); this branch c
 start on fixed hexes; the zone data does not reach them). Accepted table not re-recorded.
 Game hashes: the zone change moves `preta_downtown` 3, `urbie_downtown` 8, `urbie_downtown_rlphys` 8 (19 / 320) and
 `urbie_downtown_long`, `urbie_downtown_rlphys_long` 8 each (16 / 88), nothing else; re-recorded on `a239cdc`,
-compiled and pure Python identical. `tests/test_princess_hazard.py` (review follow-up): the end states of Java's 79
+compiled and pure Python identical. Re-recorded again on the merge with master `7476de8` (`0591e75`): against
+master's references exactly those 35 games plus `locust_bf2_long` seed 1002 differ, which already differed on master
+(one fall from a bridge deck in it: master's skid fall from a deck's height, `05075f7`; with that rule off the game
+is unchanged); compiled and pure Python identical. The unit test had replayed only each long cell's first seed and
+missed it: it now replays all 8 of its three long cells, and the sim-rule branch checklist (CLAUDE.md) runs
+`game_hash.py check` on both references.
+
+**Checkpoints on changed zones.** The Preta and UrbanMech Downtown `sb1125` checkpoints were trained on the old
+south zones and now evaluate on the new ones (their configs have `exclude_passive_opponent_starts: true`):
+`cnn-mir-preta-downtown-sb1125__9401__20261128_072121`, `cnn-mir-preta-downtown-sb1125__9402__20261128_073750`,
+`cnn-mir-urbie-downtown-sb1125__9401__20261128_113430`. `survey_table.py` does not compare an eval's zones with its
+run's training zones (`docs/TODO.md` T-752). `tests/test_princess_hazard.py` (review follow-up): the end states of Java's 79
 paths with a building step, left out of the rank comparison until now, are rank-exact too (Downtown pins +79).
 Unit suite 4,392 passed (870 s, `-n 3`); validation 361 passed (1,296 s, `--trace-workers 2`); ruff clean.
 
@@ -238,7 +274,10 @@ the merged sim, and `tests/test_passive_starts.py` reproduces two of its hexes w
   the Java games in the sim on the same stationary hexes to find the first differing decision.
 - Open for the user: the six even 3-of-6 splits stay in the zone by the committed rule; more Java games (cheap, 30 s
   each) would only move the line on a coin. The "known parking spot" clause would drop Preta south (8,16) and, off the
-  default strip, nine starts (section above).
+  default strip, nine starts (list B above).
+- `docs/TODO.md` T-750: the 9 Java games of the three starts within one game of the threshold below 6 games.
+- `docs/TODO.md` T-751: re-judge the off-strip starts whose no-contact games are not parking before a
+  `swap_start_sides` / `deploy_axis: ew` Downtown config.
 
 ## Earlier measurement (sim `716c0d3`; superseded by the results above)
 

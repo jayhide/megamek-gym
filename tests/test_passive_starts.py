@@ -93,10 +93,15 @@ class TestData:
         assert data["excluded"] == excluded_from_java(data["java"])
         assert set(data["java"]) == {DOWNTOWN}
 
+    #: starts within one game of the threshold with fewer than six Java games
+    #: (``java_split`` since the P6 review), still to play: docs/TODO.md T-750
+    UNSETTLED = {(HBK, "south", "15,16"), ("UrbanMech UM-R60", "south", "15,16"),
+                 ("UrbanMech UM-R60", "west", "0,16")}
+
     def test_every_asked_start_was_played_out(self):
         """Every Downtown start the sim finds passive (share >= 1/2) has Java
-        games, at least 3 everywhere, and no split 3-game start is left (each
-        got its three repeats)."""
+        games, at least 3 everywhere, and no start within one game of the
+        threshold is left below six games but the listed ``UNSETTLED``."""
         from tools.analysis.princess_start_hexes import JAVA_MIN_GAMES, SIM_ASK, java_split, share
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
         java = data["java"][DOWNTOWN]
@@ -105,10 +110,14 @@ class TestData:
                 for k, v in m.items():
                     if share(v) >= SIM_ASK:
                         assert k in java.get(unit, {}).get(strip, {}), (unit, strip, k)
+        split = set()
         for unit, strips in java.items():
             for strip, hexes in strips.items():
                 for k, (parked, games) in hexes.items():
-                    assert games >= JAVA_MIN_GAMES and not java_split(parked, games), (unit, strip, k)
+                    assert games >= JAVA_MIN_GAMES, (unit, strip, k)
+                    if java_split(parked, games):
+                        split.add((unit, strip, k))
+        assert split == self.UNSETTLED
 
     def test_nothing_cut_outside_downtown(self):
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
@@ -172,6 +181,10 @@ class TestJavaRule:
         assert not java_cut(1, 3) and not java_cut(2, 2) and not java_cut(1, 1)
         assert java_split(1, 3) and java_split(2, 3)
         assert not java_split(0, 3) and not java_split(3, 3) and not java_split(4, 6) and not java_split(1, 1)
+        # within one game of the threshold below six games, whatever the count (corner starts: 4, 5, 7)
+        assert java_split(3, 4) and java_split(2, 4) and java_split(3, 5) and java_split(4, 5)
+        assert not java_split(1, 4) and not java_split(4, 4) and not java_split(2, 5) and not java_split(5, 5)
+        assert not java_split(5, 7) and not java_split(3, 6) and not java_split(2, 2)
 
     def test_a_game_is_parked_when_it_runs_to_the_cap_out_of_sight(self):
         from tools.analysis.princess_start_hexes import classify_java_game
@@ -226,6 +239,25 @@ class TestJavaRule:
         assert south == {a, b, c}
         done = games + [_jgame(HBK, j[1], j[2], seed=j[3]) for j in jobs]
         assert psh.java_plan(done, sim, DOWNTOWN) == []                       # (a) and (b): 3 of 3 parked
+
+    def test_plan_repeats_a_start_within_one_game_below_six_games(self, monkeypatch):
+        """(c) beyond three games: a start at 3 of 4 (cut, one game from not)
+        gets the rest of the next seed's hexes; at 3 of 6 it is settled."""
+        from tools.analysis import princess_start_hexes as psh
+        board, w, h = psh.load_board(DOWNTOWN)
+        z = {lab: (zone, other) for lab, zone, other in psh.zone_pairs(board, w, h, HBK)}
+        zone, other = z["south"]
+        three = [tuple(x) for x in psh.spread(other, 3)]
+        side = set(z["west"][0]) | set(z["east"][0])
+        d = next(hx for hx in zone if hx not in side)
+        monkeypatch.setattr("megamek_gym.sim.los.LosTable", _Los)
+        games = [_jgame(HBK, d, rl) for rl in three[:2]] + [_jgame(HBK, d, three[2], seen=3)]
+        games.append(_jgame(HBK, d, three[0], seed=2))                       # 3 of 4: the old rule stopped here
+        assert psh.java_evidence(games, DOWNTOWN)[HBK]["south"][f"{d[0]},{d[1]}"] == [3, 4]
+        jobs = psh.java_plan(games, {}, DOWNTOWN)
+        assert {(tuple(j[1]), tuple(j[2]), j[3]) for j in jobs} == {(d, rl, 2) for rl in three[1:]}
+        done = games + [_jgame(HBK, d, rl, seed=2, seen=3) for rl in three[1:]]    # 3 of 6
+        assert psh.java_plan(done, {}, DOWNTOWN) == []
 
     def test_excluded_from_java(self):
         from tools.analysis.princess_start_hexes import excluded_from_java
@@ -566,6 +598,31 @@ class TestMerge:
         (extra / "z.json").write_text(json.dumps(_cell(rep0=1)))
         assert self._merge(out, extra) == 1
         assert {p.name: p.read_text() for p in out.glob("*.json")} == before
+
+    def test_build_refuses_java_records_without_a_commit(self, tmp_path, monkeypatch):
+        """``build`` (CLI) refuses Java records that name no megamek commit
+        unless ``--java-commit`` gives it; the file records the given one."""
+        cells, java = tmp_path / "cells", tmp_path / "java"
+        cells.mkdir()
+        java.mkdir()
+        (cells / "c.json").write_text(json.dumps(_cell()))
+        (java / "g.json").write_text(json.dumps(_jgame(HBK, (12, 15), (8, 0))))
+        cmd = [sys.executable, "tools/analysis/princess_start_hexes.py", "build", str(cells),
+               "--java", str(java), "--json", str(tmp_path / "t.json")]
+        r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=300)
+        assert r.returncode == 1 and "--java-commit" in r.stderr and not (tmp_path / "t.json").exists()
+        r = subprocess.run(cmd + ["--java-commit", "c" * 40], cwd=REPO, capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-2000:]
+        from tools.analysis.princess_start_hexes import main
+        target = tmp_path / "passive.json"
+        monkeypatch.setattr(deploy, "PASSIVE_STARTS_FILE", target)
+        assert main(["build", str(cells), "--java", str(java), "--write"]) == 1 and not target.exists()
+        assert main(["build", str(cells), "--java", str(java), "--java-commit", "c" * 40, "--write"]) == 0
+        assert json.loads(target.read_text())["megamek_commit"] == ["c" * 40]
+        named = {**_jgame(HBK, (12, 15), (8, 0)), "megamek_commit": "d" * 40}
+        (java / "g.json").write_text(json.dumps(named))
+        assert main(["build", str(cells), "--java", str(java), "--write"]) == 0
+        assert json.loads(target.read_text())["megamek_commit"] == ["d" * 40]
 
     def test_build_refuses_an_unmerged_extension(self, tmp_path):
         from tools.analysis.princess_start_hexes import main, summarize
