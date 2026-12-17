@@ -106,7 +106,16 @@ def _replay(cell, reference, n):
     return got
 
 
-#: Spliced on branch t741-step-search (master 958c4c0 merged), header left
+#: Recorded whole on branch t012-round-end, megamek_gym last changed in
+#: 9cdb2d3 (recorded as 14f7e0f, the same sim tree before a rebase onto
+#: master 2afd8ae; header fields set to 9cdb2d3, check IDENTICAL after): a
+#: unit destroyed in the movement phase no longer ends the game, the round is
+#: played out (T-012); 37 / 320 default and 14 / 88 long games changed, every
+#: one a game the sim ended in a movement phase before (the RL unit's own
+#: move 16, the movement phase's end rolls 28, between two opponents' moves
+#: 7), no outcome changed, two long games one step longer; compiled and pure
+#: Python identical; docs/experiments/2026-12-17-t012-round-end.md. Before:
+#: spliced on branch t741-step-search (master 958c4c0 merged), header left
 #: alone: the RL list on City (Downtown) from Java's step search and its moves
 #: played along their step elevations (T-741) re-recorded 44 / 320 default
 #: games (hbk_downtown 6, jenner_downtown 8, jenner_downtown_sprint 8,
@@ -174,7 +183,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "f6ac5ab"
+REFERENCE_SIM = "9cdb2d3"
 
 
 def test_reference_covers_the_cells(reference):

@@ -336,6 +336,102 @@ def fell_this_round(jobs: dict, entity_id: int) -> bool:
                for p in log.get("psrs", ()))
 
 
+#: What the rebuild of a turn with no enemy left (``with_destroyed_enemies``)
+#: cannot take from Java's message: the dead unit's state from the RL unit's
+#: last observation of it on. The sim keeps the unit in the enemy slot,
+#: flagged ``destroyed``, as it was when it died, and encodes it; Java's client
+#: has removed it (MovePathHandler.java:2095-2099), and the message keeps only
+#: its hex after the last round's movement (``prev_round_enemy_*``) and its
+#: records in the roll log (piloting rolls with the facing of a fall, hit
+#: locations, critical slots, pilot rolls: no hex, no damage amounts). Item ->
+#: (why, the input segments it feeds, ``fnmatch`` patterns of
+#: ``input_segments`` names); ``tests/test_round_end.py::TestDeadEnemyInput``
+#: pins which of them differ on Java's 85 records, and that nothing else does.
+#: The tactical block and the best-range plane read the dead unit because the
+#: observation falls back to the first enemy when none is alive
+#: (``observation._closest_alive_enemy``).
+DEAD_ENEMY_NOT_IN_JAVA_OBS = {
+    "hex": ("its hex after its fatal move or a skid (the message has last round's hex)",
+            ("enemy1.x", "enemy1.y", "enemy1.cover", "enemy1.elevation", "tac.*",
+             "board.best_rl_range_quality")),
+    "facing": ("its facing after its fatal move when the roll log has no fall of it",
+               ("enemy1.facing*", "tac.*", "board.best_rl_range_quality")),
+    "prone": ("down or up when the roll log does not say (no fall, no get-up record)",
+              ("enemy1.prone",)),
+    "damage": ("armor, structure, critical slots lost since the last observation of it "
+               "(its fatal move; last round's fire and heat when the RL unit moved before "
+               "them): the roll log has locations, not amounts",
+               ("enemy1.armor*", "enemy1.weapon*", "enemy1.engine_hits", "enemy1.gyro_hits",
+                "enemy1.sensor_hits", "enemy1.mp_*", "tac.*")),
+    "heat": ("its heat after last round's heat phase when the RL unit's last observation "
+             "came before it", ("enemy1.heat",)),
+}
+
+
+def pristine_record(name: str, eid: int, owner: int, x: int, y: int, facing: int,
+                    board) -> dict:
+    """Java's record of an undamaged unit *name* at (x, y) with *facing*: the
+    enemy at its deployment hex, for a turn whose enemy was destroyed before
+    the RL unit ever saw it (its first observation, round 1)."""
+    from megamek_gym.sim.elevation import place
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    unit = Unit(template=UNIT_TEMPLATES[name], entity_id=eid, owner=owner)
+    place(unit, board, x, y)
+    unit.facing = facing
+    return java_unit(unit, board)
+
+
+def fall_posture(jobs: dict, entity_id: int) -> tuple[bool, int | None] | None:
+    """(prone, facing) of a unit after its piloting records in the
+    observation's roll log, in ``seq`` order: a failed roll with a fall
+    (``fall_facing`` >= 0) leaves it down facing ``fall_facing``, a passed
+    "getting up" stands it up (facing not in the record: None). None when the
+    log has no such record of the unit."""
+    out = None
+    psrs = sorted((p for p in (jobs.get("roll_log") or {}).get("psrs", ())
+                   if p.get("entity_id") == entity_id), key=lambda p: p.get("seq", -1))
+    for p in psrs:
+        if not p.get("passed", True) and p.get("fall_facing", -1) >= 0:
+            out = (True, p["fall_facing"])
+        elif p.get("passed") and p.get("trigger") == "getting up":
+            out = (False, None)
+    return out
+
+
+def with_destroyed_enemies(jobs: dict, last_seen: dict[int, dict]) -> dict:
+    """Java's observation *jobs* of an RL movement turn completed with the
+    enemies it no longer shows, as the sim's decision shows them (T-012): an
+    enemy destroyed in its move earlier in the round is gone from Java's
+    message (the client removed it), while the sim keeps it in its slot,
+    flagged ``destroyed``, and encodes it (unit block, the tactical block when
+    no enemy is alive). Each enemy of *last_seen* (entity id -> its record in
+    the RL unit's last observation that showed it, or ``pristine_record`` at
+    its deployment) that *jobs* lacks is added, flagged ``destroyed``, at its
+    hex and facing after last round's movement when ``prev_round_enemy_*``
+    names it (newer than the last record when the RL unit moved first last
+    round), and down with the facing of its last fall when the message's roll
+    log has one (``fall_posture``). What stays unknown:
+    ``DEAD_ENEMY_NOT_IN_JAVA_OBS``."""
+    present = {u["id"] for u in jobs["units"]}
+    prev = {i: (x, y, f) for i, x, y, f in zip(
+        jobs.get("prev_round_enemy_id") or [], jobs.get("prev_round_enemy_x") or [],
+        jobs.get("prev_round_enemy_y") or [], jobs.get("prev_round_enemy_facing") or [])}
+    units = list(jobs["units"])
+    for eid in sorted(last_seen):
+        if eid in present:
+            continue
+        u = dict(last_seen[eid], destroyed=True)
+        if eid in prev and prev[eid][0] >= 0:
+            u["x"], u["y"], u["facing"] = prev[eid]
+        posture = fall_posture(jobs, eid)
+        if posture is not None:
+            u["prone"], f = posture
+            if f is not None:
+                u["facing"] = f
+        units.append(u)
+    return dict(jobs, units=units)
+
+
 def rebuild_game(jobs: dict, board, *, max_rounds: int, allow_sprint: bool = False,
                  obs_los_rule: bool = False):
     """A sim ``Game`` at the RL unit's movement turn of the Java observation
@@ -585,20 +681,24 @@ def java_side_check(jobs: dict, game, obs_dict: dict, enc, jump_mode: str,
             "mp": mp}
 
 
+def unit_from_corpus(u: dict) -> dict:
+    """A unit record of the state corpus (``corpus.slim_unit``) with its
+    jump-jet slots back as ``crit_slots`` entries."""
+    u = dict(u)
+    cs = dict(u.get("crit_state") or {})
+    cs["crit_slots"] = {loc: [{"type": "equipment", "name": "Jump Jet", "hittable": False}] * n
+                        for loc, n in (u.get("jj_out") or {}).items()}
+    u["crit_state"] = cs
+    return u
+
+
 def jobs_from_corpus(o: dict) -> dict:
     """A Java observation of the state corpus (``corpus.slim_obs``: units
     without the critical-slot table, moves packed) in the form the functions
     here read: the jump-jet slots back as ``crit_slots`` entries, the legal
     moves unpacked. The corpus keeps no initiative record, so stand-up and
     fall flags of the round are not read from it."""
-    units = []
-    for u in o["units"]:
-        u = dict(u)
-        cs = dict(u.get("crit_state") or {})
-        cs["crit_slots"] = {loc: [{"type": "equipment", "name": "Jump Jet", "hittable": False}] * n
-                            for loc, n in (u.get("jj_out") or {}).items()}
-        u["crit_state"] = cs
-        units.append(u)
+    units = [unit_from_corpus(u) for u in o["units"]]
     m = o["moves"]
     moves = [{"index": i, "dest_x": m["x"][i], "dest_y": m["y"][i], "facing": m["f"][i],
               "jumping": bool(m["j"][i]), "mp_used": m["mp"][i], "hexes_moved": m["hm"][i],

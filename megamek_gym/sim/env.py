@@ -648,8 +648,11 @@ class MegaMekSimEnv(gymnasium.Env):
 
         Valid only when the RL unit moved first this round (otherwise the
         enemy had already moved and its hex was in the observation) and the
-        enemy got to move (the game did not end during the RL unit's own
-        movement).  The hex is where its move of ``played_round`` ended, read
+        enemy is still in the game when the movement phase ends.  Since T-012
+        that includes a round in which the RL unit was destroyed in its own
+        move: the enemy still moves (with no enemy left, on the sim's stub of
+        Princess's no-enemy movement, docs/TODO.md T-840) and its hex is the
+        target.  The hex is where its move of ``played_round`` ended, read
         from the round log: after ``Game.step`` the unit itself may already
         have moved again, for the next round.  The target is whatever the
         opponent actually did, so it is opponent-agnostic.
@@ -663,22 +666,12 @@ class MegaMekSimEnv(gymnasium.Env):
         # Everything from the round-log entry of the played round: the unit's
         # current state may already belong to the next round (an opening move
         # that kills it does not invalidate where it stood at this firing phase).
-        post = (entry.get("phase_snapshots") or {}).get("post_movement")
-        if post is not None and len(post) > 1:
-            o = post[1]
-            if o.get("destroyed") or not o.get("deployed", True):
-                return -1, 0
-            x, y = o["x"], o["y"]
-        else:
-            # The game ended during movement (no firing phase in the log): the
-            # enemy's move record, if it moved and survived its own move.
-            move = entry["opp_movements"][0]
-            if move is None:
-                return -1, 0
-            end = (entry.get("unit_states") or [None, None])[1]
-            if end is not None and end.get("destroyed"):
-                return -1, 0
-            x, y = move["to_pos"]
+        # Every logged round was played to its END and has its four phase
+        # snapshots (T-012), the first enemy second in each.
+        o = entry["phase_snapshots"]["post_movement"][1]
+        if o.get("destroyed") or not o.get("deployed", True):
+            return -1, 0
+        x, y = o["x"], o["y"]
         if x < 0 or y < 0:
             return -1, 0
         return y * self.board_width + x, 1

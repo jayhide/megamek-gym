@@ -199,10 +199,19 @@ class TestRoundLog:
 
 
 class TestTerminalBeforeTheDecision:
+    """The opponents' opening move destroys the RL unit (constructed: a skid
+    into it, pushed off the board): Java takes its turn away
+    (TWGameManager.java:5329-5333, 9801-9810) and the round is played out
+    without it, so the step that closed the previous round (or ``reset``)
+    returns the terminal observation. An opponent destroyed in its own opening
+    move is the other case: the RL unit is still asked (T-012,
+    tests/test_round_end.py)."""
+
     @staticmethod
-    def _killing_opponents(game, from_round, los_before=None):
-        """The opponent dies in its opening move from *from_round* on; the
-        line of sight from the RL unit before that move goes to *los_before*."""
+    def _killing_opening_move(game, from_round, los_before=None, victim="rl"):
+        """The opponents' opening move from *from_round* on destroys *victim*
+        ("rl": the RL unit; "opp": the opponent itself); the line of sight
+        from the RL unit before that move goes to *los_before*."""
         orig = game._move_all_opponents
 
         def move(rl_has_moved):
@@ -211,16 +220,17 @@ class TestTerminalBeforeTheDecision:
                 los_before.append(game.los_table.has_los(rl.x, rl.y, opp.x, opp.y))
             infos = orig(rl_has_moved)
             if not rl_has_moved and game.round >= from_round:
-                game.opp_unit.destroyed = True
+                (game.rl_unit if victim == "rl" else game.opp_unit).destroyed = True
             return infos
         game._move_all_opponents = move
 
     def test_step_returns_the_terminal_observation(self):
-        """The opponent's move ends the game (a fall) before the RL unit is
-        asked: the step that closed the previous round is the last one."""
+        """The opponent's move destroys the RL unit before it is asked: the
+        step that closed the previous round is the last one, and the round
+        is played out to its END check without an RL move."""
         game = Game(rl_unit_name=TBT, opponent_unit_names=TBT)
         los_before: list = []
-        self._killing_opponents(game, 2, los_before)
+        self._killing_opening_move(game, 2, los_before)
         seed = next(s for s in range(50) if game.reset(seed=s) and game.rl_moves_first)
         obs = game.reset(seed=seed)
         los_before.clear()
@@ -229,7 +239,7 @@ class TestTerminalBeforeTheDecision:
             assert steps < 40
             obs = game.step(0)
             steps += 1
-        assert obs["game_outcome"] == "WIN" and obs["legal_moves"] == []
+        assert obs["game_outcome"] == "LOSS" and obs["legal_moves"] == []
         # the terminal round_end holds the line of sight only (the reward's;
         # test_terminal_reward.py), not units: the one the closed round ended
         # with, before the opponent's fatal move (its own field stays False)
@@ -239,15 +249,33 @@ class TestTerminalBeforeTheDecision:
         assert obs["has_los_current"] is False
         last = game.round_log[-1]
         assert last["round"] == game.round and last["rl_movement"] is None
-        assert last["opp_movements"][0] is not None and last["phase_snapshots"] == {}
+        assert last["opp_movements"][0] is not None
+        assert set(last["phase_snapshots"]) == {"post_movement", "post_firing",
+                                                "post_physical", "post_heat"}
         assert not game._opp_moved and game._pending_opp_move_infos == []
         # a further step is a no-op terminal observation
         assert game.step(0)["terminated"] and len(game.round_log) == last["round"]
 
+    def test_opponent_destroyed_in_its_opening_move_leaves_the_decision(self):
+        game = Game(rl_unit_name=TBT, opponent_unit_names=TBT)
+        self._killing_opening_move(game, 2, victim="opp")
+        seed = next(s for s in range(50) if game.reset(seed=s) and game.rl_moves_first)
+        obs = game.reset(seed=seed)
+        steps = 0
+        while not game.opp_unit.destroyed:
+            assert steps < 40 and not obs.get("terminated")
+            obs = game.step(0)
+            steps += 1
+        rnd = game.round
+        assert not obs["terminated"] and obs["legal_moves"] and obs["units"][1]["destroyed"]
+        obs = game.step(0)
+        assert obs["terminated"] and obs["game_outcome"] == "WIN" and obs["round"] == rnd
+        assert game.round_log[-1]["rl_movement"] is not None
+
     def test_env_pays_the_terminal_reward_on_that_step(self):
         cfg = MegaMekConfig(backend="sim", max_game_rounds=30)
         env = MegaMekSimEnv(config=cfg)
-        self._killing_opponents(env._game, 2)
+        self._killing_opening_move(env._game, 2, victim="opp")
         seed = next(s for s in range(50) if env.reset(seed=s) and env._game.rl_moves_first)
         env.reset(seed=seed)
         done, n = False, 0
@@ -271,12 +299,13 @@ class TestTerminalBeforeTheDecision:
 
     def test_reset_can_end_the_game(self):
         game = Game(rl_unit_name=TBT, opponent_unit_names=TBT)
-        self._killing_opponents(game, 1)
+        self._killing_opening_move(game, 1)
         seed = next(s for s in range(50)
                     if (game.reset(seed=s) or True) and not game.rl_moves_first)
         obs = game.reset(seed=seed)
-        assert obs["terminated"] and obs["game_outcome"] == "WIN"
+        assert obs["terminated"] and obs["game_outcome"] == "LOSS"
         assert len(game.round_log) == 1 and game.round_log[0]["rl_movement"] is None
+        assert "post_heat" in game.round_log[0]["phase_snapshots"]
 
 
 class TestRewardView:
