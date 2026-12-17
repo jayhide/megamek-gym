@@ -524,8 +524,12 @@ def test_observation_flag_of_a_blown_off_limbs_weapon():
 # jets in the right and center torsos, seed 456 the RL unit's. (Seeds 60 / 183
 # since the 2026-12-16 upstream-port integration, 37 / 74 after Princess's
 # closing incentive, T-214, 2026-12-16; until then 39 / 137.)
+# Seed 96 since T-880 (Java's deployment facings and initiative roll: other
+# dice; 14 before): again a heat-phase ammunition explosion of the opponent
+# after the RL unit's death in the firing phase, a DRAW, its SRM 4 pending with
+# jets in the center torso and two in the right torso. Seed 456 unchanged.
 TERMINAL_PENDING = {
-    14: {1: ((4,), {Location.CT: 1, Location.RT: 1})},
+    96: {1: ((4,), {Location.CT: 1, Location.RT: 2})},
     456: {0: ((4,), {Location.CT: 1, Location.RT: 1})},
 }
 

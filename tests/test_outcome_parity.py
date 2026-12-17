@@ -235,14 +235,16 @@ class TestSim:
         2026-11-30: seeded games in which such a unit runs change; now seed
         120 itself, round 7 of 9; seed 257, round 7 of 9, since her closing
         incentive, T-214, 2026-12-16; seed 281, round 19 of 41, since the
-        2026-12-16 upstream-port integration). Re-pinned with her unmoved-enemy estimate
+        2026-12-16 upstream-port integration; seed 240, round 13 of 17,
+        since T-880: Java's deployment facings and initiative roll, other
+        dice). Re-pinned with her unmoved-enemy estimate
         (2026-11-28, branch
         princess-unmoved: her moves change, so the seeded games do; seed 291,
         round 3 of 7, from the merge of her herding anchor, 2026-11-27; seed
         214, round 23 of 27, after the pilot-damage merge; seed 120 on the
         herding branch alone; seed 131 before both)."""
-        r = op.play_sim_game(CELL, 281)
-        assert r["sides"]["opp"]["leg_round"] == 19 and r["rounds"] == 41
+        r = op.play_sim_game(CELL, 240)
+        assert r["sides"]["opp"]["leg_round"] == 13 and r["rounds"] == 17
         assert not {"leg_prone", "both_legs"} & set(r["end"].values())
 
     def test_mirror_is_role_symmetric(self):

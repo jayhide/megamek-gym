@@ -174,10 +174,15 @@ class TestOrder:
         stopped; the get-up's fall stays in ``standup_falls``."""
         g = _game()
         u = g.rl_unit
+        # facing 2 (south-east) set here since T-880: the deployment facing is
+        # now the board centre's direction (5 on the centre hex), whose second
+        # step costs 2 MP
+        u.facing = 2
+        g._build_observation()
         u.gyro_hits = 1
         u.prone = True
         # the destination two hexes straight ahead (the fall's facing die 0
-        # keeps the facing); the step there costs 1 MP on clear ground
+        # keeps the facing); each step there costs 1 MP on clear ground
         b, f = g.board, u.facing
         ahead = b.neighbor_table[u.x][u.y][f]
         dest = b.neighbor_table[ahead[0]][ahead[1]][f]

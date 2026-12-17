@@ -783,7 +783,9 @@ class TestGameWiring:
             anchors.append(g.princess_anchor(g.opp_unit))
             g.step(rng.randrange(max(1, len(g._cached_rl_moves))))
         assert anchors[0] is None and any(a is not None for a in anchors)
-        g.reset(seed=4)
+        # seed 6 (was 4) since T-880 (Java's deployment facings and initiative roll: other
+        # dice): a game the RL unit opens, so Princess has not moved (and recorded) by reset's end
+        g.reset(seed=6)
         assert len(g.princess_heatmap.activity) == 0
 
     def test_clone_copies_the_map(self):

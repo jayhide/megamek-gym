@@ -331,7 +331,9 @@ class TestRandomStates:
     def test_all_values(self, board):
         tool = _tool()
         env = MegaMekSimEnv(config=_cfg(board=board))
-        rng = np.random.default_rng(7)
+        # 9 (was 7) since T-880 (Java's deployment facings and initiative roll: other dice): a
+        # stream whose Woodland and Desert games still meet values the table gets wrong
+        rng = np.random.default_rng(9)
         compared = {f: 0 for f in tool.RULE_FEATURES}
         exercised = {f: 0 for f in tool.RULE_FEATURES}   # values where the table is not the rule
         for seed in range(3):

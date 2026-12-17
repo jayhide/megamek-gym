@@ -153,15 +153,17 @@ def test_episode_k_does_not_depend_on_earlier_episodes(records, ckpt):
 # Re-recorded with the 2026-12-16 upstream-port integration (Princess's ported rules,
 # her first-of-list tie rule, the divided-line fire rule): eval.py's stream seeding is
 # unchanged, every game is a new trajectory.
+# Re-recorded with Java's deployment facings and deployment initiative roll (T-880,
+# 2026-12-17): other dice and start facings, every game is a new trajectory.
 STREAM_PIN = {
-    "stream": [{"return": -0.475, "length": 4, "result": "DRAW"},
-               {"return": -1.325, "length": 4, "result": "DRAW"},
-               {"return": -0.2141, "length": 4, "result": "DRAW"},
-               {"return": -0.5212, "length": 4, "result": "DRAW"}],
+    "stream": [{"return": -1.684, "length": 4, "result": "DRAW"},
+               {"return": -0.5212, "length": 4, "result": "DRAW"},
+               {"return": 0.1538, "length": 4, "result": "DRAW"},
+               {"return": 0.025, "length": 4, "result": "DRAW"}],
     "stream_sampled": [{"return": -0.65, "length": 4, "result": "DRAW"},
-                       {"return": -0.6365, "length": 4, "result": "DRAW"},
-                       {"return": -0.525, "length": 4, "result": "DRAW"},
-                       {"return": -0.0071, "length": 4, "result": "DRAW"}],
+                       {"return": -0.5436, "length": 4, "result": "DRAW"},
+                       {"return": -1.3429, "length": 4, "result": "DRAW"},
+                       {"return": -0.8, "length": 4, "result": "DRAW"}],
 }
 
 

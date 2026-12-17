@@ -398,10 +398,13 @@ class TestEnvBlock:
         control (2026-12-16-port-fire-control: new trajectories) each game
         draws its random moves from its own generator (``default_rng(seed)``),
         so a window is found seed by seed: seed 32 (window 23-32) is the
-        second of seeds 0-399 with such a round (19, 32, 108, ...)."""
+        second of seeds 0-399 with such a round (19, 32, 108, ...). Since
+        T-880 (Java's deployment facings and initiative roll: other dice) seed
+        82 (window 73-82) is the first of seeds 0-199 with such a round (82,
+        125)."""
         W = env.board_width
         n_valid = n_hit = n_immobile = 0
-        for s in range(23, 33):
+        for s in range(73, 83):
             rng = np.random.default_rng(s)
             obs, info = env.reset(seed=s)
             assert info["pred_reply_valid"] == 0 and info["pred_reply_hit"] == 0
@@ -424,7 +427,7 @@ class TestEnvBlock:
                 else:
                     assert info["pred_reply_hit"] == 0
         assert n_valid >= 20
-        assert n_immobile >= 1          # the exception was exercised (seed 32)
+        assert n_immobile >= 1          # the exception was exercised (seed 82)
 
     def test_encode_game_matches_env_obs(self, env):
         obs, _ = env.reset(seed=5)
@@ -769,7 +772,9 @@ class TestOracleHex:
         # 423 with the 2026-12-16 upstream-port integration (Princess's
         # rank terms, fire control and building / water rules ported to the
         # new Java, the divided-line fire rule: new trajectories)
-        assert n_first == 423, n_first
+        # 342 since T-880 (2026-12-17, Java's deployment facings and
+        # initiative roll: other dice and start facings, new trajectories)
+        assert n_first == 342, n_first
         # Rounds in which a unit fell on its way are left out of the bound: the
         # reply is computed for the hex the RL unit was to reach and for
         # Princess's chosen move, and a fall stops a unit short of its move
@@ -810,7 +815,10 @@ class TestOracleHex:
         # the RL unit (moving first) died in a fall, which ended the game
         # before Princess moved; she moves now, so the round has a reply to
         # check and a fall (no game changed before its last round)
-        assert (n_valid, n_fell) == (423, 21) and n_clean + n_fell == n_valid
+        # since T-880 (2026-12-17, Java's deployment facings and initiative
+        # roll: other dice, new trajectories): 342 valid, 29 with a fall, 304
+        # of the 313 without one hit
+        assert (n_valid, n_fell) == (342, 29) and n_clean + n_fell == n_valid
         # The misses left: the reply computed for a hex's representative move,
         # not the move the env played to it (9 of 285 valid rounds on master
         # 6807ddc, seeds 41-100; 7 of 312 rounds without a fall on the merged

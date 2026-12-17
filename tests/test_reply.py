@@ -120,6 +120,16 @@ def _play_and_compare(board, seeds, rng_seed=0, stats=None, **cfg_kw):
             hexes = sorted(reps)
             hx, hy = hexes[rng.integers(len(hexes))]
             m = reps[(hx, hy)]
+            if not rep:
+                # Since T-012 a round with a movement-phase kill is played out:
+                # the RL unit, moving second, moves after its enemy died in its
+                # own move, and a destroyed enemy has no reply to compare
+                # (first reached with T-880's trajectories, Desert Mountain 2
+                # seed 121 round 19 of the sprinting stream)
+                assert opp.destroyed
+                obs, _, term, trunc, info = e.step(np.array([hy * W + hx, m["facing"]]))
+                done = term or trunc
+                continue
             pred = rep[(hx, hy)]
             first = game.rl_moves_first
             played = game.round
@@ -189,12 +199,15 @@ class TestPrediction:
         42 since the 2026-12-16 upstream-port integration, new trajectories:
         she sprints rarely now, 1 of 120 compared rounds on seeds 120-144;
         seeds 137 and 145 added, 3 of 54, found by appending seeds to the
-        stream: the hex draw runs on across seeds).
+        stream: the hex draw runs on across seeds; since T-880, Java's
+        deployment facings and initiative roll, other dice and new
+        trajectories: 2 of 55 there, seeds 131 and 137 appended instead, 3 of
+        60, found the same way).
         Against the sim's Princess, as above."""
         stats: dict = {}
         hex_ok, face_ok, n, second_ok, second_n, misses = _play_and_compare(
-            DESERT, seeds=[*range(120, 128), 137, 145], stats=stats, allow_sprint=True)
-        assert (n, stats.get("sprint", 0)) == (54, 3)
+            DESERT, seeds=[*range(120, 128), 131, 137], stats=stats, allow_sprint=True)
+        assert (n, stats.get("sprint", 0)) == (60, 3)
         assert misses == [] and hex_ok == face_ok == n
         assert second_n > 0 and second_ok == second_n
 
