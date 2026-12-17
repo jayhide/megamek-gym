@@ -14,50 +14,49 @@ the two units never have line of sight to each other at a firing phase in
 and is measured, stored and judged once per strip: against the opposite strip of
 each, which is what the env draws it against.
 
-Nothing is rolled before contact. From 2026-11-25 to the T-335 port
-(2026-12-16) Princess's choice among equally ranked moves was a seeded draw
-(the retired ``princess.tie_break_key``, keyed by the game's seed); it is now the
-first of her list (Java's ``RankedPath`` creation order), so a no-contact game
-no longer depends on its seed and ``--reps`` above 1 repeats the same games.
-Under the draw a no-contact game depended on its seed (``1000 + i`` for the i-th
-stationary hex), so the sample is the K stationary hexes with one tie stream each;
-``--reps R`` plays each of them R times (seeds ``1000 + i + 10000 r``, r = 0 .. R-1;
-r = 0 is the single-rep sample): R tie streams per stationary hex.  A later run
-with ``--rep0 R`` measures streams R .. into a separate directory, and ``merge``
-adds them to the base cells: only when both were measured on the same clean sim
-commit (each cell records ``sim_commit``, git HEAD with a ``+dirty`` suffix when
-``megamek_gym/`` has uncommitted changes; cells written before the field existed
-are unknown) and on the same strips and hexes.  ``build`` refuses a cell that does
-not start at stream 0 (an unmerged extension).
+Dice can be rolled before contact: on City (Downtown) and BattleForce 2 a unit
+can skid or fall (and take pilot damage) out of sight, so a no-contact game there
+depends on its dice stream (seed ``1000 + i + 10000 r`` for the i-th stationary
+hex and stream r).  Princess's choice among equally ranked moves is no longer a
+draw (T-335: the first of her list, Java's ``RankedPath`` creation order), so a
+game in which nothing is rolled before contact is the same in every stream.
+``--reps R`` plays R streams per stationary hex (r = 0 .. R-1); a later run with ``--rep0 R`` measures
+streams R .. into a separate directory, and ``merge`` adds them to the base
+cells: only when both were measured on the same clean sim commit (each cell
+records ``sim_commit``, git HEAD with a ``+dirty`` suffix when ``megamek_gym/``
+has uncommitted changes; cells written before the field existed are unknown)
+and on the same strips and hexes.  ``build`` refuses a cell that does not start
+at stream 0 (an unmerged extension).
+
+**Java games** (``java``; only City (Downtown), ``JAVA_BOARDS``).  The sim
+measurement does not decide what is cut: it selects which starts Java's
+Princess is asked about (user decision 2026-12-16,
+docs/experiments/2026-12-16-recollect-p6-passive-starts.md).  A Java game is
+the same game on the Java backend: real Princess from the start hex, firing on,
+forced withdrawal off, the RL unit standing still on a hex of the opposite
+strip, 40 rounds.  It is *parked* when it runs to the round cap without contact
+(no line of sight between the two units at any recorded decision, by the sim's
+LOS table, and no damage to either unit).  A game counts for every strip of
+its start whose opposite strip holds its stationary hex (a corner start lies on
+two strips).  ``java_plan`` asks Java about (a) every (unit, strip, start) that
+already has a Java game, filled to the three hexes of ``spread(opposite, 3)``
+(seed 1); (b) every one whose sim no-contact share is at least one half
+(``SIM_ASK``), the same three games; (c) every one whose first three games are
+split (one or two parked) three more on the same hexes (seed 2: seeded
+real-Princess games are not reproducible from JVM to JVM, so a repeat is a new
+sample).  ``java`` plays the plan until it is empty (resumable: a game on disk
+is not played again).
 
 **Default exclusion** (``build``; per board, opponent unit and strip).  A start
-hex is cut out of the opponent's zone for that strip only when all three hold:
-
-1. its no-contact share is at least ``--threshold`` (0.5, the entry's original threshold);
-2. the strip separates sharply: the lowest share among the hexes passing (1)
-   exceeds the highest share of every other hex of the strip by at least
-   ``--margin`` (0.3) -- otherwise nothing on the strip is cut;
-3. at least half of its no-contact games end with Princess in a parking hex
-   where Java's Princess was seen to park in the same situation
-   (``JAVA_PARKING``; only City (Downtown) has one: the (9,12) / (10,12) /
-   (10,13) cul-de-sac, docs/experiments/2026-11-25-passive-opponent-starts.md).
-
-**Java-confirmed parking starts** (``JAVA_PARKING_STARTS``; user decision
-2026-12-06).  A start hex listed there -- per board, opponent unit and strip,
-with the hex(es) Java's Princess was seen to park on from it -- is cut on that
-strip without rule (2) when the measurement still shows it: its no-contact share
-is at least ``--threshold`` and at least half of its no-contact games end on one
-of *its* listed parking hexes (counted into the hex's third ``measured`` number
-together with the board's ``JAVA_PARKING``).  Only City (Downtown) UrbanMech,
-south strip, (0,16) -> (1,15): Java's Princess, RL unit standing on (8,0), stayed
-on (1,15) 38 of 40 rounds in 2 / 2 games
-(docs/experiments/2026-12-04-desert-princess-parking.md, Q4); the margin rule
-alone does not cut it (its strip has no 0.3 gap).
-
-Every measured share stays in the data file (``measured``), cut or not.
+hex is cut out of the opponent's zone for that strip when Java's Princess is
+shown to park from it: at least ``JAVA_MIN_GAMES`` (3) Java games and at least
+two thirds of them parked (``java_cut``).  The file keeps, next to each asked
+hex, [parked games, Java games] (``java``) and the sim measurement of every
+hex of every measured board (``measured``: [no-contact games, games]).
 
     poetry run python tools/analysis/princess_start_hexes.py measure --out runs/princess_starts -k 100
-    poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts --write --commit <sha>
+    poetry run python tools/analysis/princess_start_hexes.py java runs/princess_java --cells runs/princess_starts
+    poetry run python tools/analysis/princess_start_hexes.py build runs/princess_starts --java runs/princess_java --write
 """
 
 from __future__ import annotations
@@ -225,71 +224,221 @@ def _cell_path(out: Path, board: str, unit: str) -> Path:
     return out / f"{slug}.json"
 
 
-# Parking hexes where Java's Princess was seen to stay out of sight of a stationary
-# unit for 40 rounds (megamek d395ccd52c, Hunchback from (12,16) and (10,15);
-# docs/experiments/2026-11-25-passive-opponent-starts.md "Java spot check").
-JAVA_PARKING: dict[str, list[tuple[int, int]]] = {
-    "Map Set 6/16x17 City (Downtown)": [(9, 12), (10, 12), (10, 13)],
-}
-THRESHOLD = 0.5
-MARGIN = 0.3
-
-# Start hexes from which Java's Princess was seen to park out of sight, per board,
-# opponent unit and strip, with the hex(es) she parked on (module docstring,
-# "Java-confirmed parking starts"; user decision 2026-12-06).  Cut without the
-# margin rule when the measurement confirms it (``default_exclusion``).
-# Downtown UrbanMech south (0,16): megamek rl-mtc-dump 4496dba65f, RL UrbanMech
-# standing on (8,0), Princess from (0,16) steps to (1,15) and stays 38 rounds in
-# both games (runs/analysis/desert_parking_1204/J_dt/UrbanMech_rl8-0_opp0-16_s{1,2};
-# docs/experiments/2026-12-04-desert-princess-parking.md, Q4).  Only the south
-# strip: the evidence is against a unit on the north edge; the corner hex's west
-# strip (against the east edge) has no Java game.
-JAVA_PARKING_STARTS: dict[str, dict[str, dict[str, dict[tuple[int, int], list[tuple[int, int]]]]]] = {
-    "Map Set 6/16x17 City (Downtown)": {
-        "UrbanMech UM-R60": {"south": {(0, 16): [(1, 15)]}},
-    },
-}
-
-
-def java_parking_starts(board: str, unit: str, strip: str) -> dict[str, list[tuple[int, int]]]:
-    """{"x,y": parking hexes} of the Java-confirmed parking starts of one strip."""
-    starts = JAVA_PARKING_STARTS.get(board, {}).get(unit, {}).get(strip, {})
-    return {f"{x},{y}": list(p) for (x, y), p in starts.items()}
-
-
-def hex_stats(rec: dict, parking=()) -> list[int]:
-    """[no-contact games, games, no-contact games ending in a *parking* hex]."""
+def hex_stats(rec: dict) -> list[int]:
+    """[no-contact games, games] of one measured hex."""
     games = rec["games"]
-    quiet = [g for g in games if g["first_los"] is None]
-    parking = {tuple(p) for p in parking}
-    return [len(quiet), len(games), sum(tuple(g["opp_end"]) in parking for g in quiet)]
+    return [sum(g["first_los"] is None for g in games), len(games)]
 
 
 def share(stats: list[int]) -> float:
     return stats[0] / max(stats[1], 1)
 
 
-def default_exclusion(strip_stats: dict[str, list[int]], threshold: float = THRESHOLD,
-                      margin: float = MARGIN, java_starts=()) -> list[list[int]]:
-    """The hexes of one strip cut out by default (module docstring, rules 1-3,
-    and the Java-confirmed parking starts).
+# --- Java games --------------------------------------------------------------
 
-    *strip_stats* maps "x,y" to ``hex_stats`` (with the board's Java parking hexes,
-    plus a listed start's own parking hexes for that start).  *java_starts*: the
-    strip's Java-confirmed parking starts ("x,y" keys, ``java_parking_starts``):
-    cut when share >= *threshold* and half their no-contact games end parked,
-    whatever rule (2) says about the rest of the strip.
-    """
-    high = {k: v for k, v in strip_stats.items() if share(v) >= threshold}
-    cut = {k for k in java_starts if k in high and 2 * high[k][2] >= high[k][0]}
-    rest = [share(v) for k, v in strip_stats.items() if k not in high]
-    if high and not (rest and min(share(v) for v in high.values()) - max(rest) < margin - 1e-9):
-        cut |= {k for k, v in high.items() if 2 * v[2] >= v[0]}
-    return sorted([int(c) for c in k.split(",")] for k in cut)
+JAVA_BOARDS = ["Map Set 6/16x17 City (Downtown)"]
+JAVA_K = 3              # stationary hexes per start: spread(opposite strip, 3)
+JAVA_MIN_GAMES = 3      # a start is judged on at least this many Java games
+JAVA_MAX_ROUNDS = 40
+SIM_ASK = 0.5           # sim no-contact share from which Java is asked about a start
 
 
-def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -> dict:
-    """{board: {unit: {"measured": {strip: {hex: stats}}, "excluded": {strip: [...]}, ...}}}."""
+def java_cut(parked: int, games: int) -> bool:
+    """Java's Princess is shown to park from the start: at least
+    ``JAVA_MIN_GAMES`` games and at least two thirds of them parked."""
+    return games >= JAVA_MIN_GAMES and 3 * parked >= 2 * games
+
+
+def java_split(parked: int, games: int) -> bool:
+    """The first three games disagree: three more are played (``java_plan`` (c))."""
+    return games == JAVA_K and 0 < parked < games
+
+
+def classify_java_game(rec: dict, los) -> dict:
+    """{"contact": first round with sight or damage (None: never), "parked": ran to
+    the round cap without contact, "end": Princess's last hex}.  *rec*: a ``java``
+    record (``track``: [round, RL [x, y, facing], Princess [x, y, facing], RL hp,
+    Princess hp] per RL decision)."""
+    tr = rec["track"]
+    contact = None
+    for r, a, b, ha, hb in tr:
+        if los.has_los(a[0], a[1], b[0], b[1]) or ha < tr[0][3] or hb < tr[0][4]:
+            contact = r
+            break
+    full = bool(tr) and tr[-1][0] >= rec.get("max_rounds", JAVA_MAX_ROUNDS) - 1
+    return {"contact": contact, "parked": contact is None and full,
+            "end": list(tr[-1][2][:2]) if tr else None}
+
+
+def load_java_games(dirs) -> list[dict]:
+    """Every ``java`` record in *dirs* (one JSON per game)."""
+    out = []
+    for d in dirs:
+        out += [json.loads(p.read_text()) for p in sorted(Path(d).glob("*.json"))]
+    return out
+
+
+def java_evidence(games: list[dict], board_name: str, megamek_dir: str = "../megamek") -> dict:
+    """{unit: {strip: {"x,y": [parked, games]}}} of one board: each game counted
+    for every strip of its start whose opposite strip holds its stationary hex."""
+    from megamek_gym.sim.los import LosTable
+    board, w, h = load_board(board_name, megamek_dir)
+    los = LosTable(board)
+    by: dict = {}
+    for g in games:
+        if g["board"] == board_name:
+            by.setdefault((g["unit"], tuple(g["start"])), []).append(
+                (tuple(g["rl"]), classify_java_game(g, los)["parked"]))
+    out: dict = {}
+    for unit in sorted({u for u, _ in by}):
+        for strip, zone, other in zone_pairs(board, w, h, unit):
+            opp = {tuple(x) for x in other}
+            for hx in zone:
+                gs = [pk for rl, pk in by.get((unit, tuple(hx)), []) if rl in opp]
+                if gs:
+                    out.setdefault(unit, {}).setdefault(strip, {})[f"{hx[0]},{hx[1]}"] = [sum(gs), len(gs)]
+    return out
+
+
+def java_plan(games: list[dict], sim_table: dict, board_name: str, megamek_dir: str = "../megamek") -> list:
+    """The Java games still to play on *board_name*, [unit, [sx, sy], [rx, ry], seed]
+    (module docstring, "Java games": (a) fill, (b) sim share >= ``SIM_ASK``,
+    (c) split).  *sim_table*: ``summarize`` of the sim cells."""
+    board, w, h = load_board(board_name, megamek_dir)
+    have = {(g["unit"], tuple(g["start"]), tuple(g["rl"]), g["seed"]) for g in games}
+    ev = java_evidence(games, board_name, megamek_dir)
+    sim = sim_table.get(board_name, {})
+    jobs: list = []
+    for unit in sorted(set(ev) | set(sim)):
+        for strip, zone, other in zone_pairs(board, w, h, unit):
+            hexes = [tuple(x) for x in spread(other, JAVA_K)]
+            for hx in zone:
+                key = f"{hx[0]},{hx[1]}"
+                e = ev.get(unit, {}).get(strip, {}).get(key)
+                m = sim.get(unit, {}).get("measured", {}).get(strip, {}).get(key)
+                if e is None and not (m and share(m) >= SIM_ASK):
+                    continue
+                seeds = [1] + ([2] if e and java_split(*e) else [])
+                for seed in seeds:
+                    for rl in hexes:
+                        job = (unit, tuple(hx), rl, seed)
+                        if rl != tuple(hx) and job not in have:
+                            have.add(job)
+                            jobs.append([unit, list(hx), list(rl), seed])
+    return jobs
+
+
+def _java_file(out: Path, job) -> Path:
+    unit, start, rl, seed = job
+    return out / f"{unit.split()[0]}_opp{start[0]}-{start[1]}_rl{rl[0]}-{rl[1]}_s{seed}.json"
+
+
+def play_java(job, board_name: str, megamek_dir: str, port: int) -> dict:
+    """One Java game (module docstring): Princess from the start, the RL unit
+    standing still (a prone RL unit takes ``outcome_parity``'s scripted move)."""
+    sys.path.insert(0, str(REPO / "tools" / "validation"))
+    import outcome_parity as op
+    from tests.sim_validation.collector import collect_game_trace
+    unit, start, rl, seed = job
+    st = op.PolicyState(seed, None, 0.0, park=tuple(rl))
+
+    def action_fn(obs, moves):
+        units, act = obs.get("units", []), obs.get("active_entity_id", -1)
+        me = next((u for u in units if u["id"] == act), None)
+        en = next((u for u in units if u["id"] != act), None)
+        if me is None or not moves:
+            return 0
+        if not me.get("prone"):
+            stay = [i for i, m in enumerate(moves)
+                    if (m["dest_x"], m["dest_y"], m["facing"]) == (me["x"], me["y"], me.get("facing"))
+                    and m.get("mp_used", 0) == 0]
+            if stay:
+                return stay[0]
+        return op.policy_move(me, en, moves, st)
+
+    def hp(u):
+        return sum(max(0, a.get("armor", 0)) + max(0, a.get("internal", 0)) + max(0, a.get("rear_armor", 0))
+                   for a in u.get("armor", []))
+
+    t0 = time.time()
+    tr = collect_game_trace(megamek_dir, port=port, max_rounds=JAVA_MAX_ROUNDS, action_fn=action_fn,
+                            rl_unit=unit, opponent_unit=unit, board=board_name, rl_fixed_coords=tuple(rl),
+                            opponent_fixed_coords=tuple(start), firing_strategy="princess",
+                            forced_withdrawal=False, rng_seed=seed)
+    track = []
+    for s in tr.steps:
+        o = s.raw_obs
+        if not o.get("units") or o.get("round") is None:
+            continue
+        a = next((u for u in o["units"] if u["owner"] == tr.rl_owner_id), None)
+        b = next((u for u in o["units"] if u["owner"] != tr.rl_owner_id), None)
+        if a and b:
+            track.append([o["round"], [a["x"], a["y"], a.get("facing")], [b["x"], b["y"], b.get("facing")],
+                          hp(a), hp(b)])
+    last = tr.steps[-1].raw_obs if tr.steps else {}
+    return {"board": board_name, "unit": unit, "start": list(start), "rl": list(rl), "seed": seed,
+            "max_rounds": JAVA_MAX_ROUNDS, "megamek_commit": _git_head(Path(megamek_dir)), "port": port,
+            "secs": round(time.time() - t0, 1), "track": track,
+            "outcome": last.get("game_outcome") or last.get("outcome"), "terminated": last.get("terminated")}
+
+
+def _git_head(repo: Path) -> str | None:
+    import subprocess
+    try:
+        return subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                              text=True, timeout=10, check=True).stdout.strip() or None
+    except Exception:
+        return None
+
+
+def cmd_java(args) -> int:
+    """Play ``java_plan`` until it is empty: rounds of jobs over ``--workers`` JVMs,
+    each on its own leased port block; a game on disk is never played again."""
+    from concurrent.futures import ThreadPoolExecutor
+    from megamek_gym import workstation
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    sim_table = summarize(Path(args.cells))
+    base = workstation.lease_port_blocks(args.workers)
+    if not base:
+        print("error: no port block leased", file=sys.stderr)
+        return 1
+    failed: set = set()
+    for board_name in JAVA_BOARDS:
+        while True:
+            games = load_java_games([out, *args.also])
+            jobs = [j for j in java_plan(games, sim_table, board_name, args.megamek_dir)
+                    if not _java_file(out, j).exists() and json.dumps(j) not in failed]
+            print(f"{board_name}: {len(jobs)} Java games to play", flush=True)
+            if not jobs:
+                break
+
+            def lane(i, jobs=jobs, board_name=board_name):
+                for job in jobs[i::args.workers]:
+                    for attempt in range(3):
+                        try:
+                            rec = play_java(job, board_name, args.megamek_dir,
+                                            base + i * workstation.PORT_BLOCK + attempt)
+                            tmp = _java_file(out, job).with_suffix(".tmp")
+                            tmp.write_text(json.dumps(rec))
+                            tmp.replace(_java_file(out, job))
+                            print(f"  {_java_file(out, job).stem}: {len(rec['track'])} decisions, "
+                                  f"{rec['secs']} s", flush=True)
+                            break
+                        except Exception as e:      # noqa: BLE001 -- a JVM crash: retry on the next port
+                            print(f"  {job} attempt {attempt}: {type(e).__name__} {e}", flush=True)
+                    else:
+                        failed.add(json.dumps(job))
+            with ThreadPoolExecutor(args.workers) as ex:
+                list(ex.map(lane, range(args.workers)))
+    if failed:
+        print(f"error: {len(failed)} Java games failed three times: {sorted(failed)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def summarize(out: Path) -> dict:
+    """{board: {unit: {"measured": {strip: {hex: stats}}, "at_half": ..., ...}}} of the sim cells."""
     table: dict = {}
     for path in sorted(out.glob("*.json")):
         cell = json.loads(path.read_text())
@@ -298,22 +447,27 @@ def summarize(out: Path, threshold: float = THRESHOLD, margin: float = MARGIN) -
         if cell.get("rep0", 0) != 0:
             raise ValueError(f"{path.name}: rep0 = {cell['rep0']}, an extension that was never merged "
                              f"into its base cell (`merge <base> <extra>`)")
-        parking = JAVA_PARKING.get(cell["board"], [])
-        starts = {s: java_parking_starts(cell["board"], cell["unit"], s) for s in cell["strips"]}
-        measured = {s: {k: hex_stats(v, list(parking) + starts[s].get(k, [])) for k, v in hexes.items()}
-                    for s, hexes in cell["strips"].items()}
+        measured = {s: {k: hex_stats(v) for k, v in hexes.items()} for s, hexes in cell["strips"].items()}
         first = [g["first_los"] for hexes in cell["strips"].values() for v in hexes.values()
                  for g in v["games"] if g["first_los"] is not None]
         table.setdefault(cell["board"], {})[cell["unit"]] = {
             "measured": measured,
-            "excluded": {s: default_exclusion(m, threshold, margin, starts[s]) for s, m in measured.items()},
             "at_half": {s: sorted([int(c) for c in k.split(",")] for k, v in m.items() if share(v) >= 0.5)
                         for s, m in measured.items()},
             "contact_round_median": sorted(first)[len(first) // 2] if first else None,
             "contact_round_max": max(first) if first else None,
             "k": cell["k"], "max_rounds": cell["max_rounds"], "reps": cell.get("reps", 1),
+            "sim_commit": cell.get("sim_commit"),
         }
     return table
+
+
+def excluded_from_java(java: dict) -> dict:
+    """{board: {unit: {strip: [[x, y], ...]}}}: the hexes ``java_cut`` holds for."""
+    return {b: {u: {s: sorted([int(c) for c in k.split(",")] for k, v in hexes.items() if java_cut(*v))
+                    for s, hexes in strips.items()}
+                for u, strips in units.items()}
+            for b, units in java.items()}
 
 
 def merge_cells(base: dict, add: dict, name: str = "", allow_unknown_commit: bool = False) -> dict:
@@ -386,10 +540,14 @@ def cmd_merge(args) -> int:
 
 def cmd_build(args) -> int:
     try:
-        table = summarize(Path(args.out), args.threshold, args.margin)
+        table = summarize(Path(args.out))
     except ValueError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    games = load_java_games(args.java)
+    java = {b: java_evidence(games, b, args.megamek_dir) for b in JAVA_BOARDS
+            if any(g["board"] == b for g in games)}
+    excluded = excluded_from_java(java)
     for board, units in table.items():
         print(board)
         for unit, s in units.items():
@@ -397,52 +555,53 @@ def cmd_build(args) -> int:
             for strip, m in s["measured"].items():
                 top = sorted(((share(v), k) for k, v in m.items()), reverse=True)
                 top = [f"{k}:{v:.2f}" for v, k in top if v > 0][:12]
-                print(f"    {strip:5s} {len(m):3d} hexes  excluded {[tuple(h) for h in s['excluded'][strip]]}"
-                      f"  >=half {len(s['at_half'][strip])}  top {top}")
+                jv = java.get(board, {}).get(unit, {}).get(strip, {})
+                cut = excluded.get(board, {}).get(unit, {}).get(strip, [])
+                print(f"    {strip:5s} {len(m):3d} hexes  >=half {len(s['at_half'][strip])}  top {top}")
+                if jv:
+                    print(f"          java {', '.join(f'{k}:{v[0]}/{v[1]}' for k, v in sorted(jv.items()))}"
+                          f"  excluded {[tuple(h) for h in cut]}")
     if args.write:
         from megamek_gym.sim.deploy import PASSIVE_STARTS_FILE
+        commits = sorted({g.get("megamek_commit") or args.java_commit or "unknown" for g in games})
         data = {
             "criterion": (
-                "Princess (sim) plays the unit from the hex against a copy standing still on each of "
-                "K hexes spread over the opposite deployment strip of the hex's own strip; measured per "
-                "board, unit, strip and hex as [no-contact games (no line of sight at any firing phase), "
-                "games, no-contact games ending in a Java parking hex]"),
+                "Java's Princess (real Princess, firing on, forced withdrawal off) plays the unit from the "
+                "start hex against a copy standing still on a hex of the strip opposite the hex's own strip; "
+                "a game is parked when it runs to the 40-round cap with no line of sight between the units "
+                "at any decision and no damage; java holds [parked games, Java games] per board, unit, strip "
+                "and hex. measured: the sim's measurement of every hex, [no-contact games (no line of sight "
+                "at any firing phase), games] against K stationary hexes, which selects the starts Java is "
+                "asked about (share >= 0.5)"),
             "default_rule": (
-                f"excluded = share >= {args.threshold:g}, the strip's lowest such share at least "
-                f"{args.margin:g} above every other share of the strip, and at least half of the hex's "
-                f"no-contact games ending in a java_parking hex of the board; and a java_parking_starts "
-                f"hex (Java-confirmed parking start, user decision 2026-12-06) of its board, unit and "
-                f"strip whenever its share >= {args.threshold:g} and at least half of its no-contact games "
-                f"end on its listed parking hexes (counted in its measured parking number), without the "
-                f"margin condition"),
+                f"excluded = a hex with at least {JAVA_MIN_GAMES} Java games, at least two thirds of them "
+                f"parked (user decision 2026-12-16: every Downtown start from which Java's Princess is "
+                f"shown to park)"),
             "tool": "tools/analysis/princess_start_hexes.py",
-            "sim_commit": args.commit,
+            "megamek_commit": commits,
             "k": sorted({s["k"] for u in table.values() for s in u.values()}),
             "max_rounds": sorted({s["max_rounds"] for u in table.values() for s in u.values()}),
             "reps": {b: {u: s["reps"] for u, s in units.items()} for b, units in table.items()},
-            "java_parking": {b: [list(h) for h in hs] for b, hs in JAVA_PARKING.items()},
-            "java_parking_starts": {b: {u: {s: {f"{x},{y}": [list(p) for p in ps]
-                                                for (x, y), ps in hx.items()}
-                                            for s, hx in strips.items()}
-                                        for u, strips in units.items()}
-                                    for b, units in JAVA_PARKING_STARTS.items()},
-            "excluded": {b: {u: s["excluded"] for u, s in units.items()} for b, units in table.items()},
+            "sim_commits": {b: {u: s["sim_commit"] for u, s in units.items()} for b, units in table.items()},
+            "excluded": excluded,
+            "java": java,
             "measured": {b: {u: s["measured"] for u, s in units.items()} for b, units in table.items()},
         }
         PASSIVE_STARTS_FILE.write_text(_dump(data) + "\n")
         print(f"wrote {PASSIVE_STARTS_FILE}")
     if args.json:
-        Path(args.json).write_text(json.dumps(table, indent=1))
+        Path(args.json).write_text(json.dumps({"sim": table, "java": java, "excluded": excluded}, indent=1))
     return 0
 
 
 def _dump(data: dict) -> str:
     """JSON with one line per unit and strip (the file stays reviewable as a diff)."""
     lines = ["{"]
-    head = [k for k in data if k not in ("excluded", "measured")]
+    head = [k for k in data if k not in ("excluded", "java", "measured")]
     for k in head:
         lines.append(f" {json.dumps(k)}: {json.dumps(data[k])},")
-    for i, sec in enumerate(("excluded", "measured")):
+    secs = [k for k in ("excluded", "java", "measured") if k in data]
+    for i, sec in enumerate(secs):
         lines.append(f" {json.dumps(sec)}: {{")
         boards = list(data[sec].items())
         for bi, (b, units) in enumerate(boards):
@@ -455,7 +614,7 @@ def _dump(data: dict) -> str:
                     lines.append(f"    {json.dumps(st)}: {json.dumps(v)}" + ("," if si < len(slist) - 1 else ""))
                 lines.append("   }" + ("," if ui < len(ulist) - 1 else ""))
             lines.append("  }" + ("," if bi < len(boards) - 1 else ""))
-        lines.append(" }" + ("," if i == 0 else ""))
+        lines.append(" }" + ("," if i < len(secs) - 1 else ""))
     lines.append("}")
     return "\n".join(lines)
 
@@ -483,12 +642,20 @@ def main(argv=None) -> int:
                    help="merge although a cell's sim commit is unknown (measured before the field "
                         "existed) or dirty; known commits must still agree")
     g.set_defaults(fn=cmd_merge)
+    j = sub.add_parser("java", help="play the Java games of java_plan until it is empty (needs a JVM)")
+    j.add_argument("out", help="directory of Java game records (one JSON per game; resumable)")
+    j.add_argument("--cells", required=True, help="the sim cells (measure --out) that select the starts")
+    j.add_argument("--also", nargs="*", default=[], help="more directories of Java records to count")
+    j.add_argument("--workers", type=int, default=1, help="JVMs at once")
+    j.add_argument("--megamek-dir", default="../megamek")
+    j.set_defaults(fn=cmd_java)
     b = sub.add_parser("build")
     b.add_argument("out")
-    b.add_argument("--threshold", type=float, default=THRESHOLD)
-    b.add_argument("--margin", type=float, default=MARGIN)
+    b.add_argument("--java", nargs="*", default=[], help="directories of Java game records")
+    b.add_argument("--megamek-dir", default="../megamek")
+    b.add_argument("--java-commit", default="",
+                   help="megamek commit of Java records that do not name theirs (recorded in the file)")
     b.add_argument("--write", action="store_true", help="write megamek_gym/sim/passive_opponent_starts.json")
-    b.add_argument("--commit", default="", help="sim commit the measurement ran on (recorded in the file)")
     b.add_argument("--json")
     b.set_defaults(fn=cmd_build)
     args = ap.parse_args(argv)

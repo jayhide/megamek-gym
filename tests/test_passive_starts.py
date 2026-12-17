@@ -22,12 +22,10 @@ WOODLAND = "Map Set 6/16x17 Woodland"
 HBK = "Hunchback HBK-4G"
 URBIE = "UrbanMech UM-R60"
 # Hunchback on Downtown: the six south-edge starts from which Princess walks into the
-# (9,12) / (10,12) cul-de-sac (docs/experiments/2026-11-16-downtown-draw-cause.md)
+# (9,12) / (10,12) / (10,13) cul-de-sac (docs/experiments/2026-11-16-downtown-draw-cause.md)
 CUL_DE_SAC = {(9, 15), (10, 15), (11, 16), (12, 15), (12, 16), (13, 16)}
-SW_POCKET = {(0, 16), (1, 15), (1, 16)}
-# The UrbanMech's south-west corner: a Java-confirmed parking start (user decision
-# 2026-12-06; Java's Princess steps to (1,15) and stays, 2 / 2 games,
-# docs/experiments/2026-12-04-desert-princess-parking.md Q4), cut on the south strip only
+# The UrbanMech's south-west corner: Java's Princess steps to (1,15) and stays (3 / 3
+# games; docs/experiments/2026-12-04-desert-princess-parking.md Q4)
 SW_CORNER = (0, 16)
 
 
@@ -40,22 +38,30 @@ def _env(unit, board, **kw):
 
 
 TRB = "Trebuchet TBT-5S"
-# Default exclusion per strip in the survey configuration (opponent south):
-# the cul-de-sac starts, measured per strip (2026-11-25 review fix).
-# Re-measured 2026-11-29 on the batch-final sim (7830c0d; measured on 5e153e9,
-# same sim): the no-contact shares of the south strip ROSE almost everywhere,
-# and the lists shrank because the 0.3 margin no longer separates a group --
-# Trebuchet without (9,15) (0.62 -> 0.38); Preta (was (11,16) (12,16) (13,16)),
-# Jenner and Locust (were (11,16) (13,16)) nothing: their hexes at >= 1/2 are
-# 6 / 5 / 3 now, the lowest within 0.22 / 0.23 / 0.15 of the next hex
-SOUTH_CUT = {
-    HBK: CUL_DE_SAC,
-    TRB: {(10, 15), (11, 16), (12, 15), (12, 16), (13, 16)},
-    "Preta C-PRT-O Invictus": set(),
-    "Jenner JR7-D": set(),
-    "Locust LCT-1V": set(),
-    URBIE: {SW_CORNER},                 # Java-confirmed parking start (2026-12-06); margin rule: none
+PRETA = "Preta C-PRT-O Invictus"
+# Downtown, every strip: the starts with at least 3 Java games, two thirds of them
+# parked (user decision 2026-12-16; megamek 6463b6e96d, 435 Java games; P6,
+# docs/experiments/2026-12-16-recollect-p6-passive-starts.md, which lists each hex's
+# counts). South is the strip the opponent starts on unless swap_start_sides (north)
+# or deploy_axis: ew (west / east). North-west starts park in the (4,3) / (4,4) /
+# (5,3) bowl, east-edge UrbanMech starts on the east edge. Jenner: no start asked
+# (no sim share >= 1/2); Locust: 0 of 3 parked from each start asked.
+EXCLUDED_DOWNTOWN = {
+    HBK: {"north": {(1, 0), (1, 1), (3, 1), (4, 1), (5, 0)}, "south": CUL_DE_SAC,
+          "west": {(0, 2), (0, 13), (1, 0), (1, 1)}, "east": {(14, 13), (15, 13), (15, 14), (15, 16)}},
+    TRB: {"north": {(1, 0), (1, 1), (3, 1), (4, 1)}, "south": CUL_DE_SAC - {(9, 15)},
+          "west": {(1, 0)}, "east": set()},
+    PRETA: {"north": {(1, 0), (1, 1), (3, 1), (4, 1)}, "south": {(8, 16), (10, 15), (12, 15)},
+            "west": {(1, 0), (1, 1)}, "east": set()},
+    URBIE: {"north": {(1, 1), (3, 1), (4, 1)}, "south": CUL_DE_SAC | {SW_CORNER},
+            "west": {SW_CORNER, (1, 0), (1, 1), (1, 2)}, "east": {(15, 6), (15, 7), (15, 8), (15, 9), (15, 16)}},
+    "Jenner JR7-D": {"north": set(), "south": set(), "west": set(), "east": set()},
+    "Locust LCT-1V": {"north": set(), "south": set(), "west": set(), "east": set()},
 }
+
+# test_data_file_reproduces_the_tool: a cut and a kept hex of one strip
+# (Hunchback south: (12,16) 0.82, Java 4 / 6; (9,16) 0.52, Java 2 / 6)
+REPRODUCE_HEXES = [(HBK, (12, 16)), (HBK, (9, 16))]
 
 # Synthetic table for the per-strip semantics: a corner hex cut on one strip only
 SYNTH = {DOWNTOWN: {URBIE: {"north": [[1, 1]], "south": [], "west": [[0, 16]], "east": []},
@@ -71,64 +77,53 @@ class TestData:
     def test_file_names_its_criterion(self):
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
         assert "line of sight" in data["criterion"] and data["tool"].endswith("princess_start_hexes.py")
-        assert "0.3" in data["default_rule"] and data["sim_commit"]
+        assert "two thirds" in data["default_rule"] and "Java" in data["criterion"]
+        assert data["megamek_commit"] == ["6463b6e96dff1f3ef027066226625e1ddeaa9cea"]
+        assert all(c for units in data["sim_commits"].values() for c in units.values())
         assert DOWNTOWN in data["excluded"] and WOODLAND in data["measured"]
 
-    def test_default_cut_is_the_cul_de_sac_per_unit(self):
-        for unit, cut in SOUTH_CUT.items():
-            assert deploy.passive_opponent_starts(DOWNTOWN, unit, "south") == cut, unit
-            for strip in ("north", "west", "east"):
-                assert deploy.passive_opponent_starts(DOWNTOWN, unit, strip) == frozenset(), (unit, strip)
+    def test_default_cut_per_unit_and_strip(self):
+        for unit, strips in EXCLUDED_DOWNTOWN.items():
+            for strip, cut in strips.items():
+                assert deploy.passive_opponent_starts(DOWNTOWN, unit, strip) == cut, (unit, strip)
+
+    def test_excluded_is_the_java_rule_on_the_stored_counts(self):
+        from tools.analysis.princess_start_hexes import excluded_from_java
+        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
+        assert data["excluded"] == excluded_from_java(data["java"])
+        assert set(data["java"]) == {DOWNTOWN}
+
+    def test_every_asked_start_was_played_out(self):
+        """Every Downtown start the sim finds passive (share >= 1/2) has Java
+        games, at least 3 everywhere, and no split 3-game start is left (each
+        got its three repeats)."""
+        from tools.analysis.princess_start_hexes import JAVA_MIN_GAMES, SIM_ASK, java_split, share
+        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
+        java = data["java"][DOWNTOWN]
+        for unit, strips in data["measured"][DOWNTOWN].items():
+            for strip, m in strips.items():
+                for k, v in m.items():
+                    if share(v) >= SIM_ASK:
+                        assert k in java.get(unit, {}).get(strip, {}), (unit, strip, k)
+        for unit, strips in java.items():
+            for strip, hexes in strips.items():
+                for k, (parked, games) in hexes.items():
+                    assert games >= JAVA_MIN_GAMES and not java_split(parked, games), (unit, strip, k)
 
     def test_nothing_cut_outside_downtown(self):
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        for board, units in data["excluded"].items():
-            if board != DOWNTOWN:
-                assert all(not h for st in units.values() for h in st.values()), board
+        assert set(data["excluded"]) == {DOWNTOWN}
 
-    def test_sw_corner_is_a_java_confirmed_parking_start(self):
-        """The UrbanMech's south-west pocket.  On the batch-final sim (2026-11-29)
-        and on 39f3d84 the sim's Princess stays from the corner (0,16): no contact
-        in 349 of 360 games (0.97; (1,15) and (1,16) 0.38-0.39), 345 of them
-        ending on (1,15).  Java's Princess does the same from (0,16) (2 / 2
-        games against a unit on (8,0), parked on (1,15);
-        docs/experiments/2026-12-04-desert-princess-parking.md Q4), so it is a
-        Java-confirmed parking start (user decision 2026-12-06) and cut on the
-        south strip although the strip has no 0.3 margin; its neighbours stay
-        (below one half, none parked on a listed hex) and so does the corner on
-        the west strip (no Java game against the east edge)."""
+    def test_sw_corner(self):
+        """The UrbanMech's south-west corner (0,16): Java's Princess steps to
+        (1,15) and stays in every game against the north edge; the sim's in
+        most (share >= 1/2 south, below on the west strip, where Java's
+        parks in 3 of 4)."""
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        assert data["java_parking_starts"] == {DOWNTOWN: {URBIE: {"south": {"0,16": [[1, 15]]}}}}
-        south = data["measured"][DOWNTOWN][URBIE]["south"]
-        assert south["0,16"] == [349, 360, 345]
-        for x, y in SW_POCKET - {SW_CORNER}:
-            quiet, games, parked = south[f"{x},{y}"]
-            assert quiet / games < 0.5 and parked == 0
-        assert deploy.passive_opponent_starts(DOWNTOWN, URBIE, "south") == {SW_CORNER}
-        west = data["measured"][DOWNTOWN][URBIE]["west"]["0,16"]
-        assert west[0] / west[1] >= 0.5 and west[2] == 0               # passive there too, not listed
-        assert SW_CORNER not in deploy.passive_opponent_starts(DOWNTOWN, URBIE, "west")
-
-    def test_java_parking_starts_in_the_file_are_the_tools(self):
-        from tools.analysis.princess_start_hexes import JAVA_PARKING_STARTS
-        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        want = {b: {u: {st: {f"{x},{y}": [list(p) for p in ps] for (x, y), ps in hx.items()}
-                         for st, hx in strips.items()} for u, strips in units.items()}
-                for b, units in JAVA_PARKING_STARTS.items()}
-        assert data["java_parking_starts"] == want
-        assert "java_parking_starts" in data["default_rule"]
-
-    def test_excluded_follows_the_rule_from_measured(self):
-        from tools.analysis.princess_start_hexes import default_exclusion, java_parking_starts
-        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        for board, units in data["measured"].items():
-            for unit, strips in units.items():
-                for strip, m in strips.items():
-                    starts = java_parking_starts(board, unit, strip)
-                    assert default_exclusion(m, java_starts=starts) == data["excluded"][board][unit][strip], \
-                        (board, unit, strip)
-                    if not starts:      # the margin rule alone, as before 2026-12-06
-                        assert default_exclusion(m) == data["excluded"][board][unit][strip], (board, unit, strip)
+        assert data["java"][DOWNTOWN][URBIE]["south"]["0,16"] == [3, 3]
+        assert data["java"][DOWNTOWN][URBIE]["west"]["0,16"] == [3, 4]
+        quiet, games = data["measured"][DOWNTOWN][URBIE]["south"]["0,16"]
+        assert 2 * quiet >= games
 
     def test_every_listed_hex_is_a_hex_of_its_strip(self):
         from tools.analysis.princess_start_hexes import load_board, zone_pairs
@@ -146,48 +141,97 @@ class TestData:
         assert deploy.passive_opponent_starts(DOWNTOWN, HBK, "up") == frozenset()
 
 
-class TestDefaultRule:
-    def test_sharp_split_cut_continuum_not(self):
-        from tools.analysis.princess_start_hexes import default_exclusion
-        sharp = {"1,1": [9, 10, 9], "2,1": [8, 10, 8], "3,1": [2, 10, 0], "4,1": [0, 10, 0]}
-        assert default_exclusion(sharp) == [[1, 1], [2, 1]]
-        continuum = {"1,1": [9, 10, 9], "2,1": [6, 10, 6], "3,1": [4, 10, 0]}
-        assert default_exclusion(continuum) == []
+class _Los:
+    """A line-of-sight table stand-in: sight only to the marker hex (99, 99)."""
 
-    def test_not_parked_where_java_parks_is_not_cut(self):
-        from tools.analysis.princess_start_hexes import default_exclusion
-        assert default_exclusion({"1,1": [10, 10, 4], "2,1": [0, 10, 0]}) == []
-        assert default_exclusion({"1,1": [10, 10, 5], "2,1": [0, 10, 0]}) == [[1, 1]]
+    def __init__(self, board=None):
+        pass
 
-    def test_java_confirmed_start_needs_no_margin(self):
-        """A listed start is cut on a continuum strip (rule 2 fails) when its own
-        share and parking hold; the other hexes of the strip stay."""
-        from tools.analysis.princess_start_hexes import default_exclusion
-        continuum = {"1,1": [9, 10, 9], "2,1": [6, 10, 0], "3,1": [4, 10, 0]}
-        assert default_exclusion(continuum) == []
-        assert default_exclusion(continuum, java_starts={"1,1": [(5, 5)]}) == [[1, 1]]
-        assert default_exclusion(continuum, java_starts={"2,1": [(5, 5)]}) == []      # not parked there
-        assert default_exclusion({"1,1": [4, 10, 4], "2,1": [0, 10, 0]},
-                                 java_starts={"1,1": [(5, 5)]}) == []                  # share below 1/2
-        sharp = {"1,1": [9, 10, 9], "2,1": [8, 10, 8], "3,1": [2, 10, 0]}
-        assert default_exclusion(sharp, java_starts={"1,1": [(5, 5)]}) == [[1, 1], [2, 1]]   # union
+    def has_los(self, ax, ay, bx, by):
+        return (99, 99) in ((ax, ay), (bx, by))
 
-    def test_listed_start_counts_its_own_parking_hexes(self, tmp_path):
-        """``summarize``: a listed start's third number counts its own parking hexes
-        too; other hexes and other units keep the board's list only."""
+
+def _jgame(unit, start, rl, seed=1, rounds=39, princess=None, seen=None, hit=None):
+    """A Java record: the RL unit on *rl*, Princess on *start* (then *princess*
+    from round 2); line of sight in round *seen*, damage in round *hit*."""
+    track = []
+    for r in range(1, rounds + 1):
+        b = list(princess if princess and r >= 2 else start)
+        hb = 100 - (5 if hit and r >= hit else 0)
+        track.append([r, [*rl, 0], [*b, 0], 100, hb])
+    if seen:
+        track[seen - 1][2] = [99, 99, 0]                     # the pair _Los sees
+    return {"board": DOWNTOWN, "unit": unit, "start": list(start), "rl": list(rl), "seed": seed,
+            "track": track}
+
+
+class TestJavaRule:
+    def test_cut_needs_three_games_and_two_thirds(self):
+        from tools.analysis.princess_start_hexes import java_cut, java_split
+        assert java_cut(2, 3) and java_cut(3, 3) and java_cut(4, 6) and not java_cut(3, 6)
+        assert not java_cut(1, 3) and not java_cut(2, 2) and not java_cut(1, 1)
+        assert java_split(1, 3) and java_split(2, 3)
+        assert not java_split(0, 3) and not java_split(3, 3) and not java_split(4, 6) and not java_split(1, 1)
+
+    def test_a_game_is_parked_when_it_runs_to_the_cap_out_of_sight(self):
+        from tools.analysis.princess_start_hexes import classify_java_game
+        los = _Los()
+        quiet = classify_java_game(_jgame(HBK, (12, 15), (8, 0), princess=(10, 13)), los)
+        assert quiet == {"contact": None, "parked": True, "end": [10, 13]}
+        assert classify_java_game(_jgame(HBK, (12, 15), (8, 0), seen=7), los)["contact"] == 7
+        hit = classify_java_game(_jgame(HBK, (12, 15), (8, 0), hit=12), los)
+        assert hit["contact"] == 12 and not hit["parked"]                    # damage is contact
+        short = classify_java_game(_jgame(HBK, (12, 15), (8, 0), rounds=7), los)
+        assert short["contact"] is None and not short["parked"]              # ended early: not parked
+
+    def test_evidence_counts_a_game_on_every_strip_it_belongs_to(self, monkeypatch):
+        """A corner start lies on two strips; a game counts on the strip whose
+        opposite strip holds the RL unit's hex (both when it lies on both)."""
+        from tools.analysis.princess_start_hexes import java_evidence, load_board, zone_pairs
+        monkeypatch.setattr("megamek_gym.sim.los.LosTable", _Los)
+        board, w, h = load_board(DOWNTOWN)
+        z = {lab: (zone, other) for lab, zone, other in zone_pairs(board, w, h, HBK)}
+        corner = next(hx for hx in z["north"][0] if hx in z["west"][0])
+        south_only = next(hx for hx in z["south"][0] if hx not in z["east"][0])
+        east_only = next(hx for hx in z["east"][0] if hx not in z["south"][0])
+        both = next(hx for hx in z["south"][0] if hx in z["east"][0])
+        games = [_jgame(HBK, corner, south_only), _jgame(HBK, corner, east_only, seen=3),
+                 _jgame(HBK, corner, both, rounds=5)]
+        ev = java_evidence(games, DOWNTOWN)
+        key = f"{corner[0]},{corner[1]}"
+        assert ev[HBK]["north"][key] == [1, 2] and ev[HBK]["west"][key] == [0, 2]
+
+    def test_plan_fills_asks_and_repeats_splits(self, monkeypatch):
+        """(a) a start with a game is filled to the three spread hexes, (b) a
+        start the sim finds passive is asked, (c) a 1- or 2-of-3 start gets the
+        same three hexes again with seed 2; nothing on disk is planned twice."""
         from tools.analysis import princess_start_hexes as psh
-        games = [{"first_los": None, "opp_end": [1, 15]}] * 3 + [{"first_los": 4, "opp_end": [5, 5]}]
-        cell = {"board": DOWNTOWN, "unit": URBIE, "k": 1, "max_rounds": 40, "reps": 1, "rep0": 0,
-                "strips": {"south": {"0,16": {"hex": [0, 16], "games": games},
-                                     "1,15": {"hex": [1, 15], "games": games}},
-                           "west": {"0,16": {"hex": [0, 16], "games": games}}}}
-        (tmp_path / "u.json").write_text(json.dumps(cell))
-        (tmp_path / "j.json").write_text(json.dumps(dict(cell, unit="Jenner JR7-D")))
-        t = psh.summarize(tmp_path)
-        u, j = t[DOWNTOWN][URBIE], t[DOWNTOWN]["Jenner JR7-D"]
-        assert u["measured"]["south"] == {"0,16": [3, 4, 3], "1,15": [3, 4, 0]}
-        assert u["excluded"]["south"] == [[0, 16]] and u["excluded"]["west"] == []
-        assert j["measured"]["south"]["0,16"] == [3, 4, 0] and j["excluded"]["south"] == []
+        board, w, h = psh.load_board(DOWNTOWN)
+        z = {lab: (zone, other) for lab, zone, other in psh.zone_pairs(board, w, h, HBK)}
+        zone, other = z["south"]
+        three = [tuple(x) for x in psh.spread(other, 3)]
+        side = set(z["west"][0]) | set(z["east"][0])
+        a, b, c = [hx for hx in zone if hx not in side][:3]                  # south-only starts
+        monkeypatch.setattr("megamek_gym.sim.los.LosTable", _Los)
+        games = [_jgame(HBK, a, three[0])]                                    # (a): one game
+        games += [_jgame(HBK, c, rl) for rl in three[:2]] + [_jgame(HBK, c, three[2], seen=3)]  # (c): 2 of 3
+        sim = {DOWNTOWN: {HBK: {"measured": {"south": {f"{b[0]},{b[1]}": [5, 10],
+                                                       f"{a[0]},{a[1]}": [0, 10]}}}}}
+        jobs = psh.java_plan(games, sim, DOWNTOWN)
+        south = {tuple(j[1]) for j in jobs if tuple(j[2]) in {tuple(x) for x in other}}
+        assert {(tuple(j[1]), tuple(j[2]), j[3]) for j in jobs if tuple(j[1]) == a} == \
+            {(a, rl, 1) for rl in three[1:]}
+        assert {(tuple(j[2]), j[3]) for j in jobs if tuple(j[1]) == b} == {(rl, 1) for rl in three}
+        assert {(tuple(j[2]), j[3]) for j in jobs if tuple(j[1]) == c} == {(rl, 2) for rl in three}
+        assert south == {a, b, c}
+        done = games + [_jgame(HBK, j[1], j[2], seed=j[3]) for j in jobs]
+        assert psh.java_plan(done, sim, DOWNTOWN) == []                       # (a) and (b): 3 of 3 parked
+
+    def test_excluded_from_java(self):
+        from tools.analysis.princess_start_hexes import excluded_from_java
+        java = {DOWNTOWN: {HBK: {"south": {"9,15": [2, 3], "3,16": [1, 3], "10,15": [4, 6], "1,1": [3, 6]},
+                                 "north": {"1,1": [2, 2]}}}}
+        assert excluded_from_java(java) == {DOWNTOWN: {HBK: {"south": [[9, 15], [10, 15]], "north": []}}}
 
 
 class TestDropPassiveStarts:
@@ -226,7 +270,7 @@ class TestEnvZones:
         env = _env(HBK, DOWNTOWN)
         assert CUL_DE_SAC <= set(env._zone_b)                  # the RL-side list is untouched
         assert set(env._opp_zone_b) == set(env._zone_b) - CUL_DE_SAC
-        assert env._opp_zone_a == env._zone_a
+        assert set(env._opp_zone_a) == set(env._zone_a) - EXCLUDED_DOWNTOWN[HBK]["north"]
         for seed in range(60):
             env.reset(seed=seed)
             assert env._game.deploy_hexes[1] not in CUL_DE_SAC
@@ -247,41 +291,43 @@ class TestEnvZones:
             off.reset(seed=seed)
             assert on._game.deploy_hexes[0] == off._game.deploy_hexes[0]
 
-    def test_urbanmech_zone_loses_only_the_sw_corner(self):
-        """Its south strip is a continuum (no margin cut); the corner (0,16) is a
-        Java-confirmed parking start (2026-12-06): 22 -> 21 south starts."""
+    def test_urbanmech_zone_loses_the_corner_and_the_cul_de_sac(self):
+        """22 -> 15 south starts (before P6: the corner only, 21)."""
         env = _env(URBIE, DOWNTOWN)
-        assert env._opp_zone_a == env._zone_a
+        assert set(env._zone_a) - set(env._opp_zone_a) == EXCLUDED_DOWNTOWN[URBIE]["north"]
         assert SW_CORNER in env._zone_b and len(env._zone_b) == 22
-        assert env._opp_zone_b == [h for h in env._zone_b if h != SW_CORNER]
+        assert env._opp_zone_b == [h for h in env._zone_b if h not in EXCLUDED_DOWNTOWN[URBIE]["south"]]
+        assert len(env._opp_zone_b) == 15
         for seed in range(60):
             env.reset(seed=seed)
-            assert env._game.deploy_hexes[1] != SW_CORNER
+            assert env._game.deploy_hexes[1] not in EXCLUDED_DOWNTOWN[URBIE]["south"]
 
     def test_sw_corner_is_out_of_reach_for_heavier_rl_units(self):
         """The corner is in a zone only when every unit of the game can leave it
         (``connected_deploy_hexes``): with a Hunchback (or Trebuchet, Preta,
-        Locust) on the RL side it was never a start, so the cut changes nothing."""
+        Locust) on the RL side it was never a start; the rest of the UrbanMech
+        opponent's list applies."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             env = MegaMekSimEnv(config=MegaMekConfig(rl_unit=HBK, opponent_unit=URBIE, board=DOWNTOWN,
                                                      megamek_dir="../megamek", randomize_start=True,
                                                      max_bv_ratio=0))
-        assert SW_CORNER not in env._zone_b and env._opp_zone_b == env._zone_b
+        assert SW_CORNER not in env._zone_b
+        assert set(env._zone_b) - set(env._opp_zone_b) == EXCLUDED_DOWNTOWN[URBIE]["south"] - {SW_CORNER}
 
     def test_filter_is_keyed_by_the_opponent_unit(self):
-        """Asymmetric pairing: an UrbanMech RL unit against a Hunchback has the
-        Hunchback's cut; a Hunchback against an UrbanMech has none."""
+        """Asymmetric pairing: a Trebuchet RL unit against a Preta has the
+        Preta's cut; a Preta against a Trebuchet the Trebuchet's."""
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            a = MegaMekSimEnv(config=MegaMekConfig(rl_unit=URBIE, opponent_unit=HBK, board=DOWNTOWN,
+            a = MegaMekSimEnv(config=MegaMekConfig(rl_unit=TRB, opponent_unit=PRETA, board=DOWNTOWN,
                                                    megamek_dir="../megamek", randomize_start=True,
                                                    max_bv_ratio=0))
-            b = MegaMekSimEnv(config=MegaMekConfig(rl_unit=HBK, opponent_unit=URBIE, board=DOWNTOWN,
+            b = MegaMekSimEnv(config=MegaMekConfig(rl_unit=PRETA, opponent_unit=TRB, board=DOWNTOWN,
                                                    megamek_dir="../megamek", randomize_start=True,
                                                    max_bv_ratio=0))
-        assert set(a._zone_b) - set(a._opp_zone_b) == CUL_DE_SAC
-        assert b._opp_zone_b == b._zone_b
+        assert set(a._zone_b) - set(a._opp_zone_b) == EXCLUDED_DOWNTOWN[PRETA]["south"]
+        assert set(b._zone_b) - set(b._opp_zone_b) == EXCLUDED_DOWNTOWN[TRB]["south"]
 
     def test_swapped_sides_use_the_north_list(self, synth):
         """The opponent drawn on the north strip is filtered with the north list."""
@@ -370,7 +416,7 @@ class TestZoneRecords:
         z_on = _env(HBK, DOWNTOWN).deploy_zone_summary()
         z_wood = _env(HBK, WOODLAND).deploy_zone_summary()
         assert survey_table.zones_tag({"deploy_zones": z_wood}) == "old"
-        assert survey_table.zones_tag({"deploy_zones": z_on}).startswith("cut6-")
+        assert survey_table.zones_tag({"deploy_zones": z_on}).startswith("cut11-")   # north 5 + south 6
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
         assert survey_table.zones_tag({"git": {"megamek_gym": {"commit": head}}}) == "44d9392"
         old = "cc0c0bdbc630eb144afcf1dd0faf6253bcb350dc"            # a survey-era commit
@@ -425,71 +471,25 @@ class TestMeasurement:
                            cwd=REPO, capture_output=True, text=True, timeout=120)
         assert r.returncode == 0, r.stderr[-2000:]
         table = json.loads((tmp_path / "t.json").read_text())
-        cell = table[DOWNTOWN]["Jenner JR7-D"]
+        cell = table["sim"][DOWNTOWN]["Jenner JR7-D"]
         assert sum(len(m) for m in cell["measured"].values()) > 50 and cell["k"] == 2
-        assert set(cell["excluded"]) == {"north", "south", "west", "east"}
+        assert set(cell["measured"]) == {"north", "south", "west", "east"}
+        assert table["java"] == {} and table["excluded"] == {}          # no Java records: nothing cut
 
-    # one hex per test item (~50 s each alone): the two run on separate xdist workers
-    @pytest.mark.parametrize("hx", [(11, 16), (12, 16)])
-    def test_data_file_reproduces_the_tool(self, hx, monkeypatch):
-        """Two hexes of one strip re-measured with the file's settings give the
-        stored counts exactly (Downtown Jenner, south: one cut, one kept).
-        The file was measured before Princess's closing incentive (T-214),
-        unmoved-enemy discounts (T-332), physical terms (T-213), combat
-        posture (T-330), long-range destinations and her tie-break port
-        (T-335), and before her search took Java's building steps (T-454):
-        re-measured under that rank and search (``pre_merge``'s ``closing``,
-        ``unmoved``, ``physical``, ``posture`` and ``bsteps`` switches, the
-        pre-merge long-range search, and the former tie stand-in,
-        ``pre_tie_port``; each hex differs without ``posture``, and without
-        ``bsteps``: ``test_the_building_steps_differ``) until the file is
-        re-measured after the rank-term batch (TODO.md T-400, T-385; with it:
-        143 and 119 games, one more each than stored). Also before her building
-        hazard (``princess_hazard.building_hazard``, integ-1217a): switched off
-        here, with it (12, 16) holds 102 games of one count, not 101."""
-        from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True,
-                        bsteps=True)
-        from megamek_gym.sim import princess_hazard
-        monkeypatch.setattr(princess_hazard, "building_hazard", lambda *a: 0.0)
-        from tests.sim_validation.pre_merge import pre_merge_longrange
-        pre_merge_longrange(monkeypatch)  # the pre-merge long-range search (2026-12-16-port-longrange-destinations)
-        from tests.sim_validation.pre_tie_port import old_tie_rule
-        old_tie_rule(monkeypatch)
-        from tools.analysis.princess_start_hexes import (
-            JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
+    # one hex per test item: the two run on separate xdist workers
+    @pytest.mark.parametrize("unit, hx", REPRODUCE_HEXES)
+    def test_data_file_reproduces_the_tool(self, unit, hx):
+        """Two Downtown south hexes re-measured with the file's settings (k,
+        rounds, dice streams) give the stored counts exactly, on the merged sim
+        with no old-rule switch (P6, docs/experiments/2026-12-16-recollect-p6-passive-starts.md)."""
+        from tools.analysis.princess_start_hexes import hex_stats, load_board, measure_hex, zone_pairs
         data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        jenner = "Jenner JR7-D"
         board, w, h = load_board(DOWNTOWN)
-        _, zone, other = next(p for p in zone_pairs(board, w, h, jenner) if p[0] == "south")
-        stored = data["measured"][DOWNTOWN][jenner]["south"]
+        _, zone, other = next(p for p in zone_pairs(board, w, h, unit) if p[0] == "south")
         assert hx in zone
-        games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
-                            data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
-        assert hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN]) == stored[f"{hx[0]},{hx[1]}"], hx
-
-    def test_the_building_steps_differ(self, monkeypatch):
-        """With her search's building steps (T-454; no ``bsteps`` switch) the
-        stored hex (11, 16) no longer reproduces: 143 games for the stored
-        142, 124 for 123 (measured 2026-12-16): the ``bsteps`` switch is
-        load-bearing."""
-        from tests.sim_validation.pre_merge import pre_merge_rules
-        pre_merge_rules(monkeypatch, cover=False, jump_water=False, unmoved=True, posture=True)
-        from tests.sim_validation.pre_merge import pre_merge_longrange
-        pre_merge_longrange(monkeypatch)
-        from tests.sim_validation.pre_tie_port import old_tie_rule
-        old_tie_rule(monkeypatch)
-        from tools.analysis.princess_start_hexes import (
-            JAVA_PARKING, hex_stats, load_board, measure_hex, zone_pairs)
-        data = json.loads(deploy.PASSIVE_STARTS_FILE.read_text())
-        jenner, hx = "Jenner JR7-D", (11, 16)
-        board, w, h = load_board(DOWNTOWN)
-        _, _zone, other = next(p for p in zone_pairs(board, w, h, jenner) if p[0] == "south")
-        stored = data["measured"][DOWNTOWN][jenner]["south"]["11,16"]
-        games = measure_hex(board, jenner, hx, other, data["k"][0], data["max_rounds"][0],
-                            data.get("reps", {}).get(DOWNTOWN, {}).get(jenner, 1))
-        got = hex_stats({"games": games}, JAVA_PARKING[DOWNTOWN])
-        assert stored == [142, 180, 123] and got == [143, 180, 124]
+        games = measure_hex(board, unit, hx, other, data["k"][0], data["max_rounds"][0],
+                            data["reps"][DOWNTOWN][unit])
+        assert hex_stats({"games": games}) == data["measured"][DOWNTOWN][unit]["south"][f"{hx[0]},{hx[1]}"], hx
 
 
 def _cell(rep0=0, reps=1, commit="a" * 40, hexes=("1,0", "2,0"), board=DOWNTOWN, unit=HBK, quiet=True):

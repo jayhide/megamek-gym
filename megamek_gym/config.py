@@ -178,8 +178,8 @@ class MegaMekConfig:
     swap_start_sides: bool = False     # randomly swap which side RL and opponent start on
     deploy_axis: str = "ns"             # "ns" (north/south) or "ew" (east/west) deployment zones
     # Sim, with randomize_start: leave out of the opponent's deployment zone the start
-    # hexes from which the sim's Princess never comes to the fight (measured per board and
-    # unit, megamek_gym/sim/passive_opponent_starts.json; megamek_gym/sim/deploy.py).
+    # hexes from which Java's Princess is shown to park, out of the fight (City (Downtown);
+    # measured per unit and strip, megamek_gym/sim/passive_opponent_starts.json; sim/deploy.py).
     # Default since 2026-11-25; false restores the zones every earlier run trained on.
     # A config saved before the key existed (an old checkpoint's) loads with false
     # (from_saved / LEGACY_DEFAULTS), so it is evaluated on the zones it trained on.
