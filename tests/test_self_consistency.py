@@ -63,8 +63,9 @@ Expected damage and to-hit
 
 * ``to_hit``: per weapon of each fire plan, the firing report's to-hit number (what
   ``ExpectedDamageReward`` reads), the plan's (``_Shot.tn``) and the declared one
-  (``firing.declare_fire``): equal but a prone mek's second arm, which the report and the plan
-  count and the declaration drops (Compute.java:2457, 2611 ``isFiringFromArmAlready``).
+  (``firing.declare_fire``): equal but a prone mek's arm weapon declared after one in the other
+  arm, which the plan counts and the declaration drops (Compute.java:2582-2586, 2611
+  ``isFiringFromArmAlready``; T-934), and the report counts unless the unit declared first.
 * ``expected_damage``: ``ExpectedDamageReward`` on the firing report against the reply blocks'
   ``reply.expected_damage`` for the same attacker and target: they differ by the damage per hit
   only, the reward's static convention (D-031: the observation's ``damage``, a cluster rack
@@ -99,7 +100,7 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import ExpectedDamageReward, hit_probability
 from megamek_gym.sim import elevation, firing, game_combat, heat, los as L, movement, obs_los
 from megamek_gym.sim import princess, princess_hold, princess_paths, reply
-from megamek_gym.sim.unit import Location, weapon_damage_at_range
+from megamek_gym.sim.unit import weapon_damage_at_range
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -677,16 +678,15 @@ def pair_to_hit(S: States) -> collections.Counter:
                                     flip_arms=plan.flip_arms)
             declared = {s.weapon_index: s.tn for s in v.shots}
             report = {w["weapon_index"]: w.get("to_hit_value") for w in tele if w.get("can_fire")}
-            arms = {a.template.weapons[wi].location for wi in declared}
+            blocked = dict(zip(plan.weapons, firing.prone_arm_blocked(a, list(plan.weapons))))
             for wi in plan.weapons:
                 out["n"] += 1
                 r, p, dcl = report.get(wi), planned[wi], declared.get(wi)
                 if r == p == dcl:
                     continue
-                loc = a.template.weapons[wi].location
-                other_arm = Location.LA if loc == Location.RA else Location.RA
-                if (dcl is None and r == p and a.prone and loc in (Location.RA, Location.LA)
-                        and other_arm in arms):
+                # T-934: impossible at resolution after an earlier declared attack in the
+                # other arm; the report marks it (13) only for a unit that declared first
+                if dcl is None and blocked[wi] and p is not None and r in (p, 13):
                     out["prone: second arm"] += 1
                 else:
                     out["other"] += 1

@@ -24,7 +24,12 @@ no resolution.
 ``tests/data/building_fire_states.json.gz`` (``attack`` traces: the RL unit
 prone inside a building, its fire through Princess's fire control): Java's
 heat and ammunition after the round, and its hit records, against the sim's
-declaration of Java's own plan. Entry: docs/experiments/2026-12-17-prone-arm-fire.md.
+declaration of Java's own plan. ``TestJavaDiceStream`` reads seeded Java duels
+of two prone meks (``tests/data/prone_arm_games.json.gz``,
+``tools/validation/prone_arm_games.py``): Java's stream, reproduced, places
+each phase's to-hit rolls only if every declared attack drew its 2d6, and the
+sim's declaration on that stream rolls Java's numbers.
+Entry: docs/experiments/2026-12-17-prone-arm-fire.md.
 """
 from __future__ import annotations
 
@@ -379,3 +384,159 @@ def test_plan_ignores_the_rule(name):
     plan = firing.best_firing_plan(a, t, board, los)
     locs = {a.template.weapons[wi].location for wi in plan.weapons}
     assert locs.issuperset({RA, LA}), plan
+
+
+# ---------------------------------------------------------------------------
+# Java's dice stream (seeded duels, tools/validation/prone_arm_games.py)
+# ---------------------------------------------------------------------------
+
+def _stream_phases():
+    """Per firing phase of the stored seeded duels: (where, the declared
+    attacks of both units in Java's list order as (attacker id, equipment
+    number, to-hit number, possible under Java's rule, fired under the sim's
+    former rule), Java's to-hit roll per hit, the stretch of the stream the
+    phase lies in, the stream's d6 values). The stretch: between the round's
+    initiative records on every placement of the game's initiative chain
+    (``physical_stream.initiative_chains``; their union), the whole stream for
+    a phase no chain bounds (the first round's, the game's last)."""
+    import gzip
+    import json
+    from tests.sim_validation.physical_stream import initiative_chains, java_next_int, java_stream
+    from tools.validation.prone_arm_games import FIXTURE
+    data = json.loads(gzip.decompress(FIXTURE.read_bytes()))
+    out = []
+    for tag, game in sorted(data["games"].items()):
+        obs = game["obs"]
+        stream = java_stream(game["seed"])
+        d6 = [java_next_int(u, 6) + 1 for u in stream]
+        chains = initiative_chains(obs, stream)
+        for k, o in enumerate(obs):
+            log = o.get("roll_log") or {}
+            last = bool(o.get("terminated") or o.get("truncated"))
+            if not log.get("initiative") and not last:
+                continue
+            # the roll log of the first observation of round r + 1 (or the
+            # game's last) holds round r's weapon fire
+            r = o["round"] - 1 if log.get("initiative") else o["round"]
+            reps = {}
+            for o2 in obs:
+                for key in ("firing_report", "opponent_firing_report"):
+                    fr = o2.get(key)
+                    if fr and fr.get("round") == r and fr.get("fire_plan") is not None:
+                        reps[fr["rl_entity"]["entity_id"]] = fr
+            # firing turns in movement order: round r's first mover declares first
+            order = list(dict.fromkeys(o2["active_entity_id"] for o2 in obs
+                                       if o2.get("round") == r and o2.get("phase") == "MOVEMENT"))
+            assert len(reps) == 2 and len(order) == 2, (tag, r)
+            declared = []
+            for eid in order:
+                fr = reps[eid]
+                assert fr["rl_entity"]["prone"], (tag, r, eid)
+                tel = {w["weapon_index"]: w for w in fr["rl_weapons"]}
+                seen, claim = set(), None
+                for w in fr["fire_plan"]["weapons"]:
+                    loc = w["location"]
+                    arm = loc in (4, 5)
+                    possible = not (arm and (seen - {loc}))
+                    if arm:
+                        seen.add(loc)
+                        claim = loc if claim is None else claim
+                    declared.append((eid, w["weapon_index"], tel[w["weapon_index"]]["to_hit_value"],
+                                     possible, not arm or loc == claim))
+            rolls = {(h["attacker_id"], h["weapon_index"]): h["to_hit_roll"]
+                     for h in log.get("weapon_attacks") or []}
+            spans = [c[k] for c in chains if k in c]
+            stretch = (min(a for a, _ in spans), max(b for _, b in spans)) if spans else (0, len(d6))
+            pre = [C.slim_unit(u) for u in next(o2 for o2 in reversed(obs)
+                                                if o2.get("round") == r and o2.get("units"))["units"]]
+            sims = [(C.fire_units(pre, reps[eid], [0, 0]), reps[eid]) for eid in order]
+            out.append((f"{tag} round {r}", declared, rolls, stretch, d6, sims))
+    return out
+
+
+def _placements(declared, rolls, stretch, d6, model: str) -> list[int]:
+    """Stream positions where the phase's to-hit block fits: ``java`` every
+    declared attack draws 2d6 in list order, ``no_dice`` only the possible ones
+    (Java's rule), ``former`` only the ones the sim's former rule fired. A hit
+    must roll its recorded number there, a possible shot without a hit record
+    must roll below its to-hit number, a shot the model leaves out draws nothing."""
+    shots = [s for s in declared if model == "java" or (s[3] if model == "no_dice" else s[4])]
+    if any(key not in {(s[0], s[1]) for s in shots} for key in rolls):
+        return []
+    start, end = stretch
+    out = []
+    for p in range(start, end - 2 * len(shots) + 1):
+        ok = True
+        for i, (eid, wi, tn, possible, _old) in enumerate(shots):
+            roll = d6[p + 2 * i] + d6[p + 2 * i + 1]
+            want = rolls.get((eid, wi))
+            if want is not None:
+                ok = roll == want
+            elif possible:
+                ok = roll < tn
+            if not ok:
+                break
+        if ok:
+            out.append(p)
+    return out
+
+
+class TestJavaDiceStream:
+    def test_every_declared_attack_draws_its_dice(self):
+        """Java's seeded duels (megamek ``SeededRandom``, the stream reproduced):
+        each firing phase's to-hit block is placed on the stream in its stretch
+        when every declared attack -- the impossible ones included -- draws its
+        2d6 in list order; with no dice for the impossible attacks (the sim
+        before T-934 on Java's fired set), or the sim's former fired set, 10 of
+        the 20 phases have no place at all (one of them over the whole stream).
+        Nothing of the sim is run here: this pins Java's behaviour, which
+        ``TestRule.test_dice_stream_keeps_its_place`` asks of the sim."""
+        placed, refuted = Counter(), Counter()
+        n = n_impossible = 0
+        for where, declared, rolls, stretch, d6, _sims in _stream_phases():
+            n += 1
+            n_impossible += sum(1 for s in declared if not s[3])
+            for model in ("java", "no_dice", "former"):
+                k = len(_placements(declared, rolls, stretch, d6, model))
+                placed[model] += k > 0
+                refuted[model] += k == 0
+        assert (n, n_impossible) == (20, 89), (n, n_impossible)
+        assert placed["java"] == n, dict(placed)
+        assert (refuted["no_dice"], refuted["former"]) == (10, 10), dict(refuted)
+
+    def test_sim_rolls_java_dice(self):
+        """The sim's ``declare_fire`` of both units' plans, in Java's order, on
+        Java's stream from the phase's one placement: it draws every declared
+        attack's 2d6 and fires the shots Java fires -- each Java hit is a sim
+        shot with Java's roll, each other sim shot rolls below its number,
+        no sim shot is one of Java's impossible attacks."""
+        from tests.sim_validation.physical_stream import StreamDice
+        from tests.sim_validation.physical_stream import java_stream
+        checked = 0
+        for where, declared, rolls, stretch, d6, sims in _stream_phases():
+            at = _placements(declared, rolls, stretch, d6, "java")
+            if len(at) != 1:
+                continue
+            seed = int(where.split("_s")[1].split()[0])
+            dice = StreamDice(java_stream(seed), at[0])
+            fired = {}
+            for (units, fr) in sims:
+                me, en = units
+                order = _template_order(me, fr["fire_plan"])
+                to_j = dict(zip(order, (w["weapon_index"] for w in fr["fire_plan"]["weapons"])))
+                v = _declare(me, en, C.board_for(fr.get("board") or _GRASS), order, fr["fire_plan"], dice)
+                for shot in v.shots:
+                    fired[(me.entity_id, to_j[shot.weapon_index])] = (shot.roll, shot.tn)
+            assert dice.i - at[0] == 2 * len(declared), where
+            possible = {(e, w) for e, w, _tn, ok, _old in declared if ok}
+            assert set(fired) == possible, where
+            for key, roll in rolls.items():
+                assert fired[key][0] == roll, (where, key)
+            for key, (roll, tn) in fired.items():
+                if key not in rolls:
+                    assert roll < tn, (where, key)
+            checked += 1
+        assert checked == 11, checked
+
+
+_GRASS = "Grasslands BattleMats/32x17 Grasslands C BattleMat"
