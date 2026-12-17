@@ -468,7 +468,7 @@ def test_hiding_screen_queue_configs():
 
 
 def test_hiding_next_queue_configs():
-    """configs/queue_hiding_next_1217_{s3m,grace,fade,nc}.yaml (the files the D-030 rule can lead to, prepared
+    """configs/queue_hiding_next_1217_{s3m,grace,fade,nc,nc_grace}.yaml (the files the D-030 rule can lead to, prepared
     before its results): the files are what tools/analysis/hiding_next_configs.py writes; every config is the
     screen's config of its cell and arm with only the length (3M), the training seed (9405 / 9406) and the run
     name changed, and loads without a warning; each file holds the runs its branch names (written out here),
@@ -486,6 +486,7 @@ def test_hiding_next_queue_configs():
         "grace": {(c, a) for c in order for a in ("ctl", "grace")} | {("treb", "nc")},
         "fade": {(c, a) for c in order for a in ("ctl", "fade")} | {("treb", "nc")},
         "nc": {(c, a) for c in order for a in ("ctl", "nc")},
+        "nc_grace": {(c, a) for c in order for a in ("ctl", "nc", "grace")},
     }
     names = set()
     for branch, pairs in want.items():
@@ -516,4 +517,4 @@ def test_hiding_next_queue_configs():
         assert {(c, a) for c, a, _ in seen} == pairs
         cells = [c for c, _, _ in seen]
         assert cells == sorted(cells, key=order.index)
-    assert len({n for n, _ in names}) == len(names) == 32  # one name per config across the four files
+    assert len({n for n, _ in names}) == len(names) == 32  # one name per config across the files
