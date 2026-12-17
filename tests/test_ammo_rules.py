@@ -305,3 +305,43 @@ class TestCrippledPrincessFightsOn:
             game.step(stay[0] if stay else 0)
         end = hex_distance(game.rl_unit.x, game.rl_unit.y, opp.x, opp.y)
         assert end < start, f"sim Princess went from {start} to {end} hexes with a dry bin"
+
+
+class TestValidatorChecks:
+    """The checks tests/test_val_ammo.py runs on its Java traces (no JVM)."""
+
+    @staticmethod
+    def _round(desc, java_tn, sim_tn):
+        from tests.sim_validation.test_ammo import AmmoWeaponRound
+        return AmmoWeaponRound(round_num=3, owner=0, weapon_name="AC/10", shots_before=1,
+                               shots_after=0, java_fireable=True, java_tn=java_tn,
+                               java_desc=desc, sim_fireable=True, sim_tn=sim_tn,
+                               sim_selected=True)
+
+    def test_listed_sum_reads_signs(self):
+        """ammo_empty_trace, seed 2: the target's pilot knocked out, Java's 1 is
+        4 - 4 + 1. Read unsigned (the regex before) the terms added up to 9."""
+        from tests.sim_validation.test_ammo import listed_sum_errors
+        desc = "4 (gunnery skill) - 4 (target immobile) + 1 (target in light woods)"
+        assert listed_sum_errors([self._round(desc, 1, 1)]) == []
+        assert listed_sum_errors([self._round("4 (gunnery skill)", 4, 4)]) == []
+
+    def test_listed_sum_rejects_a_wrong_sum(self):
+        from tests.sim_validation.test_ammo import listed_sum_errors
+        desc = "4 (gunnery skill) - 4 (target immobile) + 1 (target in light woods)"
+        assert len(listed_sum_errors([self._round(desc, 9, 9)])) == 1     # Java's number off its terms
+        assert len(listed_sum_errors([self._round(desc, 1, 5)])) == 1     # the sim off Java's
+        assert len(listed_sum_errors([self._round("Target not in arc.", 1, 1)])) == 1   # no terms
+
+    def test_an_attacker_out_cannot_fire(self):
+        """validate_ammo_trace's sim side: an unconscious pilot or a shut-down
+        unit has no fireable weapon (firing.resolve_volley's gate), as Java's
+        firing report says (can_fire false) since the harness stopped waking him."""
+        from tests.sim_validation.test_ammo import _can_attack
+        u = _unit(URBIE, 1, 7, 7, 2)
+        assert _can_attack(u)
+        u.immobile = True                  # set_firing_state: Java's ``immobile``
+        assert u.unconscious and not _can_attack(u)
+        u.unconscious = False
+        u.shutdown = True
+        assert not _can_attack(u)
