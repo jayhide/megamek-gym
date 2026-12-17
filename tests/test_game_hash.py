@@ -107,6 +107,12 @@ def _replay(cell, reference, n):
 
 
 #: the sim both references were recorded on (games and rewards: branch
+#: t780-reply-damage, f6ac5ab -- against 0591e75's references only the two
+#: reply-block cells changed: jenner_bf2_reply 8 games (T-780: the SRM 4 at its
+#: expected cluster hits in the expected-damage planes), preta_woodland_reply
+#: seed 1006 (T-781: the ghost of the RL unit's get-up, on a decision with it
+#: prone); steps, enumerations and rewards identical, the long reference
+#: identical; compiled and pure Python identical; before, branch
 #: recollect-p6 with master 7476de8 merged, 0591e75 -- against the references
 #: below, locust_bf2_long seed 1002 alone changed: one fall from a bridge deck
 #: in it (master's skid fall from a deck's height, 05075f7; with that rule off
@@ -160,7 +166,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "0591e75"
+REFERENCE_SIM = "f6ac5ab"
 
 
 def test_reference_covers_the_cells(reference):

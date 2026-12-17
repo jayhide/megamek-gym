@@ -192,5 +192,8 @@ Default run: 5 tests, ~9 s at `-n 0` (states ~2.6 s, the played moves ~3 s), ~10
   prone (1 BattleForce 2 Hunchback decision with a unit prone moved); `known_reply_channels`
   likewise; the default observation identical on all 12 cells. `predict_replies` digests:
   six cells re-recorded, non-cluster cells moved only on decisions with a unit prone, no reply hex
-  moved. Speed: no measurable change (Jenner oracle ~310-340 ms per state either way on a loaded
+  moved. `game_hash.py check`: the long reference identical; the default one differs in its two
+  reply-block cells only (`jenner_bf2_reply` 8 games, `preta_woodland_reply` 1 on a prone decision;
+  games, steps and rewards unchanged): both re-recorded on `f6ac5ab`, compiled and pure Python
+  identical. Speed: no measurable change (Jenner oracle ~310-340 ms per state either way on a loaded
   workstation).
