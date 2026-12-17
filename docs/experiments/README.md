@@ -17,6 +17,7 @@ Newest first. **Generated** from each entry's three-line Bottom line block: neve
 <!-- index:begin -->
 | Date | Entry | Kind | Verdict | Bottom line |
 |---|---|---|---|---|
+| 2026-12-17 | [Unit-state / destination-move observation blocks (D-010, D-011)](2026-12-17-unit-state-block.md) | experiment | prepared | Prepared, not dispatched: 2 x 2 factorial on four mirrors x two seeds at 1M (32 runs, ~63 lane-h, ~8 h on 8 lanes), queue `configs/queue_unit_state_1217.yaml`. |
 | 2026-12-17 | [Movement-phase kill: play the round out, as Java (T-012)](2026-12-17-t012-round-end.md) | sim-port | ported | Ported: 5,028 of 25,000 gate games ended in movement; played out, 8 become DRAWs (6 LOSS, 2 WIN), +711 decisions (0.19 %), no round count moves, speed within noise (+0.9 % min-to-min). Gate groups as on master. |
 | 2026-12-17 | [Hiding screen: no-contact charge variants (D-030)](2026-12-17-hiding-screen.md) | experiment | in-progress | Running. |
 | 2026-12-17 | [Deployment as Java: initiative roll, centre and enemy facings (T-880)](2026-12-17-deploy-facings.md) | sim-port | ported | Ported: a deployment roll, RL unit to the board centre, Princess to it if it deployed first, else centre; exact on 1,424 stored starts. 57 % of env starts change; Hunchback Downtown LOSS 65.8 -> 55.1 (Java 52-53). |

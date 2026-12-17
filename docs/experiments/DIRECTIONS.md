@@ -40,8 +40,8 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Observation
 
-- **D-010** Add missing state features: ammo, shutdown, enemy move state, per-dest TMM: obs hides dry bins, shutdown, enemy move state on moves-second rounds, per-dest hexes moved and jump-vs-walk risk. *Next:* one obs-layout bump as an arm vs the current recipe on ammo-limited pairings; box runs. [B-177](BACKLOG-archive.md#b-177)
-- **D-011** Pilot hits and unconscious flag per unit in the observation: pilot state is unseen game state since pilot damage (unconscious enemy stands still, -4 to hit); opponent-agnostic rules fact. *Next:* arm vs next BASELINES column on Preta mirror (2.6 pilot hits/game); retrain needed. [B-196](BACKLOG-archive.md#b-196)
+- **D-010** Unit-state and executed-move planes (`unit_state_channels`, `dest_move_channels`): obs hides dry weapons, immobile, the enemy's finished move and the executed move's TMM / fall risk. *Next:* dispatch the prepared 2 x 2 factorial `configs/queue_unit_state_1217.yaml` (32 x 1M, ~63 lane-h) after merging `d010-state-block`. [entry](2026-12-17-unit-state-block.md)
+- **D-011** Pilot hits and unconscious per unit in the observation: built as part of D-010's `unit_state_channels` (pilot hits / 6, immobile). *Next:* read with D-010's factorial; close with it. [entry](2026-12-17-unit-state-block.md)
 
 ### Reward
 
