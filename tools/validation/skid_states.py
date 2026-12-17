@@ -125,6 +125,9 @@ def records_of(game: dict) -> list[dict]:
             "crew_rolls": _mine(log, "crew_rolls", eid),
             "crew_damage": _mine(log, "crew_damage", eid),
             "crits": len(_mine(log, "crits", eid)),
+            # a skid into the other unit (its avoid roll / the charge:
+            # tests/test_skid_unit.py replays those)
+            "skid_unit": sum(a.get("attacker_id") == eid for a in log.get("physical_attacks", [])),
             "after": next((u for u in nxt["units"] if u["id"] == eid), None),
             "same_round": nxt.get("round") == obs["round"],
             "terminated": bool(nxt.get("terminated")),

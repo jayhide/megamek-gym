@@ -129,15 +129,6 @@ def java_moves(request):
     return megamek_dir, load_fixture()
 
 
-@pytest.fixture
-def _pre_merge_java_TestAgainstJava(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's basement table
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_basement
-    pre_merge_basement(monkeypatch)
-
-
-@pytest.mark.usefixtures("_pre_merge_java_TestAgainstJava")
 class TestAgainstJava:
     """416 Java moves with a skid check (570 checks, 75 moves with a failed
     one), six units, both paved boards."""
@@ -145,8 +136,8 @@ class TestAgainstJava:
     def test_fixture(self, java_moves):
         _, recs = java_moves
         checks = [p for r in recs for p in r["psrs"] if p["trigger"] == SKID_TRIGGER]
-        assert len(recs) == 416 and len(checks) == 570
-        assert sum(not p["passed"] for p in checks) == 75
+        assert len(recs) == 452 and len(checks) == 643
+        assert sum(not p["passed"] for p in checks) == 69
         assert {r["unit"].split()[0] for r in recs} == {
             "Locust", "Jenner", "Trebuchet", "Preta", "Hunchback", "UrbanMech"}
 
@@ -181,7 +172,7 @@ class TestAgainstJava:
                                         m["backward_mask"], base, me.prone) == \
                     m["success_probability"], r["id"]
                 n += 1
-        assert n == 416
+        assert n == 452
 
     def test_moves_replayed_on_javas_dice(self, java_moves):
         """Every move, on Java's path and dice: hex, facing, prone, armor and
@@ -193,16 +184,17 @@ class TestAgainstJava:
         had left the board, and the last move of a game cut at the round cap
         (the terminal observation carries no unit).
 
-        A skid into a building (buildings step B2): this record has no
-        basement roll (megamek before the building fields), so the move is
-        checked through its twin in the building-fields collection -- the
-        same game and seed, the same unit state and skid dice --, which
+        A skid into a building (buildings step B2): the move is checked
+        through its twin in the building collection -- the same game and
+        seed, the same unit state and skid dice --, which
         ``tests/test_buildings_inside.py`` replays with the basement roll and
         the basement falls (``_building_twin``). A unit whose rear centre torso armor the fall took and which
         then skids into water is gone in Java: a hull breach by exposure when
         its move is over (MovePathHandler.java:1076), which the sim has too
         since 2026-11-29 (until then this case was pinned as a difference:
-        the sim kept the unit)."""
+        the sim kept the unit); the collection on megamek 6463b6e96d has no
+        such move (coverage lost, the branch stays). A skid that meets the
+        other unit is ``tests/test_skid_unit.py``'s."""
         megamek_dir, recs = java_moves
         n = Counter()
         bad = []
@@ -212,6 +204,10 @@ class TestAgainstJava:
                 continue
             if r["other"] is None:
                 n["skipped: alone"] += 1
+                continue
+            if r.get("skid_unit"):
+                # the skid met the other unit (tests/test_skid_unit.py)
+                n["skipped: into the other unit"] += 1
                 continue
             if r["truncated"]:
                 n["skipped: round cap"] += 1
@@ -258,12 +254,12 @@ class TestAgainstJava:
             n[f"exact: {stop}"] += 1
         assert not bad, bad[:10]
         assert dict(n) == {
-            "skipped: critical roll": 6, "skipped: alone": 7, "skipped: round cap": 12,
-            "exact: no skid": 326, "exact: distance": 33, "exact: terrain": 6,
-            "exact: water": 6, "pushed off the board": 10,
-            "into a building: its twin replays exactly": 6,
-            "into a building: its twin left out (several skid lines)": 2,
-            "java breach in water": 2,
+            "skipped: critical roll": 6, "skipped: alone": 1, "skipped: round cap": 10,
+            "skipped: into the other unit": 1,
+            "exact: no skid": 372, "exact: distance": 33, "exact: terrain": 1,
+            "exact: water": 6, "pushed off the board": 9,
+            "into a building: its twin replays exactly": 10,
+            "into a building: its twin left out (several skid lines)": 3,
         }, dict(n)
 
 
