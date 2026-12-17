@@ -27,8 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `recollect-p6` merged 2026-12-16: 21 Downtown starts on the default strip are left out (was 12), where Java's Princess parks in two thirds of at least 3 games. Nine more Java games settle three corner starts (T-750).
-- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` (`aab569b`, in review): crit slots and to-hit checked against stored Java, TMM at 18+ hexes fixed. `t098-self-consistency` in progress. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix T-741 + T-740 is in progress on `t741-step-search`.
-- `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
+- `recollect-p3` merged 2026-12-16 (12 of 13 sets from the new Java, tests and data only). Its residues merged too: T-703 and T-705 closed (one sim rule: the fall of a failed skid on a bridge deck), T-702 open, next a Java probe once the parity collection ends. `test-gaps-1` (`aab569b`, in review): crit slots and to-hit checked against stored Java, TMM at 18+ hexes fixed. `t098-self-consistency` merged; `t780-reply-damage` (reply planes count one missile of a rack) in progress, wanted before the D-030 deploy. `recollect-parity`: all 13,200 games in, reference being built. T-720 merged (diagnosis): four Downtown move-list errors, mostly the Locust on roofs; the fix T-741 + T-740 is in progress on `t741-step-search`.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
 ## Retrain recipe, decided 2026-12-16
