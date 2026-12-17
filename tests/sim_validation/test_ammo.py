@@ -31,8 +31,10 @@ from megamek_gym.sim.firing import compute_to_hit, select_weapons_under_heat
 from megamek_gym.sim.los import LosTable
 from tests.sim_validation.reconstruct import (
     extract_unit_state,
+    is_terminal,
     reconstruct_unit,
     set_firing_state,
+    with_final_units,
 )
 
 
@@ -146,13 +148,20 @@ def validate_ammo_trace(steps, template_name: str, board=None, los_table=None,
     los_table = los_table or LosTable(board)
     result = AmmoValidationResult()
     by_round = _steps_by_round(steps)
+    # the terminal observation closes the last round: the exchange that ended
+    # the game, read with its final_units
+    terminal = next((s.raw_obs for s in steps if is_terminal(s.raw_obs)), None)
+    last = max(by_round) if by_round else None
 
     for rnd in sorted(by_round):
         nxt = by_round.get(rnd + 1)
-        if not nxt:
-            continue
         pre_obs = by_round[rnd][-1].raw_obs      # latest pre-firing state of round rnd
-        post_obs = nxt[0].raw_obs                # first observation after that firing phase
+        if nxt:
+            post_obs = nxt[0].raw_obs            # first observation after that firing phase
+        elif rnd == last and terminal is not None and terminal.get("round") in (rnd, rnd + 1):
+            post_obs = with_final_units(terminal)
+        else:
+            continue
         fr = post_obs.get("firing_report")
         if not fr:
             continue

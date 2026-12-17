@@ -37,7 +37,7 @@ from megamek_gym.sim.unit import (
     LOC_NAMES,
     UNIT_TEMPLATES,
 )
-from tests.sim_validation.reconstruct import extract_roll_log, physical_phase_attacks
+from tests.sim_validation.reconstruct import extract_roll_log, physical_phase_attacks, with_final_units
 
 # Sim hit tables keyed by (java_table, java_side) — exact lookup targets
 NORMAL_TABLES = {
@@ -141,9 +141,9 @@ def validate_roll_log_trace(steps: list, entity_owners: dict | None = None) -> R
     result = RollLogValidationResult()
 
     for step in steps:
-        obs = step.raw_obs
-        if obs.get("terminated") or obs.get("truncated"):
-            continue
+        # the terminal observation too (final_units as its units): the
+        # exchange that ended the game
+        obs = with_final_units(step.raw_obs)
 
         roll_log = extract_roll_log(obs)
         if roll_log is None:

@@ -20,7 +20,9 @@ def test_requirements_cover_every_seeded_princess_fixture():
         "princess_dry_bin_fights_trace", "aimed_shot_trace", "princess_legged_trace",
         "melee_prone_hill_trace", "melee_prone_flat_trace", "melee_standing_hill_trace",
         "pilot_ko_rl_trace", "pilot_ko_princess_trace", "melee_trace", "roll_log_trace",
-        "aim_cover_water_trace", "princess_spot_trace"}
+        "aim_cover_water_trace", "princess_spot_trace",
+        # seeded since 8726a8f: an ammo explosion can end those duels early
+        "urbie_arc_trace", "heated_patrol_trace"}
 
 
 def test_princess_spot_is_met_on_a_java_build_without_fire_actions():

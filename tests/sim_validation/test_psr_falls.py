@@ -15,6 +15,8 @@ from tests.sim_validation.reconstruct import (
     compute_firing_damage_from_roll_log,
     extract_crit_state,
     extract_unit_state,
+    is_terminal,
+    with_final_units,
 )
 
 
@@ -259,10 +261,12 @@ def validate_psr_fall_trace_with_roll_log(
 
         for i in range(1, len(trace_steps)):
             prev_obs = trace_steps[i - 1].raw_obs
-            curr_obs = trace_steps[i].raw_obs
+            # the terminal observation too (final_units as its units): a
+            # fall in the exchange that ended the game
+            curr_obs = with_final_units(trace_steps[i].raw_obs)
 
-            if curr_obs.get("terminated") or curr_obs.get("truncated"):
-                continue
+            if is_terminal(prev_obs):
+                continue        # nothing follows a game's end
 
             prev_unit = extract_unit_state(prev_obs, owner_id)
             curr_unit = extract_unit_state(curr_obs, owner_id)

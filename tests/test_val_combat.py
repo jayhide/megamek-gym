@@ -314,6 +314,10 @@ class TestFiringRollLogTNs:
             f"{len(result.py_mismatches)} Python vs roll_log TN mismatches.\n"
             + "\n".join(result.py_mismatches[:10])
         )
+        # every resolved attack goes through the Python leg too (it never ran
+        # until 2026-12-17: Java's weapon_index was read as the template's)
+        assert not result.py_unmatched, "\n".join(result.py_unmatched[:10])
+        assert result.py_tn_total == result.total_attacks - result.skipped_attacks
 
     def test_roll_log_tns_heated(self, heated_patrol_trace):
         from tests.sim_validation.test_firing import validate_firing_vs_roll_log
@@ -339,6 +343,10 @@ class TestFiringRollLogTNs:
             f"{len(result.py_mismatches)} Python vs roll_log TN mismatches.\n"
             + "\n".join(result.py_mismatches[:10])
         )
+        # every resolved attack goes through the Python leg too (it never ran
+        # until 2026-12-17: Java's weapon_index was read as the template's)
+        assert not result.py_unmatched, "\n".join(result.py_unmatched[:10])
+        assert result.py_tn_total == result.total_attacks - result.skipped_attacks
 
 
 @pytest.mark.stochastic

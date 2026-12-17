@@ -494,6 +494,21 @@ def set_firing_state(unit: Unit, firing_entity: dict) -> None:
         unit.sensor_hits = firing_entity["sensor_hits"]
 
 
+def is_terminal(raw_obs: dict) -> bool:
+    return bool(raw_obs.get("terminated") or raw_obs.get("truncated"))
+
+
+def with_final_units(raw_obs: dict) -> dict:
+    """An observation read as a step: the terminal one with its ``final_units``
+    as ``units`` (``ObservationBuilder.writeFinalUnits``: every Mek, the ones
+    removed from the game included). It carries the ``firing_report`` and the
+    ``roll_log`` of the exchange that ended the game, which the roll-log
+    validators compare like any other round's. Other observations unchanged."""
+    if is_terminal(raw_obs) and not raw_obs.get("units"):
+        return dict(raw_obs, units=list(raw_obs.get("final_units") or []))
+    return raw_obs
+
+
 def extract_unit_state(raw_obs: dict, owner_id: int) -> dict | None:
     """Extract the unit dict for a given owner from a raw observation."""
     for u in raw_obs.get("units", []):
