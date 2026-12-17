@@ -206,6 +206,20 @@ this is the sample; the rest is not traced.
    half its starts); Woodland / Desert counts reproduce exactly, their games not all (after contact; the prediction
    said exactly).
 
+### Checks
+
+Parity gate (`outcome_parity.py gate --workers 4`, tree `30bc6b6`, 61 cells, 25,000 sim games): 12 groups, the same
+12 with the same verdicts as master's run on `581f10b` (`2026-12-16-port-t601-bridges.md`): BRANCH Princess Downtown
+Locust, Preta, Trebuchet, UrbanMech, Woodland Preta, UrbanMech; MOVED dual Jenner BattleForce 2, Princess Downtown
+Hunchback, Jenner BattleForce 2 `park3-13`, Jenner Woodland `park6-5`, Trebuchet Woodland, UrbanMech BattleForce 2.
+Cause of all 12: T-581 (the accepted table's old-Java references); this branch changes no sim rule (its gate games
+start on fixed hexes; the zone data does not reach them). Accepted table not re-recorded.
+Game hashes: the zone change moves `preta_downtown` 3, `urbie_downtown` 8, `urbie_downtown_rlphys` 8 (19 / 320) and
+`urbie_downtown_long`, `urbie_downtown_rlphys_long` 8 each (16 / 88), nothing else; re-recorded on `a239cdc`,
+compiled and pure Python identical. `tests/test_princess_hazard.py` (review follow-up): the end states of Java's 79
+paths with a building step, left out of the rank comparison until now, are rank-exact too (Downtown pins +79).
+Unit suite 4,392 passed (870 s, `-n 3`); validation 361 passed (1,296 s, `--trace-workers 2`); ruff clean.
+
 ## Conclusion
 
 The file now records the user's rule: per Downtown strip and opponent unit, the starts with at least three Java
