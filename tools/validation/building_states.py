@@ -308,11 +308,11 @@ def path_digest(variants) -> str:
 
 def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
     """The inside probes of the bridge-fields collection (``java_corpus.py
-    probe --kind inside``, megamek 4df46c5cb8: a pristine unit placed inside
+    probe --kind inside``, megamek CORPUS: a pristine unit placed inside
     every Downtown building hex, facing 3, in five variants -- standing and
     prone on the ground floor of a hex without a basement or above a one-deep
     one, prone in a collapsed one-deep basement --, the other unit standing
-    at (13, 1)) with Java's legal-move list of each: per unit, rows
+    at (1, 15)) with Java's legal-move list of each: per unit, rows
     ``[x, y, facing, elevation, prone, basement, collapsed, variants, paths]``,
     *variants* the sorted (end hex, facing, jump, MP, hexes moved, success
     probability to 6 places) and *paths* the ``path_digest`` of the ground
@@ -329,7 +329,7 @@ def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
                 continue
             ju = C.active_unit(o)
             others = [x for x in o["units"] if x["id"] != ju["id"]]
-            assert [(x["x"], x["y"], x["prone"]) for x in others] == [(13, 1, False)]
+            assert [(x["x"], x["y"], x["prone"]) for x in others] == [(1, 15, False)]
             assert all(a["armor"] == a["armor_max"] and a["internal"] == a["internal_max"]
                        for a in ju["armor"]) and ju["mp_used"] == 0
             (bx, by, _cf, _pcf, basement, collapsed), = o["bld"]["d"]
@@ -349,7 +349,7 @@ def build_probes(write: bool, games: Path = PROBE_GAMES) -> dict:
     if write:
         with gzip.open(PROBES, "wt", compresslevel=9) as f:
             json.dump({"source": f"runs/java_corpus/{games.parent.parent.name}/games/inside", "board": DOWNTOWN,
-                       "enemy": [13, 1], "probes": out}, f, separators=(",", ":"))
+                       "enemy": [1, 15], "probes": out}, f, separators=(",", ":"))
         print(f"wrote {PROBES} ({PROBES.stat().st_size} bytes)")
     return out
 
