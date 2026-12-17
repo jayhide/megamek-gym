@@ -444,7 +444,7 @@ def breach_audit(game: dict, bins: bool = True) -> dict:
     for i, pre, fr in C.fire_states(game):
         wet = wet_at[i].get(fr["rl_entity"]["owner"], ())
         wtxt = ",".join(wet) or "never in water"
-        rec = C.fire_record(pre, fr, board, los, wet, i)
+        rec = C.fire_record(pre, fr, board, los, C.fire_standups(game, fr), wet, i)
         res = rec.get("res") or {}
         if "skip" in res or not res:
             continue
