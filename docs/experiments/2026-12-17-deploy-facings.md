@@ -2,7 +2,7 @@
 
 > **Bottom line** — *Deployment as Java: initiative roll, centre and enemy facings (T-880)* · kind `sim-port` · verdict `ported`
 > **Q:** The sim turned each unit to the other at the start; Java's harness does not. What does Java do, and does following it move games?
-> **A:** Ported: a deployment initiative roll, RL unit to the board centre, Princess to it if it deployed first, else centre; exact on all 1,424 stored Java starts. 57 % of env starts change; gate shifts within noise.
+> **A:** Ported: a deployment initiative roll, RL unit to the board centre, Princess to it if it deployed first, else centre; exact on all 1,424 stored Java starts. 57 % of env starts change; Hunchback Downtown LOSS 65.8 -> 55.1, Java 52-53.
 
 Date: 2026-12-17 · Status: concluded
 Git: megamek-gym branch `t880-deploy-facings` (from master `ea38cbc`, T-012 merged), megamek `6463b6e96d` (read only, no JVM)
@@ -93,8 +93,25 @@ BattleForce 2 Princess WIN +13; every Woodland and park cell 0. Against the stor
 quantities come closer, 36 go farther: dual Jenner BattleForce 2 WIN gap 10.0 -> 7.7, dual Trebuchet BattleForce 2
 4.7 -> 1.7; Princess Hunchback Downtown LOSS 6.0 -> 12.3 (rl13-0 64.0 -> 51.3 against Java 62.0, n 300 / 150).
 With the branch's own dice the same pair reads 59.0: at 300 sim games a cell moves 4-8 points between two dice
-streams of one rule, so no per-cell shift here is beyond the gate's noise. No systematic direction: Princess arm mean
+streams of one rule, so the gate cannot size a per-cell shift; the larger sample below does for one cell. No systematic direction: Princess arm mean
 |gap| WIN 2.9 -> 3.4, LOSS 4.4 -> 4.5; dual WIN 3.7 -> 3.3, DRAW 2.4 -> 1.8 (branch run against master).
+
+**Hunchback Downtown at 5,000 games** (independent review; Princess arm, rl13-0 / opp5-15; SE about 0.7). The shift is
+the rule's, not the dice's: the facing moves LOSS by about 11 points, the dice stream alone by 1. It moves the sim to
+the current Java; the 6.0 -> 12.3 widening above is against the old Java reference (T-581).
+
+| | Games | WIN | LOSS | DRAW |
+|---|---|---|---|---|
+| master `ea38cbc` | 5,000 | 23.5 | 65.8 | 10.7 |
+| this branch | 5,000 | 27.0 | 55.1 | 17.9 |
+| this rule, deployment roll on a side stream | 5,000 | 27.0 | 54.1 | 18.9 |
+| Java `6463b6e96d` | 200 | 28.0 | 53.0 | 19.0 |
+| Java `6463b6e96d`, auto-wake off | 200 | 31.0 | 52.0 | 17.0 |
+
+**Deployment order in the JVM logs** (review; 25,002 games of the two `javaref-6463b6e96d` sets): two initiative rolls
+before round 1's movement in every game, later games of a JVM included; who deploys first is a fair coin, independent
+of round 1's order; the RL unit faces the centre in all of them. That the *loser* deploys first rests on the source
+(T-884).
 
 **Parity gate** (`outcome_parity.py gate --workers 3`, no `--record`, branch `352e14c`): 14 groups against master's
 12. BRANCH (6): Princess Downtown Locust / Preta / Trebuchet / UrbanMech, Woodland Trebuchet / UrbanMech; MOVED (8):
@@ -132,6 +149,7 @@ UNEXPECTED against `origin=play`: the cause is the same dice, not a rule.
 
 ## Next steps
 
+- T-884: a JVM test that tells the deployment orders apart. T-885: coverage the re-pinned seeds lost.
 - T-882: re-measure `passive_opponent_starts.json`'s sim column at the next zone revision.
 - T-883: hand actuator in Java's observation and the replay.
 - T-083: the checkpoint measurement now starts every Java game as its sim game (the hexes were already the sim's).
