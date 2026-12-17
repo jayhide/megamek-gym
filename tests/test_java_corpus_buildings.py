@@ -25,6 +25,7 @@ control: what the board file alone gives).
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from functools import lru_cache
 
@@ -58,6 +59,10 @@ def _mechanisms(with_buildings: bool):
         n["unit inside, variant-exact"] += inside and not (res["sim_only"] or res["java_only"])
         m = Counter()
         for k, v in C.classes(rec, C.board_for(st["board"])).items():
+            if not with_buildings:
+                # the control: a cause checked on the board file (where Java
+                # has rubble) is no cause (corpus.building_causes)
+                k = k[:2] + (re.sub(r" \[[^\]]*\]$", "", k[2]),)
             m[C.mechanism_of(C.class_key("move", k))] += v
         total.update(m)
         if m:
@@ -71,9 +76,11 @@ def _mechanisms(with_buildings: bool):
 # success-probability difference of the fixture is on such a path,
 # test_probability_differences_are_rubble_rolls). M-rubble: units standing on
 # rubble -- the same roll, and sim-only variants Java refuses as a building
-# collapse (TODO.md T-234). M-building / M-superset: sim-only variants (8 + 1
-# of them in one Trebuchet state, topup/downtown_treb_treb_s0_0 obs 24; unverified).
-WITH = {"M-prob": 409, "M-rubble": 265, "M-path": 64, "M-variant": 16, "M-building": 9,
+# collapse (TODO.md T-234). M-building-rubble: sim-only variants through a hex
+# that is rubble in Java, which Java's rubble roll takes under the fall
+# tolerance (8 in topup/downtown_treb_treb_s0_0 obs 24, 1 in
+# downtown_preta_preta_s1_1 obs 22; T-009). M-superset: 1, unverified.
+WITH = {"M-prob": 409, "M-rubble": 265, "M-path": 64, "M-variant": 16, "M-building-rubble": 9,
         "M-superset": 1}
 WITH_STATES = {
 "move:topup/downtown_hbk_hbk_s0_3.json.gz:16": {"M-prob": 15},
@@ -98,10 +105,10 @@ WITH_STATES = {
     "move:topup/downtown_preta_preta_s0_3.json.gz:38": {"M-prob": 26},
     "move:topup/downtown_preta_preta_s1_1.json.gz:19": {"M-rubble": 4},
     "move:topup/downtown_preta_preta_s1_1.json.gz:21": {"M-path": 10, "M-prob": 41, "M-variant": 2},
-    "move:topup/downtown_preta_preta_s1_1.json.gz:22": {"M-building": 1, "M-path": 1, "M-prob": 11},
+    "move:topup/downtown_preta_preta_s1_1.json.gz:22": {"M-building-rubble": 1, "M-path": 1, "M-prob": 11},
     "move:topup/downtown_preta_preta_s1_1.json.gz:23": {"M-prob": 14},
     "move:topup/downtown_preta_preta_s1_4.json.gz:5": {"M-path": 5, "M-rubble": 1},
-    "move:topup/downtown_treb_treb_s0_0.json.gz:24": {"M-building": 8, "M-path": 1, "M-prob": 10, "M-superset": 1, "M-variant": 6},
+    "move:topup/downtown_treb_treb_s0_0.json.gz:24": {"M-building-rubble": 8, "M-path": 1, "M-prob": 10, "M-superset": 1, "M-variant": 6},
     "move:topup/downtown_treb_treb_s0_0.json.gz:25": {"M-prob": 51, "M-variant": 2},
     "move:topup/downtown_treb_treb_s0_2.json.gz:26": {"M-prob": 18},
     "move:topup/downtown_treb_treb_s0_2.json.gz:28": {"M-prob": 22, "M-variant": 2},

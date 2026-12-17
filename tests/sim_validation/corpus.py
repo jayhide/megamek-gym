@@ -604,7 +604,7 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
                if u.get("id") != ju["id"] and u.get("crit_state") is not None
                and unit_name(u) in UNIT_TEMPLATES]
     # the buildings as Java's record has them, where it carries them (T-016)
-    board = board_with_buildings(obs, board)
+    board0, board = board, board_with_buildings(obs, board)
     sim = (enumerate_fn or enumerate_moves)(me, board, enemies or None)
     jm = obs["moves"]
     jv = java_variants(jm)
@@ -662,12 +662,21 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
             prob_diff.append((v, sg, jg))       # the same path, another success probability
         else:
             back_diff.append((v, sg, jg))       # the same hexes, other steps backward
+    java_only_v = [(v, jgroup[v][0][1]) for v in java_only]
+    # (a variant at an end state both sides offer is M-variant's: no tag)
+    causes = building_causes(obs, board0, board, me, enemies, sim, sv,
+                             [t for t in sim_only_v if t[0][:4] not in jend],
+                             [(v, jgroup[v][0][1], jgroup[v][0][2]) for v in java_only
+                              if v[:4] not in send], by_end)
     return {
         "n_java": len(jset), "n_sim": len(sset), "n_shared": len(jset & sset),
         "n_java_end": len(jend), "n_sim_end": len(send),
         "java_dup": len(jv) - len(jset), "sim_dup": len(sv) - len(sset),
         "sim_only": sim_only_v,
-        "java_only": [(v, jgroup[v][0][1]) for v in java_only],
+        "java_only": java_only_v,
+        # the checked cause of a move around a building ({(side, variant): tag},
+        # ``building_causes``)
+        "cause": causes,
         # the action mask: (hex, facing) reachable in any mode
         "n_java_xyf": len(jxyf), "n_sim_xyf": len(sxyf),
         "sim_only_xyf": sorted(sxyf - jxyf), "java_only_xyf": sorted(jxyf - sxyf),
@@ -676,6 +685,149 @@ def compare_moves(obs: dict, board: Board, enumerate_fn=None) -> dict:
         "start": (ju["x"], ju["y"], ju["facing"]), "mp": (me.walk_mp, me.run_mp, me.jump_mp),
         "prob_diff": prob_diff, "n_path": n_path, "path_diff": path_diff, "back_diff": back_diff,
     }
+
+
+# ---------------------------------------------------------------------------
+# Checked causes of the moves around buildings (2026-12-16-t720-building-moves)
+# ---------------------------------------------------------------------------
+# Each tag is a check on the move that predicts exactly that it differs
+# (docs/experiments/2026-12-16-t720-building-moves.md); a move no check
+# explains keeps no tag and stays in its mechanism's unverified catch-all.
+CAUSE_FLOOR = "floor rule"
+CAUSE_WEAK = "weak building in Java's search"
+CAUSE_RUBBLE = "rubble roll"
+CAUSE_ROOF_JUMP = "jump start at the group roof"
+
+
+def _step_direction(board: Board, a, b) -> int:
+    for d in range(6):
+        if tuple(board.neighbor_table[a[0]][a[1]][d]) == (b[0], b[1]):
+            return d
+    raise ValueError(f"{a} and {b} are not adjacent")
+
+
+def floor_refused(board: Board, start: tuple, path, bmask: int, final_facing: int) -> bool:
+    """A ground path of a mek starting at elevation 0 (on the street) that
+    Java's compile refuses or makes illegal: each hex step judged at the
+    elevation Java compiles it to (``inside.step``: the destination altitude
+    of a building hex is its floor while the entity's own elevation is 0 in
+    climb mode, MoveStep.java:3932-3935; up / down at most 2, :4120-4135; a
+    backward step keeps the altitude, :3976-3991; a climb onto a building of
+    more than 2 levels, ``compileIllegal``), each turn where the facing must
+    change by ``inside.turn_possible_at`` (a turn keeps the step's
+    ``isThisStepBackwards``)."""
+    from megamek_gym.sim import inside
+    x, y, f = start
+    e, bprev = 0, False
+    for i, h in enumerate(path):
+        bwd = bool(bmask >> i & 1)
+        d = _step_direction(board, (x, y), h)
+        need = (d + 3) % 6 if bwd else d
+        if need != f and not inside.turn_possible_at(board, x, y, e, 0, bprev):
+            return True
+        s = inside.step(board, x, y, e, h[0], h[1], 0, bwd, 1, ())
+        if s is None or s[3]:
+            return True
+        x, y, f, e, bprev = h[0], h[1], need, s[0], bwd
+    return final_facing != f and not inside.turn_possible_at(board, x, y, e, 0, bprev)
+
+
+def backward_onto_roof(board: Board, start: tuple, path, bmask: int) -> bool:
+    """A ground path of a mek starting at elevation 0 with a backward step
+    the floor rule keeps level (Java legal, MoveStep.java:3932-3935,
+    3976-3991) across a change of roof height, which the sim's default
+    search refuses (its cost tables put the mek on every roof)."""
+    from megamek_gym.sim import inside
+
+    def roof(a, b):
+        return board._elev[a][b] + (board._bldg_elev[a][b] if board._bldg_cf[a][b] > 0 else 0)
+    x, y = start[:2]
+    e = 0
+    for i, h in enumerate(path):
+        bwd = bool(bmask >> i & 1)
+        s = inside.step(board, x, y, e, h[0], h[1], 0, bwd, 1, ())
+        if s is None:
+            return False
+        if bwd and roof(x, y) != roof(h[0], h[1]):
+            return True
+        x, y, e = h[0], h[1], s[0]
+    return False
+
+
+def building_causes(obs: dict, board0: Board, board: Board, me, enemies, sim, sv, sim_only_v,
+                    java_only_v, by_end: dict) -> dict:
+    """``{("S" | "J", variant): tag}`` for the sim-only / Java-only moves
+    around buildings whose cause a check confirms
+    (docs/experiments/2026-12-16-t720-building-moves.md):
+
+    * ``CAUSE_RUBBLE``: a standing unit's ground path enters a hex that is
+      rubble in Java's record; Java's success probability has the rubble
+      roll (``Entity.checkRubbleMove``, Entity.java:9563-9592, read by
+      SharedUtility.java:319), the sim's none (T-009);
+    * ``CAUSE_FLOOR``: a unit at elevation 0 whose sim path Java's floor
+      rule refuses (``floor_refused``), or a Java path with a backward step
+      onto a roof (``backward_onto_roof``) (T-008);
+    * ``CAUSE_WEAK``: Java dropped the end state as a building collapse, the
+      sim's path at it crosses no building the collapse filter refuses, and
+      every path Java's own search keeps there (``inside.rl_moves``: no
+      building refused while searching, RLBotClient.java:1862-1869, the
+      collapse filter after it, :1776) crosses one: the sim's search refuses
+      weak buildings (``unit_tonnage``) and keeps a path around (T-234);
+    * ``CAUSE_ROOF_JUMP``: a jump from a roof that the jump search does not
+      reach from Java's start altitude, the entity's own elevation
+      (MovePath.java:569-582, MoveStep.java:641-645), where the sim starts
+      it at the building group's highest roof (``_bldg_roof``) (T-740).
+    """
+    out: dict = {}
+    if not board0.has_any_building:
+        return out
+    from megamek_gym.sim import movement
+    from megamek_gym.sim.elevation import unit_elevation
+    own = unit_elevation(me, board)
+    start = (me.x, me.y, me.facing)
+    smove = dict(zip(sv, sim))
+    rubble = {(x, y) for x, y, _lv in (obs.get("bld") or {}).get("r", ())}
+    others: dict = {}
+    for e in enemies:
+        if not e.destroyed and e.deployed:
+            others[(e.x, e.y)] = others.get((e.x, e.y), 0) + e.template.tonnage
+    java_ends = None
+    roof_jumps = None
+    for v, lab, path in sim_only_v:
+        if v[3]:
+            if not (board.has_building(me.x, me.y) and own == board.building_elev(me.x, me.y)):
+                continue
+            if roof_jumps is None:
+                enemy_xy = (enemies[0].x, enemies[0].y) if len(enemies) == 1 else None
+                roof_jumps = {sim_variant(m) for m in movement._enumerate_jump_moves(
+                    me, board, enemy_xy=enemy_xy, start_alt=board._elev[me.x][me.y] + own)}
+            if v not in roof_jumps:
+                out[("S", v)] = CAUSE_ROOF_JUMP
+            continue
+        if _where(board0, v, path) != "building":
+            continue
+        if not me.prone and any(tuple(h) in rubble for h in path):
+            out[("S", v)] = CAUSE_RUBBLE
+        elif own == 0 and floor_refused(board, start, path, smove[v].get("backward_mask", 0), v[2]):
+            out[("S", v)] = CAUSE_FLOOR
+        elif own == 0 and "building_collapse" in by_end.get(v[:4], ()):
+            if movement._rl_will_building_collapse(smove[v], me, board, others):
+                continue
+            if java_ends is None:
+                from megamek_gym.sim import inside
+                java_ends = {}
+                for m in inside.rl_moves(me, board, enemies):
+                    java_ends.setdefault((m["dest_x"], m["dest_y"], m["facing"]), []).append(
+                        movement._rl_will_building_collapse(m, me, board, others))
+            kept = java_ends.get(v[:3], [])
+            if kept and all(kept):
+                out[("S", v)] = CAUSE_WEAK
+    for v, path, bm in java_only_v:
+        if v[3] or own != 0 or _where(board0, v, path) != "building":
+            continue
+        if backward_onto_roof(board, start, path, bm):
+            out[("J", v)] = CAUSE_FLOOR
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1073,10 +1225,12 @@ def move_classes(rec: dict, board: Board) -> Counter:
     posture = tags[0]
     so_xyf, jo_xyf = set(res["sim_only_xyf"]), set(res["java_only_xyf"])
     so_end, jo_end = set(res["sim_only_end"]), set(res["java_only_end"])
+    cause = res.get("cause", {})
     for v, lab, path in res["sim_only"]:
         level = "mask" if v[:3] in so_xyf else ("mode" if v[:4] in so_end else "variant")
+        tag = f" [{cause[('S', v)]}]" if ("S", v) in cause else ""
         if special == "on-roof" and v[3]:
-            cls = "state on-roof, jump"        # jumps off a roof: their own mechanism
+            cls = "state on-roof, jump" + tag  # jumps off a roof: their own mechanism
         elif special:
             cls = f"state {special}"
         elif level == "variant":
@@ -1085,7 +1239,7 @@ def move_classes(rec: dict, board: Board) -> Counter:
             where = _where(board, v, path)
             start = start_terrain if start_terrain not in _DRY else "dry"
             verdict = lab.replace("variant ", "").replace("end state ", "")
-            cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}; Java: {verdict}"
+            cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}; Java: {verdict}" + tag
         out[("sim-only", level, cls)] += 1
     for v, path in res["java_only"]:
         level = "mask" if v[:3] in jo_xyf else ("mode" if v[:4] in jo_end else "variant")
@@ -1101,6 +1255,8 @@ def move_classes(rec: dict, board: Board) -> Counter:
             where = _where(board, v, path)
             start = start_terrain if start_terrain not in _DRY else "dry"
             cls = f"{posture} on {start}, {_mode(v, res['mp'])} via/to {where}"
+            if ("J", v) in cause:
+                cls += f" [{cause[('J', v)]}]"
         out[("java-only", level, cls)] += 1
     paved = any(map(any, board._paved))
     for v, sg, jg in list(res["prob_diff"]) + list(res["path_diff"]):
@@ -1347,6 +1503,9 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
     ("M-deck", "unit on a bridge deck: steps off the deck into water, the path a move carries "
                "(own mass in Java's collapse filter: ported 2026-11-29)",
      (("move |", "state on-deck"),)),
+    ("M-roof-jump-alt", "jump off a roof: the sim starts it at the building group's highest roof, "
+                        "Java at the entity's own elevation (MovePath.java:569-582; T-740)",
+     (("move |", "state on-roof, jump [jump start at the group roof]"),)),
     ("M-roof-jump", "jumps off a roof that Java rules out or does not enumerate",
      (("move |", "state on-roof, jump"),)),
     ("M-roof", "unit on a roof: the path a move carries decides Java's collapse filter "
@@ -1368,7 +1527,16 @@ MECHANISMS: list[tuple[str, str, tuple]] = [
      (("move | sim-only", " jump via/to"),)),
     ("M-bridge-entry", "bridge hex entered from a side without a bridge exit",
      (("move | sim-only", "via/to bridge"),)),
-    ("M-building", "building hexes entered from outside (Downtown)",
+    ("M-building-rubble", "path through a hex that is rubble in Java: Java's success probability "
+                          "has the rubble roll (Entity.java:9563-9592; T-009)",
+     (("move |", "via/to building", "[rubble roll]"),)),
+    ("M-building-floor", "unit on the street: Java's floor rule for a building hex "
+                         "(MoveStep.java:3932-3935, 3976-3991, 4120-4135; T-008)",
+     (("move |", "via/to building", "[floor rule]"),)),
+    ("M-building-weak", "Java's search keeps a path through a weak building that its collapse "
+                        "filter drops; the sim's search goes around (RLBotClient.java:1776, 1862-1869; T-234)",
+     (("move |", "via/to building", "[weak building in Java's search]"),)),
+    ("M-building", "building hexes entered from outside (Downtown), cause unchecked",
      (("move |", "via/to building"),)),
     ("M-enemy-hex", "jump onto the enemy's hex (enemy at the bottom of depth-2 water)",
      (("move | java-only", "jump via/to water2+"),)),
