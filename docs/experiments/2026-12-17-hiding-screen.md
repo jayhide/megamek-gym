@@ -242,6 +242,8 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
 
 ## Results
 
+- *Carried from [D-028](2026-12-16-known-reply-new-princess.md) (not this screen's runs):* Hunchback Desert 3M, new Princess, this entry's reading (`loss_anatomy.py run --arm base`, env seeds 1–1,000, `standoff_score.py`) at `f75a1c2`: s reach 4.1 / 3.7 %, kzero 6.5 / 9.0 % (seeds 9401 / 9402); W − L +41.6 / +41.4, +48.4 / +44.2.
+
 ## Conclusion
 
 ## Next steps

@@ -16,6 +16,7 @@ Blocked on a choice, not on work. The short list of everything waiting on the us
 - **T-147** Expected-melee term for the RL unit under reward_mode: expected: Reward charges Princess's expected kicks, not the RL unit's (0.08-0.49 per episode, 0.7-1.4x charged term). *Next:* User picks: symmetric term, actual reward for melee arms, or leave. [2026-12-04](experiments/2026-12-04-melee-baseline-arms.md) [B-381](experiments/BACKLOG-archive.md#b-381)
 - **T-148** Recipe-wide 6M budget decision: fold in Desert cells: b6m adds Preta Desert +18.5 and UrbanMech Desert +4.6 W-L to the 6M evidence. *Next:* Fold into budget-6M per-cell table when the user decides; minutes. [2026-12-06](experiments/2026-12-06-desert-standoff-scope.md) [2026-12-04](experiments/2026-12-04-budget-6m.md) [B-413](experiments/BACKLOG-archive.md#b-413)
 - **T-149** Action space: sprint unselectable where walk / run reaches same (hex, facing): 40-61 % of sprint end states hidden on Woodland; no per-destination sprint channel either. *Next:* User picks: mode dimension, sprint plane + choice, or keep. [B-423](experiments/BACKLOG-archive.md#b-423)
+- **T-260** Known reply (`known_reply_channels` + `known_reply_fill: zero`) as the retrain's reply block, "if D-028 agrees": D-028 fired holds-smaller (never below reach on 4 new-Princess cells, none gains): mean +2.5 win points (+1.1 to +4.0), Δ(W − L) +3.5 to +7.2, at 1.19-1.45x a reach run's box time (mean 1.31x). *Next:* User decides on that size and cost. [entry](experiments/2026-12-16-known-reply-new-princess.md)
 
 ## Now
 
