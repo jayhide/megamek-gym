@@ -407,16 +407,16 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
         "successProbability": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
         "fallMod": (PIN(4, "T-521", "T-570"), PIN(3, "T-570")),
         "damageExpectedPath": (PIN(2, "T-453", "T-570"), PIN(2, "T-570")),
-        "myAttackFiring": (PIN(1, "T-453"), PIN(13, "T-451")),
+        "myAttackFiring": (PIN(1, "T-453"), PIN(12, "T-451")),
         "myAttackPhysical": (PIN(13, "T-670"), MATCHES),
         "rlEnemyFire": (PIN(1, "T-453"), PIN(9, "T-451")),
         "rlEnemyPhys": (PIN(3, "T-541"), PIN(16, "T-451")),
         "damageExpectedTotal": (PIN(5, "T-453", "T-541", "T-570"), PIN(18, "T-451", "T-570")),
-        "braveryMod": (PIN(13, "T-453", "T-521", "T-541", "T-570", "T-670"), PIN(21, "T-451", "T-570")),
+        "braveryMod": (PIN(13, "T-453", "T-521", "T-541", "T-570", "T-670"), PIN(20, "T-451", "T-570")),
         "aggressionMod": (MATCHES, PIN(1, "T-480")),
         "combatPosture": (MATCHES, PIN(1, "T-480")),
         "positionQuality": (MATCHES, PIN(11, "T-451")),
-        "utility": (PIN(13, *_D_ALL), PIN(23, *_D_ALL)),
+        "utility": (PIN(13, *_D_ALL), PIN(22, *_D_ALL)),
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
@@ -457,8 +457,11 @@ RANKED_SET: dict[str, Counter] = {
     # took "same" from 453 to 666 (T-570: Locust s8 r35 "sim extra"); T-520's
     # seating compares one more decision; her backward pass's roof turns and
     # her jumps onto weak roofs (T-640 / T-641) took it to 697; her collapse
-    # rule counting her once (T-338) to 711, every "Java extra" gone
-    "downtown": Counter({"same": 711, "both": 6, "sim extra": 6}),
+    # rule counting her once (T-338) to 711, every "Java extra" gone; her
+    # jumps off a roof from her own elevation to 716 (Jenner s8 r9, UrbanMech
+    # s5 r14-15, s6 r15 / r27: sim-only jumps; one unmoved T-451 decision's
+    # terms with them, 2026-12-17-t760-step-search-readers)
+    "downtown": Counter({"same": 716, "both": 6, "sim extra": 1}),
     "sprint": Counter({"same": 548, "both": 3}),
 }
 

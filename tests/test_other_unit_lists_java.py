@@ -218,3 +218,61 @@ def test_the_default_search_fails():
             sum(s for _j, s in probes.values())) == (306, 4066, 6365)
     ends = {w: end_differences(w, False) for w in ("slice", "building")}
     assert {w: len(d) for w, d in ends.items()} == {"slice": 72, "building": 2}
+
+
+# ---------------------------------------------------------------------------
+# Princess's jumps off a roof (T-764)
+# ---------------------------------------------------------------------------
+# Java's jump search counts the altitude from the entity's elevation
+# (MoveStep.java:3524-3541); the sim's from the building group's highest roof
+# gave her jumps from a lower roof of the group that Java's search refuses.
+# On the rank-term Downtown fixture (``tests/test_princess_rank_terms_terrain.py``,
+# megamek 3954a1b63b) every replayed decision of a unit with jump jets is
+# compared: her ranked jumps against Java's ranked set.
+
+_JUMP = 1 << 26
+
+
+def her_jump_differences() -> dict:
+    """{decision: (Java-only jumps, sim-only jumps)} over the replayed
+    Downtown rank-term decisions of a jumper whose ranked jumps differ, and
+    the number compared."""
+    import tests.test_princess_rank_terms_terrain as T
+    from megamek_gym.sim.princess_physical import princess_view
+    ps = T.ps
+    out, n = {}, 0
+    for d in T._fixture("downtown")[1]:
+        if d["opp"]["mp_jump"] <= 0 or d.get("ranked_all") is None:
+            continue
+        why, rep = T._replay(d)
+        if why:
+            continue
+        opp, _rl, _b, _g, _cands, ranked = rep
+        obs = princess_view(opp)
+        n += 1
+        sim = {v for v in (ps.sim_path_key(m, opp, obs) for m in ranked) if v & _JUMP}
+        java = {v for v in d["ranked_all"] if v & _JUMP}
+        if sim != java:
+            out[T._ident(d)] = (len(java - sim), len(sim - java))
+    return out, n
+
+
+def test_her_jumps_are_javas():
+    diff, n = her_jump_differences()
+    assert n == 213
+    assert not diff, diff
+
+
+def test_her_jumps_from_the_group_roof_fail(monkeypatch):
+    """The seeded error: her jumps from the building group's highest roof (the
+    rule before T-764). Measured 2026-12-17: five decisions, every difference
+    a sim-only jump, three of them from a roof lower than its group's."""
+    from megamek_gym.sim import princess_paths
+    monkeypatch.setattr(princess_paths, "_own_elevation_jumps", False)
+    diff, n = her_jump_differences()
+    assert n == 213
+    assert diff == {("Downtown", "Jenner", 8, 9, 0): (0, 30),
+                    ("Downtown", "UrbanMech", 5, 14, 0): (0, 12),
+                    ("Downtown", "UrbanMech", 5, 15, 0): (0, 18),
+                    ("Downtown", "UrbanMech", 6, 15, 0): (0, 12),
+                    ("Downtown", "UrbanMech", 6, 27, 0): (0, 12)}
