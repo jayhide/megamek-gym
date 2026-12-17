@@ -16,19 +16,19 @@ Last updated: 2026-12-16.
 
 ## Programme (user, 2026-12-15)
 
-- All effort on upstream MegaMek until the sim matches the new Java (megamek `main` = `6463b6e96d`: upstream `1ead294a6b` + bridge; nothing pushed). Done: cut-over, rules ports, Princess port batch ([integration](experiments/2026-12-16-upstream-port-integration.md)), stored sets P1, P2, P4. Left, in order: bridge port, passive starts (T-400), corpora / skid / water sets and the last old-rule switches (T-208 / T-350), parity reference and accepted table (T-581), then one retrain (timing is the user's).
+- All effort on upstream MegaMek until the sim matches the new Java (megamek `main` = `6463b6e96d`: upstream `1ead294a6b` + bridge; nothing pushed). Done: cut-over, rules ports, Princess port batch ([integration](experiments/2026-12-16-upstream-port-integration.md)), stored sets P1, P2, P4, bridge port. Left, in order: passive starts (T-400), corpora / skid / water sets and the last old-rule switches (T-208 / T-350), parity reference and accepted table (T-581), then one retrain (timing is the user's).
 - Agents: at most one Fable agent at a time, or up to three when all are Opus; complex work is split into Opus-sized pieces with the validating tests written first (user, 2026-12-15).
 
 ## State of master
 
-- `integ-1216d` merged 2026-12-16 (P4 sets; T-213, T-660, T-661): unit suite 4,377 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581).
-- Checkpoints trained before `66c6f3b` face a different Princess. The box runs `f75a1c2`, without the P4 rules; deploy between queues only.
+- `integ-1217a` merged 2026-12-16 (bridge runs T-601, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells (T-581).
+- Checkpoints trained before `66c6f3b` face a different Princess. The box runs `f75a1c2`, without the P4 rules and the bridge port; deploy between queues only.
 
 ## In flight and held branches
 
-- `port-t601-bridges` (`988e93e`): Princess's bridge-run rule and collapse mass; under independent review. Conflicts with master's game hashes: re-record on the merged tree.
-- `recollect-p6`: passive starts, measured on the old sim (`03e9d60`; uncommitted test changes saved in `runs/analysis/p6/wip_switch_removal.patch`). After the bridge port: re-measure Downtown (~1 h, 8 workers), then list every start Java parks from, no margin (user, 2026-12-16).
-- `recollect-parity`: new-Java games for the parity reference, being planned and started.
+- `recollect-p6`: passive starts. Downtown being re-measured on the merged sim, then every start Java's Princess parks from is listed, no margin (user, 2026-12-16); borderline starts get more Java games first.
+- `recollect-p3`: corpora, breach, building, skid, water and physical sets from the new Java; in progress, needs a review if sim code changes.
+- `recollect-parity`: 13,200 new-Java games for the parity reference, running since 2026-12-16 15:10 PST, about 7 h left at 16:50 (`runs/outcome_parity/javaref-6463b6e96d/progress.log`; resume with its `start.sh`). Then T-581.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
 ## Waiting on the user
