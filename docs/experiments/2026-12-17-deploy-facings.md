@@ -2,7 +2,7 @@
 
 > **Bottom line** — *Deployment as Java: initiative roll, centre and enemy facings (T-880)* · kind `sim-port` · verdict `ported`
 > **Q:** The sim turned each unit to the other at the start; Java's harness does not. What does Java do, and does following it move games?
-> **A:** Ported: a deployment initiative roll, RL unit to the board centre, Princess to it if it deployed first, else centre; exact on all 1,424 stored Java starts. 57 % of env starts change; Hunchback Downtown LOSS 65.8 -> 55.1, Java 52-53.
+> **A:** Ported: a deployment roll, RL unit to the board centre, Princess to it if it deployed first, else centre; exact on 1,424 stored starts. 57 % of env starts change; Hunchback Downtown LOSS 65.8 -> 55.1 (Java 52-53).
 
 Date: 2026-12-17 · Status: concluded
 Git: megamek-gym branch `t880-deploy-facings` (from master `ea38cbc`, T-012 merged), megamek `6463b6e96d` (read only, no JVM)
