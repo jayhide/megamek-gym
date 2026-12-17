@@ -29,6 +29,7 @@ Test gaps first (user, 2026-12-16), in this order.
 - **T-073** To-hit heat 14, 16+ and moves of 14+ hexes have no Java case: heat / movement modifiers now exact on 5,461 stored Java descriptions; +3 at 17, +4 at 24 only in the rules table. *Next:* Store firing reports at heat 17-25 (fire-plan heat injection), ~1 h Java. [2026-12-16](experiments/2026-12-16-test-gaps-1.md)
 - **T-084** Outcome parity: remaining boards and Preta vs Hunchback cells: Reference covers Woodland, BattleForce 2, Downtown mirrors only. *Next:* Collect Desert Mountain 2 (scoreboard board) Java cells into parity_sources.json, ~2 h Java per board. [2026-11-25](experiments/2026-11-25-outcome-parity.md) [B-125](experiments/BACKLOG-archive.md#b-125)
 - **T-083** Outcome parity: checkpoint arm, full measurement: six open-board cells, staged 400 / 1,000 / 1,700 Java games a cell with sequential looks, 8,000 sim games a cell. *Next:* collection running (`runs/outcome_parity/checkpoint-parity-full-1217/`), close-out per the entry's "Close-out". [pilot](experiments/2026-12-17-checkpoint-parity.md), [entry](experiments/2026-12-17-checkpoint-parity-full.md)
+- **T-886** `policy_inputs.export_java_obs` writes a weapon critted in its unit's own move this round (a fall's crit) as not destroyed, so the rebuilt fire plan (known-reply `dmg_to_rl`) differs from the live env's: Treb Desert sim episode 28, decision 15 (9 cells, same action). *Next:* check Java's record for such a weapon, fix the exporter or the rebuild; S. [entry](experiments/2026-12-17-checkpoint-parity-full.md)
 
 ## Next
 

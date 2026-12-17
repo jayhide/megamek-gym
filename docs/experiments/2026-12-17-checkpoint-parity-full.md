@@ -97,15 +97,68 @@ at 4 JVMs, look 1 after ~2,400 games (~2.5 h). Early gap stops shorten it.
 
 ## Collection
 
-<!-- filled when launched -->
+Root `runs/outcome_parity/checkpoint-parity-full-1217/` (`$R` below): `plan.json` (cells, checkpoints, stages,
+boundaries), `lanes` (JVMs at once, read before every batch, at most 4), one directory per cell in
+`checkpoint_parity.py`'s layout (`java.jsonl`, `sim.jsonl`, `java_games/<k>.json.gz` with every Java
+observation and per-decision check, `failed_<k>_<attempt>.json.gz`, `meta.json`), `looks.json` (written by the
+driver at each look), `progress.log` (Java: games per cell, rate over the last hour, JVMs, ETA to the last stage,
+every 5 min; looks), `sim1.out` .. `sim3.out`, `java_driver.out`, `start.sh`.
+
+- **Pinned code**: `$R/code-6fbd97d/` = `git archive 6fbd97d` (this branch's commit with the rule and the driver;
+  sim tree = master `e51e6d7`), read only, with `PINNED_COMMIT` and the compiled pathfinder copied from the main
+  checkout (fingerprint `01c7b9d41b523feb`, `pathfind_status` "built from these sources"). The processes run
+  with that directory as cwd: the checkpoints' configs name `megamek_dir: ../megamek`, which the env reads the
+  `.board` files through, so `$R/megamek` is a symlink to the megamek checkout. (A first start ran from `$R`:
+  the Desert cells failed on the board and the Preta sim arm loaded the embedded Woodland for 111 games; those
+  records are kept in `$R/discarded/`, not counted.)
+- **megamek** `6463b6e96d` (the symlink's checkout, `--megamek-dir $R/megamek`); auto-wake off (above).
+- **Jobs** (workstation): `t083-full-java` (cap 6 G: driver ~0.6 G, up to 4 JVMs at `-Xmx512m`),
+  `t083-full-sim1` (treb, locust), `-sim2` (hbk, jenner), `-sim3` (preta, urbie), 1 G each (0.56 G measured).
+  Sim arm ≈ 5 games/s a process: all six cells in well under an hour.
+
+```bash
+R=/home/jhyde/projects/megamek-gym/runs/outcome_parity/checkpoint-parity-full-1217
+$R/start.sh status                       # counts, exact share, z per cell, pooled, last progress lines
+tail $R/progress.log                     # rate, ETA, looks
+echo 4 > $R/lanes                        # JVMs at once from the next batch (2 at the start)
+cd ~/projects/megamek-gym && poetry run python ws.py stop t083-full-java    # stop (games in flight are replayed)
+$R/start.sh java                         # resume the Java arm (stored games skipped, looks kept)
+$R/start.sh sim                          # resume the sim arm (only if a sim*.out did not end in "done")
+```
 
 ## Results
+
+**First games (exactness check at launch, 07:59):** Java Trebuchet 59 games, 100 % of policy moves `exact`
+(0 `end_state`, 0 `fallback`, no mask / odds / MP difference on a chosen decision); 3 `end_state_differs` on
+keys not chosen (T-881), 3 continued turns, 1 `no_enemy` turn (sent `exact`). Sim arm: 1 decision of ~4,600
+(~1,300 games) with `input_differs` (Trebuchet episode 28, decision 15, round 16: the opponent fell in its own
+move and a crit destroyed its right-torso SRM 6; the exporter writes that weapon as not destroyed, so the
+rebuilt known-reply `dmg_to_rl` plane differs in 9 cells; the greedy action is the same from both inputs).
+By 08:05 three such decisions (Trebuchet episodes 28 and 1,460, Hunchback 1,657),
+all of this class (the opponent has a weapon in `weapons_hit_this_phase`), each with the same greedy action from
+the live and the rebuilt input. A round-trip gap of the input check, not of the sim: T-886. To classify one at
+close-out (the main checkout's interpreter, cwd `$R/code-6fbd97d`):
+`MEGAMEK_WS=off PYTHONPATH=. python $R/diffcheck.py <checkpoint> <episode> ...` prints each differing
+decision, its segments, whether the action is the same, and the units' weapons hit this phase. The sim arm decides from the rebuilt input (as the
+Java arm does), so the comparison stays symmetric; the close-out counts every such decision.
 
 <!-- close-out -->
 
 ## Close-out
 
-<!-- commands, filled when launched -->
+When `progress.log` ends with `java driver finished` (or the collection is stopped by decision):
+
+1. `$R/start.sh status` and `looks.json`: apply the decision rule above per look as logged (the driver already
+   stopped gap / void cells; check each `stopped` reason). Per cell
+   `PYTHONPATH=$R/code-6fbd97d python $R/code-6fbd97d/tools/validation/checkpoint_parity.py report $R/<cell>`
+   gives the full table (win / loss / draw / rounds / damage, same-start agreement, decision counts, s per game).
+2. Exactness: every policy move not `exact` (`move_end_state`, `move_fallback`), `mask_differs`,
+   `success_prob_differs`, `mp_differs`, `no_enemy*`, `continued`: find the games in `java_games/<k>.json.gz`
+   (`decisions[].status`, `check`) and name a cause each; a new class is a `T-` line. Sim arm `input_differs` must
+   be 0. `failed_*` attempts: list them with their `error`.
+3. Fill Results (per-cell table: Java n, Java / sim win, diff ± SE, z, look reached, verdict; loss, rounds,
+   pooled), Conclusion (the rule's branch per cell and for the retrain), the Bottom line, `SUMMARY.md` claim on
+   sim-to-Java transfer; delete T-083 from `docs/TODO.md`; `experiment_index.py build`; tracking-doc tests.
 
 ## Next steps
 
