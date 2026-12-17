@@ -38,7 +38,7 @@ Always use `poetry run python` instead of bare `python`.
 
 All tests are unified under pytest with markers. **Run after any non-trivial code change.**
 
-**Lint and secret scan (since 2026-12-14):** `poetry run ruff check .` — lint only, bug-finding rules (`[tool.ruff]` in `pyproject.toml`: pyflakes, syntax errors, bugbear, pylint errors; no formatter, since a reformat would churn every branch and the pathfinder's source fingerprint). Keep it clean; an edit to `movement.py` / `board.py`, even an import, needs `tools/build_pathfind.py` again. `gitleaks git .` (~2 s, every commit; `.gitleaks.toml`: the default rules plus public IPv4 addresses and provider host names, the box-details rule) before pushing. Both run in the CI workflow's `lint` job; there is no pre-commit hook.
+**Lint and secret scan (since 2026-12-14):** `poetry run ruff check .` — lint only, bug-finding rules (`[tool.ruff]` in `pyproject.toml`: pyflakes, syntax errors, bugbear, pylint errors; no formatter, since a reformat would churn every branch and the pathfinder's source fingerprint). Keep it clean; an edit to `movement.py` / `board.py` / `inside.py`, even an import, needs `tools/build_pathfind.py` again. `gitleaks git .` (~2 s, every commit; `.gitleaks.toml`: the default rules plus public IPv4 addresses and provider host names, the box-details rule) before pushing. Both run in the CI workflow's `lint` job; there is no pre-commit hook.
 
 **Java edits need a manual recompile** (`cd ../megamek && ./gradlew :megamek:compileJava -q`): the launcher runs cached classes directly and never compiles. **Java 21 is required** to build and run (`java` on PATH must be 21). See `docs/java-bridge.md`.
 

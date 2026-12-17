@@ -43,9 +43,18 @@ two paths with different elevations compete for one node, as there), in Java's
 own queue order (``java.util.PriorityQueue`` on (MP, -hexes), as
 ``_facing_bfs_deque`` with ``java_search``). Nothing here runs unless a unit is
 inside a building (``elevation.in_building``).
+
+``search`` and ``best_paths`` / ``sprint_paths`` have compiled twins in
+``_pathfind.c`` (``step_search``, ``choose_paths``; T-772), used when the
+compiled pathfinder is loaded (``movement._pathfind``, the same fingerprint,
+this file included) and nothing they mirror was replaced; the board side of a
+step (``_hex_step`` -> ``step``) stays Python, read by both. The Python bodies
+below are the reference and the fallback: a change goes into both
+(``tests/test_step_search_compiled.py``, ``tests/test_step_search_exhaustive.py``).
 """
 from __future__ import annotations
 
+import functools
 import itertools
 from heapq import heappush as push
 
@@ -251,6 +260,17 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
         water_psr_modifier,
     )
     occupants = occupants or {}
+    # the board side of each hex step, without the enemy meks (kept across
+    # searches on the same board state, ``_step_memo``); a step into a hex
+    # with one is worked out here (``Compute.isEnemyIn`` only refuses)
+    shared = _step_memo(board, own, backward, mover_height)
+    # the compiled form (``_pathfind.c`` ``step_search``, T-772), the same
+    # search with the same ``_hex_step``; the body below otherwise
+    compiled = _compiled_search(board, shared, sx, sy, sf, own, run_mp, piloting,
+                                water_piloting, backward, prone_stand_cost, mover_height,
+                                from_get_up, occupants)
+    if compiled is not None:
+        return compiled
     height = board.height
     nb_table = board.neighbor_table
     # the pass's MP limit (Java's maxMP): a backward step prohibits running
@@ -259,29 +279,13 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
     eff_run_mp = run_mp
     has_just_stood = prone_stand_cost > 0
     initial_step = S_FWD if has_just_stood else _STEP_NONE
-    # the board side of each hex step, without the enemy meks (kept across
-    # searches on the same board state, ``_step_memo``); a step into a hex
-    # with one is worked out here (``Compute.isEnemyIn`` only refuses)
-    shared = _step_memo(board, own, backward, mover_height)
     memo: dict = {}
 
     def board_step(cx, cy, cf, elev):
-        key = (cx, cy, cf, elev)
-        out = shared.get(key, shared)
+        out = shared.get((cx, cy, cf, elev), shared)
         if out is shared:
-            step_backward = False
-            move_dir = cf
-            if backward:
-                rear = (cf + 3) % 6
-                step_backward = nb_table[cx][cy][rear][0] >= 0
-                move_dir = rear if step_backward else cf
-            nx, ny = nb_table[cx][cy][move_dir]
-            out = None
-            if nx >= 0:
-                s = step(board, cx, cy, elev, nx, ny, own, step_backward, mover_height, ())
-                if s is not None:
-                    out = (nx, ny, step_backward) + s
-            shared[key] = out
+            out = _hex_step(board, nb_table, own, backward, mover_height, shared,
+                            cx, cy, cf, elev)
         if out is not None and occupants:
             occ = occupants.get((out[0], out[1]))
             if occ:
@@ -290,7 +294,7 @@ def search(board: Board, sx: int, sy: int, sf: int, own: int, walk_mp: int, run_
                     if ne <= o_low + o_h and ne + mover_height >= o_low:
                         out = None                  # Compute.isEnemyIn
                         break
-        memo[key] = out
+        memo[(cx, cy, cf, elev)] = out
         return out
 
     # ``turn_possible_at`` inlined: with the entity's own elevation 0 a turn
@@ -472,6 +476,94 @@ def _step_memo(board: Board, own: int, backward: bool, mover_height: int) -> dic
     return memo
 
 
+def _hex_step(board: Board, nb_table, own: int, backward: bool, mover_height: int,
+              shared: dict, cx: int, cy: int, cf: int, elev: int):
+    """The board side of ``search``'s hex step from (cx, cy) at facing *cf* and
+    elevation *elev*, without the enemy meks, stored in *shared* (the
+    ``_step_memo``): ``(nx, ny, backward step) + step(...)``, or None. The
+    backward pass steps backwards where the hex behind is on the board, else
+    forwards (``NextStepsAdjacencyMap``). Both forms of ``search`` read it."""
+    step_backward = False
+    move_dir = cf
+    if backward:
+        rear = (cf + 3) % 6
+        step_backward = nb_table[cx][cy][rear][0] >= 0
+        move_dir = rear if step_backward else cf
+    nx, ny = nb_table[cx][cy][move_dir]
+    out = None
+    if nx >= 0:
+        s = step(board, cx, cy, elev, nx, ny, own, step_backward, mover_height, ())
+        if s is not None:
+            out = (nx, ny, step_backward) + s
+    shared[(cx, cy, cf, elev)] = out
+    return out
+
+
+#: What ``_pathfind.c``'s ``step_search`` mirrors, as defined here: replaced at
+#: run time (a seeded-error control), the Python body runs. The board side of
+#: a step (``_hex_step`` -> ``step``, ``step_cost``, ``calc_elevation``) and
+#: the rule switches are read by both forms and need no entry.
+_MIRRORED = (("turn_possible_at", turn_possible_at),
+             ("building_roll_target", building_roll_target),
+             ("distance_roll_mod", distance_roll_mod),
+             ("_hex_step", _hex_step))
+_TYPE_ROLL_MOD = dict(TYPE_ROLL_MOD)
+
+
+def _mirrors_replaced() -> bool:
+    """True when something ``step_search`` mirrors was replaced at run time:
+    a function above, ``TYPE_ROLL_MOD``'s values, or what it mirrors of
+    ``movement`` (its step constants, ``water_psr_modifier``)."""
+    g = globals()
+    if any(g[name] is not fn for name, fn in _MIRRORED) or TYPE_ROLL_MOD != _TYPE_ROLL_MOD:
+        return True
+    from megamek_gym.sim import movement as mv
+    return (mv.water_psr_modifier is not dict(mv._MIRRORED)["water_psr_modifier"]
+            or tuple(getattr(mv, n) for n in mv._MIRRORED_CONSTS) != mv._MIRRORED_CONST_VALUES)
+
+
+def _int_in(v, lo, hi) -> bool:
+    return type(v) is int and lo <= v <= hi
+
+
+def _compiled_search(board: Board, shared: dict, sx, sy, sf, own, run_mp, piloting,
+                     water_piloting, backward, prone_stand_cost, mover_height, from_get_up,
+                     occupants: dict):
+    """``search`` by ``_pathfind.c``'s ``step_search`` (the compiled
+    pathfinder, ``movement._pathfind``), or None when it is not loaded, a
+    mirrored rule was replaced (``_mirrors_replaced``), an argument is not one
+    it takes (exact ints in range, the start on the board), or it declines:
+    the caller then runs the Python body."""
+    from megamek_gym.sim import movement as mv
+    fn = getattr(mv._pathfind, "step_search", None)
+    if fn is None or _mirrors_replaced():
+        return None
+    width, height = board.width, board.height
+    lim = 1 << 20
+    if not (_int_in(width, 1, lim) and _int_in(height, 1, lim) and width * height <= lim
+            and _int_in(sx, 0, width - 1) and _int_in(sy, 0, height - 1)
+            and _int_in(sf, 0, 5) and _int_in(own, -lim, lim) and _int_in(run_mp, -lim, lim)
+            and _int_in(prone_stand_cost, 0, lim) and _int_in(mover_height, -lim, lim)
+            and _int_in(_MAX_CHANGE, 0, lim) and _int_in(piloting, -(1 << 40), 1 << 40)
+            and _int_in(water_piloting, -(1 << 40), 1 << 40) and type(occupants) is dict):
+        return None
+    probs = mv._PSR_PROBS
+    if type(probs) is not dict:
+        return None
+    wpm = mv.water_psr_modifier
+    wm = [probs.get(water_piloting + wpm(d), 0.0) for d in range(4)]
+    bwd_p = probs.get(piloting, 0.0)
+    if any(type(v) is not float for v in wm) or type(bwd_p) is not float:
+        return None
+    turn_floor = own == 0 and bool(_turn_floor_check)
+    hex_step = functools.partial(_hex_step, board, board.neighbor_table, own, backward,
+                                 mover_height, shared)
+    return fn(shared, hex_step, occupants, probs, board._bldg_cf, board._bridge_cf,
+              board._depth, board._bldg_type, width, height, sx, sy, sf, own, run_mp,
+              bool(backward), prone_stand_cost, mover_height, bool(from_get_up), turn_floor,
+              _MAX_CHANGE, piloting, *wm, bwd_p)
+
+
 def enemy_levels(board: Board, enemies) -> dict:
     """``{hex: [(elevation, height), ...]}`` of the enemy meks on the board, as
     ``Compute.isEnemyIn`` reads them (``getElevation()``, ``getHeight()``: 0
@@ -498,6 +590,10 @@ def best_paths(board: Board, accepted: dict, walk_mp: int, start: tuple, pilotin
     checks (``movement.skid_probability``). Values ``(MP, hexes, probability,
     path, backward mask, illegal, elevations)``. *first_cost*: the MP of the
     first step straight ahead (the run-prohibition amnesty), None prone."""
+    compiled = _compiled_choice(0, board, accepted, walk_mp, start, piloting, just_stood,
+                                first_cost)
+    if compiled is not None:
+        return compiled                         # T-772: the same choice in _pathfind.c
     from megamek_gym.sim.movement import _java_node_order
     sx, sy, sf = start
     skid = _skid_factors(board, start, piloting, just_stood)
@@ -557,6 +653,53 @@ def _skid_factors(board: Board, start: tuple, piloting: int, just_stood: bool):
     from megamek_gym.sim.movement import _SkidFactors, _board_move_sets
     return _SkidFactors(board, start[0], start[1], start[2], piloting, just_stood,
                         _board_move_sets(board)[1])
+
+
+def _choice_mirrors(mv) -> tuple:
+    """What ``_pathfind.c``'s ``choose_paths`` mirrors of ``movement`` and of
+    ``Board``, as they are now (``_CHOICE_MIRRORS``: as defined)."""
+    return (mv._SkidFactors, mv._SkidFactors.__call__, mv.skid_probability, mv.skid_checks,
+            mv.java_step_distances, mv.skid_modifier, mv.terrain_psr_modifier,
+            mv._java_node_order, mv._java_hash_coords_facing, mv._java_hashmap_capacity,
+            mv._java_hashmap_tree_order, mv._board_move_sets, Board.has_pavement,
+            _skid_factors)
+
+
+
+
+def _compiled_choice(mode: int, board: Board, accepted: dict, limit, start, piloting,
+                     just_stood, first_cost):
+    """``best_paths`` (*mode* 0, *limit* the walk MP) or ``sprint_paths``
+    (*mode* 1, *limit* the run MP) by ``_pathfind.c``'s ``choose_paths``, or
+    None when the compiled pathfinder is not loaded, something it mirrors was
+    replaced at run time (``_choice_mirrors``; ``has_pavement`` of the board's
+    class or instance), an argument is not one it takes, or it declines: the
+    caller then runs the Python body."""
+    from megamek_gym.sim import movement as mv
+    fn = getattr(mv._pathfind, "choose_paths", None)
+    if fn is None:
+        return None
+    if (any(a is not b for a, b in zip(_choice_mirrors(mv), _CHOICE_MIRRORS))
+            or type(board).has_pavement is not Board.has_pavement
+            or "has_pavement" in getattr(board, "__dict__", ())):
+        return None
+    width, height = board.width, board.height
+    lim = 1 << 20
+    if not (type(start) is tuple and len(start) == 3):
+        return None
+    sx, sy, sf = start
+    if not (_int_in(width, 1, lim) and _int_in(height, 1, lim) and width * height <= lim
+            and _int_in(sx, 0, width - 1) and _int_in(sy, 0, height - 1) and _int_in(sf, 0, 5)
+            and _int_in(limit, -lim, lim) and _int_in(piloting, -(1 << 40), 1 << 40)
+            and type(accepted) is dict and type(mv._PSR_PROBS) is dict):
+        return None
+    has_skid = bool(board.has_any_pavement)
+    paved = mv._board_move_sets(board)[1] if has_skid else None
+    if has_skid and type(paved) is not frozenset:
+        return None
+    return fn(accepted, mode, width, height, limit, sx, sy, sf, first_cost, has_skid,
+              board.neighbor_table, paved, board._paved, board._bridge_cf, piloting,
+              bool(just_stood), mv._PSR_PROBS)
 
 
 def _move(x, y, f, mp, data, bfs_pass) -> dict:
@@ -650,6 +793,10 @@ def sprint_paths(board: Board, accepted: dict, run_mp: int, start: tuple, piloti
     with the most hexes, then the higher success probability (the skid
     checks of the run in it, *piloting* the sprint's), ties to the first read
     in the path map's order (``isBetterPath``). Values as ``best_paths``'."""
+    compiled = _compiled_choice(1, board, accepted, run_mp, start, piloting, just_stood,
+                                first_cost)
+    if compiled is not None:
+        return compiled                         # T-772: the same choice in _pathfind.c
     from megamek_gym.sim.movement import _java_node_order
     sx, sy, sf = start
     skid = _skid_factors(board, start, piloting, just_stood)
@@ -938,3 +1085,12 @@ def path_elevations(board: Board, sx: int, sy: int, own: int, path) -> tuple:
         out.append(pe)
         px, py = hx, hy
     return tuple(out)
+
+
+def _choice_mirrors_now() -> tuple:
+    from megamek_gym.sim import movement
+    return _choice_mirrors(movement)
+
+
+#: ``_choice_mirrors`` as defined (compared by identity on every call)
+_CHOICE_MIRRORS = _choice_mirrors_now()

@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 # _facing_bfs_deque's Python body, built by tools/build_pathfind.py as the
 # top-level module _megamek_pathfind. Optional: it is used only when it was built
 # from the sources beside this file (pathfind_source.source_fingerprint: the C
-# file, this file and board.py, whole); a build from other sources is ignored
+# file, this file, board.py and inside.py, whole); a build from other sources is ignored
 # with a warning. Without it, or with MEGAMEK_PURE_PYTHON_PATHFIND=1, the Python
 # body runs. Both give the same games (tests/test_pathfind_ext.py).
 #
@@ -95,7 +95,7 @@ def _load_pathfind():
         return None
     if getattr(mod, "SOURCE_HASH", None) != fp:
         reason = (f"{mod.__file__} was built from other sources than this tree's "
-                  f"_pathfind.c / movement.py / board.py (built in "
+                  f"_pathfind.c / movement.py / board.py / inside.py (built in "
                   f"{getattr(mod, 'BUILD_ROOT', '?') or '?'}; rebuild with "
                   "tools/build_pathfind.py)")
         PATHFIND_STATUS.update(form="python", reason=reason, module=mod.__file__)
