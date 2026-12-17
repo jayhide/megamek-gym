@@ -29,6 +29,17 @@ and greedy wins went flat or down. A split discount leaves that sum at 0.9 and a
 a long horizon: the variance it adds is at most that of the outcome itself. `dl99` also changed `draw_penalty` (0.5 to
 1.0) at the same time; the split changes one thing.
 
+## Evidence check on stored games (2026-12-16, old Princess, post hoc)
+
+Games of the [engage value](experiments/2026-12-04-desert-engage-value.md) entry whose first standoff had Princess parked (966 UrbanMech, 793 Hunchback), value from that standoff on, scripted "go and fight" minus the policy's stand; shaping at 0.9 throughout (`runs/analysis/split_discount_1216/split.py`).
+
+| | γ_o 0.9 (today) | γ_o 0.99 | what moves |
+|---|---|---|---|
+| UrbanMech, `hybrid` | −0.20 ± 0.03 | −0.06 ± 0.04 | about break-even |
+| Hunchback, `latch:2` (best) | −0.83 ± 0.08 | −0.52 ± 0.09 | fighting still pays less |
+
+Staying costs 0.38 at γ_o 0.99, against 0.94 under a 0.1 no-contact charge: the same direction, about 40 % of the push. `dl99` (a push of ~0.76, with all shaping at 0.99) halved the stands or better on these two units and left the Preta's. **Reading: plausible but weaker than the charge; expect partial at best alone.** The script's fight is worse than a trained one (the 0.1 charge solved the Hunchback below its scripted break-even), so this understates both levers. Not next unless the D-030 screen leaves hiding or a tax.
+
 ## Options
 
 | Choice | Options | Lean |
