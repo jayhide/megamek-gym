@@ -106,7 +106,17 @@ def _replay(cell, reference, n):
     return got
 
 
-#: Recorded whole on branch t880-deploy-facings, megamek_gym last changed in
+#: Spliced on branch t760-step-search-all (sim fa798ed), header left alone
+#: (it still names the whole record below): the twelve Downtown cells
+#: re-recorded for T-760 / T-764 -- the enemy reach / reply / predicted-reply
+#: lists and Princess's jumps from her own elevation -- 62 / 320 default games
+#: (hbk, jenner, jenner_sprint, preta, treb, urbie, urbie_rlphys 8 each,
+#: locust 6) and 31 / 88 long ones (hbk 7, locust, urbie, urbie_rlphys 8); one
+#: reward digest (jenner_downtown_sprint seed 1006, 31 -> 25 steps). With the
+#: readers back on the default search and ``_own_elevation_jumps`` off both
+#: references are IDENTICAL; every other cell identical
+#: (docs/experiments/2026-12-17-t760-step-search-readers.md).
+#: Before that recorded whole on branch t880-deploy-facings, megamek_gym last changed in
 #: 56c2767: Java's deployment facings and deployment initiative roll (T-880);
 #: every game moves (the extra dice); with the roll on a side stream exactly
 #: the 181 / 320 and 52 / 88 games whose start facings changed differ.

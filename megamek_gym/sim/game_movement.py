@@ -2395,9 +2395,10 @@ class MovementPhaseMixin:
         (non-Princess) opponent chooses from (``opponent_move_source =
         "legal"``), and the pool of the uniform ``opponent_move_epsilon``
         pick."""
-        # the default search on a board with buildings (step_search off): T-761
-        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint,
-                               step_search=False)
+        # Java's list for the unit (the second RLBotClient of a dual-bot game):
+        # on a board with buildings the step search, its moves played along
+        # their step elevations (tests/test_other_unit_lists_java.py)
+        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint)
 
     def _compute_opp_friends_coords(
         self, exclude: Unit | None = None,

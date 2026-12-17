@@ -382,8 +382,7 @@ def candidate_end_states(unit: Unit, board: Board,
         if unit.jump_mp > 0:
             ends += [(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"],
                       _END_JUMP if m.get("is_jump") else _END_OTHER)
-                     for m in _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy,
-                                                    occupant=occupant, collapse_margin=False)]
+                     for m in _jump_paths(unit, board, enemy_xy, occupant)]
     stand_still = (unit.x, unit.y, unit.facing, 0, _END_OTHER)
     if not ends:
         ends = [stand_still]
@@ -637,6 +636,28 @@ def _jump_node_order(board: Board, sx: int, sy: int, sf: int, reach: int,
 _JUMP_ORDER_CACHE: dict = {}
 _JUMP_ORDER_CAP = 256
 
+#: Her jumps on a board with buildings from her own elevation (Java's jump
+#: search, ``_jump_paths``). False: the search of ``movement._enumerate_jump_moves``
+#: from the hex's building-group roof, the sim's rule before 2026-12-17 (the
+#: seeded error of tests/test_other_unit_lists_java.py).
+_own_elevation_jumps = True
+
+
+def _jump_paths(unit: Unit, board: Board, enemy_xy, occupant) -> list[dict]:
+    """Her jumps from the street or a roof (one per landing hex and facing),
+    with no collapse margin (T-641). On a board with buildings Java's jump
+    search from her own elevation (``inside.jump_moves``: MoveStep.java:
+    4296-4304 at megamek 6463b6e96d counts the altitude from the entity's
+    elevation, MovePath.java:569-582 the building height too, so a jump off a
+    roof lower than its building's highest starts at her roof); elsewhere
+    ``movement._enumerate_jump_moves``, whose start is the hex's."""
+    if board.has_any_building and _own_elevation_jumps:
+        from megamek_gym.sim import inside
+        return inside.jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant,
+                                 collapse_margin=False)
+    return _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant,
+                                 collapse_margin=False)
+
 
 def java_jump_order(moves: list[dict], unit: Unit, board: Board) -> list[dict]:
     """*moves* (``movement._enumerate_jump_moves`` for *unit*: one per landing
@@ -648,9 +669,15 @@ def java_jump_order(moves: list[dict], unit: Unit, board: Board) -> list[dict]:
         return moves
     from megamek_gym.sim.movement import jump_mp_with_terrain
     sx, sy = unit.x, unit.y
-    start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
-    if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
-        start_elev -= board._depth[sx][sy]
+    if board.has_any_building and _own_elevation_jumps:
+        # her own elevation (MoveStep.java:4297-4300 at megamek 6463b6e96d:
+        # entity.getElevation() + hex level + jump MP), as ``inside.jump_search``
+        from megamek_gym.sim.elevation import unit_elevation
+        start_elev = board._elev[sx][sy] + unit_elevation(unit, board)
+    else:
+        start_elev = board._elev[sx][sy] + board._bldg_roof[sx][sy]
+        if board._depth[sx][sy] > 0 and not board.on_bridge_deck(sx, sy):
+            start_elev -= board._depth[sx][sy]
     # search depth: getJumpMP() (PathEnumerator.java:345-353); the jump itself
     # and its altitude cap: getJumpMPWithTerrain (MoveStep.java:2312, :4297-4304)
     avail = jump_mp_with_terrain(unit, board)
@@ -760,10 +787,7 @@ def _candidate_paths(unit: Unit, board: Board, blocked: set, enemy_xy,
         if unit.walk_mp > 0:
             moves += _longest_paths(unit, board, enemy_xy, backward=True, occupant=occupant)
         if unit.jump_mp > 0:
-            moves += java_jump_order(
-                _enumerate_jump_moves(unit, board, enemy_xy=enemy_xy, occupant=occupant,
-                                      collapse_margin=False),
-                unit, board)
+            moves += java_jump_order(_jump_paths(unit, board, enemy_xy, occupant), unit, board)
     if not moves:
         moves = _stand_still_moves(unit)
 
