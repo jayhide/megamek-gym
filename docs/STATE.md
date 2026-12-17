@@ -27,7 +27,7 @@ Last updated: 2026-12-16.
 ## In flight and held branches
 
 - `port-t601-bridges` (`988e93e`): Princess's bridge-run rule and collapse mass; under independent review. Conflicts with master's game hashes: re-record on the merged tree.
-- `recollect-p6`: passive starts; the Downtown cells must be re-measured once the bridge port is merged.
+- `recollect-p6`: passive starts, measured on the old sim (`03e9d60`; uncommitted test changes saved in `runs/analysis/p6/wip_switch_removal.patch`). After the bridge port: re-measure Downtown (~1 h, 8 workers), then list every start Java parks from, no margin (user, 2026-12-16).
 - `recollect-parity`: new-Java games for the parity reference, being planned and started.
 - The 2026-12-16 reboot wiped `/tmp`: older worktrees are gone (git lists them as prunable), and D-009's `dispatch.sh` with them.
 
