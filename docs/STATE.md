@@ -11,7 +11,7 @@ Last updated: 2026-12-16.
 
 ## Prepared, not dispatched
 
-- Nothing for the box. Next box file: D-030 (no-contact cost on the new recipe, six Desert mirrors), after D-028 closes.
+- Nothing for the box. Next box file: D-030 as a screen of short parallel runs (no-contact cost variants on the new recipe, Desert mirrors; user, 2026-12-16: short and parallel before long runs), the winner confirmed at 3M, after D-028 closes.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
 ## Programme (user, 2026-12-15)
@@ -38,7 +38,7 @@ Last updated: 2026-12-16.
 ## Waiting on the user
 
 2. No-contact cost: the design note's 8 questions ([note](no-contact-cost-design.md); recommendations per question in the [entry](experiments/2026-12-09-no-contact-cost.md)). The Trebuchet tax at 0.1 re-reads as −3.5 W − L pooled [−5.7, −1.3], not −8.8 ([re-read](experiments/2026-12-14-treb-desert-nc-spread.md)).
-3. Box disk replacement (Hetzner request for `nvme0n1`; check `nvme1n1` SMART first), with the reboot.
+3. Box disk replacement (the user is writing the Hetzner request for `nvme0n1`), with the reboot. Before the swap check, on the admin account: `nvme1n1` SMART; that its EFI partition holds a bootloader (the mounted `/boot/efi` is on the dead disk); and that a missing `/boot/efi` does not stop the boot.
 4. Expected-melee charge on a firing-phase kill. Recommend: keep, i.e. no change (the user's argument, 2026-12-16: an expected reward charges what was likely before the dice; dropping it lets the fire's dice back in). No training run ever compared the two.
 5. `target_kl` reads the last minibatch (recommend: keep).
 6. The 6M training budget: the user prefers discouraging hiding to longer training (2026-12-16); stays 3M, D-030 tests the no-contact cost on the new recipe.

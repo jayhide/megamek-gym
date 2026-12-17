@@ -20,7 +20,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-030** No-contact cost 0.1 on top of the new recipe (known reply + entropy anneal) on Desert: the cost removed the stands at 3M (old Princess), only the Trebuchet paid; never run with a reply block, on the Locust, or on the new Princess. The user prefers this to 6M (2026-12-16). *Next:* six Desert mirrors, with / without, 2 seeds, 3M, ~110 lane-h. [2026-12-09](2026-12-09-no-contact-cost.md) [2026-12-08](2026-12-08-known-reply.md)
+- **D-030** No-contact cost 0.1 on top of the new recipe (known reply + entropy anneal) on Desert: the cost removed the stands at 3M (old Princess), only the Trebuchet paid; never run with a reply block, on the Locust, or on the new Princess. The user prefers this to 6M (2026-12-16). *Next:* a screen of short parallel runs (none / constant / 3-round grace / faded cost), then the winner at 3M. [2026-12-09](2026-12-09-no-contact-cost.md) [2026-12-08](2026-12-08-known-reply.md)
 
 
 ## Candidate
