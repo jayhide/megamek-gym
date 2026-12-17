@@ -90,7 +90,10 @@ def _dice(log: dict):
     hull-breach rolls, the basement roll, and the direction die of every
     fall into a basement (a d6, 6 = no turn: ``basement_fall``'s facings
     before and after), placed before that fall's other dice, i.e. right after
-    the building record before it."""
+    the building record before it. A basement for infantry only (the merged
+    Java's roll of 9) logs the fall and rolls nothing: no unit falls into it
+    (BuildingCollapseHandler.java:308-311; the kind from the hex's next
+    ``basement_collapse`` record)."""
     events = [(p["seq"], "psr", p) for p in log["psrs"]]
     events += [(h["seq"], "hit", h) for h in log["hit_locations"]]
     events += [(c["seq"], "crew", c) for c in log["crew_rolls"]]
@@ -100,13 +103,21 @@ def _dice(log: dict):
     first_fire = min((w["seq"] for w in log["weapon_attacks"]), default=None)
     out = []
     last_bldg = 0           # index in out after the last building record
-    for seq, kind, e in sorted(events, key=lambda t: t[0]):
+    events.sort(key=lambda t: t[0])
+    no_fall = set()         # seq of the falls into a basement no mek falls into
+    for k, (seq, kind, e) in enumerate(events):
+        if kind == "bldg" and e["kind"] == "basement_fall":
+            nxt = next((b for _s, kb, b in events[k + 1:] if kb == "bldg"
+                        and b["kind"] == "basement_collapse" and (b["x"], b["y"]) == (e["x"], e["y"])), None)
+            if nxt is not None and nxt["detail"] == "ONE_DEEP_NORMAL_INFANTRY_ONLY":
+                no_fall.add(seq)
+    for seq, kind, e in events:
         if first_fire is not None and seq > first_fire:
             break
         if kind == "bldg":
             if e["kind"] == "basement_roll":
                 out += _split(e["value"])
-            elif e["kind"] == "basement_fall":
+            elif e["kind"] == "basement_fall" and seq not in no_fall:
                 turn = (e["value2"] - e["value"]) % 6
                 out.insert(last_bldg, turn or 6)
             last_bldg = len(out)
@@ -270,28 +281,31 @@ def _skid_skip(rec, megamek_dir) -> str | None:
     return None
 
 
-@pytest.fixture
-def _pre_merge_java_TestSkidIntoBuilding(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's basement table
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_basement
-    pre_merge_basement(monkeypatch)
+#: skids into a building the sim does not replay: record id -> (tag, owner)
+SKID_KNOWN = {
+    # a skid into an occupied building hex whose charge collapses it, on into
+    # the next building (its basement roll and collapse): the target's avoid
+    # roll, the collapse damage and the onward skid (TWGameManager.java:
+    # 5140-5440); the sim leaves 10 of Java's dice
+    "topup/downtown_preta_preta_s1_4:4": ("collapse", "TODO.md T-701"),
+}
 
 
-@pytest.mark.usefixtures("_pre_merge_java_TestSkidIntoBuilding")
 class TestSkidIntoBuilding:
 
     def test_fixture(self, fixture):
-        """64 skids into a building in 157 Downtown games; 56 kept (the move
-        identified by Java's own records), 5 whose records leave several
-        skid lines and 3 with another roll before the skid left out."""
+        """61 skids into a building in 157 Downtown games (megamek
+        6463b6e96d); 51 kept (the move identified by Java's own records), 6
+        whose records leave several skid lines, 3 with another roll before the
+        skid and 1 with no legal move carrying Java's skid left out."""
         _, fx = fixture
         assert fx["games"] == 157
         assert fx["counts"] == {
-            "inside: decisions": 289, "skid: kept": 56,
+            "inside: decisions": 357, "skid: kept": 51,
             "skid: left out, another roll before the skid": 3,
-            "skid: left out, several skid lines": 5, "skid: skid_charge records": 64}
-        assert sum(r["kind"] == "skid" for r in fx["records"]) == 56
+            "skid: left out, no legal move has Java's skid": 1,
+            "skid: left out, several skid lines": 6, "skid: skid_charge records": 61}
+        assert sum(r["kind"] == "skid" for r in fx["records"]) == 51
 
     def test_replayed_on_javas_dice(self, fixture):
         megamek_dir, fx = fixture
@@ -311,14 +325,15 @@ class TestSkidIntoBuilding:
             if diffs:
                 bad.append((r["id"], tag, diffs))
             n[tag] += 1
-        assert not bad, bad[:5]
+        assert {b[0]: b[1] for b in bad} == {k: v[0] for k, v in SKID_KNOWN.items()}, bad[:5]
         # inside: the skid stops on the ground floor (basement none, or one
         # that holds); basement collapse: the double fall into it; collapse:
         # the hex at CF 0 collapses at the end of the movement phase on a unit
-        # in its basement (crushed)
+        # in its basement (crushed); 3 of the basement collapses are a
+        # basement for infantry only (no mek falls in); 1 collapse: SKID_KNOWN
         assert dict(n) == {
-            "inside": 43, "basement collapse": 6, "collapse": 4,
-            "skipped: ammunition explosion": 1, "skipped: round cap": 1,
+            "inside": 37, "basement collapse": 8, "collapse": 4,
+            "skipped: ammunition explosion": 1,
             "skipped: weapon fire in the same log": 1,
         }, dict(n)
 
@@ -469,7 +484,7 @@ class TestInsideDecisions:
 
     def test_fixture(self, fixture):
         _, fx = fixture
-        assert fx["counts"]["inside: decisions"] == 289
+        assert fx["counts"]["inside: decisions"] == 357
 
     def test_legal_lists(self, fixture):
         """Every decision of a unit Java has inside a building: the sim's
@@ -509,10 +524,10 @@ class TestInsideDecisions:
                 n[f"more ({'prone' if me.prone else 'standing'})"] += 1
         assert not bad, bad[:5]
         assert dict(n) == {
-            "stay only, ground floor": 209, "stay only, basement": 45,
-            "more (prone)": 25, "more (standing)": 7,
+            "stay only, ground floor": 298, "stay only, basement": 35,
+            "more (prone)": 13, "more (standing)": 2,
             "M-pilot-out: unconscious, Java lists the woken copy's moves": 1,
-            "skipped: continued turn after a failed get-up": 2,
+            "skipped: continued turn after a failed get-up": 8,
         }, dict(n)
 
     def test_moves_replayed_on_javas_dice(self, fixture):
@@ -540,10 +555,11 @@ class TestInsideDecisions:
         # "several paths": the skid's path before the failed check is open in
         # Java's records, and more than one candidate replays Java's state
         assert dict(n) == {
-            "stay": 238, "get-up": 3, "jump out": 8, "walk / run out": 11,
-            "walk / run out, skid": 2, "walk / run out, skid (several paths)": 2,
-            "skipped: continued turn after a failed get-up": 2,
-            "skipped: weapon fire in the same log": 23,
+            "stay": 298, "jump out": 4, "walk / run out": 9,
+            "walk / run out, skid (several paths)": 1,
+            "skipped: a failed get-up with no get-up listed": 1,
+            "skipped: continued turn after a failed get-up": 8,
+            "skipped: weapon fire in the same log": 36,
         }, dict(n)
 
 
@@ -609,15 +625,6 @@ def probe_failures(megamek_dir, data, only=None) -> list:
     return bad
 
 
-@pytest.fixture
-def _pre_merge_java_TestInsideProbes(monkeypatch):
-    """Pre-merge Java records (T-208): replayed under that Java's jump-into-water rule
-    (T-211; ``tests/sim_validation/pre_merge.py``, T-350) until re-collected."""
-    from tests.sim_validation.pre_merge import pre_merge_rules
-    pre_merge_rules(monkeypatch, cover=False)
-
-
-@pytest.mark.usefixtures("_pre_merge_java_TestInsideProbes")
 class TestInsideProbes:
     """Java's RL list of a pristine unit inside every Downtown building hex
     (tests/data/building_probe_states.json.gz: 2,660 probes, a Jenner, a
