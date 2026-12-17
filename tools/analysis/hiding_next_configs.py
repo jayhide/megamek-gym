@@ -69,9 +69,9 @@ WHAT = {
 
 #: Box wall hours per 1M steps of one run, start-up included, 8 lanes busy (measured on the screen's own runs,
 #: b08f455, created_at -> ended_at of run.json: Locust 2.72-2.78, Trebuchet 1.60-1.76, Hunchback 1.21-1.27; the
-#: charged arms within 3 % of ctl on those three cells). UrbanMech had not finished when this was written: ctl
-#: from its first updates (~1.2), the charged arms x 1.13 (the old nc01 / sb1202 SPS ratio on this cell).
-HOURS_PER_M = {"locust": (2.75, 2.75), "treb": (1.72, 1.72), "hbk": (1.25, 1.25), "urbie": (1.20, 1.35)}
+#: charged arms within 3 % of ctl on those three cells; UrbanMech ctl 1.19, its charged arms 1.13-1.19, mean
+#: 1.17: no charged-arm slowdown on this recipe, unlike the old nc01 / sb1202 ratio of 1.13 assumed before).
+HOURS_PER_M = {"locust": (2.75, 2.75), "treb": (1.72, 1.72), "hbk": (1.25, 1.25), "urbie": (1.20, 1.17)}
 STARTUP_H = 0.05
 #: One 1,000-game eval, hours (the screen's: Locust ~9 min, the others ~3 min).
 EVAL_H = {"locust": 9 / 60, "treb": 3.5 / 60, "hbk": 3 / 60, "urbie": 3 / 60}
