@@ -209,7 +209,7 @@ class TestJavaDrawReplay:
       in Java's next observation; the third fall's pilot hit is the sixth and
       kills the pilot. The sim plays a unit's further turns inside one call
       (``_stand_up``) and gives an unconscious pilot no get-up at all (its
-      list is the stay alone, docs/TODO.md T-361), so each turn is played as
+      list is the stay alone, as Java without auto-wake, T-361 closed), so each turn is played as
       one call, the unit carried from turn to turn (``breach_replay._one_turn``).
     * Unit 2, asked alone, runs; its turn on pavement fails (target 6, roll
       4), it skids into depth-2 water and its centre torso and right arm,

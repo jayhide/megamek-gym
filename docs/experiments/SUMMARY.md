@@ -104,7 +104,7 @@ A *standoff* is a game that reaches the round cap with the units out of each oth
 
 ## Simulator fidelity and validation
 
-Feature-by-feature status is in [../sim-status.md](../sim-status.md); this is what the validation work taught.
+Feature status is in [../sim-status.md](../sim-status.md); this is what the validation work taught.
 
 - The Python simulator is the training backend and Java MegaMek the oracle. The first whole-game comparison under one scripted policy found no cell in agreement (up to 32 win points apart) ([outcome parity](2026-11-25-outcome-parity.md)).
 - Rule errors moved conclusions. The Preta had half its heat capacity and fired one of two PPCs (vs Hunchback 42 → 73 % once fixed, nothing retrained); autocannon ammunition was never spent; fire was resolved agent-first; the observation was built before the opponent's move ([heat sinks](2026-11-24-preta-double-heat-sinks.md), [ammo](2026-11-24-empty-bin-crossval.md), [simultaneous fire](2026-11-25-simultaneous-fire.md), [order](2026-11-25-observation-order.md)).
@@ -112,9 +112,9 @@ Feature-by-feature status is in [../sim-status.md](../sim-status.md); this is wh
 - On a board with buildings the RL unit's legal list is Java's own step search for every start, played along its step elevations ([step search](2026-12-16-t741-step-search.md)).
 - Princess is ported decision by decision: her own candidate paths, tie-break, kick and punch terms, herding, unmoved-enemy estimate, long-range pathing, water hazard, line of sight, sprints. Her picks are exact on boards without water or buildings ([paths](2026-11-26-princess-candidate-paths.md), [herding](2026-11-26-princess-herding.md), [long range](2026-11-28-princess-move-to-contact.md), [unmoved](2026-11-28-princess-unmoved-estimate.md)).
 - Princess fights to the death on both backends: upstream's forced withdrawal (she leaves once crippled, a win for the agent) is off by decision ([decisions](../DECISIONS.md)).
-- Three standing gates protect this. A game-log hash (360 seeded games must replay bit-identical for any speed-up), a whole-game parity gate (25,000 games against stored Java outcomes, every accepted gap named with its cause) and a corpus of Java states compared in both directions ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
-- Java reference cells need many games: two 150-game collections of one cell disagreed by 10 to 17 points from sampling alone, so references pool 1,300 ([reference cells](2026-11-25-java-reference-cells.md)).
-- The Java harness had its own defects: Princess carried state across games in a reused JVM, switching her kicks off for runs of games ([reused JVM](2026-11-25-princess-reused-jvm.md)); and its RL client woke knocked-out pilots (auto-wake, now off by default), which alone made the two groups the gate flagged against the merged Java (LOSS -8 points each, closed to -1.8 / +3.5) ([auto-wake](2026-12-17-auto-wake-off-parity.md)).
+- Three standing gates: a game-log hash (360 seeded games replay bit-identical), a whole-game parity gate (27,200 games against stored Java outcomes, accepted gaps named) and a Java state corpus compared both ways ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
+- Java reference cells need many games: two 150-game collections of one cell differed by 10-17 points by sampling alone ([reference cells](2026-11-25-java-reference-cells.md)).
+- The Java harness had its own defects: Princess kept state across a reused JVM's games ([reused JVM](2026-11-25-princess-reused-jvm.md)); its RL client woke knocked-out pilots (auto-wake, now off): both gate flags on the new Java; without it none ([auto-wake](2026-12-17-auto-wake-off-parity.md), [gate](2026-12-17-parity-nowake-gate.md)).
 
 ## Tried and rejected
 
