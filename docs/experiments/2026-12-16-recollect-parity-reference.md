@@ -326,6 +326,8 @@ tree showed against the old Java was Java's own change, followed by the ports. T
 mostly T-361 (a harness setting of the Java side: auto-wake, which the user decided to turn off by default) plus,
 on Downtown's (13,0) start, the RL list on pavement (T-741 / T-157). About 3 points of dual UrbanMech BF2's
 LOSS gap are unexplained.
+The nearest unflagged group of the same kind, the Java side moving and the sim not: Princess Hunchback BF2 (Java
+WIN -10.8, z 2.9; sim gap now +6.4, z 2.2); to watch on the re-collection with auto-wake off (T-800).
 
 What the coming branches can change:
 - **t741-step-search** (the RL unit's legal moves on Downtown): every Downtown cell's sim side. Most exposed:
