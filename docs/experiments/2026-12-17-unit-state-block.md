@@ -1,10 +1,10 @@
 # Unit-state and destination-move blocks: does the policy play better shown the unit facts the observation leaves out?
 
-> **Bottom line** — *Unit-state / destination-move observation blocks (D-010, D-011)* · kind `experiment` · verdict `prepared`
+> **Bottom line** — *Unit-state / destination-move observation blocks (D-010, D-011)* · kind `experiment` · verdict `inconclusive`
 > **Q:** Do 15 unit-state planes (dry weapons, pilot hits, immobile, enemy move) and 3 destination planes (best TMM over facings, attack mod, fall risk) raise W − L?
-> **A:** Prepared, not dispatched: 2 x 2 factorial on four mirrors x two seeds at 1M (32 runs, ~63 lane-h, ~8 h on 8 lanes), queue `configs/queue_unit_state_1217.yaml`.
+> **A:** Unit state inconclusive: +1.7 W − L pooled (rule needs +2.0), all from UrbanMech Woodland (+7.8, both seeds); destination planes rejected (−1.0). Neither adopted: retrain `--planes none`.
 
-Date: 2026-12-17 · Status: prepared, not dispatched (branch `d010-state-block`)
+Date: 2026-12-17 · Status: closed 2026-12-18 (`us` inconclusive, step 3; `dm` rejected, step 4)
 Git: megamek-gym branch `d010-state-block` off master `ff46b4e` (sim rules unchanged; with both keys off the
 observation is byte-identical, below); megamek unchanged (no Java).
 
@@ -159,7 +159,7 @@ the contact counter and the new blocks equals its fact read from the game, with 
 sprint attacker modifier 4 -> 2, sprint TMM −1 dropped, sprint typed as run, the stand-up rule removed, five
 unit-state name swaps and a destination name swap.
 
-## Experiment (prepared, not dispatched)
+## Experiment
 
 **Arms** (2 x 2 factorial, every config = the cell's `sb1202` config + the D-030 recipe: `ent_coef_end: 0.005`,
 `known_reply_channels` + `known_reply_fill: zero`, 1,000,000 steps; written by `tools/analysis/unit_state_configs.py`,
@@ -241,15 +241,73 @@ Steps 1–4 cover every (E, C). Two overrides, applied after them, can only move
 
 ## Runs
 
-Not dispatched.
+Box, queue `runs/queue__20261218_100634` (inbox `99zh-unit-state.yaml`, the committed queue file unchanged, no
+no-contact charge), deploy `d59c89d1`, 2026-12-18 10:06–19:39 UTC: 32 runs `cnn-mir-<cell>-<board>-<arm>-kzero-us1217`
++ 64 evals, all SUCCESS. Read with `tools/analysis/unit_state_read.py` (output and JSON:
+`runs/analysis_records/d010/`). Every number below is measured unless marked.
+
+**Validity (step 0), measured:** 32 / 32 runs clean: status completed, 205 / 205 updates, `d59c89d1` clean in every
+`run.json` and eval record, compiled pathfinder (`0d549d9e3973a716`), each saved `config.yaml` equal on every key to
+what `unit_state_configs.arm_config` writes for its cell / arm / seed (the retired `use_cnn` / `max_destinations` /
+`cnn_embed_dim` of the base configs left out: the trainer drops them), so `unit_state_channels` / `dest_move_channels`
+are on in `us` / `dm` / `both` as the arm says and off in `ctl`; two greedy 1,000-game evals per run, eval seeds 1
+and 2, on the final checkpoint.
+
+### Results (W − L in points, each run pooled over its two 1,000-game evals; seeds 9401, 9402)
+
+| Cell | ctl | us | dm | both | `us` effect | `dm` effect |
+|---|---|---|---|---|---|---|
+| Jenner Woodland | +71.1 (+71.5, +70.7) | +74.5 (+72.2, +76.7) | +71.4 (+70.1, +72.7) | +70.3 (+69.3, +71.2) | +1.14 | −1.91 |
+| Trebuchet Desert | +71.6 (+71.2, +72.0) | +71.5 (+73.8, +69.2) | +71.0 (+73.0, +69.0) | +70.3 (+72.2, +68.5) | −0.39 | −0.89 |
+| Hunchback Woodland | +66.8 (+65.8, +67.8) | +66.0 (+67.2, +64.8) | +66.2 (+66.0, +66.3) | +63.6 (+63.2, +64.0) | −1.70 | −1.52 |
+| UrbanMech Woodland | +29.6 (+34.7, +24.6) | +36.5 (+36.3, +36.6) | +29.2 (+33.6, +24.8) | +37.9 (+45.4, +30.4) | **+7.79** | +0.49 |
+| Arm mean | +59.77 | +62.11 | +59.44 | +60.52 | E **+1.71**, C −1.70 | E **−0.96**, C −1.91 |
+
+Win % / draw % per run: Jenner 83.7–87.3 % wins, 1.6–2.1 % draws in every arm; Trebuchet 81.8–84.7 % wins, 3.8–5.1 % draws; Hunchback 80.5–83.0 % wins, 1.4–2.2 %
+draws. UrbanMech, where the arms differ: ctl 50.4 / 34.0 and 35.9 / 52.8, us 51.5 / 33.2 and 51.5 / 33.5, dm 50.5 / 32.5
+and 38.2 / 48.2, both 59.5 / 26.4 and 43.7 / 43.0; losses 11–17 % in every UrbanMech run. Per-eval W / L / D for every
+run are in the reader output.
+
+**Interaction** `both − us − dm + ctl` = −1.26 (step 5 threshold −3). Single arm vs `ctl`, pooled: `us` +2.34,
+`dm` −0.33.
+
+**Rule:** `us`: E = +1.71 < +2.0, > 0 → **step 3, inconclusive**, not adopted; one cell carries ≥ +4 (UrbanMech
+Woodland +7.79), so its follow-up is UrbanMech Woodland x {ctl, us} x two seeds at 3M. `dm`: E = −0.96 ≤ 0 →
+**step 4, rejected**, stays opt-in, closed at this budget. Steps 5 and 6 do not apply (no key at step 1).
+
+**Noise, measured here:** per-run SD from the 16 seed pairs is 3.9 (RMS pair difference 5.6 / √2), not the 2.5 the
+rule assumed: 2.0 on Jenner / Trebuchet / Hunchback, 7.1 on the UrbanMech (its draw rate swings by 19 points between
+seeds in `ctl`). On that SD the `us` main effect is about 1.2 SE and the UrbanMech cell effect about 2.2 cell SEs. The
+UrbanMech effect is on both seeds (+6.7 on 9401, +8.9 on 9402, each `us` / `both` vs `ctl` / `dm`) and comes through
+fewer draws, not fewer losses: the seed-9402 `ctl` / `dm` draw 48–53 %, `us` 33.5 %. Without the UrbanMech the `us`
+effect is −0.32 over the other three cells. That fits the sizing: the UrbanMech is the one unit that runs dry often
+(21–53 % of decisions); the Trebuchet null check (no dry weapons) is −0.39.
+
+**Training time, measured** (`progress.elapsed_seconds`, mean over the arm's 8 runs): ctl 2.28 h, us 2.25 h (x0.984 of
+ctl, cell by cell), dm 2.29 h (x1.015), both 2.24 h (x0.986): no arm costs measurable time on 8 busy lanes (the
+committed estimate was +5–8 %). Per cell (ctl): Jenner 4.92 h, Trebuchet 1.74, Hunchback 1.33, UrbanMech 1.12.
+
+**Predictions against the outcome:** `us` main +1 to +3: +1.71, right. `us` on UrbanMech +3 to +6: +7.79, above
+the range. `us` on Trebuchet within ±2: −0.39, right. `dm` main 0 to +2: −0.96, wrong. `dm` largest on Jenner or
+UrbanMech: UrbanMech +0.49, right but trivially (no cell gains). Interaction within ±2: −1.26, right. Decision
+"neither": the 35 % branch, right. Wall time within ±20 % of 7.8 h: 9.55 h (+22 %), wrong: the Jenner Woodland runs
+took 4.8–4.95 h against 2.66 estimated (known reply's cost on the Jenner, T-1070; train 72.5 lane-h against 62.6).
+
+### What it means for the batch retrain (D-036)
+
+Neither key reaches step 1, so **`--planes none`**. The destination planes are a clean no: no cell gains, three of
+four lose 0.9–1.9. The unit-state planes are a tie within noise everywhere but on the UrbanMech, where the effect is
+large, on both seeds, and costs no measured time; the rule does not adopt on one cell, and it is that cell's 3M
+follow-up that decides (D-038). The retrain's own UrbanMech Woodland runs (3M, two seeds, no planes) are that
+follow-up's `ctl` arm if the `us` arm runs on the same commit and recipe.
 
 ## Next steps
 
-- Dispatch `configs/queue_unit_state_1217.yaml` (inbox name `99zh-unit-state.yaml`) after merging the branch and
-  deploying it to the box; first `unit_state_configs.py --no-contact <D-030's choice>` if it adds a charge.
-- T-889: `reward.range_quality` counts dry weapons as usable (affects reward shaping and planes 19 / 25 / 28).
+- D-038: UrbanMech Woodland `us` x two seeds at 3M on the batch retrain's commit and recipe, its two D-036 runs as
+  `ctl` (≈ 7 lane-h); read by steps 1–4 on that cell. Two seeds may not decide: this cell's per-run SD was 7.1 here.
+- T-889: `reward.range_quality` counts dry weapons as usable: only the UrbanMech is dry often enough to matter;
+  decide with D-038.
 - T-890: the reply / known-reply ghosts use `reply.representative_moves`, not the move the action executes.
-- T-891: ch 14 / ch 30 report the cheapest MP / worst risk over moves the lookup never executes (B-177(4)).
-- D-032: per-facing destination planes (TMM / attacker modifier / fall risk of each facing's executed move, 6 x 3
-  planes, or a facing-dependent input to the facing head) if `dm` is adopted or mixed: the best case per hex hides
-  which facing gets it on 5–57 % of hexes. Cheapest step: one arm on Jenner Woodland x two seeds at 1M (≈ 6 lane-h).
+- T-891: ch 14 / ch 30 report the cheapest MP / worst risk over moves the lookup never executes (B-177(4)); the
+  executed-move planes added nothing at 1M, so no replacement is due.
+- D-032 (per-facing destination planes) deleted: its condition (`dm` adopted or mixed) did not occur.
