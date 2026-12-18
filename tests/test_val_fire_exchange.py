@@ -1,6 +1,6 @@
 """Weapon-fire resolution of whole firing phases against Java, on Java's dice.
 
-Twenty-two pinned dual-bot duels (both units hold their hex and fire with Princess's
+The pinned dual-bot duels of ``FIRE_EXCHANGE_FIXTURES`` (both units hold their hex and fire with Princess's
 fire control). Every firing phase is rebuilt in the sim and
 ``Game._resolve_firing()`` runs on the dice Java rolled; to-hit numbers, hit
 locations, missiles per salvo, armor / structure / ammunition / lost weapons of
@@ -257,6 +257,38 @@ class TestHeadBlownOff:
             firing._destroy_location = orig
         for n, r in out.items():
             assert any("HD armor/rear/internal" in e for e in r.errors), (n, r.errors[:5])
+
+
+class TestTrivialPlan:
+    """Java's dual-bot opponent (an RL client firing through
+    PrincessFireProxy, PrincessFireProxy.java:112-128) declares a plan of
+    0 < expected damage < 1.0, which Princess would replace by a spot action
+    (Princess.java:2051-2061). The sim spots only when Princess is the opponent
+    (``game_combat._fire_plan``, ``princess_controls_opponents``);
+    ``test_phase_resolves_as_in_java`` has compared the declarations, this says
+    the case was there (pinned seed; docs/experiments/2026-12-18-t1001-corner-start.md)."""
+
+    def test_opponent_fires_a_trivial_plan(self, results):
+        res = results["exchange_trivial_plan_locust"]
+        assert res.trivial_plans_fired.get(1, 0) >= 1, res.summary()
+
+    def test_seeded_spot_for_every_opponent_is_caught(self, fire_exchange_traces):
+        """Seeded error: the spot rule without its Princess gate (every
+        non-RL unit spots instead of a trivial plan, as before T-1000's fix;
+        seeded through the switch the gate reads, the only use of it in a
+        firing replay besides the physical phase, which the replay leaves out):
+        the replay's declarations differ from Java's."""
+        from megamek_gym.sim import game_movement
+        from megamek_gym.sim.board import BOARD
+        from tests.sim_validation.fire_exchange import validate_fire_exchange_trace
+        prop = game_movement.MovementPhaseMixin.princess_controls_opponents
+        game_movement.MovementPhaseMixin.princess_controls_opponents = property(lambda self: True)
+        try:
+            res = validate_fire_exchange_trace(
+                fire_exchange_traces["exchange_trivial_plan_locust"], BOARD)
+        finally:
+            game_movement.MovementPhaseMixin.princess_controls_opponents = prop
+        assert res.errors, res.summary()
 
 
 class TestCriticalTransfer:

@@ -1116,7 +1116,7 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
             spec["rl"], spec["opp"], seed, spec["facing"], spec["heat"],
             spec["damage"], spec.get("rounds", 8), spec.get("ammo"))
 
-    # 70-79, 83-85, 131-137. exchange_* — hold duels whose firing phases are replayed through
+    # 70-79, 83-87, 131-137, 192-195. exchange_* — hold duels whose firing phases are replayed through
     # the sim on Java's dice (tests/sim_validation/fire_exchange.py). Pinned
     # seeds; --rng-seed plays other games.
     from tests.sim_validation.fire_exchange import (
