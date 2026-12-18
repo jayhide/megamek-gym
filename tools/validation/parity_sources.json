@@ -22,7 +22,8 @@
   {"dir": "javaref-6463b6e96d-nowake-t887/woodland/rl8-1_opp8-16", "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["dual"], "units": ["UrbanMech"], "auto_wake_pilot": false},
   {"dir": "javaref-6463b6e96d-nowake-t887/bf2/rl8-1_opp8-16", "board": "Map Set 6/16x17 BattleForce 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["dual"], "units": ["Locust"], "auto_wake_pilot": false},
   {"dir": "javaref-6463b6e96d-nowake-t887/bf2/rl0-0_opp7-16", "board": "Map Set 6/16x17 BattleForce 2", "rl_start": [0, 0], "opp_start": [7, 16], "arms": ["dual"], "units": ["Locust"], "auto_wake_pilot": false},
-  {"dir": "javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16", "board": "Map Set 3/16x17 Desert Mountain 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"], "auto_wake_pilot": false}
+  {"dir": "javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16", "board": "Map Set 3/16x17 Desert Mountain 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-desert-hbk2/desert/rl8-1_opp8-16", "board": "Map Set 3/16x17 Desert Mountain 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Hunchback"], "auto_wake_pilot": false}
  ],
  "excluded": [
   {"path": "javaref-6463b6e96d",

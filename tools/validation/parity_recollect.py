@@ -146,7 +146,8 @@ COUNTS_RULE = "400 Java games per cell in a 1-start group, 200 in a 2-start grou
 def cell_seeds(c: dict) -> range:
     """A plan cell's policy seeds: ``games`` seeds from ``seed_base`` (default
     0). A top-up set names a base past the stored set's seeds, so that the
-    reference build adds its games instead of shadowing them (T-887)."""
+    reference build adds its games instead of shadowing them
+    (docs/experiments/2026-12-17-t887-dual-topup-desert-cells.md)."""
     base = int(c.get("seed_base", 0))
     return range(base, base + c["games"])
 

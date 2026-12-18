@@ -24,7 +24,7 @@ TIER_MAX = 10                # items under "## Now" / "## Ready"
 STATE_LINES_MAX = 50
 ARCHIVE_SHA256 = "41f3717f80f362f8bf41db2f041df3d5d0bf3448fc794da1f708a47a53f6d6dc"
 
-ITEM = re.compile(r"^- \*\*([TD]-\d{3})\*\* ")
+ITEM = re.compile(r"^- \*\*([TD]-\d{3,4})\*\* ")
 
 
 def items(path):
@@ -47,7 +47,7 @@ def test_backlog_file_is_gone():
 def test_every_list_line_is_an_item():
     for path, prefix in ((TODO, "T"), (DIRECTIONS, "D")):
         bad = [l for l in path.read_text().splitlines()
-               if l.startswith(("- ", "* ", "|")) and not re.match(rf"^- \*\*{prefix}-\d{{3}}\*\* ", l)]
+               if l.startswith(("- ", "* ", "|")) and not re.match(rf"^- \*\*{prefix}-\d{{3,4}}\*\* ", l)]
         assert not bad, f"{path.name}: list / table lines that are not '- **{prefix}-nnn** ...' items:\n" + "\n".join(bad)
 
 
@@ -98,7 +98,7 @@ def test_cited_ids_exist():
         if f.name == Path(__file__).name:
             continue
         for n, line in enumerate(f.read_text(errors="replace").splitlines(), 1):
-            for i in re.findall(r"(?<![\w-])([TD]-\d{3})(?![\w-])", line):
+            for i in re.findall(r"(?<![\w-])([TD]-\d{3,4})(?![\w-])", line):
                 if "TODO.md" not in line and "DIRECTIONS.md" not in line and not re.search(r"T-\d{3} to T-\d{3}", line):
                     continue          # only citations that name the list (unit / file names can look alike)
                 if i not in known:
@@ -218,7 +218,7 @@ def test_residue_owners_are_on_the_list():
     for f in sorted((ROOT / "tests").rglob("*.py")):
         for node in ast.walk(ast.parse(f.read_text())):
             if (isinstance(node, ast.Constant) and isinstance(node.value, str)
-                    and re.fullmatch(r"T-\d{3}", node.value) and node.value not in known):
+                    and re.fullmatch(r"T-\d{3,4}", node.value) and node.value not in known):
                 missing.append(f"{f.relative_to(ROOT)}:{node.lineno}: {node.value}")
     assert not missing, "residue owners not in docs/TODO.md:\n" + "\n".join(missing)
 
