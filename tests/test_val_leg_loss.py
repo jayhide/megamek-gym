@@ -19,7 +19,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, terrain_psr_modifier
 from megamek_gym.sim.replay_rng import ReplayRng
 from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
-from megamek_gym.sim.unit import IMPOSSIBLE, LOC_NAMES, Location
+from megamek_gym.sim.unit import LOC_NAMES, Location
 from tests.sim_validation.fire_plan import trace_unit_names, unit_name, validate_fire_plan_trace
 from tests.sim_validation.reconstruct import _JAVA_MOVED_TO_PYTHON, reconstruct_unit
 
@@ -113,12 +113,9 @@ class TestMovement:
         for name, trace in traces.items():
             for s, me, en in _decisions(trace):
                 unit, enemy = _sim_unit(me), _sim_unit(en)
-                # Java enumerated these moves on the RL client's copy, which
-                # autoWakePilot has woken (RLBotClient.java:715); the server
-                # plays a chosen get-up at IMPOSSIBLE, the sim offers the stay
-                # alone: known gap T-361 (test_val_get_up_immobile). Compared
-                # here on a conscious pilot
-                unit.unconscious = False
+                # on the true state: the bridge's autoWakePilot is off (T-361;
+                # with it on, a knocked-out pilot's list is a conscious one's,
+                # test_val_get_up_immobile)
                 java = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
                         for m in s.raw_obs["legal_moves"]}
                 sim = {(m["dest_x"], m["dest_y"], m["facing"], m["mp_used"])
@@ -174,7 +171,7 @@ class TestPilotingRolls:
         the sim's (skill + 5 for the leg + terrain); one attempt a round for
         1 MP; replayed on Java's dice, the sim falls (facing, hit-table side,
         location, armor) or stands as Java's unit did."""
-        attempts = passed = same_round = runs = knocked_out = 0
+        attempts = passed = same_round = runs = 0
         for name, trace in traces.items():
             for s, me, en in _decisions(trace):
                 tried = _rolls_after(trace, s, me["id"], "getting up")
@@ -187,25 +184,13 @@ class TestPilotingRolls:
                 game.reset(seed=0)
                 target = game.stand_up_target(unit)
                 act = s.raw_obs["legal_moves"][s.action_taken]
-                if unit.unconscious:
-                    # the pilot was knocked out in the last firing phase; the
-                    # bridge's autoWakePilot (RLBotClient.java:715, on in the
-                    # collector) cleared the flag on the client copy that builds
-                    # the list (the observation reads the server's crew), so
-                    # Java offers the get-up and the server plays it at
-                    # IMPOSSIBLE. The sim's list, on the true state, is the stay
-                    # alone: known gap T-361 (test_val_get_up_immobile)
-                    assert target == IMPOSSIBLE
-                    assert [m["mp_used"] for m in enumerate_moves(unit, game.board, enemy)] == [0]
-                    unit.unconscious = False
-                    moves = enumerate_moves(unit, game.board, enemy)
-                    unit.unconscious = True
-                    knocked_out += 1
-                else:
-                    # skill + 5 for the leg (+ the pilot's hits) + terrain
-                    assert target == game.piloting_target(unit) + terrain_psr_modifier(
-                        game.board, unit.x, unit.y) >= 10, (name, s.raw_obs["round"])
-                    moves = enumerate_moves(unit, game.board, enemy)
+                # a knocked-out pilot is offered the stay alone (the bridge's
+                # autoWakePilot off, T-361), so never tries to get up
+                assert not unit.unconscious, (name, s.raw_obs["round"], me["id"])
+                # skill + 5 for the leg (+ the pilot's hits) + terrain
+                assert target == game.piloting_target(unit) + terrain_psr_modifier(
+                    game.board, unit.x, unit.y) >= 10, (name, s.raw_obs["round"])
+                moves = enumerate_moves(unit, game.board, enemy)
                 assert rec["target_number"] == target, (name, s.raw_obs["round"])
                 chosen = next(i for i, m in enumerate(moves)
                               if (m["dest_x"], m["dest_y"], m["facing"], m["mp_used"]) ==

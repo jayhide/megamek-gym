@@ -1763,11 +1763,11 @@ class MovementPhaseMixin:
         unit the stay alone (``movement.enumerate_moves``). Java's search finds
         the get-up (GET_UP skips ``isMovementPossible``, MoveStep.java:3164-3170)
         and its RL list drops it at success probability 0, unless
-        ``auto_wake_pilot`` (on in ``MegaMekConfig``) has woken the client copy
-        of a knocked-out unit before the enumeration (RLBotClient.java:715): Java
-        then offers the get-up and plays it at IMPOSSIBLE. Known gap, a user
-        decision: docs/TODO.md T-361 (``test_val_get_up_immobile``,
-        docs/experiments/2026-12-16-port-melee-getup.md)."""
+        ``auto_wake_pilot`` (off by default since 2026-12-17, T-361) has woken
+        the client copy of a knocked-out unit before the enumeration
+        (RLBotClient.java:715): Java then offers the get-up and plays it at
+        IMPOSSIBLE. The sim has no such mode (``test_val_get_up_immobile`` pins
+        both settings; docs/experiments/2026-12-16-port-melee-getup.md)."""
         base = unit.base_piloting_target()
         if base >= AUTOMATIC_FAIL:
             return base
@@ -1954,6 +1954,17 @@ class MovementPhaseMixin:
                     "fell": True,
                     **stand_info,
                 }
+            # Up: Java's GET_UP step sets the entity not prone before the
+            # rest of the path is processed (``entity.setProne(false)``,
+            # MovePathHandler.java:3135), so a later step sees a standing
+            # unit and the move ends early only on a fall (``!wasProne &&
+            # entity.isProne()``, :5188-5194). Until 2026-12-17 the flag stayed
+            # set to the end of the move: a roof step's collapse check took
+            # the unit for a fallen one and stopped it there, prone.
+            unit.prone = False
+            stood_up = True
+        else:
+            stood_up = False
 
         if is_jump:
             # Jump moves: no mid-movement PSR (unit flies over terrain).
@@ -2041,9 +2052,12 @@ class MovementPhaseMixin:
                 mp = unit.mp_used
                 unit.movement_type = ("none" if mp == 0 else "walk" if mp <= mp_before[0]
                                       else "run")
-                if unit.prone and refused["stood"] and not stays_down:
-                    unit.prone = False
-                    unit.movement_type = _stand_movement_type(unit, mp, mp_before)
+                if stood_up and not unit.prone:
+                    if refused["stood"]:
+                        unit.movement_type = _stand_movement_type(unit, mp, mp_before)
+                    else:
+                        # stopped before its GET_UP step: still down
+                        unit.prone = True
             return {
                 "entity_id": unit.entity_id,
                 "owner": unit.owner,
@@ -2091,8 +2105,7 @@ class MovementPhaseMixin:
         else:
             unit.movement_type = "run"
 
-        if unit.prone and unit.mp_used > 0 and not stays_down:
-            unit.prone = False
+        if stood_up and unit.mp_used > 0:
             if not move.get("is_sprint"):
                 unit.movement_type = _stand_movement_type(unit, unit.mp_used, mp_before)
 
@@ -2395,9 +2408,10 @@ class MovementPhaseMixin:
         (non-Princess) opponent chooses from (``opponent_move_source =
         "legal"``), and the pool of the uniform ``opponent_move_epsilon``
         pick."""
-        # the default search on a board with buildings (step_search off): T-761
-        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint,
-                               step_search=False)
+        # Java's list for the unit (the second RLBotClient of a dual-bot game):
+        # on a board with buildings the step search, its moves played along
+        # their step elevations (tests/test_other_unit_lists_java.py)
+        return enumerate_moves(opp, self.board, [self.rl_unit], allow_sprint=self.allow_sprint)
 
     def _compute_opp_friends_coords(
         self, exclude: Unit | None = None,

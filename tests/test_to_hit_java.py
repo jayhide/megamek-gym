@@ -53,8 +53,9 @@ def test_terms_parse():
     assert java_heat_mod(ts) == 1 and java_tmm(ts) == 3
 
 
+# 5,461 until 2026-12-17: prone_arm_games (+177) and ammo_switch_states (+48) joined tests/data
 def test_case_count(cases):
-    assert len(cases) == 5461
+    assert len(cases) == 5686
 
 
 def test_heat_modifier_matches_java(cases):

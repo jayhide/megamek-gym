@@ -72,9 +72,9 @@ def enemy_reachable_hexes(game, enemy_moves: list[dict] | None = None) -> set[tu
     if enemy_moves is None:
         if not game.rl_moves_first or opp.immobile:
             return {(opp.x, opp.y)}
-        # the default search on a board with buildings (step_search off): T-760
-        enemy_moves = enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint,
-                                      step_search=False)
+        # the enemy's RL list (on a board with buildings Java's step search,
+        # as the RL unit's: tests/test_other_unit_lists_java.py)
+        enemy_moves = enumerate_moves(opp, game.board, None, allow_sprint=game.allow_sprint)
     if not enemy_moves:
         return {(opp.x, opp.y)}
     return {(m["dest_x"], m["dest_y"]) for m in enemy_moves}
@@ -110,7 +110,7 @@ def compute_reach(game, legal_moves: list[dict],
         from megamek_gym.sim.obs_los import los_block
         L = los_block(game, cands, enemy, legal_moves)
     else:
-        L = game.los_table.los_block(c_idx, e_idx)
+        L = game.obs_los_table.los_block(c_idx, e_idx)     # T-023: Java's side under obs_divided_java
     valid = D != 0                                 # the enemy cannot share the candidate hex
     none_valid = ~valid.any(axis=1)
     valid[none_valid] = True                       # degenerate: fall back to the full set

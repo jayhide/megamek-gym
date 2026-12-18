@@ -38,6 +38,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, skid_checks
 from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths
 from megamek_gym.sim.unit import LOC_NAMES, Location
+from tests.sim_validation import java_falls as JF
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.test_skid_unit import _armor, _java_crits, _JavaDice, _split, REMOVE_PUSHED
 from tools.validation.building_states import (
@@ -380,7 +381,9 @@ def inside_move(rec, game, me):
     (Java's list, ``test_legal_lists``), or (None, why). The raw observations
     do not store the action: the move is the one of the list Java's records
     single out -- the end state (hex, facing, prone, and MP and hexes moved
-    while the round lasts) for a move that did not fall, and for every run the
+    while the round lasts) for a move that did not fall (one that fell at its
+    end hex: the facing whose turn to Java's fall facing gives the fall's hit
+    side; docs/experiments/2026-12-17-t950-standup-roof.md), and for every run the
     skid checks of its path (``movement.skid_checks``: target numbers in order,
     up to the failed one); a "getting up" roll that failed ends any get-up of
     the list in a fall in place. Several candidates whose paths differ before
@@ -415,8 +418,19 @@ def inside_move(rec, game, me):
     if not failed:
         if after is None:
             return None, "the unit is gone after the move"
-        cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
-                 (after["x"], after["y"], after["facing"])]
+        # a fall at the end of the move (running with damage, a jump's
+        # landing) turns the unit: Java's facing after it is the fall's,
+        # (move's facing + the fall's d6 - 1) % 6, and the fall's hit side
+        # names the turn (TWGameManager.java:24885-24901, :25124-25128)
+        fall = next((p for p in psrs if not p["passed"] and p["fall_facing"] >= 0), None)
+        if fall is None:
+            cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
+                     (after["x"], after["y"], after["facing"])]
+        else:
+            side = JF.side_after(log["hit_locations"], eid, fall["seq"])
+            cands = [m for m in cands if (m["dest_x"], m["dest_y"]) == (after["x"], after["y"])
+                     and JF.facing_fits(m["facing"], fall["fall_facing"], side)
+                     and JF.makes_end_roll(m, fall["trigger"], me.walk_mp)]
         if rec["same_round"]:
             cands = [m for m in cands if (m["mp_used"], m["hexes_moved"]) ==
                      (after["mp_used"], after["delta_distance"])]

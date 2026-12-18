@@ -52,6 +52,28 @@ PRED_REPLY_CHANNELS = 4  # Additional channels for predicted_reply_channels (sim
 PRED_REPLY_CONF_CHANNELS = 1  # Extra confidence channel with predicted_reply_mode="conf" (sim only)
 CONTACT_CHANNELS = 1  # The contact-counter plane with contact_counter_channel=true (sim only, D-030)
 CONTACT_COUNTER_CAP = 10  # the plane carries min(rounds out of contact, cap) / cap
+# Unit-state block (unit_state_channels=true, sim only, D-010 / D-011): rules facts about each
+# unit the rest of the observation does not carry, one constant plane per fact (the destination
+# head reads board planes only).  Per unit slot, in the base block's order (RL, then the enemies
+# by entity id): UNIT_STATE_FACTS planes; then per enemy slot UNIT_MOVE_FACTS planes for its move
+# this round.  An absent or destroyed unit's planes are zero (so are a healthy enemy's that has not
+# moved yet: an unseen enemy under fog of war would need its own presence plane to be told apart).
+UNIT_STATE_FACTS = 3  # dry damage share, pilot hits / 6, immobile (shut down or pilot unconscious)
+UNIT_MOVE_FACTS = 3   # move done before the RL unit's, its target movement modifier / 6, attacker modifier / 4
+UNIT_STATE_CHANNELS = (1 + MAX_OPPONENTS) * UNIT_STATE_FACTS + MAX_OPPONENTS * UNIT_MOVE_FACTS  # 15
+# Destination-move block (dest_move_channels=true, sim only, D-010): per destination hex, the best
+# case over the hex's facings: of the moves the env's (hex, facing) lookup executes for its facings,
+# the one with the largest target movement modifier: its target movement modifier / 6, its attacker
+# movement modifier / 4 (walk 1, run 2, jump 3, sprint 4 = cannot fire) and its fall risk. Not the
+# move a given action executes: facings can differ, and the planes do not say which gives the value.
+DEST_MOVE_CHANNELS = 3
+# Water leg-cover plane (water_cover_channel=true, sim only, T-683): per destination hex 1.0 when a
+# move the env's (hex, facing) lookup executes there leaves the RL unit standing on the bottom of
+# depth-1 water, its top at the surface (Java PartialCover.isInPartialWater): its legs are covered
+# from every weapon attack whatever the attacker's position or height (the hit table's partial
+# cover; +1 to hit only when the line gives no cover and the weapon is not under water). Not folded
+# into the per-enemy partial-cover planes, which keep the line's cover (the default table).
+WATER_COVER_CHANNELS = 1
 
 # Named channel offsets for per-enemy groups (6 channels each)
 _ENEMY_CH_STRIDE = 6  # channels per enemy in CNN encoding
@@ -91,7 +113,10 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
                                  enemy_reach: bool = False,
                                  predicted_reply: bool = False,
                                  pred_reply_conf: bool = False,
-                                 contact_counter: bool = False) -> int:
+                                 contact_counter: bool = False, *,
+                                 unit_state: bool = False,
+                                 dest_move: bool = False,
+                                 water_cover: bool = False) -> int:
     """Total board channel count for a config: base + jump (``jump_mode="action"``)
     + Princess-reply channels (``princess_reply_channels: true``) + enemy
     reachable-set channels (``enemy_reach_channels: true``) + predicted-reply
@@ -102,7 +127,15 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
     after every other block (``contact_channel_base``), so every other block
     keeps its index and the prefix before it is the layout without the key.
 
-    Channel order is fixed: base | jump | reply | reach | pred | contact, so the reply
+    ``unit_state`` (``unit_state_channels: true``) and ``dest_move``
+    (``dest_move_channels: true``) add their blocks after that, in this order
+    (``unit_state_channel_base``, ``dest_move_channel_base``): with both off the
+    count is the one before they existed. ``water_cover``
+    (``water_cover_channel: true``) adds its plane last of all
+    (``water_cover_channel_base``).
+
+    Channel order is fixed: base | jump | reply | reach | pred | contact |
+    unit_state | dest_move | water_cover, so the reply
     block starts at ``reply_channel_base(jump_mode)``, the reach block at
     ``reach_channel_base(jump_mode, princess_reply)`` and the predicted-reply
     block at ``pred_reply_channel_base(jump_mode, princess_reply, enemy_reach)``.
@@ -118,6 +151,12 @@ def board_channels_for_jump_mode(jump_mode: str = "heuristic",
         n += pred_reply_block_channels(pred_reply_conf)
     if contact_counter:
         n += CONTACT_CHANNELS
+    if unit_state:
+        n += UNIT_STATE_CHANNELS
+    if dest_move:
+        n += DEST_MOVE_CHANNELS
+    if water_cover:
+        n += WATER_COVER_CHANNELS
     return n
 
 
@@ -151,6 +190,34 @@ def contact_channel_base(jump_mode: str = "heuristic", princess_reply: bool = Fa
                                         predicted_reply, pred_reply_conf)
 
 
+def unit_state_channel_base(jump_mode: str = "heuristic", princess_reply: bool = False,
+                            enemy_reach: bool = False, predicted_reply: bool = False,
+                            pred_reply_conf: bool = False, contact_counter: bool = False) -> int:
+    """First channel index of the unit-state block (after the contact plane)."""
+    return board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
+                                        predicted_reply, pred_reply_conf, contact_counter)
+
+
+def dest_move_channel_base(jump_mode: str = "heuristic", princess_reply: bool = False,
+                           enemy_reach: bool = False, predicted_reply: bool = False,
+                           pred_reply_conf: bool = False, contact_counter: bool = False,
+                           unit_state: bool = False) -> int:
+    """First channel index of the destination-move block (last of all)."""
+    return board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
+                                        predicted_reply, pred_reply_conf, contact_counter,
+                                        unit_state=unit_state)
+
+
+def water_cover_channel_base(jump_mode: str = "heuristic", princess_reply: bool = False,
+                             enemy_reach: bool = False, predicted_reply: bool = False,
+                             pred_reply_conf: bool = False, contact_counter: bool = False,
+                             unit_state: bool = False, dest_move: bool = False) -> int:
+    """Channel index of the water leg-cover plane (last of all)."""
+    return board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
+                                        predicted_reply, pred_reply_conf, contact_counter,
+                                        unit_state=unit_state, dest_move=dest_move)
+
+
 def compute_obs_size_spatial(
     board_width: int, board_height: int,
     jump_mode: str = "heuristic",
@@ -159,6 +226,9 @@ def compute_obs_size_spatial(
     predicted_reply: bool = False,
     pred_reply_conf: bool = False,
     contact_counter: bool = False,
+    unit_state: bool = False,
+    dest_move: bool = False,
+    water_cover: bool = False,
 ) -> int:
     """Compute observation vector size for spatial CNN agent.
 
@@ -166,7 +236,9 @@ def compute_obs_size_spatial(
     No per-dest/facing scalar blocks — those are encoded as board channels.
     """
     n_channels = board_channels_for_jump_mode(jump_mode, princess_reply, enemy_reach,
-                                              predicted_reply, pred_reply_conf, contact_counter)
+                                              predicted_reply, pred_reply_conf, contact_counter,
+                                              unit_state=unit_state, dest_move=dest_move,
+                                              water_cover=water_cover)
     return OBS_SIZE + n_channels * board_height * board_width
 
 
@@ -538,6 +610,11 @@ def flatten_observation_spatial(
     pred_reply_features: dict | None = None,
     pred_reply_conf: bool = False,
     contact_counter: bool = False,
+    unit_state: bool = False,
+    dest_move: bool = False,
+    dest_move_lookup: dict | None = None,
+    water_cover: bool = False,
+    water_cover_hexes=None,
 ) -> np.ndarray:
     """Flatten observation for spatial CNN agent.
 
@@ -556,7 +633,13 @@ def flatten_observation_spatial(
     ``pred_reply_conf`` widens the block by the confidence plane
     (``predicted_reply_mode: conf``).  ``contact_counter`` sizes the array for
     the contact-counter plane (left zero: the sim env writes it,
-    ``write_contact_plane``).
+    ``write_contact_plane``).  ``unit_state`` adds the unit-state block
+    (``encode_unit_state_planes``, from the unit records); ``dest_move`` the
+    destination-move block (``encode_dest_move_planes``) from
+    ``dest_move_lookup``, the env's ``(x, y, facing[, mode]) -> legal-move
+    index`` map (``sim.env.build_hex_move_lookup``; zeros when None).
+    ``water_cover`` adds the water leg-cover plane, 1.0 at the hexes of
+    ``water_cover_hexes`` (``sim.obs_los.water_cover_hexes``; zeros when None).
     """
     if legal_moves is None:
         legal_moves = obs.get("legal_moves", [])
@@ -565,7 +648,9 @@ def flatten_observation_spatial(
                                         princess_reply=princess_reply, enemy_reach=enemy_reach,
                                         predicted_reply=predicted_reply,
                                         pred_reply_conf=pred_reply_conf,
-                                        contact_counter=contact_counter)
+                                        contact_counter=contact_counter,
+                                        unit_state=unit_state, dest_move=dest_move,
+                                        water_cover=water_cover)
     result = np.zeros(obs_size, dtype=np.float32)
 
     board = obs.get("board", {})
@@ -628,8 +713,191 @@ def flatten_observation_spatial(
     if predicted_reply and pred_reply_features:
         write_pred_reply_block(result, board_width, board_height, jump_mode,
                                princess_reply, enemy_reach, pred_reply_features)
+    if unit_state:
+        base = unit_state_channel_base(jump_mode, princess_reply, enemy_reach, predicted_reply,
+                                       pred_reply_conf, contact_counter)
+        encode_unit_state_planes(result, board_offset, base, board_width, board_height,
+                                 rl_unit, enemy_units, bool(obs.get("rl_moves_first", False)))
+    if dest_move and dest_move_lookup:
+        base = dest_move_channel_base(jump_mode, princess_reply, enemy_reach, predicted_reply,
+                                      pred_reply_conf, contact_counter, unit_state)
+        encode_dest_move_planes(result, board_offset, base, board_width, board_height,
+                                legal_moves, dest_move_lookup, rl_unit)
+    if water_cover and water_cover_hexes:
+        base = water_cover_channel_base(jump_mode, princess_reply, enemy_reach, predicted_reply,
+                                        pred_reply_conf, contact_counter, unit_state, dest_move)
+        hw = board_height * board_width
+        for x, y in water_cover_hexes:
+            if 0 <= x < board_width and 0 <= y < board_height:
+                result[board_offset + base * hw + y * board_width + x] = 1.0
 
     return result
+
+
+# Java's Entity.moved names (its observation) -> the sim's movement_type
+_JAVA_MOVED = {"MOVE_WALK": "walk", "MOVE_RUN": "run", "MOVE_SPRINT": "sprint", "MOVE_JUMP": "jump",
+               "MOVE_SKID": "skid", "MOVE_NONE": "none"}
+# Attacker movement modifier of a movement type (firing.compute_to_hit, Compute.java:2812-2820);
+# sprint: cannot fire at all (4 = past every firing modifier)
+_ATTACKER_MOD = {"none": 0, "walk": 1, "run": 2, "jump": 3, "skid": 3, "sprint": 4}
+
+
+def _unit_movement_type(unit: dict) -> str:
+    mt = unit.get("movement_type")
+    if mt is None:
+        mt = _JAVA_MOVED.get(unit.get("moved", "MOVE_NONE"), "none")
+    return mt or "none"
+
+
+def _tmm_of(hexes_moved: int, movement_type: str) -> int:
+    """Target movement modifier of a move (firing.compute_to_hit's two terms)."""
+    from megamek_gym.sim.firing import target_movement_modifier, target_movement_type_modifier
+    if movement_type == "none" and hexes_moved <= 0:
+        return 0
+    # (a sprint can make it -1: Java adds the -1 to the total)
+    return (target_movement_modifier(hexes_moved, is_jump=(movement_type == "jump"))
+            + target_movement_type_modifier(movement_type))
+
+
+def unit_state_facts(unit: dict | None) -> tuple[float, float, float]:
+    """``(dry damage share, pilot hits / 6, immobile)`` of a unit record (zeros for
+    an absent or destroyed unit).
+
+    * dry damage share: of the damage of the unit's usable weapons
+      (``reward.weapon_unusable`` false), the share in weapons with every bin of
+      their ammunition empty (the record's ``out_of_ammo``; the base block's
+      weapon flags and the range-quality planes count those weapons as usable);
+    * pilot hits: ``crit_state.pilot_hits`` / 6 (6 = dead), at most 1;
+    * immobile: shut down or the pilot unconscious (Java ``Entity.isImmobile``:
+      the unit cannot move or fire and is hit at -4).
+    """
+    if unit is None or unit.get("destroyed", False):
+        return 0.0, 0.0, 0.0
+    usable = dry = 0.0
+    for w in unit.get("weapons", []):
+        if weapon_unusable(w, unit):
+            continue
+        dmg = max(float(w.get("damage", 0)), 0.0)
+        usable += dmg
+        if w.get("out_of_ammo", False):
+            dry += dmg
+    hits = (unit.get("crit_state") or {}).get("pilot_hits", 0) or 0
+    immobile = bool(unit.get("shutdown", False)) or bool(unit.get("crew_unconscious", False))
+    return (dry / usable if usable > 0 else 0.0), min(hits, 6) / 6.0, float(immobile)
+
+
+def unit_move_facts(unit: dict | None, moved_before_rl: bool) -> tuple[float, float, float]:
+    """``(done, TMM / 6, attacker modifier / 4)`` of an enemy's move this round:
+    ``done`` is 1 when it has moved before the RL unit this round
+    (``moved_before_rl``: the RL unit moves second) and the unit is in the game;
+    then its target movement modifier (hexes moved, jump +1, skid +2, sprint -1;
+    what the RL unit's shots at it add) and its attacker movement modifier
+    (walk 1, run 2, jump / skid 3, sprint 4 = cannot fire; what its own shots
+    add).  Zeros otherwise (its move is not known yet)."""
+    if unit is None or unit.get("destroyed", False) or not moved_before_rl:
+        return 0.0, 0.0, 0.0
+    mt = _unit_movement_type(unit)
+    tmm = _tmm_of(int(unit.get("delta_distance", 0) or 0), mt)
+    return 1.0, min(tmm, 6) / 6.0, _ATTACKER_MOD.get(mt, 0) / 4.0
+
+
+def unit_state_values(rl_unit: dict | None, enemy_units: list[dict],
+                      rl_moves_first: bool) -> list[float]:
+    """The UNIT_STATE_CHANNELS plane values, in block order: the state facts of
+    the RL unit and of each enemy slot, then the move facts of each enemy slot."""
+    vals: list[float] = list(unit_state_facts(rl_unit))
+    slots = [enemy_units[i] if i < len(enemy_units) else None for i in range(MAX_OPPONENTS)]
+    for eu in slots:
+        vals.extend(unit_state_facts(eu))
+    for eu in slots:
+        vals.extend(unit_move_facts(eu, not rl_moves_first))
+    assert len(vals) == UNIT_STATE_CHANNELS
+    return vals
+
+
+def encode_unit_state_planes(buf: np.ndarray, offset: int, base: int, board_width: int,
+                             board_height: int, rl_unit: dict | None, enemy_units: list[dict],
+                             rl_moves_first: bool) -> None:
+    """Write the unit-state block (``unit_state_values``, each value on every
+    hex of its plane) at board channel ``base``."""
+    hw = board_height * board_width
+    for k, v in enumerate(unit_state_values(rl_unit, enemy_units, rl_moves_first)):
+        if v:
+            start = offset + (base + k) * hw
+            buf[start:start + hw] = v
+
+
+def planned_movement_type(m: dict, unit: dict) -> str:
+    """Movement type *unit* (its observation record) will have after legal move *m*,
+    as the sim executes it (``game_movement``: jump; none at 0 MP; walk up to walk MP;
+    sprint; run) including the stand-up rule: a prone unit that gets up is typed by
+    ``_stand_movement_type`` (Java MoveStep.compileIllegal, MoveStep.java:2297-2303: a
+    mek with 1 run MP stands up as a run). A prone unit that stays down
+    (``move_stays_down``: a prone turn, or a destroyed gyro but the run-MP-1 get-up)
+    keeps the MP rule."""
+    if m.get("is_jump") or m.get("jumping"):
+        return "jump"
+    mp = m.get("mp_used", 0)
+    walk = unit.get("mp_walk", 0)
+    sprint = bool(m.get("is_sprint") or m.get("movement_type") == "MOVE_SPRINT")
+    if mp <= 0:
+        return "none"
+    mt = "walk" if mp <= walk else "sprint" if sprint else "run"
+    if unit.get("prone") and mt in ("walk", "run"):
+        run = unit.get("mp_run", 0)
+        gyro = (unit.get("crit_state") or {}).get("gyro_hits", 0)
+        stays_down = bool(m.get("prone")) or (gyro >= 2 and not (run == 1 and mp == 1))
+        if not stays_down and run == 1:
+            mt = "run"
+    return mt
+
+
+def planned_move_facts(m: dict, unit: dict) -> tuple[int, int]:
+    """(TMM, attacker modifier) *unit* will have after legal move *m*
+    (``planned_movement_type``; falls and skids aside)."""
+    mt = planned_movement_type(m, unit)
+    return _tmm_of(int(m.get("hexes_moved", 0) or 0), mt), _ATTACKER_MOD[mt]
+
+
+def dest_move_values(legal_moves: list, lookup: dict, unit: dict
+                     ) -> dict[tuple[int, int], tuple[float, float, float]]:
+    """``{(x, y): (TMM / 6, attacker modifier / 4, fall risk)}`` per destination hex:
+    the best case over the hex's facings. Of the moves the lookup executes for the
+    hex's facings (with ``jump_mode: action`` the ground mode's), the one with the
+    largest target movement modifier, then the fewest MP, then the lowest facing; its
+    modifiers (``planned_move_facts`` for the RL *unit*'s record) and fall risk
+    (1 - its ``success_probability``). Facings can differ (52 % of Jenner Woodland
+    hexes on TMM): the planes do not say which facing gives the value."""
+    best: dict[tuple[int, int], tuple] = {}
+    for key, idx in lookup.items():
+        if len(key) == 4 and key[3] != 0:
+            continue
+        x, y, f = key[0], key[1], key[2]
+        m = legal_moves[idx]
+        tmm, amm = planned_move_facts(m, unit)
+        rank = (-tmm, m.get("mp_used", 0), f)
+        cur = best.get((x, y))
+        if cur is None or rank < cur[0]:
+            best[(x, y)] = (rank, m, tmm, amm)
+    out = {}
+    for xy, (_, m, tmm, amm) in best.items():
+        out[xy] = (min(tmm, 6) / 6.0, amm / 4.0,
+                   1.0 - float(m.get("success_probability", 1.0)))
+    return out
+
+
+def encode_dest_move_planes(buf: np.ndarray, offset: int, base: int, board_width: int,
+                            board_height: int, legal_moves: list, lookup: dict,
+                            unit: dict) -> None:
+    """Write the destination-move block (``dest_move_values``) at board channel
+    ``base``; zero off the destinations."""
+    hw = board_height * board_width
+    for (x, y), vals in dest_move_values(legal_moves, lookup, unit or {}).items():
+        if not (0 <= x < board_width and 0 <= y < board_height):
+            continue
+        idx = y * board_width + x
+        for k, v in enumerate(vals):
+            buf[offset + (base + k) * hw + idx] = v
 
 
 def write_pred_reply_block(obs: np.ndarray, board_width: int, board_height: int,
@@ -644,11 +912,14 @@ def write_pred_reply_block(obs: np.ndarray, board_width: int, board_height: int,
 
 
 def write_contact_plane(obs: np.ndarray, board_width: int, board_height: int,
-                        rounds_out_of_contact: int) -> None:
-    """Fill the contact-counter plane (the observation's last board plane) in
-    place: min(rounds, CONTACT_COUNTER_CAP) / CONTACT_COUNTER_CAP on every hex."""
+                        rounds_out_of_contact: int, channel: int | None = None) -> None:
+    """Fill the contact-counter plane in place: min(rounds, CONTACT_COUNTER_CAP)
+    / CONTACT_COUNTER_CAP on every hex.  ``channel``: its board channel
+    (``contact_channel_base``); None = the observation's last plane (the layout
+    without the unit-state / destination-move blocks)."""
     hw = board_height * board_width
-    obs[len(obs) - hw:] = min(int(rounds_out_of_contact), CONTACT_COUNTER_CAP) / CONTACT_COUNTER_CAP
+    start = len(obs) - hw if channel is None else OBS_SIZE + channel * hw
+    obs[start:start + hw] = min(int(rounds_out_of_contact), CONTACT_COUNTER_CAP) / CONTACT_COUNTER_CAP
 
 
 def _encode_reply_channels(buf: np.ndarray, offset: int, board_width: int,

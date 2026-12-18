@@ -2,6 +2,14 @@
 
 Infers what happened from consecutive Java observations and validates
 that the state transitions are consistent with BattleTech damage rules.
+
+Harness check (T-931): every function here compares Java's records with Java's
+(or with arithmetic in the test), so a sim error cannot fail it. The sim's
+damage rules are compared with Java on Java's dice by the stored replays:
+``test_continued_turn`` / ``test_breach_replay`` / ``test_overshoot_replays`` /
+``test_physical_replay_games`` and the fire / physical exchange duels (seeded
+errors: rear armor for the center torso only, a destroyed arm passing damage
+to the CT, both caught there; docs/experiments/2026-12-17-validator-audit.md).
 """
 
 from __future__ import annotations
@@ -13,6 +21,8 @@ from tests.sim_validation.reconstruct import (
     compute_armor_deltas,
     compute_firing_damage_from_roll_log,
     extract_unit_state,
+    is_terminal,
+    with_final_units,
 )
 
 
@@ -217,11 +227,13 @@ def validate_damage_vs_roll_log(
 
     for i in range(1, len(trace_steps)):
         prev_obs = trace_steps[i - 1].raw_obs
-        curr_obs = trace_steps[i].raw_obs
+        # the terminal observation too (final_units as its units): the
+        # exchange that ended the game
+        curr_obs = with_final_units(trace_steps[i].raw_obs)
         step_idx = trace_steps[i].step_idx
 
-        if curr_obs.get("terminated") or curr_obs.get("truncated"):
-            continue
+        if is_terminal(prev_obs):
+            continue        # nothing follows a game's end
 
         for owner_id in (rl_owner_id, 1 - rl_owner_id):
             prev_unit = extract_unit_state(prev_obs, owner_id)

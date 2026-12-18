@@ -36,20 +36,29 @@ def _stats(win, loss, draw, cap=0):
 # reference build
 # ---------------------------------------------------------------------------
 
+_NO_KEY = object()
+
+
 def _stored_set(runs: Path, name: str, cell: dict, n: int, megamek="ce1c938d5f", extra_argv=(),
-                prefix=()):
+                prefix=(), auto_wake=False, rec_wake=False):
     """A stored Java set: the sim's own games of *cell* relabelled as Java
-    records, with the meta.json `outcome_parity.py run` would have written."""
+    records, with the meta.json `outcome_parity.py run` would have written.
+    *auto_wake* / *rec_wake* ``_NO_KEY``: a meta run / records from before the
+    setting was recorded (T-800)."""
     d = runs / "outcome_parity" / name
     d.mkdir(parents=True)
     recs = [dict(op.play_sim_game(cell, s), backend="java") for s in range(n)]
+    if rec_wake is not _NO_KEY:
+        recs = [dict(r, java_auto_wake_pilot=rec_wake) for r in recs]
     op.write_jsonl(d / (op.cell_key({**cell, "policy": "engage"}) + "__java.jsonl"), recs)
     argv = [*prefix, "run", "--out", str(d), "--backends", "java", "--arms", cell["arm"],
             "--units", cell["rl_unit"].split()[0], "--board", cell["board"],
             "--rl-start", *map(str, cell["rl_start"]), "--opp-start", *map(str, cell["opp_start"]),
             "--max-rounds", str(cell["max_rounds"]), *extra_argv]
-    (d / "meta.json").write_text(json.dumps({"runs": [{"time": "2026-11-28 10:00:00", "argv": argv,
-                                                       "git": "abc", "megamek_git": megamek}]}))
+    run = {"time": "2026-11-28 10:00:00", "argv": argv, "git": "abc", "megamek_git": megamek}
+    if auto_wake is not _NO_KEY:
+        run["auto_wake_pilot"] = auto_wake
+    (d / "meta.json").write_text(json.dumps({"runs": [run]}))
     return d, recs
 
 
@@ -93,6 +102,12 @@ class TestReferenceBuild:
         ("megamek", dict(megamek="adf8f69edb"), {}, "not in megamek_ok"),
         ("board", {}, dict(board="Map Set 6/16x17 BattleForce 2"), "board"),
         ("policy", dict(prefix=["3", "13"]), {}, "policy"),
+        # the bridge's autoWakePilot (T-361 / T-800): a set is off unless it says on
+        ("auto-wake on", dict(auto_wake=True), {}, "auto-wake on, the set says off"),
+        ("auto-wake unrecorded", dict(auto_wake=_NO_KEY), {}, "auto-wake on, the set says off"),
+        ("auto-wake off, set on", {}, dict(auto_wake_pilot=True), "auto-wake off, the set says on"),
+        ("records on", dict(rec_wake=True), {}, "auto-wake True"),
+        ("records unrecorded", dict(rec_wake=_NO_KEY), {}, "auto-wake True"),
     ])
     def test_refuses_a_set_whose_settings_differ(self, tmp_path, what, meta_kw, set_kw, msg):
         cell = _cell(max_rounds=3)
@@ -104,6 +119,17 @@ class TestReferenceBuild:
                 (src / (op.cell_key(cell) + "__java.jsonl")).read_text())
         with pytest.raises(SystemExit, match=msg):
             pg.build_reference(_sources(tmp_path, [st]), tmp_path)
+
+    def test_a_set_collected_before_t800_builds_when_it_says_auto_wake_on(self, tmp_path):
+        """Every Java set before 2026-12-17 had autoWakePilot on and recorded
+        nothing: read as on, accepted when the sources file says so, and the
+        reference names the setting per source."""
+        cell = _cell(max_rounds=3)
+        _stored_set(tmp_path, "a", cell, 2, auto_wake=_NO_KEY, rec_wake=_NO_KEY)
+        ref = pg.build_reference(_sources(tmp_path, [_set("a", cell, max_rounds=3, auto_wake_pilot=True)]),
+                                 tmp_path)
+        (c,) = ref["cells"].values()
+        assert [s["auto_wake_pilot"] for s in c["sources"]] == [True]
 
     def test_refuses_records_of_another_policy_seed(self, tmp_path):
         cell = _cell(max_rounds=3)

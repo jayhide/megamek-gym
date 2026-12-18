@@ -14,8 +14,8 @@ The sim's line table took the worse side's woods and either side's cover
 (``los_effects``): one too many where the cover is on the side the woods lose
 to, as in ``fire_plan_urbanmech`` seeds 18 and 19 (``docs/experiments/
 2026-12-16-jumped-target-tohit.md``). The fire rule now uses the side Java
-takes (``firing.unit_fire_los``); the observation's cover planes keep the
-table's value (a user decision, the entry).
+takes (``firing.unit_fire_los``), and so does the observation under
+``obs_divided_java`` (the default, ``Game.obs_los_table``; tests/test_obs_cover_java.py).
 
 The case was filed as a target-movement difference against a target that jumped.
 It is not: the rule below is the sim's already (hand values from the source).

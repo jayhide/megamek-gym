@@ -1,0 +1,131 @@
+# D-030 next file 'grace' (docs/experiments/2026-12-17-hiding-screen.md, "Next files"). Inbox name 99zg-hiding-confirm-grace.yaml.
+# Written by tools/analysis/hiding_next_configs.py (reply kzero, as the screen): do not edit by hand.
+# step 4 chose grace: grace and ctl on the four cells x two seeds, plus nc on the Trebuchet: 18 runs of 3,000,000 steps on seeds 9405 / 9406,
+# each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 54 commands, longest cells first.
+runs:
+- name: hs3m-locust-ctl-s5
+  config: configs/hiding_next_1217/locust_ctl_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Locust desert ctl kzero | seed 9405
+- name: hs3m-locust-ctl-s6
+  config: configs/hiding_next_1217/locust_ctl_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Locust desert ctl kzero | seed 9406
+- name: hs3m-locust-grace-s5
+  config: configs/hiding_next_1217/locust_grace_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Locust desert grace kzero | seed 9405
+- name: hs3m-locust-grace-s6
+  config: configs/hiding_next_1217/locust_grace_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Locust desert grace kzero | seed 9406
+- name: hs3m-treb-ctl-s5
+  config: configs/hiding_next_1217/treb_ctl_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert ctl kzero | seed 9405
+- name: hs3m-treb-ctl-s6
+  config: configs/hiding_next_1217/treb_ctl_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert ctl kzero | seed 9406
+- name: hs3m-treb-grace-s5
+  config: configs/hiding_next_1217/treb_grace_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert grace kzero | seed 9405
+- name: hs3m-treb-grace-s6
+  config: configs/hiding_next_1217/treb_grace_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert grace kzero | seed 9406
+- name: hs3m-treb-nc-s5
+  config: configs/hiding_next_1217/treb_nc_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert nc kzero | seed 9405
+- name: hs3m-treb-nc-s6
+  config: configs/hiding_next_1217/treb_nc_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Trebuchet desert nc kzero | seed 9406
+- name: hs3m-hbk-ctl-s5
+  config: configs/hiding_next_1217/hbk_ctl_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Hunchback desert ctl kzero | seed 9405
+- name: hs3m-hbk-ctl-s6
+  config: configs/hiding_next_1217/hbk_ctl_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Hunchback desert ctl kzero | seed 9406
+- name: hs3m-hbk-grace-s5
+  config: configs/hiding_next_1217/hbk_grace_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Hunchback desert grace kzero | seed 9405
+- name: hs3m-hbk-grace-s6
+  config: configs/hiding_next_1217/hbk_grace_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | Hunchback desert grace kzero | seed 9406
+- name: hs3m-urbie-ctl-s5
+  config: configs/hiding_next_1217/urbie_ctl_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | UrbanMech desert ctl kzero | seed 9405
+- name: hs3m-urbie-ctl-s6
+  config: configs/hiding_next_1217/urbie_ctl_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | UrbanMech desert ctl kzero | seed 9406
+- name: hs3m-urbie-grace-s5
+  config: configs/hiding_next_1217/urbie_grace_s9405.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | UrbanMech desert grace kzero | seed 9405
+- name: hs3m-urbie-grace-s6
+  config: configs/hiding_next_1217/urbie_grace_s9406.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding next 2026-12 grace | UrbanMech desert grace kzero | seed 9406

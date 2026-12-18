@@ -336,6 +336,7 @@ def collect_dual_game_trace(
     action_fn: Callable[[dict, int, list], int] | None = None,
     state_fn: Callable[[dict, int], dict | None] | None = None,
     tacops_sprint: bool = False,
+    auto_wake_pilot: bool = False,
 ) -> DualGameTrace:
     """Play a dual-bot Java game with scripted waypoint movement.
 
@@ -387,7 +388,7 @@ def collect_dual_game_trace(
         firing_strategy=firing_strategy,
         opponent_type="rl",
         max_rotating_round_saves=0,
-        auto_wake_pilot=True,
+        auto_wake_pilot=auto_wake_pilot,   # off by default since 2026-12-17 (T-361)
     )
 
     # Extract scalar values from config (multi-opponent normalization wraps
@@ -646,7 +647,7 @@ def collect_position_probes(
         firing_strategy="none",
         opponent_type="rl",
         max_rotating_round_saves=0,
-        auto_wake_pilot=True,
+        auto_wake_pilot=False,   # a pristine unit on every hex: no pilot state (T-361)
     )
 
     opp_unit = config.opponent_unit[0] if isinstance(config.opponent_unit, list) else config.opponent_unit

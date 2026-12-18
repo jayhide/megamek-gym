@@ -4,6 +4,15 @@ Validates that prone transitions, fall triggers, stand-up conditions, and
 movement point reductions from crit damage are consistent with BattleTech
 rules. Uses deterministic state injection (gyro_hits, hip actuator damage)
 for guaranteed outcomes rather than relying on stochastic dice rolls.
+
+Harness check (T-931): the functions here compare Java's observations and roll
+log with each other and with rules typed in the test, so a sim error cannot
+fail them (``validate_no_elevation_psr`` excepted: it calls the sim's
+``enumerate_moves``). The sim's PSR target numbers, falls (side, facing,
+damage) and stand-ups are compared with Java on Java's dice by the stored
+replays (``test_continued_turn``, ``test_breach_replay``,
+``test_buildings_fire`` duels) and the fire / physical exchange duels (seeded:
+the fall side table mirrored, the 20-damage PSR from 22: both caught there).
 """
 
 from __future__ import annotations
@@ -15,6 +24,8 @@ from tests.sim_validation.reconstruct import (
     compute_firing_damage_from_roll_log,
     extract_crit_state,
     extract_unit_state,
+    is_terminal,
+    with_final_units,
 )
 
 
@@ -259,10 +270,12 @@ def validate_psr_fall_trace_with_roll_log(
 
         for i in range(1, len(trace_steps)):
             prev_obs = trace_steps[i - 1].raw_obs
-            curr_obs = trace_steps[i].raw_obs
+            # the terminal observation too (final_units as its units): a
+            # fall in the exchange that ended the game
+            curr_obs = with_final_units(trace_steps[i].raw_obs)
 
-            if curr_obs.get("terminated") or curr_obs.get("truncated"):
-                continue
+            if is_terminal(prev_obs):
+                continue        # nothing follows a game's end
 
             prev_unit = extract_unit_state(prev_obs, owner_id)
             curr_unit = extract_unit_state(curr_obs, owner_id)

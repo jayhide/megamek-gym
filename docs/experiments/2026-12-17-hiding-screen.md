@@ -1,10 +1,10 @@
 # Hiding screen: which no-contact charge stops Desert hiding on the new recipe without a fighting tax?
 
-> **Bottom line** — *Hiding screen: no-contact charge variants (D-030)* · kind `experiment` · verdict `in-progress`
+> **Bottom line** — *Hiding screen: no-contact charge variants (D-030)* · kind `experiment` · verdict `decided`
 > **Q:** On the new recipe and Princess, does a constant, grace-period or faded no-contact charge stop Desert hiding in 1M-step runs without a W − L tax?
-> **A:** Running.
+> **A:** nc: the only arm with s ≤ 5 % on every hiding-cell seed (UrbanMech 49 → 3, Hunchback 19 → 2; W − L +2.0 / +3.9, Trebuchet −2.6); grace missed by one game, fade let hiding return. 3M confirmation running.
 
-Date: 2026-12-17 · Status: prepared, not dispatched (branch `d030-hiding-screen`; dispatch after D-028 drains)
+Date: 2026-12-17 · Status: screen read, the rule chose `nc`; 3M confirmation running (queue `runs/queue__20261217_172747`)
 Git: megamek-gym branch `d030-hiding-screen` off master `6410690` (sim unchanged: the last commit under
 `megamek_gym/sim/` is master's; `env.py` gains only the opt-in counter); megamek unchanged (no Java).
 
@@ -232,6 +232,114 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
    `ssh box 'cd megamek-gym/runs/queue_inbox && mv .99zf-hiding-screen.yaml 99zf-hiding-screen.yaml'`.
 5. Confirm pickup with `box_watch.py --until-event`; record the launch time and queue dir below.
 
+## Next files (prepared before the results)
+
+Written on branch `d030-next` (from master `e51e6d7`) while the screen ran, with none of its outcomes read (only
+the `progress` / timestamp fields of its `run.json` and eval records, for the rates below); the decision rule
+above is unchanged. The rule leads to at most one of these files:
+
+| Rule outcome | Queue file (inbox name) | Runs (3M steps, seeds 9405 / 9406, 2 × 1,000 evals chained) | Lane-h | Wall, 8 lanes |
+|---|---|---|---|---|
+| step 1 **S** | `configs/queue_hiding_next_1217_s3m.yaml` (`99zg-hiding-3m.yaml`) | Hunchback, UrbanMech × `ctl` `nc` `grace` `fade` × 2: 16 + 32 evals | 58.3 (66.9) | 7.3 h (8.4) |
+| step 4 chose **grace** | `configs/queue_hiding_next_1217_grace.yaml` (`99zg-hiding-confirm-grace.yaml`) | `ctl`, `grace` on the four cells × 2, plus `nc` on the Trebuchet × 2: 18 + 36 | 94.1 (108.1) | 12.4 h (14.2) |
+| step 4 chose **fade** | `configs/queue_hiding_next_1217_fade.yaml` (`99zg-hiding-confirm-fade.yaml`) | `ctl`, `fade` on the four cells × 2, plus `nc` on the Trebuchet × 2: 18 + 36 | 94.1 (108.1) | 12.4 h (14.2) |
+| step 4 chose **nc** | `configs/queue_hiding_next_1217_nc.yaml` (`99zg-hiding-confirm-nc.yaml`) | `ctl`, `nc` on the four cells × 2: 16 + 32 | 83.7 (96.2) | 12.0 h (13.8) |
+| step 1 **N**, or step 5 (no arm) | none | — | — | — |
+
+In brackets: every run 15 % slower. All four files come from `tools/analysis/hiding_next_configs.py` (`--check`,
+`--estimate`), pinned by `tests/test_no_contact_grace.py::test_hiding_next_queue_configs`; one config set
+(`configs/hiding_next_1217/<cell>_<arm>_s<seed>.yaml`, 32 files) serves all four.
+
+- **Configs.** Each is the screen's config of its cell and arm with three keys changed: `total_timesteps`
+  3,000,000 (616 updates), `seed` 9405 / 9406, `exp_name` `...-kzero-hs3m` (screen: `-hs1217`). Nothing else
+  scales: the entropy and learning-rate anneals run over the whole run, and the fade's keys are fractions of
+  training, so the 3M `fade` is charged at full weight to 600k steps, faded to 0 at 1.5M and uncharged for the last
+  1.5M (the length the screen "cannot" test, above). Reply block: the screen's (`kzero`, read from its queue header).
+- **Seeds.** 9401 / 9402 are the screen's and every older Desert run's, 9403 a Locust Desert `b6m` run: the files
+  use fresh 9405 / 9406, so a confirmation does not re-test the training draws its arm was chosen on. Run names
+  `hs3m-<cell>-<arm>-s5|s6`; run dirs `cnn-mir-<cell>-desert-<arm>-kzero-hs3m__<seed>__<time>`, the pattern the
+  screen's event-file extractor reads.
+- **Order.** Longest cells first (Locust, Trebuchet, Hunchback, UrbanMech), each control beside its arm.
+- **Evals as the rule reads them.** Each run chains `eval.py --deterministic` 2 × 1,000 on eval seeds 1, 2 (as the
+  screen). The rest of a reading is close-out work on the workstation: `loss_anatomy.py run --arm base` on env seeds
+  1–1,000 (s, W / L / D) for both files, plus 1,001–3,000 for the confirmation's pooled 5,000-game Trebuchet guard
+  (12-09 rule), from a clean worktree **at the deploy head** with the compiled pathfinder. The screen's own
+  checkpoints are read at `b08f455`, not at the new master: T-880 changes every seeded game.
+- **Rates** (`--estimate`; box wall h per 1M steps, start-up included, 8 lanes busy, from the screen's `run.json`
+  on `b08f455`): Locust 2.75, Trebuchet 1.72, Hunchback 1.25 (charged arms within 3 % of `ctl` on these three);
+  UrbanMech (measured at close-out, all eight runs) `ctl` 1.19, charged arms 1.13–1.19, mean 1.17: the 1.35 first
+  assumed here (× 1.13, the old `nc01` / `sb1202` ratio) was 15 % high, so the generator and the table above use 1.17.
+  A 3M run: Locust 8.2 h, Trebuchet 5.1, Hunchback 3.7, UrbanMech 3.5 / 3.4; evals 3–9 min. D-028's
+  3M Desert runs give the same per-step rate as the screen (Hunchback kzero 1.33 h/M, Trebuchet 1.68). Master's
+  speed-up since `b08f455` is on Downtown only (step search in buildings); Desert has no buildings or water. Replace
+  the UrbanMech constants with the screen's measured hours before dispatch if they differ by more than 10 %.
+
+**Dispatch** (after the screen's queue drains and its close-out names the branch; nothing to do for N or step 5):
+
+1. Review and merge `d030-next` into master; `tests/test_no_contact_grace.py` on master.
+2. **Deploy first**: master has moved since `b08f455` (T-012 round played out after a movement-phase kill; T-880
+   start facings and deployment roll as Java; T-772 compiled step search, new pathfinder fingerprint; the pytest
+   plugin never collects from `runs/`). With the inbox drained: `git push box master`, then on the box
+   `docker compose build queue` (`poetry.lock`, `Dockerfile`, `compose.yaml` unchanged since `b08f455`: expect a
+   cache hit; confirm it builds) and `docker compose up -d queue` (or `restart queue`): the container start rebuilds
+   the pathfinder (`tools/build_pathfind.py --build-lib /tmp/pathfind`, `MEGAMEK_EXPECT_COMPILED_PATHFIND=1`).
+3. **Verify before dropping the file**, as D-028 and the screen were:
+   - the image builds and the daemon is up on the pushed head (`docker compose ps`, its log);
+   - the compiled pathfinder loads: the log's fingerprint is the deployed head's (`build_pathfind.fingerprint()`;
+     `01c7b9d41b523feb` at `e51e6d7`, was `d7c9b24c4bdd4180`);
+   - both game-hash references IDENTICAL in the image, compiled: `docker compose run --rm queue sh -c "python
+     tools/build_pathfind.py --build-lib /tmp/pathfind && python tools/validation/game_hash.py check
+     tests/data/game_hashes.json --jobs 4 && python tools/validation/game_hash.py check
+     tests/data/game_hashes_long.json --jobs 4"` (both recorded after T-880, `352e14c`);
+   - a smoke run: `configs/docker_smoke.yaml` through the inbox (dotted name, then rename) completes, its `run.json`
+     on the deployed head, clean, `pathfind.form: compiled`.
+4. Drop the file: `scp configs/queue_hiding_next_1217_<branch>.yaml
+   box:megamek-gym/runs/queue_inbox/.99zg-hiding-<name>.yaml`, then
+   `ssh box 'cd megamek-gym/runs/queue_inbox && mv .99zg-hiding-<name>.yaml 99zg-hiding-<name>.yaml'` (the inbox
+   names in the table).
+5. Confirm pickup with `box_watch.py --until-event`; check the first `run.json`: deployed head, compiled, the new
+   fingerprint, `deploy_zones` hash. Record launch time and queue dir in this entry.
+
+**What the sim changes mean for the comparisons.** On Desert two of the changes since `b08f455` reach the games:
+T-880 (a deployment initiative roll and Java's start facings: every seeded game differs, 57 % of the gate's env
+starts face otherwise) and T-012 (a movement-phase kill plays the round out: one more decision against a dead enemy,
+WinLoss one step, one γ = 0.9 factor, later; outcomes almost never change). T-741 and T-772 do not (no buildings;
+the compiled search gives the same games). The gate has no Desert cell, so the size of the shift on Desert is
+unmeasured. Hence:
+
+- **3M file vs the screen's 1M runs:** different sim, length (own anneals) and seeds. No 3M number (s, W − L, Δ) is
+  set against a 1M number as a measured difference; "the confirmation holds" means the chosen arm passes the rule
+  against its own 3M `ctl`, never "3M arm − 1M arm".
+- **vs D-028's 3M runs (`f75a1c2`):** besides the two changes above, D-028 had constant entropy (no
+  `ent_coef_end`), reply planes before T-780 (cluster racks) and before the 18+ hex TMM fix, and seeds 9401 / 9402.
+  A different recipe on a different sim: reported beside, never a baseline. The 12-09 runs (old Princess) likewise:
+  the −3.5 Trebuchet tax is carried as the precedent only.
+- **The same-file control covers every decision the rule takes from a 3M file:** arm and `ctl` share deploy head,
+  sim, seeds, length and evals, so Δ(W − L), the s thresholds and the Trebuchet guard are within-file. It does not
+  cover: the cross-file comparisons above; whether the screen would have ranked the arms the same on the new sim (an
+  arm × facing interaction is possible, unmeasured; the confirmation tests the chosen arm on the new sim directly,
+  so its verdict stands on its own, but a different ranking cannot be ruled out); the S file's readings pooled with
+  the 1M screen's (they are not: S carries its own `ctl` per cell).
+
+## Confirmation file (written after the 1M screen's decision, before any 3M run)
+
+The rule's literal outcome is **nc** (step 4, the only arm through step 2). `grace` failed step 2 on one seed of one
+cell by one game (Hunchback 9401: s 5.1 %, 51 of 1,000 games, limit 5 %) with the larger mean Δ(W − L) on the hiding
+cells, and by the tie rule it would have ranked first had it passed. The step-2 limit cannot tell 5.1 % from 5.0 %, so the
+director adds `grace` to the `nc` file as a **secondary arm**: `configs/queue_hiding_next_1217_nc_grace.yaml`
+(`99zg-hiding-confirm-nc-grace.yaml`), `ctl` / `nc` / `grace` × four cells × seeds 9405 / 9406 at 3M, 24 runs + 48
+evals, about 125 lane-h, 17 h wall (the `nc` file alone: 84 lane-h, 12 h). This is a choice made after reading the
+screen, not part of the rule. It changes neither the screen's verdict nor how `nc` is judged.
+
+Reading, fixed before the launch:
+
+1. `nc` against `ctl` exactly as step 4 says (the 12-09 rule, the Trebuchet guard on pooled 5,000-game readings).
+2. `grace` against `ctl` by the same rule, the same limits, no allowance for the near miss.
+3. If both hold, the one with the higher mean Δ(W − L) over UrbanMech, Hunchback and Trebuchet is proposed for the
+   recipe; within one standard error (step 4's formula) it is `grace`, as the screen's tie rule ranks them. If one
+   holds, that one; if neither, step 5.
+4. The 3M runs alone decide; the 1M screen's games are not pooled in.
+
 ## Runs
 
 - 2026-12-17 09:30 UTC: master `b08f455` deployed after D-028 drained (no cell "hurts", so the files keep known reply);
@@ -239,11 +347,196 @@ lane-h, 8.6 h if every run is 15 % slower. With `--reply reach` about 15 % less.
   `docker-smoke__614731393__20261217_093108` completed on that commit.
 - 2026-12-17 09:31 UTC: dispatched as `99zf-hiding-screen.yaml`, queue `runs/queue__20261217_093144`; the eight Locust
   runs first, every `run.json` on `b08f455` (clean), compiled. At update 1: 100-104 SPS, ETA ~2 h 40.
+- 2026-12-17 16:57 UTC: the queue drained, 32 runs + 64 evals, all `success` (7.43 h wall).
+- 2026-12-17 17:27 UTC: confirmation dispatched as `99zg-hiding-confirm-nc-grace.yaml` ("Confirmation file"), queue
+  `runs/queue__20261217_172747`; first eight runs on master `1b7f6a9`, clean, compiled `01c7b9d41b523feb`.
 
 ## Results
 
+Readings (measured at close-out): `loss_anatomy.py run --arm base --num-games 1000 --seed-base 1` per run from a clean
+detached worktree at `b08f455`, compiled pathfinder `d7c9b24c4bdd4180` (confirmed loaded), then `standoff_score.py`;
+pooled W − L = those 1,000 env-seed games plus the two box eval records (2 × 1,000, eval seeds 1 / 2) = 3,000 games per
+run. Training draw share and charged rounds from the event files (training, sampling policy). Records:
+scratchpad `d030close/rec/`, `final.txt` [M].
+
+**Step 0, validity.** All 32 runs `completed`, 205 updates, 997,120 steps, `b08f455` clean, compiled
+`d7c9b24c4bdd4180`; all 64 evals 1,000 episodes, deterministic, eval seeds 1 and 2, deploy-zone hash `ba2eda63870c`,
+same commit, compiled. The queue reported no failure (96 of 96 `success`).
+
+**Per run** (seed 9401 / 9402; env seeds 1–1,000: W / L / D %, s %, never in sight %; then pooled 3,000-game W − L):
+
+| Cell | Arm | 9401 W/L/D · s · never | 9402 W/L/D · s · never | pooled W − L 9401 / 9402 |
+|---|---|---|---|---|
+| UrbanMech | `ctl` | 32.1/9.0/58.9 · 45.7 · 25.0 | 31.0/9.7/59.3 · 51.6 · 23.8 | +24.03 / +22.60 |
+| | `nc` | 43.6/23.2/33.2 · 4.0 · 0.0 | 48.2/21.7/30.1 · 2.4 · 0.0 | +23.43 / +27.23 |
+| | `grace` | 47.8/17.8/34.4 · 3.1 · 0.0 | 49.3/21.4/29.3 · 3.6 · 0.0 | +29.70 / +28.13 |
+| | `fade` | 38.9/9.0/52.1 · 28.9 · 22.4 | 40.0/12.4/47.6 · 24.1 · 18.3 | +29.47 / +28.87 |
+| Hunchback | `ctl` | 63.6/19.5/16.9 · 14.1 · 8.2 | 54.7/19.2/26.1 · 23.4 · 17.1 | +42.03 / +35.50 |
+| | `nc` | 70.5/24.3/5.2 · 2.1 · 0.0 | 68.4/26.6/5.0 · 1.8 · 0.5 | +44.40 / +40.93 |
+| | `grace` | 67.4/24.4/8.2 · **5.1** · 0.0 | 68.6/25.5/5.9 · 2.7 · 0.0 | +43.47 / +40.03 |
+| | `fade` | 66.8/22.1/11.1 · 7.3 · 1.1 | 69.3/22.8/7.9 · 3.8 · 0.0 | +44.13 / +41.50 |
+| Trebuchet | `ctl` | 85.0/12.6/2.4 · 0.8 · 0 | 85.8/10.8/3.4 · 1.7 · 0 | +70.57 / +72.63 |
+| | `nc` | 85.1/12.0/2.9 · 1.2 · 0 | 82.3/14.9/2.8 · 0.7 · 0 | +69.73 / +68.37 |
+| | `grace` | 84.4/12.8/2.8 · 1.1 · 0 | 84.6/12.3/3.1 · 1.0 · 0 | +70.87 / +70.03 |
+| | `fade` | 83.8/13.0/3.2 · 0.9 · 0 | 85.2/11.9/2.9 · 0.7 · 0 | +70.43 / +71.10 |
+| Locust | `ctl` | 64.6/17.5/17.9 · 0.2 · 0 | 63.8/17.2/19.0 · 0.5 · 0 | +47.77 / +48.80 |
+| | `nc` | 66.7/21.5/11.8 · 0.1 · 0 | 67.6/20.7/11.7 · 0.2 · 0 | +47.20 / +46.17 |
+| | `grace` | 64.1/18.2/17.7 · 0.3 · 0 | 68.5/16.0/15.5 · 0.2 · 0 | +44.70 / +50.30 |
+| | `fade` | 67.9/18.0/14.1 · 0.1 · 0 | 68.6/16.4/15.0 · 0.1 · 0 | +50.40 / +53.50 |
+
+**Per cell × arm** (two-seed means; Δ against the cell's `ctl`; sd = √ of the step-4 variance of the two-seed mean):
+
+| Cell | `ctl` s · W − L (sd) | `nc` s · Δ (sd) | `grace` s · Δ (sd) | `fade` s · Δ (sd) |
+|---|---|---|---|---|
+| UrbanMech | 48.7 · +23.32 (1.07) | 3.2 · +2.02 (2.16) | 3.4 · +5.60 (1.28) | 26.5 · +5.85 (0.89) |
+| Hunchback | 18.8 · +38.77 (3.42) | 2.0 · +3.90 (2.07) | 3.9 · +2.98 (2.05) | 5.5 · +4.05 (1.72) |
+| Trebuchet | 1.2 · +71.60 (1.34) | 0.9 · −2.55 (1.13) | 1.1 · −1.15 (0.98) | 0.8 · −0.83 (0.93) |
+| Locust | 0.3 · +48.28 (1.12) | 0.2 · −1.60 (1.17) | 0.2 · −0.78 (2.97) | 0.1 · +3.67 (1.84) |
+| mean Δ, three deciding cells | — | +1.12 | +2.48 | +3.02 |
+
+**The rule, step by step.**
+
+1. Both hiding cells hide: UrbanMech `ctl` s 45.7 / 51.6 (mean 48.7), Hunchback 14.1 / 23.4 (18.8), every seed ≥ 5.
+   N / S does not apply; both cells are used below.
+2. Qualify (s ≤ 5 % on both seeds of both hiding cells, Δ > −5): **`nc` qualifies** (4.0 / 2.4, 2.1 / 1.8; Δ +2.02,
+   +3.90). **`grace` does not**: Hunchback 9401 s 5.1 % (51 of 1,000 games, limit 5 %); its Δs (+5.60, +2.98) would
+   have passed. **`fade` does not**: UrbanMech 28.9 / 24.1, Hunchback 9401 7.3.
+3. Gross tax: `nc`'s Trebuchet Δ −2.55 > −5, stays. The Locust `ctl` does not hide (s 0.2 / 0.5), so the guard applies
+   to it too: `nc` −1.60, stays.
+4. Choice: `nc`, the only arm left (no tie test arises). **Branch: step 4 chose nc**, the 3M confirmation
+   `configs/queue_hiding_next_1217_nc.yaml`, dispatched with `grace` added as a secondary arm ("Confirmation file").
+
+**Charged rounds per game** (training, sampling policy: −`reward/NoContactCostReward` / 0.1 per episode; mean over the
+run / last 10 %; the fade's last 10 % is 0 by construction, its run mean undercounts after 20 %):
+
+| Cell | `nc` | `grace` | `fade` |
+|---|---|---|---|
+| UrbanMech | 7.03 / 5.06, 7.50 / 4.02 | 5.49 / 2.70, 5.27 / 2.39 | 4.16 / 0, 4.58 / 0 |
+| Hunchback | 4.55 / 3.63, 4.31 / 3.30 | 2.56 / 2.00, 2.46 / 1.70 | 2.09 / 0, 1.85 / 0 |
+| Trebuchet | 2.36 / 2.15, 2.66 / 2.25 | 0.76 / 0.66, 0.72 / 0.60 | 0.93 / 0, 1.05 / 0 |
+| Locust | 3.77 / 2.38, 3.77 / 2.45 | 0.54 / 0.19, 0.61 / 0.23 | 2.06 / 0, 1.95 / 0 |
+
+`grace` charges the Trebuchet 30 % of `nc`'s rounds (0.74 against 2.51 per game) and its tax is about half (−1.15
+against −2.55), both inside one sd. Not a graded greedy-game count (the records do not carry the reward's view).
+
+**The fade arm's training draw share** (% of training games drawn, [20 %, 50 %) → [50 %, 100 %], seeds 9401, 9402):
+UrbanMech 45.9 → 48.4, 47.3 → 51.5 (`nc` in the same windows 42.1 → 36.7, 43.1 → 34.0; `ctl` 71.4 → 54.7, 65.6 → 54.8);
+Hunchback 5.0 → 7.3, 4.7 → 5.9 (`nc` 4.2 → 4.1, 4.1 → 3.8). The UrbanMech's draw share rises while the charge fades
+and settles 12–18 points above `nc`'s; its greedy s ends at 24–29 % with 18–22 % of games never in sight: the hiding
+comes back once the charge is gone, on the cell that hides most. Up to 20 % of training `fade` and `nc` of the same
+seed are the same run (identical charge, same seed): identical charged rounds in that window, as expected.
+
+**`ctl` against D-028's Hunchback Desert at 3M** (carried, [D-028](2026-12-16-known-reply-new-princess.md), `f75a1c2`,
+constant entropy, older sim): kzero s 6.5 / 9.0 %, env-seed W − L +48.4 / +44.2; this screen's 1M `ctl` s 14.1 / 23.4,
++44.1 / +35.5. A different length, recipe and sim: reported beside, not a difference.
+
+**Box time.** Queue 09:31:44 → 16:57:23 UTC: **7.43 h wall** (estimate 7.5 h); **59.2 lane-h** (55.1 training + 4.2
+evals; estimate 59.6). Per 1M steps (run.json created → ended, per 997,120 steps): Locust 2.72–2.78, Trebuchet
+1.60–1.76, Hunchback 1.21–1.27, UrbanMech `ctl` 1.19 / 1.19 (estimated here 1.02), charged 1.13–1.19 (mean 1.17; estimated here 1.15, in the next
+files' generator 1.35, which now uses 1.17). The charged arms are no slower on this recipe (SPS
+232–244 against `ctl` 232). Evals: Locust 7.7–10 min, the others 1.3–4.9.
+
+**Predictions, scored.**
+
+| Quantity | Predicted | Outcome |
+|---|---|---|
+| `ctl` hides: UrbanMech / Hunchback / Locust | yes / yes / yes | yes / yes / **no** (Locust s 0.2 / 0.5; its draws are in sight) |
+| `nc` removes it on every hiding cell | yes, 75 % | yes |
+| `grace` removes it | yes, 60 % | no by the limit (5.1 % on one seed; 2.7–3.6 on the other three) |
+| `fade` removes it at the end of 1M | yes, 45 % | no (UrbanMech 26.5) |
+| any charged arm taxes the Trebuchet by ≥ 5 | yes, 20 % | no (worst −2.55) |
+| `grace` charges the Trebuchet ≤ half `nc`'s rounds | yes, 70 % | yes (30 %) |
+| fade: training draw share rises after 50 % by ≥ 5 points | yes, 40 % | no on its own windows (+1.2 to +4.2); +12 to +18 against `nc` on the UrbanMech |
+| branch | arm chosen 60 % (grace 30, nc 15, fade 15) | arm chosen: nc, the one rated least likely of the three |
+| wall time within ±15 % of 7.5 h | yes, 60 % | yes (7.43 h) |
+
 - *Carried from [D-028](2026-12-16-known-reply-new-princess.md) (not this screen's runs):* Hunchback Desert 3M, new Princess, this entry's reading (`loss_anatomy.py run --arm base`, env seeds 1–1,000, `standoff_score.py`) at `f75a1c2`: s reach 4.1 / 3.7 %, kzero 6.5 / 9.0 % (seeds 9401 / 9402); W − L +41.6 / +41.4, +48.4 / +44.2.
+
+## UrbanMech in-sight draws (nc)
+
+Diagnostic added 2026-12-17 after the close-out (no training): what the UrbanMech `nc` cap draws are (30–33 % of
+games, s 2–4 %). Data: the eight UrbanMech env-seed records of this screen (1,000 games each, `b08f455`); scratchpad
+scripts that read only the records. **Replays:** 58 cap draws (29 per `nc` seed, every class below) replayed with
+`loss_anatomy.py run --seed-list` in a clean worktree at `b08f455` (compiled pathfinder): all 58 byte-identical to
+their records. Whole games read: 16 of class A, 23 of B / C / D, 6 hidden (both seeds).
+
+**Classification (written before any count).** A cap draw (40 rounds) is read over rounds 31–40 (`loss_anatomy`
+`CAP_WINDOW`); a side's usable weapons are its `ok` list at the end of the previous round (not destroyed, not dry).
+In order: **H** hidden: line of sight either way in ≤ 20 % of the window (= s); **A** fight: any weapon or physical
+damage in the window (= `cap_class` S-fight), A′ if either AC/10 is still usable at round 30; then, no damage in the
+window: **C** the RL unit has no usable weapon at round 30; **B** the RL unit has one and the opponent has a
+destroyed leg, is prone or unconscious at round 30; **D** the rest (B + C + D = `cap_class` S-idle). The first
+split (in reach / out of reach) was replaced by B / C / D after the counts, as it mixed these cases.
+
+**Measured** (% of cap draws, seeds 9401 / 9402; in brackets % of games):
+
+| Arm | cap draws | A fight | A′ | B crippled enemy | C RL disarmed | D other | H hidden |
+|---|---|---|---|---|---|---|---|
+| `nc` | 32.7 / 29.6 | 60.9 / 53.4 (19.9 / 15.8) | 1.2 / 0.3 | 7.0 / 15.9 (2.3 / 4.7) | 15.0 / 17.6 (4.9 / 5.2) | 3.7 / 4.7 | 12.2 / 8.1 (4.0 / 2.4) |
+| `grace` | 33.3 / 29.1 | 44.4 / 56.0 (14.8 / 16.3) | 5.1 / 0.3 | 16.2 / 13.4 (5.4 / 3.9) | 19.5 / 12.0 (6.5 / 3.5) | 5.4 / 5.8 | 9.3 / 12.4 |
+| `ctl` | 58.1 / 59.1 | 2.8 / 1.5 (1.6 / 0.9) | 0 / 0.3 | 7.4 / 4.4 (4.3 / 2.6) | 8.6 / 4.2 (5.0 / 2.5) | 2.6 / 2.2 | 78.7 / 87.3 (45.7 / 51.6) |
+
+- Ammunition: in 92 / 90 % of `nc` cap draws both AC/10s are dry or destroyed by round 39 (`grace` 91 / 89, `ctl`
+  52 / 39); median round both are gone 13–15. Each side fires 9–10 of its 10 rounds (RL TN mean 7.5 / 7.3 at a
+  median 10 hexes, Princess 8.1 / 8.2); decided games end at a median round 12–13, before the bins run dry.
+- Of the `nc` games that outlive both bins (49 / 43 % of all games) 61 / 61 % reach the cap, 25 / 26 % are won,
+  14 / 13 % lost (`ctl`: 34 / 25 % of games, 89 / 93 % reach the cap).
+- Class A is a Small Laser exchange (3 damage, range 3) at distance 2 in 52 / 60 % of window rounds, 3 in 30 / 26,
+  adjacent 4 / 4: weapon damage per round RL 0.75 / 0.59, Princess 0.31 / 0.41 plus kicks 0.12 / 0.14; Princess has
+  a median 92 / 94 of 147 hit points left at the cap. A′ (an AC/10 still loaded) is ≤ 1.2 % of `nc` cap draws.
+- B: the RL unit (Small Laser only) stands still the whole window in 21 of 23 / 46 of 47 games, 4–12 hexes from a
+  one-legged or prone Princess. C: the RL unit has nothing usable; Princess holds what she has: probed (replay,
+  `firing.best_firing_plan`), she spots instead of firing whenever the plan's expected damage is < 1.0 (Small Laser at
+  TN ≥ 9: seed 65 of 9401; AC/10 with two rounds left at TN 11: seed 82 of 9402), or, prone without a leg, has no shot.
+- `cap_class` in % of games, `nc` S-fight 20.3 / 15.9, S-idle 8.4 / 11.3; `grace` 16.5 / 16.4, 13.7 / 9.1; `ctl` 1.6 /
+  1.1, 10.8 / 6.4; Hunchback and Trebuchet S-idle ≤ 0.1 in every arm.
+
+**Interpretation.** The remaining `nc` draws are not a stand of the hiding kind: s counts all the out-of-sight
+ones, and the in-sight idle share (S-idle) is about `ctl`'s (two-seed means 9.9 against 8.6). They are
+ammunition-limited: an UrbanMech carries 10 AC/10 rounds and, once both are spent, one Small Laser cannot kill 147
+hit points in the 25 rounds left (A), or one side has nothing left (C), or the RL unit stays put out of Small Laser
+range from a crippled enemy (B; plausibly because nothing tells it its AC/10 is empty, D-010). The charge
+converted the hiding into fights that run dry. What would decide them is damage after the bins are empty: melee
+(the agent never kicks; in A it keeps distance 2, outside Princess's kick) for A and C, the ammunition input for B.
+
+**For the 3M reading (fixed before those results).** Supplement s, do not replace it. Per UrbanMech and Hunchback
+run, from the same env-seed records, report `loss_anatomy.cap_class` S-fight and S-idle in % of games, two-seed
+means beside the same-file `ctl`. "Hiding removed" stays the confirmation file's s rule. An arm that passes it is read
+as "hiding solved, remaining draws ammunition-limited" if its S-idle exceeds the same-file `ctl`'s by ≤ 5 points;
+above + 5 it is reported as having replaced the hiding with an in-sight stand (not solved), whatever s. The draw
+share itself is not read as hiding: on the UrbanMech about 16–20 % of games are S-fight draws (screen, `nc`).
+
+### Would closing for a kick finish them?
+
+Measured 2026-12-17 [M]: `disarmed_standoff.py run` at `b08f455`, the two `nc` checkpoints (9401 / 9402), env seeds 1-1,000,
+cap 40; `base` reproduces the records' W / L / D exactly. Princess's own kick / punch rule for the RL unit (`rlphys`)
+changes nothing: draws 33.2 → 32.9 and 30.1 → 30.2 %, W − L +0.1 / +0.7. The scripted close-and-kick (`close`: once neither
+side can shoot the other and nothing was dealt the round before) takes draws to 24.9 / 22.2 %; of the ended draws
+55 / 69 become wins and 55 / 40 losses, W − L −0.9 / +2.5 (net of every game). So a kick ends about a quarter of these
+draws as a roughly even fight: melee is worth little here unless movement trains with it. The script does not trigger
+in the Small Laser fights (class A), so it says nothing about them. Records: `runs/analysis_records/d030-close/`.
 
 ## Conclusion
 
+On the new recipe and Princess the hiding is still there at 1M (UrbanMech s 49 %, Hunchback 19 %; the Locust no
+longer stalls out of sight), and the constant charge (`no_contact_cost` 0.1) still removes it: s ≤ 4 % on all four
+hiding-cell seeds, W − L +2.0 / +3.9 there and −2.6 on the Trebuchet, which is inside one two-seed sd and smaller
+than the −3.5 measured at 3M on the old recipe (not a measured difference: other length, recipe and Princess). By
+the pre-registered rule it is the screen's choice. The grace period did as well on every number but one: Hunchback
+9401 at 5.1 %, one game over the limit, with the largest UrbanMech gain (+5.6) and half the Trebuchet charge; the rule
+cannot tell 5.1 from 5.0, so the confirmation carries it as a declared secondary arm, read by the same rule without
+allowance. The fade is out: on the UrbanMech the hiding returns once the charge is gone (s 24–29 %, draw share 12–18
+points above `nc`'s after half-way), so a charge has to stay on to hold the fight on this cell, at least at this
+length. What the screen does not settle: whether the Trebuchet's −2.6 is a tax (inside the noise; the 3M file's
+pooled 5,000-game guard decides it), and what the UrbanMech's remaining 30 % draws under `nc` are (in sight by the s
+definition, never-in-sight 0 %: not the stand).
+
 ## Next steps
+
+- **Running:** the 3M confirmation, `nc` (rule) + `grace` (secondary) against `ctl` on the four cells × seeds 9405 /
+  9406, read as "Confirmation file" fixes (queue `runs/queue__20261217_172747`). D-030 stays open on it.
+- Proposed engineering line: `standoff_score.py` (or `loss_anatomy.py`) has no count of charged rounds in greedy
+  games: rule step 6's "charged rounds per game" is read from the training log of the sampling policy; recording
+  `no_contact_rounds` per game would grade it on the eval games.
+- Done: the UrbanMech's in-sight draws under `nc` are ammunition-limited, not a stand ("UrbanMech in-sight draws
+  (nc)"); the 3M reading adds S-fight / S-idle beside s as fixed there.

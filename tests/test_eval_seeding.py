@@ -60,7 +60,9 @@ def test_eval_seeding_of_records():
 
 @pytest.fixture(scope="module")
 def ckpt(tmp_path_factory):
-    cfg = MegaMekConfig(backend="sim", max_game_rounds=4)
+    # the legacy divided-line observation: the pinned games are a random-weight policy's,
+    # played on the observation the pins were taken on (obs_divided_java, 2026-12-17)
+    cfg = MegaMekConfig(backend="sim", max_game_rounds=4, obs_divided_java=False)
     torch.manual_seed(0)
     agent = SpatialHierarchicalAgent(board_h=cfg.resolved_board_height, board_w=cfg.resolved_board_width)
     path = tmp_path_factory.mktemp("ckpt") / "latest.pt"

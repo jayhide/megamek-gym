@@ -13,6 +13,9 @@ from tests.sim_validation.reconstruct import (
     extract_roll_log,
     extract_unit_state,
     extract_crit_state,
+    reconstruct_unit,
+    set_firing_state,
+    with_final_units,
 )
 
 # Weapon heat lookup by name across all units
@@ -46,6 +49,10 @@ def validate_heat_trace(trace_steps: list, rl_owner_id: int,
     2. Heat dissipation per round doesn't exceed heat_sinks
     3. Running adds exactly +2 heat (when we can isolate it)
     4. Heat is bounded by game rules
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     result = HeatValidationResult()
 
@@ -100,6 +107,10 @@ def validate_initial_heat(obs: dict, owner_id: int,
 
     Used to verify inject_state applied correctly and that Java's MP
     formula matches: walk_mp = base_mp - heat // 5.
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     errors = []
     unit = extract_unit_state(obs, owner_id)
@@ -138,6 +149,15 @@ class HeatGenerationResult:
     # Largest heat a validated round had to sink (prev + weapons + movement
     # + engine). A trace only tests capacity where this exceeds it.
     max_heat_to_sink: int = 0
+    # Rounds the sim's own heat rules were run on (``_sim_round_heat``): the
+    # same rounds as ``rounds_validated`` (validator audit 2026-12-17: the
+    # validator had compared Java with the hand formula above only).
+    sim_rounds: int = 0
+    # Validated rounds of a unit with a heat sink lost (Java's capacity below
+    # the template's), and those whose heat to sink exceeds that capacity:
+    # the rounds where a lost sink changes the result (T-930)
+    sink_lost_rounds: int = 0
+    sink_bound_rounds: int = 0
 
     @property
     def passed(self) -> bool:
@@ -167,6 +187,58 @@ def _get_weapon_heat(firing_report: dict) -> int | None:
     return firing_report.get("weapons_fired_heat")
 
 
+def _prone_braced_arm_heat(firing_report: dict, entity: dict) -> int:
+    """Heat of the declared weapons a prone mek cannot fire: an arm weapon
+    after any earlier declared weapon in the other arm, fired or not (Java
+    ``Compute.getProneMods`` -> ``isFiringFromArmAlready``, Compute.java:2440ff,
+    walks the declared attacks up to this one: impossible at resolution, and
+    ``WeaponHandler.addHeat`` adds nothing for an impossible attack,
+    WeaponHandler.java:2251). ``weapons_fired_heat`` is the plan's heat as
+    declared (RLBotClient ``executeFiringTurn``), these weapons included
+    (T-930: ``psr_bare_trebuchet``, ``legged_prone_trace``,
+    ``psr_ct3_trebuchet_gyro`` owner 1 round 8: LA, RA, RA, LA declared, the
+    left arm's second weapon impossible as well). The sim follows the same
+    rule (``firing.prone_arm_blocked``, T-934); heat is fed to the sim's heat
+    rules from this read."""
+    plan = firing_report.get("fire_plan") or {}
+    if not entity.get("prone") or not plan.get("weapons"):
+        return 0
+    arms = (4, 5)                    # Java Mek.LOC_RARM, LOC_LARM
+    seen = set()
+    heat = 0
+    for w in plan["weapons"]:
+        loc = w.get("location")
+        if loc not in arms:
+            continue
+        if (9 - loc) in seen:        # the other arm declared earlier
+            heat += _WEAPON_HEAT_BY_NAME.get(w["weapon_name"], 0)
+        seen.add(loc)
+    return heat
+
+
+def _ams_heat(firing_report: dict, entity: dict, unit_after: dict) -> int:
+    """Heat of the anti-missile system's engagements this round: 1 per shot
+    (the sim: ``firing.resolve_volley``'s ``defender_ams_heat``), counted as the
+    AMS bins' shots at the start of the firing phase (the firing report's
+    ``ammo_shots``) less the shots left after the round, less the AMS shots the
+    bot's own plan declared (their heat is in ``weapons_fired_heat``). Only with
+    a ``fire_plan`` in the report (Princess's fire control): the naive strategy
+    reports no plan and declares the AMS as a weapon, its heat already in
+    ``weapons_fired_heat`` (``preta_heated_trace``: 16 = Snub-Nose PPC 10 +
+    Light PPC 5 + AMS 1). Not otherwise in ``weapons_fired_heat`` (T-930:
+    ``exchange_preta_trebuchet_b`` round 6, an SRM salvo met by the AMS).
+    0 without the fields."""
+    plan = firing_report.get("fire_plan")
+    before = entity.get("ammo_shots")
+    after = unit_after.get("ammo")
+    if plan is None or not before or not after or len(before) != len(after):
+        return 0
+    spent = sum(max(0, b - a["shots_remaining"]) for b, a in zip(before, after)
+                if "AMS" in a.get("type", "") and not a.get("destroyed"))
+    declared = sum(1 for w in plan.get("weapons") or [] if "AMS" in w.get("weapon_name", ""))
+    return max(0, spent - declared)
+
+
 def _movement_heat(firing_report: dict, entity_key: str) -> int:
     """Return movement heat: walk=1, run=2, jump=max(3, mp_used), standing=0."""
     entity = firing_report.get(entity_key, {})
@@ -179,6 +251,25 @@ def _movement_heat(firing_report: dict, entity_key: str) -> int:
     if moved == "MOVE_WALK":
         return 1
     return 0
+
+
+def _sim_round_heat(unit_dict: dict, template_name: str, firing_entity: dict, prev_heat: int,
+                    weapon_heat: int, standups: int, prev_shutdown: bool) -> int:
+    """The round's end heat by the sim's heat rules: the unit rebuilt from the
+    observation after the round (its sinks and engine hits), its movement from
+    the firing report, ``heat.apply_heat`` (weapons + ``movement_heat``),
+    ``heat.engine_crit_heat`` for the state the unit entered the round in, and
+    ``heat.dissipate_heat`` out of water (as the hand formula)."""
+    from megamek_gym.sim import heat as sim_heat
+    u = reconstruct_unit(unit_dict, template_name)
+    set_firing_state(u, firing_entity)
+    u.standup_attempts = standups
+    u.heat = prev_heat
+    sim_heat.apply_heat(u, weapon_heat)
+    u.shutdown = prev_shutdown
+    u.heat += sim_heat.engine_crit_heat(u)
+    sim_heat.dissipate_heat(u)
+    return u.heat
 
 
 def validate_heat_generation(trace_steps: list, rl_owner_id: int,
@@ -198,10 +289,13 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
     unit with double heat sinks; pass the template's ``heat_sink_capacity``).
 
     weapon_heat comes from the Java-reported ``weapons_fired_heat`` field,
-    which records the actual heat generated by weapons that fired (added
-    to the firing report after the firing phase completes). Movement heat
-    and crit state come from the firing report's entity state, which is
-    captured at the start of the firing phase (post-movement).
+    the heat of the plan the bot declared (added to the firing report after
+    the firing phase), less what a prone mek's second arm declared
+    (``_prone_braced_arm_heat``: impossible at resolution, no heat), plus the
+    anti-missile system's shots (``_ams_heat``). The round starts at the
+    firing report's heat (a collector may inject heat after the observation).
+    Movement heat and crit state come from the firing report's entity state,
+    which is captured at the start of the firing phase (post-movement).
 
     Timing: the firing_report in round R's observation was built during
     round R-1's firing phase. It contains weapons_fired_heat from round
@@ -224,6 +318,8 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
     # per observation).
     standups = 0
     our_entity_id = None
+    from tests.sim_validation.fire_plan import trace_unit_names
+    template_name = trace_unit_names(trace_steps).get(rl_owner_id)
 
     for step in trace_steps:
         obs = step.raw_obs
@@ -295,6 +391,13 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                 continue
 
             move_heat = _movement_heat(firing_report, "rl_entity") + standups
+            fr_entity = firing_report["rl_entity"]
+            # The round's start heat is the firing report's: a collector that
+            # injects heat after the observation (physical_exchange._STEP_STATE)
+            # starts the round elsewhere than the observation's heat (T-930).
+            prev_heat = fr_entity.get("heat", prev_heat)
+            weapon_heat = (weapon_heat - _prone_braced_arm_heat(firing_report, fr_entity)
+                           + _ams_heat(firing_report, fr_entity, unit))
 
             crit = extract_crit_state(obs, rl_owner_id)
             engine_hits = crit.get("engine_hits", 0) if crit else 0
@@ -307,9 +410,26 @@ def validate_heat_generation(trace_steps: list, rl_owner_id: int,
                           + engine_heat - effective_sinks)
 
             result.rounds_validated += 1
+            java_cap = crit.get("heat_capacity") if crit else None
+            if java_cap is not None and java_cap < heat_sinks * sink_capacity:
+                result.sink_lost_rounds += 1
+                if prev_heat + weapon_heat + move_heat + engine_heat > java_cap:
+                    result.sink_bound_rounds += 1
             result.max_heat_to_sink = max(
                 result.max_heat_to_sink,
                 prev_heat + weapon_heat + move_heat + engine_heat)
+            if template_name is None:
+                result.mismatches.append(f"step {step.step_idx}: no sim template for owner "
+                                         f"{rl_owner_id}, the sim's heat rules not run")
+            else:
+                sim_heat = _sim_round_heat(unit, template_name, firing_report["rl_entity"],
+                                           prev_heat, weapon_heat, standups, prev_shutdown)
+                result.sim_rounds += 1
+                if sim_heat != curr_heat:
+                    result.mismatches.append(
+                        f"step {step.step_idx} round {curr_round}: sim heat rules give "
+                        f"{sim_heat}, Java {curr_heat} (prev={prev_heat} +wpn={weapon_heat} "
+                        f"standups={standups} moved={firing_report['rl_entity'].get('moved')})")
             if curr_heat == expected:
                 result.rounds_matched += 1
             else:
@@ -358,6 +478,10 @@ def validate_shutdown_consistency(trace_steps: list,
 
     Iterates consecutive observations, detects shutdown state transitions,
     and verifies they are consistent with heat levels.
+
+    Harness check (T-931): Java's records against Java's; the sim's heat rules
+    are compared with Java per round by ``validate_heat_generation`` (its sim
+    leg; ``TestHeatWithLostSinks``) and the fire / physical exchange duels.
     """
     result = ShutdownValidationResult()
     prev_shutdown: bool | None = None
@@ -439,9 +563,9 @@ def validate_weapon_heat_vs_roll_log(
     result = WeaponHeatRollLogResult()
 
     for step in trace_steps:
-        obs = step.raw_obs
-        if obs.get("terminated") or obs.get("truncated"):
-            continue
+        # the terminal observation too (final_units as its units): the
+        # exchange that ended the game
+        obs = with_final_units(step.raw_obs)
 
         firing_report = obs.get("firing_report")
         roll_log = extract_roll_log(obs)

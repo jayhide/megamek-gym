@@ -1053,9 +1053,11 @@ def enumerate_moves(unit: Unit, board: Board,
     ``end_elevation`` and is played with them
     (``Game._resolve_movement_psrs``). Elsewhere the default search, which
     puts a unit on every roof it reaches (T-741). *step_search* False keeps
-    the default search for a unit that is not inside a building: the readers
-    that ask for another unit's moves and have not followed yet (enemy
-    reach, the reply blocks, a scripted opponent's list; docs/TODO.md).
+    the default search for a unit that is not inside a building: no reader
+    asks for it since T-760 / T-761 / T-762 (enemy reach, the reply blocks, a
+    scripted opponent's list and ``reachable_closure`` take the default
+    True); the seeded-error controls of tests/test_other_unit_lists_java.py
+    do.
     """
     if unit.destroyed or not unit.deployed:
         return []
@@ -3371,22 +3373,32 @@ def reachable_closure(template, board: Board,
     the move filter does (unenterable / collapsing buildings, elevation limits,
     jump).  Used to keep deployment out of sealed pockets
     (``MegaMekSimEnv`` deployment zones).
+
+    The list is the RL list (on a board with buildings Java's step search from
+    the unit's own elevation), so the closure runs over (hex, elevation)
+    states: a move that ends inside a building at a floor is continued from
+    that floor (``elevation.move_end_elevation``), the start from where a unit
+    is put in its hex (``hex_elevation``).  Off a board with buildings every
+    elevation is the hex's and the states are the hexes.
     """
+    from megamek_gym.sim.elevation import hex_elevation, move_end_elevation
     from megamek_gym.sim.unit import Unit as _Unit
     probe = _Unit(template, 0, 0)
     probe.facing = 0
+    first = (start[0], start[1], hex_elevation(board, *start))
     seen = {start}
-    frontier = [start]
+    states = {first}
+    frontier = [first]
     while frontier:
         nxt = []
-        for hx, hy in frontier:
-            probe.x, probe.y = hx, hy
-            # the default search on a board with buildings: T-762
-            for m in enumerate_moves(probe, board, step_search=False):
-                d = (m["dest_x"], m["dest_y"])
-                if d not in seen:
-                    seen.add(d)
-                    nxt.append(d)
+        for hx, hy, he in frontier:
+            probe.place(hx, hy, he)
+            for m in enumerate_moves(probe, board):
+                st = (m["dest_x"], m["dest_y"], move_end_elevation(probe, board, m))
+                if st not in states:
+                    states.add(st)
+                    seen.add(st[:2])
+                    nxt.append(st)
         frontier = nxt
     return seen
 

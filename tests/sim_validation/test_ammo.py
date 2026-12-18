@@ -31,8 +31,10 @@ from megamek_gym.sim.firing import compute_to_hit, select_weapons_under_heat
 from megamek_gym.sim.los import LosTable
 from tests.sim_validation.reconstruct import (
     extract_unit_state,
+    is_terminal,
     reconstruct_unit,
     set_firing_state,
+    with_final_units,
 )
 
 
@@ -50,6 +52,9 @@ class AmmoWeaponRound:
     sim_fireable: bool
     sim_tn: int | None
     sim_selected: bool
+    #: Java's firing entity was out at the firing phase: its pilot unconscious
+    #: or the unit shut down (no attack at all, ComputeToHitIsImpossible.java:245)
+    java_attacker_out: bool = False
 
     @property
     def java_fired(self) -> bool:
@@ -97,6 +102,33 @@ def _firing_report_sides(fr: dict) -> dict[int, tuple[dict, list[dict]]]:
     return sides
 
 
+def _can_attack(unit) -> bool:
+    """The sim's gate on any attack (``firing.resolve_volley``, Java's
+    ComputeToHitIsImpossible.java:245 "AttackerNotReady"): not shut down, the
+    pilot conscious and aboard, sensors not destroyed, not sprinted. Since the
+    Java harness stopped waking a knocked-out pilot (T-361) a duel can reach a
+    firing phase with an attacker out; ``set_firing_state`` reads that from the
+    firing report's ``immobile``."""
+    return not (unit.shutdown or not unit.crew_active or unit.sensor_hits >= 2
+                or unit.movement_type == "sprint")
+
+
+def listed_sum_errors(rounds) -> list[str]:
+    """Java itemises every to-hit modifier in ``to_hit_desc`` (``ToHitData.getDesc``):
+    the signed terms (``to_hit_java.terms``: "- 4 (target immobile)" is -4) must add up
+    to Java's number, and the sim's must equal it. One line per fireable round that
+    does not."""
+    from tests.sim_validation.to_hit_java import terms
+    errors = []
+    for r in rounds:
+        ts = terms(r.java_desc)
+        if not ts or sum(v for v, _ in ts) != r.java_tn or r.sim_tn != r.java_tn:
+            errors.append(f"round {r.round_num} owner {r.owner} {r.weapon_name}: "
+                          f"{r.java_desc!r} sums to {sum(v for v, _ in ts)}, "
+                          f"Java TN {r.java_tn}, sim TN {r.sim_tn}")
+    return errors
+
+
 def _bin_shots(unit_dict: dict) -> list[int]:
     return [a["shots_remaining"] for a in unit_dict.get("ammo", [])]
 
@@ -116,13 +148,20 @@ def validate_ammo_trace(steps, template_name: str, board=None, los_table=None,
     los_table = los_table or LosTable(board)
     result = AmmoValidationResult()
     by_round = _steps_by_round(steps)
+    # the terminal observation closes the last round: the exchange that ended
+    # the game, read with its final_units
+    terminal = next((s.raw_obs for s in steps if is_terminal(s.raw_obs)), None)
+    last = max(by_round) if by_round else None
 
     for rnd in sorted(by_round):
         nxt = by_round.get(rnd + 1)
-        if not nxt:
-            continue
         pre_obs = by_round[rnd][-1].raw_obs      # latest pre-firing state of round rnd
-        post_obs = nxt[0].raw_obs                # first observation after that firing phase
+        if nxt:
+            post_obs = nxt[0].raw_obs            # first observation after that firing phase
+        elif rnd == last and terminal is not None and terminal.get("round") in (rnd, rnd + 1):
+            post_obs = with_final_units(terminal)
+        else:
+            continue
         fr = post_obs.get("firing_report")
         if not fr:
             continue
@@ -175,8 +214,8 @@ def validate_ammo_trace(steps, template_name: str, board=None, los_table=None,
                 java_fireable = bool(jw["can_fire"]) and not jw.get("impossible", False)
                 java_tn = jw.get("to_hit_value") if java_fireable else None
                 sim_tn = None
-                if (not unit.weapon_destroyed[wi] and not unit.loc_destroyed[w.location]
-                        and unit.has_ammo_for(wi)):
+                if (_can_attack(unit) and not unit.weapon_destroyed[wi]
+                        and not unit.loc_destroyed[w.location] and unit.has_ammo_for(wi)):
                     sim_tn = compute_to_hit(unit, target, w, board, los_table)
                 rec = AmmoWeaponRound(
                     round_num=rnd, owner=owner, weapon_name=w.name,
@@ -185,6 +224,8 @@ def validate_ammo_trace(steps, template_name: str, board=None, los_table=None,
                     java_desc=jw.get("to_hit_desc", ""),
                     sim_fireable=sim_tn is not None, sim_tn=sim_tn,
                     sim_selected=wi in selected,
+                    java_attacker_out=bool(sides[owner][0].get("crew_unconscious")
+                                           or sides[owner][0].get("shutdown")),
                 )
                 result.rounds.append(rec)
 

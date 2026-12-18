@@ -318,7 +318,9 @@ class TestWeaponHeatVsRollLog:
 @pytest.mark.stochastic
 class TestHeatRollLog:
     """Validate roll_log heat_checks: exact TN formula recompute from the
-    record's own heat value, plus roll/outcome consistency.
+    record's own heat value, plus roll/outcome consistency, and the sim leg:
+    each rolled TN is the sim's own (``check_overheat`` / ``attempt_startup``
+    probed at the record's heat), the sim's outcome on Java's roll Java's.
 
     shutdown_patrol_trace injects heat 35 → after round-1 dissipation the unit
     sits at 14+ heat, guaranteeing at least one rolled shutdown check; auto
@@ -329,12 +331,14 @@ class TestHeatRollLog:
         from tests.sim_validation.test_roll_log import validate_heat_checks_trace
 
         result = validate_heat_checks_trace(shutdown_patrol_trace.steps)
-        print(f"\nHeat checks (shutdown trace): {result.total} records validated")
+        print(f"\nHeat checks (shutdown trace): {result.total} records validated, "
+              f"{result.sim_tn} TNs against the sim, {result.sim_auto} automatic")
 
         assert result.total > 0, (
             "No heat_checks recorded — check HeatResolver instrumentation "
             "(heat 35 injection guarantees a round-1 shutdown check)"
         )
+        assert result.sim_tn > 0, "no rolled heat check compared with the sim"
         assert not result.errors, (
             f"{len(result.errors)} heat check errors:\n"
             + "\n".join(result.errors[:10])
@@ -346,12 +350,100 @@ class TestHeatRollLog:
         from tests.sim_validation.test_roll_log import validate_heat_checks_trace
 
         result = validate_heat_checks_trace(heated_patrol_trace.steps)
-        print(f"\nHeat checks (heated trace): {result.total} records validated")
+        print(f"\nHeat checks (heated trace): {result.total} records validated, "
+              f"{result.sim_tn} TNs against the sim, {result.sim_auto} automatic")
 
         assert not result.errors, (
             f"{len(result.errors)} heat check errors:\n"
             + "\n".join(result.errors[:10])
         )
+
+
+@pytest.mark.validation
+class TestHeatChecksAgainstSim:
+    """The heat-check records of the validation traces that reach them (heat
+    30+ shutdowns, ammunition rolls, startups, a rolled shutdown) through
+    ``validate_heat_checks_trace``: Java's TNs against the formula and, the
+    sim leg, against the sim's ``check_overheat`` / ``attempt_startup`` probed
+    at the record's heat, the sim's outcome on Java's roll, automatic outcomes
+    automatic in the sim. Seeded error: shutdown avoided only above the TN
+    (validator audit, docs/experiments/2026-12-17-validator-audit.md)."""
+
+    def test_heat_checks_match_sim(self, aimed_shot_trace, dry_hot_trace, hot_kill_trace,
+                                   hunchback_cookoff_trace, preta_cookoff_trace):
+        from tests.sim_validation.test_roll_log import validate_heat_checks_trace
+
+        total = compared = errors = 0
+        msgs = []
+        for name, trace in (("aimed_shot", aimed_shot_trace), ("dry_hot", dry_hot_trace),
+                            ("hot_kill", hot_kill_trace),
+                            ("hunchback_cookoff", hunchback_cookoff_trace),
+                            ("preta_cookoff", preta_cookoff_trace)):
+            result = validate_heat_checks_trace(trace.steps)
+            print(f"\n{name}: {result.total} heat checks, {result.sim_tn} TNs against "
+                  f"the sim, {result.sim_auto} automatic")
+            total += result.total
+            compared += result.sim_tn + result.sim_auto
+            errors += len(result.errors)
+            msgs.extend(f"{name}: {e}" for e in result.errors)
+        assert not msgs, f"{errors} heat check errors:\n" + "\n".join(msgs[:10])
+        assert compared > 0 and total > 0, "no heat check compared with the sim"
+
+
+@pytest.mark.validation
+class TestHeatWithLostSinks:
+    """T-930: ``validate_heat_generation`` (the sim's heat rules on the unit
+    rebuilt after the round, and the hand formula) on every exchange, physical
+    and water duel and ``legged_prone_trace``, the traces in which heat sinks
+    are lost, exact. Before T-930 the heat check ran on five traces without a
+    lost sink in a validated round, and a destroyed sink that kept sinking
+    failed one physical-exchange probe only. The validator's reads fixed for
+    these traces: the round's start heat from the firing report (heat injected
+    after the observation, ``physical_engine_heat``), a prone mek's second arm
+    (declared, impossible at resolution: ``psr_bare_trebuchet``,
+    ``legged_prone_trace``) and the AMS's shots (``exchange_preta_trebuchet_b``).
+    Seeded error: sinks never lost (``heat_sinkhit``) fails it.
+    Both units of every duel (owner 1 never ran before T-930)."""
+
+    #: (trace, owner, step) -> to-do of an open sim-vs-Java difference, if any
+    KNOWN: dict = {}
+
+    def test_heat_rounds_exact(self, fire_exchange_traces, physical_traces, water_traces,
+                               legged_prone_trace):
+        from megamek_gym.sim.unit import UNIT_TEMPLATES
+        from tests.sim_validation.fire_plan import trace_unit_names
+        from tests.sim_validation.test_heat import validate_heat_generation
+
+        traces = {**fire_exchange_traces, **physical_traces, **water_traces,
+                  "legged_prone_trace": legged_prone_trace}
+        rounds = sim_rounds = lost = bound = 0
+        errors = []
+        known = set()
+        for name, trace in sorted(traces.items()):
+            names = trace_unit_names(trace.steps)
+            owners = sorted(names) if len(names) > 1 else [trace.rl_owner_id]
+            for owner in owners:
+                tmpl = UNIT_TEMPLATES[names[owner]]
+                r = validate_heat_generation(trace.steps, owner,
+                                             heat_sinks=tmpl.heat_sinks,
+                                             sink_capacity=tmpl.heat_sink_capacity)
+                rounds += r.rounds_validated
+                sim_rounds += r.sim_rounds
+                lost += r.sink_lost_rounds
+                bound += r.sink_bound_rounds
+                for m in r.mismatches:
+                    key = (name, owner, int(m.split()[1]))
+                    if key in self.KNOWN:
+                        known.add(key)
+                    else:
+                        errors.append(f"{name} owner {owner}: {m}")
+        print(f"\n{len(traces)} traces: {rounds} rounds, {sim_rounds} through the sim's rules, "
+              f"{lost} with a sink lost, {bound} where the lost sink changes the heat, "
+              f"open: {sorted(known)}")
+        assert not errors, f"{len(errors)} heat mismatches:\n" + "\n".join(errors[:10])
+        assert known == set(self.KNOWN), f"open differences now: {sorted(known)}"
+        assert sim_rounds == rounds > 0
+        assert bound > 0, "no round in which a lost heat sink changes the heat"
 
 
 # ---------------------------------------------------------------------------

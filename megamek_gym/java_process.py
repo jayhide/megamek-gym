@@ -112,7 +112,7 @@ class JavaProcess:
         opponent_type: str = "princess",
         force_gc: bool = False,
         mem_log: int = 0,
-        auto_wake_pilot: bool = True,
+        auto_wake_pilot: bool = False,
         force_unconscious_on_turn: int = 0,
         rl_fixed_coords: tuple[int, int] | None = None,
         opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None,

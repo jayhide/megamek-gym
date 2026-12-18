@@ -19,14 +19,16 @@ Line of sight and cover
   ``los.los_effects`` at standing heights (the per-state path). Equal.
 * ``los_only``: ``los.los_only`` (Princess's line, ``LosTable.los_at``) against
   ``los_effects(...)[0]`` at random heights. Equal.
-* ``java_los``: ``los.java_los`` (the port fire takes on divided lines) against
-  ``los_effects`` at the played units' heights and at random heights, lines not under water
-  and not both inside a building: the line is equal; modifier and cover differ on divided
-  lines only (T-023: Java takes one side whole, its woods with its cover).
-* ``rule_fire``: ``firing.unit_los`` (the observation's line under ``obs_los_rule``) against
-  ``firing.unit_fire_los`` (the line ``compute_to_hit`` reads), firing states: equal but on
-  divided lines (T-023).
-* ``table_rule``: the table at the units' hexes (the default observation's
+* ``java_los``: ``los.java_los`` (the port fire and the observation take on divided lines)
+  against ``los_effects`` (the table's and Princess's line) at the played units' heights and
+  at random heights, lines not under water and not both inside a building: the line is
+  equal; modifier and cover differ on divided lines only (Java takes one side whole, its
+  woods with its cover; Princess's side: T-079).
+* ``rule_fire``: ``firing.unit_los`` on the observation's table (``Game.obs_los_table``: the
+  observation's line under ``obs_los_rule``, Java's side under ``obs_divided_java``, the
+  default) against ``firing.unit_fire_los`` (the line ``compute_to_hit`` reads), firing
+  states: equal.
+* ``table_rule``: the observation's table at the units' hexes (the default observation's
   ``has_los_current``, the cover reward's gate) against ``unit_los``, firing states: equal
   while both units stand on their hex surface, else the ``obs_los_rule`` class (off by
   default; switched on with the batch retrain).
@@ -39,7 +41,8 @@ Line of sight and cover
   defensive / offensive partial cover: the table) against what fire reads after the move is
   played with every die a 6 (``unit_fire_los``; the +1 cover = the fire line's, the short
   building's or the depth-1 water's): every difference is the ``obs_los_rule`` class (the
-  rule's value is fire's) or T-023.
+  rule's value is fire's). The states' games observe with ``obs_divided_java`` (the
+  default; before it, divided lines were a class of their own, T-023).
 
 Movement
 
@@ -63,14 +66,17 @@ Expected damage and to-hit
 
 * ``to_hit``: per weapon of each fire plan, the firing report's to-hit number (what
   ``ExpectedDamageReward`` reads), the plan's (``_Shot.tn``) and the declared one
-  (``firing.declare_fire``): equal but a prone mek's second arm, which the report and the plan
-  count and the declaration drops (Compute.java:2457, 2611 ``isFiringFromArmAlready``).
+  (``firing.declare_fire``): equal but a prone mek's arm weapon declared after one in the other
+  arm, which the plan counts and the declaration drops (Compute.java:2582-2586, 2611
+  ``isFiringFromArmAlready``; T-934), and the report counts unless it is the opponent and declared first (marked 13).
 * ``expected_damage``: ``ExpectedDamageReward`` on the firing report against the reply blocks'
   ``reply.expected_damage`` for the same attacker and target: they differ by the damage per hit
   only, the reward's static convention (D-031: the observation's ``damage``, a cluster rack
   whole, a variable-damage weapon at short range) against the reply blocks' expected damage on
   a hit (a rack's expected cluster hits x per-missile damage, the variable-damage weapon at its
-  range; T-780 fixed the reply side, which counted one missile).
+  range; T-780 fixed the reply side, which counted one missile); and on a prone opponent that
+  declared first, by the arm weapons its report marks impossible (T-934: Java's report sees its
+  attacks; the reply blocks value the plan, as Princess does).
 
 Covered elsewhere, not repeated: compiled against Python pathfinder (tests/test_pathfind_ext.py,
 test_pathfind_moves.py, test_pathfind_exhaustive.py, game_hash); the eager, cached and lazy LOS
@@ -99,7 +105,7 @@ from megamek_gym.config import MegaMekConfig
 from megamek_gym.reward import ExpectedDamageReward, hit_probability
 from megamek_gym.sim import elevation, firing, game_combat, heat, los as L, movement, obs_los
 from megamek_gym.sim import princess, princess_hold, princess_paths, reply
-from megamek_gym.sim.unit import Location, weapon_damage_at_range
+from megamek_gym.sim.unit import weapon_damage_at_range
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -177,6 +183,7 @@ def _play(board: str, rl_name: str, opp_name: str, seed: int, rounds: int,
     b = _board(board)
     rl_start, opp_start = _starts(b, seed)
     g = Game(rl_unit_name=rl_name, opponent_unit_names=[opp_name], board=b, max_rounds=40)
+    g.obs_divided_java = True       # the default observation (MegaMekConfig, T-023)
     g.reset(seed=seed, rl_start=rl_start, opp_starts=[opp_start])
     rng = random.Random(seed)
     resolve = g._resolve_firing
@@ -350,9 +357,10 @@ def _java_vs_effects(b, ax, ay, aa, ah, tx, ty, ta, th, out) -> None:
     if not ref[0]:
         return
     tw = {L.Terrain.LIGHT_WOODS: 1, L.Terrain.HEAVY_WOODS: 2}.get(b.terrain(tx, ty), 0)
-    # on a divided line Java takes one side whole, its woods with its cover (T-023): where
-    # the cover is on the side whose woods lose, the modifier differs too
-    why = "T-023 divided line" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
+    # on a divided line Java takes one side whole, its woods with its cover (los_effects, the
+    # table's and Princess's line, either side's: T-079): where the cover is on the side whose
+    # woods lose, the modifier differs too
+    why = "T-079 divided line" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
     if j.light + 2 * j.heavy + j.levels + tw != ref[1]:
         out[why + ": modifier"] += 1
     elif bool(j.tcover) != bool(ref[2]):
@@ -376,16 +384,16 @@ def pair_rule_fire(S: States) -> collections.Counter:
     for g in S.firings:
         for a, d in _sides(g):
             out["n"] += 1
-            if _line(firing.unit_los(a, d, g.board, g.los_table)) != _line(
+            if _line(firing.unit_los(a, d, g.board, g.obs_los_table)) != _line(
                     firing.unit_fire_los(a, d, g.board, g.los_table)):
-                out["T-023 divided line" if _divided(a, d) else "other"] += 1
+                out["other"] += 1
     return out
 
 
 def pair_table_rule(S: States) -> collections.Counter:
     out = collections.Counter()
     for g in S.firings:
-        b, t = g.board, g.los_table
+        b, t = g.board, g.obs_los_table
         for a, d in _sides(g):
             out["n"] += 1
             tab = (t.has_los(a.x, a.y, d.x, d.y), t.terrain_modifier(a.x, a.y, d.x, d.y),
@@ -477,7 +485,7 @@ def _fire_cover_plus(a, d, b, t) -> bool:
 
 
 def _obs_fire_classes(m, c, s, e, out) -> None:
-    b, t = c.board, c.los_table
+    b, t = c.board, c.obs_los_table
     obs = (m["has_los_per_enemy"][0], m["defensive_partial_cover_per_enemy"][0],
            m["offensive_partial_cover_per_enemy"][0])
     line = bool(firing.unit_fire_los(s, e, b, t)[0])
@@ -493,8 +501,6 @@ def _obs_fire_classes(m, c, s, e, out) -> None:
             continue
         if rule[k] == fire[k] and not (_surface(s, b) and _surface(e, b)):
             out[f"obs_los_rule/{_off_reason(s, e, b)}: {name}"] += 1
-        elif rule[k] != fire[k] and _divided(s, e):
-            out[f"T-023 divided line: {name}"] += 1
         else:
             out[f"other: {name}"] += 1
 
@@ -677,20 +683,28 @@ def pair_to_hit(S: States) -> collections.Counter:
                                     flip_arms=plan.flip_arms)
             declared = {s.weapon_index: s.tn for s in v.shots}
             report = {w["weapon_index"]: w.get("to_hit_value") for w in tele if w.get("can_fire")}
-            arms = {a.template.weapons[wi].location for wi in declared}
+            blocked = dict(zip(plan.weapons, firing.prone_arm_blocked(a, list(plan.weapons))))
+            # the report marks a blocked weapon (13) only for the opponent when she declared
+            # first (Java builds the RL client's report before its own attacks)
+            marked = _report_marks(a, c)
             for wi in plan.weapons:
                 out["n"] += 1
                 r, p, dcl = report.get(wi), planned[wi], declared.get(wi)
                 if r == p == dcl:
                     continue
-                loc = a.template.weapons[wi].location
-                other_arm = Location.LA if loc == Location.RA else Location.RA
-                if (dcl is None and r == p and a.prone and loc in (Location.RA, Location.LA)
-                        and other_arm in arms):
+                # T-934: impossible at resolution after an earlier declared attack in the
+                # other arm; the report marks it (13) only for the opponent who declared first
+                if dcl is None and blocked[wi] and p is not None and r == (13 if marked else p):
                     out["prone: second arm"] += 1
                 else:
                     out["other"] += 1
     return out
+
+
+def _report_marks(a, c) -> bool:
+    """Whether the firing report marks ``a``'s blocked prone arm weapons impossible
+    (``Game._build_firing_report``, T-934): ``a`` is the opponent and declared first."""
+    return a is not c.rl_unit and not c.rl_moves_first
 
 
 def pair_expected_damage(S: States) -> collections.Counter:
@@ -742,6 +756,17 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
         return s
     if total(rt.values()) != r or total(pt.values()) != p:
         return "other: recomputation"
+    # T-934: the report of the opponent who declared first marks her prone arm weapons after
+    # one in the other arm impossible (Java's report sees her attacks); the reply blocks value
+    # her plan, as Princess does. Those weapons leave the reply side; the rest are classified
+    # as any other pair's
+    marked = ""
+    if _report_marks(a, c):
+        plan = list(c._fire_plan(a, d).weapons)
+        blocked = {wi for wi, b in zip(plan, firing.prone_arm_blocked(a, plan)) if b}
+        if blocked and blocked <= set(pt) and not blocked & set(rt):
+            marked = "T-934 report: blocked prone arm"
+            pt = {wi: t for wi, t in pt.items() if wi not in blocked}
     if set(rt) != set(pt) or any(rt[w][0] != pt[w][0] for w in rt):
         return "other: weapons or to-hit"
     causes = set()
@@ -749,8 +774,9 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
         if rt[wi][1] != pt[wi][1]:
             causes.add("cluster rack" if weapons[wi].is_cluster else "variable damage")
     if not causes:
-        return "summation order"
-    return "D-031 reward static damage: " + " + ".join(sorted(causes))
+        return marked or "summation order"
+    cause = "D-031 reward static damage: " + " + ".join(sorted(causes))
+    return f"{marked} + {cause}" if marked else cause
 
 
 PAIRS = {
@@ -784,26 +810,29 @@ def survey(exhaustive: bool = False) -> dict:
 
 # ---------------------------------------------------------------------------
 # Pinned: Woodland, Desert Mountain 2, BattleForce 2 (the default states); re-recorded since
-# T-880 (Java's deployment facings and initiative roll: other dice)
+# T-880 (Java's deployment facings and initiative roll: other dice). T-934: the same states;
+# "prone: second arm" +9 each (Java's rule also blocks the first arm's weapons declared after
+# the other arm's), and the report's marks of a prone unit that declared first (5 / 3 / 4)
 # ---------------------------------------------------------------------------
 
 PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
               'los_only': {'n': 1000},
-              'java_los': {'T-023 divided line: cover': 1, 'n': 1190},
+              'java_los': {'T-079 divided line: cover': 1, 'n': 1190},
               'rule_fire': {'n': 192},
               'table_rule': {'n': 192, 'obs_los_rule/prone': 8},
               'gate_fire': {'T-007/prone': 1, 'n': 96},
               'princess_rule': {'n': 192},
-              'obs_fire': {'T-023 divided line: defensive cover': 2,
-                           'n defensive cover': 845,
+              'obs_fire': {'n defensive cover': 845,
                            'n los': 1135,
                            'n offensive cover': 845},
               'rl_end_state': {'n': 1135},
               'princess_end_state': {'n': 916},
               'success_prob': {'n': 23195},
               'end_states': {'n': 68},
-              'to_hit': {'n': 347, 'prone: second arm': 23},
-              'expected_damage': {'D-031 reward static damage: cluster rack': 33, 'n': 124}},
+              'to_hit': {'n': 347, 'prone: second arm': 32},
+              'expected_damage': {'D-031 reward static damage: cluster rack': 28,
+                                  'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 5,
+                                  'n': 124}},
  'desert': {'table_standing': {'n': 1000},
             'los_only': {'n': 1000},
             'java_los': {'n': 1198},
@@ -816,8 +845,10 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
             'princess_end_state': {'n': 587},
             'success_prob': {'n': 16394},
             'end_states': {'n': 68},
-            'to_hit': {'n': 245, 'prone: second arm': 25},
-            'expected_damage': {'D-031 reward static damage: cluster rack': 27, 'n': 76}},
+            'to_hit': {'n': 245, 'prone: second arm': 34},
+            'expected_damage': {'D-031 reward static damage: cluster rack': 24,
+                                'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 3,
+                                'n': 76}},
  'bf2': {'table_standing': {'n': 1000},
          'los_only': {'n': 1000},
          'java_los': {'n': 1072},
@@ -833,34 +864,40 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
          'princess_end_state': {'n': 508},
          'success_prob': {'T-334 water forgiveness': 16, 'n': 15317},
          'end_states': {'n': 52},
-         'to_hit': {'n': 277, 'prone: second arm': 26},
-         'expected_damage': {'D-031 reward static damage: cluster rack': 25, 'n': 95}}}
+         'to_hit': {'n': 277, 'prone: second arm': 35},
+         'expected_damage': {'D-031 reward static damage: cluster rack': 21,
+                             'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 4,
+                             'n': 95}}}
 
 # ---------------------------------------------------------------------------
 # City (Downtown): the RL list from Java's step search (T-741); re-recorded on its merge and
-# since T-880 (Java's deployment facings and initiative roll: other dice).
+# since T-880 (Java's deployment facings and initiative roll: other dice) and T-934 (a prone
+# mek's blocked arm weapons roll their dice: other games).
 # ---------------------------------------------------------------------------
 
 DOWNTOWN: dict = {'table_standing': {'n': 1000},
  'los_only': {'n': 1000},
- 'java_los': {'n': 1161},
- 'rule_fire': {'n': 226},
- 'table_rule': {'n': 226},
- 'gate_fire': {'n': 113},
- 'princess_rule': {'n': 226},
+ 'java_los': {'n': 1157},
+ 'rule_fire': {'n': 222},
+ 'table_rule': {'n': 222},
+ 'gate_fire': {'n': 111},
+ 'princess_rule': {'n': 222},
  'obs_fire': {'n defensive cover': 51, 'n los': 529, 'n offensive cover': 51},
  'rl_end_state': {'n': 529},
  'princess_end_state': {'n': 229},
  'success_prob': {'n': 11338},
  'end_states': {'n': 84},
- 'to_hit': {'n': 155, 'prone: second arm': 13},
- 'expected_damage': {'D-031 reward static damage: cluster rack': 12, 'n': 58}}
+ 'to_hit': {'n': 151, 'prone: second arm': 16},
+ 'expected_damage': {'D-031 reward static damage: cluster rack': 11,
+                     'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 1,
+                     'n': 56}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
-KNOWN_CAUSES = ("T-023 divided line", "obs_los_rule/", "T-007/", "java floor table",
+KNOWN_CAUSES = ("T-079 divided line", "obs_los_rule/", "T-007/", "java floor table",
                 "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
                 "T-008 backward elevation change",
-                "D-031 reward static damage: ", "summation order")
+                "D-031 reward static damage: ", "summation order",
+                "T-934 report: blocked prone arm")
 
 
 def _differences(got: dict) -> dict:
@@ -949,8 +986,20 @@ def _seed_fire_line(mp):
     mp.setattr(firing, "unit_fire_los", f)
 
 
+def _seed_obs_line(mp):
+    """The observation's line (``unit_los`` on ``Game.obs_los_table``) loses the line's cover:
+    the observation's side, since with ``obs_divided_java`` it reads fire's own function."""
+    orig = firing.unit_los
+
+    def f(a, d, *rest):
+        los, mod, cover = orig(a, d, *rest)
+        return (los, mod, not cover) if los else (los, mod, cover)
+    mp.setattr(firing, "unit_los", f)
+
+
 def _seed_table(mp):
     mp.setattr(L.LosTable, "has_los", _flip(L.LosTable.has_los, 3))
+    mp.setattr(L.JavaSideLos, "has_los", _flip(L.JavaSideLos.has_los, 3))   # the observation's view
 
 
 def _seed_gate(mp):
@@ -1010,7 +1059,7 @@ SEEDED = {
     "table_standing": _seed_los_effects,
     "los_only": lambda mp: mp.setattr(L, "los_only", _flip(L.los_only)),
     "java_los": _seed_java_los,
-    "rule_fire": _seed_fire_line,
+    "rule_fire": _seed_obs_line,
     "table_rule": _seed_table,
     "gate_fire": _seed_gate,
     "princess_rule": _seed_princess,

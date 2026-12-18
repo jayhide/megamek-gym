@@ -362,7 +362,11 @@ def outcome_from(rl_cause: str, opp_cause: str) -> str:
 
 class GameLog:
     """Accumulates per-round snapshots of both units and turns them into the
-    per-game record. A snapshot is the state the mover sees at its turn."""
+    per-game record. A snapshot is the state at the round's first observation
+    on the Java side: the RL unit's turn in the Princess arm (only the RL
+    client is asked), the first mover's turn, before anyone moves, in the
+    dual arm (both clients are; the sim's dual row is taken where the
+    movement phase opens; docs/experiments/2026-12-17-dual-opponent-falls.md)."""
 
     def __init__(self):
         self.rows: dict[int, dict] = {}     # round -> {"rl": norm, "opp": norm}
@@ -417,7 +421,7 @@ class GameLog:
                 "final_heat": states[-1]["heat"],
             }
         ranges = list(self.fire_range.values())
-        # per-round rows (state at the mover's turn; the last row is the final
+        # per-round rows (state at the round's first observation, as above; the last row is the final
         # state) so that further quantities can be derived without replaying
         trace = []
         for r, row in zip(rounds + [final_round + 1], seq):
@@ -500,10 +504,26 @@ def _play_sim_game(cell: dict, seed: int) -> dict:
 
     log = GameLog()
     rolls = Counter()
+    if arm == "dual":
+        # Java's dual arm snapshots a round at its first observation: the
+        # first mover's turn, before anyone moves (JavaLane.play). Take the
+        # sim's row where the movement phase opens, so that an opponent that
+        # moved first is seen as the round found it (at the RL unit's turn an
+        # opponent that fell, then got up first thing next round, was never
+        # seen prone: docs/experiments/2026-12-17-dual-opponent-falls.md). The
+        # Princess arm keeps the RL unit's turn: Java's Princess arm has only
+        # the RL client's observations.
+        open_round = game._open_round
+
+        def _open_round_snapshot():
+            if not (opp.destroyed or rl.destroyed):
+                log.snapshot(game.round, norm_sim(rl), norm_sim(opp))
+            return open_round()
+        game._open_round = _open_round_snapshot
     obs = game.reset(seed=seed)
     while not (obs.get("terminated") or obs.get("truncated")):
         rnd = game.round
-        if not opp.destroyed:
+        if not opp.destroyed and rnd not in log.rows:
             # the Java driver snapshots a round only from an observation with
             # both units (a decision after the opponent was destroyed in its
             # opening move has the RL unit alone, T-012)
@@ -622,7 +642,9 @@ class JavaLane:
             max_rotating_round_saves=0, firing_strategy="princess",
             max_game_rounds=c["max_rounds"],
             opponent_type="rl" if c["arm"] == "dual" else "princess",
-            auto_wake_pilot=True, force_gc=True,
+            # off unless the cell asks (T-361 / T-800: the 6463b6e96d reference of
+            # 2026-12-16 and every earlier Java set were collected with it on)
+            auto_wake_pilot=bool(c.get("java_auto_wake_pilot", False)), force_gc=True,
             rl_fixed_coords=tuple(c["rl_start"]), opponent_fixed_coords=tuple(c["opp_start"]),
             forced_withdrawal=bool(c.get("java_forced_withdrawal", False)),
         )
@@ -733,7 +755,8 @@ class JavaLane:
         rec.update(backend="java", seed=seed, standoff_rl=rl_st.standoff,
                    standoff_opp=opp_st.standoff if c["arm"] == "dual" else None,
                    reported_outcome=obs.get("game_outcome"),
-                   rolls=dict(rolls), psr_triggers=dict(psr_triggers))
+                   rolls=dict(rolls), psr_triggers=dict(psr_triggers),
+                   java_auto_wake_pilot=bool(c.get("java_auto_wake_pilot", False)))
         return rec
 
     @staticmethod
@@ -1059,6 +1082,7 @@ def build_cells(args) -> list[dict]:
                 "policy": args.policy,
                 "java_fresh_jvm": bool(args.java_fresh_jvm),
                 "java_forced_withdrawal": bool(args.java_forced_withdrawal),
+                "java_auto_wake_pilot": bool(args.java_auto_wake_pilot),
             })
     return cells
 
@@ -1080,6 +1104,7 @@ def cmd_run(args) -> int:
     meta["runs"].append({
         "time": time.strftime("%Y-%m-%d %H:%M:%S"), "argv": sys.argv[1:],
         "git": _git_head(REPO), "megamek_git": _git_head(Path(args.megamek_dir)) if args.megamek_dir else None,
+        "auto_wake_pilot": bool(args.java_auto_wake_pilot),
     })
     meta_path.write_text(json.dumps(meta, indent=1))
     for cell in cells:
@@ -1219,6 +1244,10 @@ def main(argv=None) -> int:
                    help="Java's Princess follows the Forced Withdrawal rule (upstream default). Off by default "
                         "in the harness since 2026-11-25, as in the sim; Java records collected before that "
                         "(reading-clean / reading-cold) had it on")
+    r.add_argument("--java-auto-wake-pilot", action="store_true",
+                   help="the bridge's autoWakePilot (the RL client wakes its copy of a knocked-out pilot and "
+                        "is offered a conscious pilot's moves; T-361). Off by default since 2026-12-17; every "
+                        "Java set collected before that (the 6463b6e96d reference included) had it on")
     r.set_defaults(fn=cmd_run)
     p = sub.add_parser("report", help="compare collected games")
     p.add_argument("out")

@@ -452,6 +452,31 @@ def can_flip_arms(attacker: Unit) -> bool:
     return attacker.template.can_flip_arms and not attacker.prone
 
 
+def prone_arm_blocked(attacker: Unit, declared: list[int] | tuple[int, ...]) -> list[bool]:
+    """Per weapon of ``declared`` (the unit's attacks in the order they were
+    declared): whether a prone mek cannot fire it because an attack of its own
+    declared earlier is in the other arm, fired or not (Java
+    ``Compute.getProneMods`` -> ``isFiringFromArmAlready``, Compute.java:
+    2582-2586, 2611-2631: it walks ``game.getActions()`` up to this weapon's
+    attack; T-934). Only where that list holds the unit's attacks: when the
+    server resolves the phase (``declare_fire``) and in a report made after the
+    unit declared (``Game._build_firing_report``), never in a fire plan (the
+    planning client's list holds none of its own attacks). The roster's meks
+    are bipeds with no split weapons; the rest of the prone rule (leg weapons,
+    an arm gone) is the weapon's own to-hit (``compute_to_hit``)."""
+    if not attacker.prone:
+        return [False] * len(declared)
+    arms = (Location.RA, Location.LA)
+    seen: set[Location] = set()
+    out = []
+    for wi in declared:
+        loc = attacker.template.weapons[wi].location
+        out.append(loc in arms and any(a != loc for a in seen))
+        if loc in arms:
+            seen.add(loc)
+    return out
+
+
 def heat_tolerance(attacker: Unit) -> int:
     """Heat a plan may build before the overheat penalty applies.
 
@@ -1071,10 +1096,9 @@ def unit_fire_los(attacker: Unit, target: Unit, board: Board,
     """``unit_los`` as Java's to-hit reads the line: on a divided line the
     side Java takes whole, its woods and its cover together
     (``LosTable.fire_effects``, ``LosEffects.losDivided``). Read by
-    ``compute_to_hit`` and the hit table (``target_has_partial_cover``);
-    ``unit_los`` stays the observation's line (``obs_los_rule``,
-    ``partial_cover_plus``), which takes either side's cover (T-023; changing it
-    is the user's decision, docs/experiments/2026-12-16-jumped-target-tohit.md)."""
+    ``compute_to_hit`` and the hit table (``target_has_partial_cover``), and
+    by the observation under ``obs_los_rule`` + ``obs_divided_java``
+    (``unit_los`` given a ``los.JavaSideLos``)."""
     a_abs, a_h = unit_top(attacker, board)
     t_abs, t_h = unit_top(target, board)
     ax, ay, tx, ty = attacker.x, attacker.y, target.x, target.y
@@ -1090,7 +1114,12 @@ def unit_los(attacker: Unit, target: Unit, board: Board,
     """(line of sight, intervening-terrain modifier, line partial cover) from
     ``attacker`` to ``target`` at their own heights (``unit_top``: prone one
     level lower, in water at the bottom, on a bridge deck, on a roof, inside
-    a building; ``unit_los_full``)."""
+    a building; ``unit_los_full``). Given the observation's
+    ``los.JavaSideLos`` view (``Game.obs_los_table`` under
+    ``obs_divided_java``) the line is ``unit_fire_los``': on a divided line
+    the side Java takes whole (T-023); given a table, either side's cover."""
+    if getattr(los_table, "java_side", False):
+        return unit_fire_los(attacker, target, board, los_table.table)
     return unit_los_full(attacker, target, board, los_table)[:3]
 
 
@@ -1169,9 +1198,9 @@ def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: Lo
     line's cover, the short building the target stands in, or the depth-1
     water it stands in (``water_cover_plus``; with no *weapon*, none
     submerged). The observation's value (``obs_los_rule``): the line is
-    ``unit_los``', so on a divided line it is either side's cover where
-    ``compute_to_hit`` takes the side Java takes (``unit_fire_los``; left
-    as it was pending the user's decision, T-023)."""
+    ``unit_los``', so on a divided line it is Java's side given the
+    observation's ``los.JavaSideLos`` (``obs_divided_java``, as
+    ``compute_to_hit``), either side's cover given the table (legacy)."""
     if unit_los(attacker, target, board, los_table)[2]:
         return True
     if board.has_any_building and short_building_cover(target, board):
@@ -1316,6 +1345,14 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     if twist is None:
         twist = _find_best_twist(attacker, target, fireable, board)
     committed_facing = (attacker.facing + twist) % 6
+    if weapon_indices is None:
+        # what such a unit declares: every weapon that can fire on its own
+        # (a declarer never sends an attack its own to-hit calls impossible;
+        # the prone arm rule below depends on the list and is not one)
+        fireable = [wi for wi in fireable
+                    if compute_to_hit(attacker, target, attacker.template.weapons[wi], board,
+                                      los_table, twisted_facing=committed_facing,
+                                      arms_flipped=flip_arms) is not None]
     # the handler's range (``nRange`` = Compute.effectiveDistance,
     # WeaponHandler.java:1872): damage at range of the shots it resolves
     volley = Volley(attacker, target, twist, flip_arms, effective_distance(attacker, target, board),
@@ -1334,38 +1371,32 @@ def declare_fire(attacker: Unit, target: Unit, board: Board,
     if flip_arms:
         volley.arms_fired.update((0, 1))
 
-    # Prone arm restriction: biped can only fire arm weapons from one arm
-    prone_arm_fired: Location | None = None
-
-    for wi in fireable:
+    blocked = prone_arm_blocked(attacker, fireable)
+    for wi, arm_blocked in zip(fireable, blocked):
         w = attacker.template.weapons[wi]
 
         tn = compute_to_hit(attacker, target, w, board, los_table,
                             twisted_facing=committed_facing, arms_flipped=flip_arms)
-        if tn is None:
-            continue
 
-        # Prone arm restriction: only one arm can fire, other braces.
-        # Check AFTER compute_to_hit so an arm is only claimed when
-        # a weapon on it will actually fire (matching Java's
-        # isFiringFromArmAlready which checks committed actions).
-        if attacker.prone and w.location in (Location.RA, Location.LA):
-            if prone_arm_fired is None:
-                prone_arm_fired = w.location
-            elif prone_arm_fired != w.location:
-                continue
-
-        # Track arm usage for punch restriction
+        # Every declared attack gets its handler (Weapon.fire,
+        # Weapon.java:122-128), whose constructor rolls the to-hit 2d6
+        # (WeaponHandler.java:2094-2098), spends the ammunition and marks the
+        # weapon used this round (useAmmo -> setDone, :2100-2105, :2186-2188)
+        # before the IMPOSSIBLE test drops it: an impossible attack keeps its
+        # place in the dice stream and its round, adds no heat (addHeat, :2251)
+        # and does not resolve (T-934).
+        roll = d6(2, r)
+        attacker.consume_ammo(wi)
+        # Track arm usage for punch restriction (Entity.weaponFiredFrom:
+        # isUsedThisRound)
         if w.location == Location.RA:
             volley.arms_fired.add(0)
         elif w.location == Location.LA:
             volley.arms_fired.add(1)
-
-        # Fire weapon — heat, ammunition and the to-hit roll belong to the
-        # declaration (Java WeaponHandler constructor: roll, useAmmo)
+        if tn is None or arm_blocked:
+            continue
         volley.heat += w.heat
-        attacker.consume_ammo(wi)
-        volley.shots.append(DeclaredShot(wi, tn, d6(2, r)))
+        volley.shots.append(DeclaredShot(wi, tn, roll))
 
     # Princess.checkForEnhancedTargeting (Princess.java:1586-1640): only
     # against an entity without partial cover (``cover != COVER_NONE &&

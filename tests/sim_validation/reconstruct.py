@@ -144,9 +144,10 @@ def reconstruct_unit(java_unit_dict: dict, template_name: str = "Trebuchet TBT-5
         unit.sensor_hits = crit.get("sensor_hits", 0)
         unit.life_support_hits = crit.get("life_support_hits", 0)
         # Pilot (sim crew rules since 2026-11-26). Java's units carry no
-        # consciousness flag unless the bridge adds ``crew_unconscious``; the
-        # RL client's own copy is auto-woken (RLBotClient.continueMovementFor),
-        # so the firing report's ``immobile`` is the server's state.
+        # consciousness flag unless the bridge adds ``crew_unconscious``; with
+        # ``auto_wake_pilot`` on, the RL client's own copy is woken
+        # (RLBotClient.continueMovementFor), so the firing report's
+        # ``immobile`` is the server's state.
         unit.pilot_hits = crit.get("pilot_hits", 0)
         unit.cockpit_hits = crit.get("cockpit_hits", 0)
 
@@ -491,6 +492,21 @@ def set_firing_state(unit: Unit, firing_entity: dict) -> None:
     # Sensor damage (for to-hit modifier)
     if "sensor_hits" in firing_entity:
         unit.sensor_hits = firing_entity["sensor_hits"]
+
+
+def is_terminal(raw_obs: dict) -> bool:
+    return bool(raw_obs.get("terminated") or raw_obs.get("truncated"))
+
+
+def with_final_units(raw_obs: dict) -> dict:
+    """An observation read as a step: the terminal one with its ``final_units``
+    as ``units`` (``ObservationBuilder.writeFinalUnits``: every Mek, the ones
+    removed from the game included). It carries the ``firing_report`` and the
+    ``roll_log`` of the exchange that ended the game, which the roll-log
+    validators compare like any other round's. Other observations unchanged."""
+    if is_terminal(raw_obs) and not raw_obs.get("units"):
+        return dict(raw_obs, units=list(raw_obs.get("final_units") or []))
+    return raw_obs
 
 
 def extract_unit_state(raw_obs: dict, owner_id: int) -> dict | None:

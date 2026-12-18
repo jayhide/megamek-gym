@@ -35,6 +35,11 @@ LEGACY_DEFAULTS: dict = {
     "contact_counter_channel": False,           # added 2026-12-17 (D-030, default off)
     "no_contact_fade_start": 1.0,               # added 2026-12-17 (D-030, default off)
     "no_contact_fade_end": 1.0,                 # added 2026-12-17 (D-030, default off)
+    "unit_state_channels": False,               # added 2026-12-17 (D-010 / D-011, default off)
+    "dest_move_channels": False,                # added 2026-12-17 (D-010, default off)
+    "obs_divided_java": False,                  # added 2026-12-17 (T-023, default ON): a run saved
+                                                # before it saw either side's cover on divided lines
+    "water_cover_channel": False,               # added 2026-12-17 (T-683, default off)
 }
 
 
@@ -131,7 +136,11 @@ class MegaMekConfig:
     opponent_type: str = "princess"
     force_gc: bool = False
     mem_log: int = 0
-    auto_wake_pilot: bool = True
+    # Java backend only: the RL client wakes its copy of a knocked-out pilot
+    # (RLBotClient.java:715). Off by default since 2026-12-17 (user decision 2026-12-16, follow Java; T-361);
+    # kept for a possible mode in which AI-run mechs play without pilot mechanics
+    # (docs/java-bridge.md "Unconscious pilot")
+    auto_wake_pilot: bool = False
     force_unconscious_on_turn: int = 0
     rl_fixed_coords: tuple[int, int] | None = None
     opponent_fixed_coords: tuple[int, int] | list[tuple[int, int]] | None = None
@@ -254,6 +263,14 @@ class MegaMekConfig:
                                        # move leaves them in (prone, in water, on a deck) instead of the
                                        # standing table; same shape. CoverReward's LOS gate follows. See
                                        # megamek_gym/sim/obs_los.py. False = the table (bit-identical).
+    obs_divided_java: bool = True      # sim: on a divided line (it runs between two hexes) the observation's
+                                       # line of sight and partial cover take the side Java takes, its woods
+                                       # with its cover (LosEffects.losDivided, as fire already does:
+                                       # los.JavaSideLos, Game.obs_los_table), in every reader (per-move LOS /
+                                       # cover, has_los_current and the CoverReward gate, reach / reply / known-
+                                       # reply LOS planes, agent-target mask; with obs_los_rule too). False =
+                                       # either side's cover (the table; LEGACY_DEFAULTS for older checkpoints).
+                                       # Rules and Princess never read it. T-023
     enemy_reach_channels: bool = False  # sim + CNN + 1v1 only: add 5 channels with the enemy's reachable set
                                        # at firing time (a rules fact, valid against any opponent): reachable
                                        # mask + per destination min / max range, LOS fraction, min range with
@@ -275,6 +292,24 @@ class MegaMekConfig:
                                        # known_reply_fill. Rules facts only, opponent-agnostic. See
                                        # sim/pred_reply.py compute_known_replies, docs/experiments/
                                        # 2026-12-08-known-reply.md. False = off.
+    unit_state_channels: bool = False  # sim only: 15 more board planes after every other block (each fact a
+                                       # constant plane): per unit slot (RL, enemy 1, enemy 2) the damage
+                                       # share of its usable weapons that is out of ammunition, pilot hits / 6
+                                       # and immobile (shut down or pilot unconscious); per enemy slot its move
+                                       # this round when it moved before the RL unit (done, target movement
+                                       # modifier / 6, attacker movement modifier / 4). Rules facts, any
+                                       # opponent. Observation layout change. False = no planes. D-010 / D-011
+    dest_move_channels: bool = False   # sim only: 3 more board planes, last of all: per destination hex the
+                                       # best case over its facings (of the moves the (hex, facing) lookup
+                                       # executes, the one with the largest target movement modifier): its
+                                       # target movement modifier / 6, attacker movement modifier / 4 (walk 1,
+                                       # run 2, jump 3, sprint 4) and fall risk. Observation layout change.
+                                       # False = off. D-010
+    water_cover_channel: bool = False  # sim only: 1 more board plane, last of all: per destination hex 1.0
+                                       # when the move there leaves the RL unit standing on the bottom of
+                                       # depth-1 water (Java PartialCover.isInPartialWater: its legs are
+                                       # covered from every weapon attack, any attacker position or height).
+                                       # Observation layout change. False = no plane. T-683
     known_reply_fill: str = "zero"     # pending decisions: "zero" = nothing (the block all zero: known-only);
                                        # "stay" = the planes with the enemy at its current hex, facing, no
                                        # movement (the consequence if it does not move). Needs known_reply_channels
@@ -385,6 +420,9 @@ class MegaMekConfig:
                                  "depends on the counter, which the agent must observe)")
         if self.contact_counter_channel and self.backend != "sim":
             raise ValueError("contact_counter_channel is sim only")
+        for key in ("unit_state_channels", "dest_move_channels", "water_cover_channel"):
+            if getattr(self, key) and self.backend != "sim":
+                raise ValueError(f"{key} is sim only")
         fs, fe = self.no_contact_fade_start, self.no_contact_fade_end
         if fs < 1.0 or fe < 1.0:
             if not (0.0 <= fs < fe <= 1.0):

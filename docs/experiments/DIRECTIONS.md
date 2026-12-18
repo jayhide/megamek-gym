@@ -20,7 +20,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-030** No-contact cost 0.1 on top of the new recipe (known reply + entropy anneal) on Desert: the cost removed the stands at 3M (old Princess), only the Trebuchet paid; never run with a reply block, on the Locust, or on the new Princess. The user prefers this to 6M (2026-12-16). *Next:* a screen of short parallel runs (none / constant / 3-round grace / faded cost), then the winner at 3M. [2026-12-09](2026-12-09-no-contact-cost.md) [2026-12-08](2026-12-08-known-reply.md) (prepared: [2026-12-17](2026-12-17-hiding-screen.md), branch `d030-hiding-screen`)
+- **D-030** No-contact charge on Desert, new recipe and Princess: the 1M screen chose the constant `no_contact_cost` 0.1 (hiding cells s 49 / 19 → 3 / 2, Trebuchet −2.6); grace missed by one game, fade let hiding return. *Next:* read the running 3M confirmation (`nc` + `grace` secondary, ~17 h) by the entry's fixed rule. [2026-12-17](2026-12-17-hiding-screen.md)
 
 
 ## Candidate
@@ -40,8 +40,10 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Observation
 
-- **D-010** Add missing state features: ammo, shutdown, enemy move state, per-dest TMM: obs hides dry bins, shutdown, enemy move state on moves-second rounds, per-dest hexes moved and jump-vs-walk risk. *Next:* one obs-layout bump as an arm vs the current recipe on ammo-limited pairings; box runs. [B-177](BACKLOG-archive.md#b-177)
-- **D-011** Pilot hits and unconscious flag per unit in the observation: pilot state is unseen game state since pilot damage (unconscious enemy stands still, -4 to hit); opponent-agnostic rules fact. *Next:* arm vs next BASELINES column on Preta mirror (2.6 pilot hits/game); retrain needed. [B-196](BACKLOG-archive.md#b-196)
+- **D-010** Unit-state and destination-move planes (`unit_state_channels`, `dest_move_channels`): obs hides dry weapons, immobile, the enemy's finished move and each destination's best TMM over its facings. *Next:* dispatch the prepared 2 x 2 factorial `configs/queue_unit_state_1217.yaml` (32 x 1M, ~63 lane-h) after merging `d010-state-block`. [entry](2026-12-17-unit-state-block.md)
+- **D-011** Pilot hits and unconscious per unit in the observation: built as part of D-010's `unit_state_channels` (pilot hits / 6, immobile). *Next:* read with D-010's factorial; close with it. [entry](2026-12-17-unit-state-block.md)
+- **D-032** Per-facing destination planes: `dest_move_channels` shows each hex's best TMM over its facings (facings disagree on 5-57 % of hexes) and nothing tells the facing head which facing gets it. *Next:* if D-010 adopts or mixes `dm`, one per-facing arm on Jenner Woodland x two seeds at 1M (~6 lane-h). [entry](2026-12-17-unit-state-block.md)
+- **D-033** True odds for a prone start's moves: Java's price (the agent's input) leaves out the get-up, water-entry and run-with-damage rolls a stood-up mek makes (BF2: 3.6 % of prone 1.0 moves fall on the last two). *Next:* a sim-only priced-odds switch, one arm on a damaged-hip-heavy cell x two seeds at 1M. [entry](2026-12-17-t950-standup-roof.md)
 
 ### Reward
 

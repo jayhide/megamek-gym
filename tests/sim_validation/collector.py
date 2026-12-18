@@ -179,6 +179,7 @@ def collect_game_trace(
     forced_withdrawal: bool = False,
     tacops_sprint: bool = False,
     step_state: dict | None = None,
+    auto_wake_pilot: bool = False,
 ) -> GameTrace:
     """Play a Java game and return all raw observations.
 
@@ -210,6 +211,10 @@ def collect_game_trace(
             observation as Java sent it, before the injection (a unit's heat
             after the heat phase, say), and the move is chosen on the updated
             one.
+        auto_wake_pilot: the bridge's ``autoWakePilot`` (RLBotClient.java:715:
+            the RL client wakes its copy of a knocked-out pilot and is offered
+            a conscious pilot's moves). Off by default since 2026-12-17, as
+            ``MegaMekConfig`` (T-361); on only to pin that mode.
 
     Returns:
         GameTrace with all step observations.
@@ -230,7 +235,7 @@ def collect_game_trace(
         opponent_fixed_coords=opponent_fixed_coords,
         firing_strategy=firing_strategy,
         max_rotating_round_saves=0,
-        auto_wake_pilot=True,
+        auto_wake_pilot=auto_wake_pilot,
         backend="java",
         action_space_type="flat",
         scripted_rolls_path=scripted_rolls_path,

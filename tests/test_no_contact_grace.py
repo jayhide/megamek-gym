@@ -465,3 +465,56 @@ def test_hiding_screen_queue_configs():
         seen.append((cell, arm, s9402))
     assert len(seen) == len(set(seen)) == 32
     assert [c for c, _, _ in seen] == [c for c in ("locust", "treb", "hbk", "urbie") for _ in range(8)]
+
+
+def test_hiding_next_queue_configs():
+    """configs/queue_hiding_next_1217_{s3m,grace,fade,nc,nc_grace}.yaml (the files the D-030 rule can lead to, prepared
+    before its results): the files are what tools/analysis/hiding_next_configs.py writes; every config is the
+    screen's config of its cell and arm with only the length (3M), the training seed (9405 / 9406) and the run
+    name changed, and loads without a warning; each file holds the runs its branch names (written out here),
+    longest cells first, evals chained on seeds 1, 2, run names unique and none of the screen's."""
+    import re
+    import warnings
+    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "analysis" / "hiding_next_configs.py"), "--check"],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    screen = yaml.safe_load((ROOT / "configs" / "queue_hiding_screen_1217.yaml").read_text())
+    screen_names = {r["name"] for r in screen["runs"]}
+    order = ("locust", "treb", "hbk", "urbie")
+    want = {
+        "s3m": {(c, a) for c in ("hbk", "urbie") for a in ("ctl", "nc", "grace", "fade")},
+        "grace": {(c, a) for c in order for a in ("ctl", "grace")} | {("treb", "nc")},
+        "fade": {(c, a) for c in order for a in ("ctl", "fade")} | {("treb", "nc")},
+        "nc": {(c, a) for c in order for a in ("ctl", "nc")},
+        "nc_grace": {(c, a) for c in order for a in ("ctl", "nc", "grace")},
+    }
+    names = set()
+    for branch, pairs in want.items():
+        text = (ROOT / "configs" / f"queue_hiding_next_1217_{branch}.yaml").read_text()
+        assert re.search(r"Inbox name 99zg-hiding-", text)
+        q = yaml.safe_load(text)
+        seen = []
+        for r in q["runs"]:
+            path = ROOT / r["config"]
+            assert path.parent.name == "hiding_next_1217"
+            cell, arm, s = path.stem.split("_")
+            seed = int(s[1:])
+            y = yaml.safe_load(path.read_text())
+            scr = yaml.safe_load((ROOT / "configs" / "hiding_screen_1217" / f"{cell}_{arm}.yaml").read_text())
+            assert list(y) == list(scr)
+            delta = {k: v for k, v in y.items() if scr[k] != v}
+            assert delta == {"total_timesteps": 3_000_000, "seed": seed,
+                             "exp_name": scr["exp_name"].replace("-hs1217", "-hs3m")}, (path, delta)
+            with warnings.catch_warnings():
+                warnings.simplefilter("error")
+                cfg = MegaMekConfig.load(path)
+            assert cfg.board == DESERT and cfg.total_timesteps == 3_000_000 and cfg.seed in (9405, 9406)
+            assert r["evals"]["seeds"] == [1, 2] and "after" not in r
+            assert r["name"] not in screen_names
+            names.add((r["name"], r["config"]))
+            seen.append((cell, arm, seed))
+        assert len(seen) == len(set(seen)) == 2 * len(pairs)
+        assert {(c, a) for c, a, _ in seen} == pairs
+        cells = [c for c, _, _ in seen]
+        assert cells == sorted(cells, key=order.index)
+    assert len({n for n, _ in names}) == len(names) == 32  # one name per config across the files

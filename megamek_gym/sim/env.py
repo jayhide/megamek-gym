@@ -17,6 +17,7 @@ from megamek_gym.config import MegaMekConfig, drop_retired_keys
 from megamek_gym.observation import (
     MAX_OPPONENTS,
     board_channels_for_jump_mode,
+    contact_channel_base,
     flatten_observation_spatial,
     compute_obs_size_spatial,
     identify_rl_owner,
@@ -136,8 +137,9 @@ def spatial_target_mask(lookup: dict, game: Game, board_width: int,
     """Per-hex fire-target mask, shape (n_hexes, n_targets).
 
     Slot 0 (no_fire) is always valid at reachable hexes; slot k+1 is valid
-    when opponent k is alive and has LOS from that hex (under ``obs_los_rule``
-    the rule's line of the hex's representative move, ``obs_los``).  On a
+    when opponent k is alive and has LOS from that hex (the observation's
+    line, ``Game.obs_los_table``; under ``obs_los_rule`` the rule's line of
+    the hex's representative move, ``obs_los``).  On a
     decision before the opponents move (``game.rl_moves_first``) a mobile
     opponent's line at the firing phase is not known yet: its slot is valid
     at every reachable hex, and the firing phase's own line-of-sight gate
@@ -161,7 +163,7 @@ def spatial_target_mask(lookup: dict, game: Game, board_width: int,
                 # the rule's line (obs_los) of the move the hex's LOS channel reads
                 los = reps[(hx, hy)]["has_los_per_enemy"][i]
             else:
-                los = game.los_table.has_los(hx, hy, opp.x, opp.y)
+                los = game.obs_los_table.has_los(hx, hy, opp.x, opp.y)
             if los:
                 mask[flat_idx, i + 1] = True
     return mask
@@ -309,6 +311,8 @@ class MegaMekSimEnv(gymnasium.Env):
         # The observation's line of sight / cover at the firing rule's heights
         # (sim/obs_los.py); off = the standing table
         self._game.obs_los_rule = bool(getattr(config, "obs_los_rule", False))
+        # ... and on a divided line Java's side (T-023); off = either side's cover
+        self._game.obs_divided_java = bool(getattr(config, "obs_divided_java", False))
 
         # Random deployment settings
         self._randomize_start = config.randomize_start if config is not None else False
@@ -405,11 +409,23 @@ class MegaMekSimEnv(gymnasium.Env):
         self._contact_counter = bool(getattr(config, "contact_counter_channel", False)) if config is not None else False
         self._contact_def = str(getattr(config, "no_contact_def", "los")) if config is not None else "los"
         self._no_contact_rounds: int = 0
+        # Unit-state and destination-move blocks (D-010 / D-011): rules facts,
+        # computed from the observation's unit records and the (hex, facing) lookup
+        self._unit_state = bool(getattr(config, "unit_state_channels", False)) if config is not None else False
+        self._dest_move = bool(getattr(config, "dest_move_channels", False)) if config is not None else False
+        # Water leg-cover plane (T-683): per destination, the RL unit standing in depth-1 water
+        self._water_cover = bool(getattr(config, "water_cover_channel", False)) if config is not None else False
+        # the contact plane's channel when blocks follow it (None: it is the last plane)
+        self._contact_ch = (contact_channel_base(self._jump_mode, self._princess_reply, self._enemy_reach,
+                                                 self._reply_block, self._reply_block_conf)
+                            if (self._unit_state or self._dest_move or self._water_cover) else None)
         obs_size = compute_obs_size_spatial(
             self.board_width, self.board_height, jump_mode=self._jump_mode,
             princess_reply=self._princess_reply, enemy_reach=self._enemy_reach,
             predicted_reply=self._reply_block, pred_reply_conf=self._reply_block_conf,
             contact_counter=self._contact_counter,
+            unit_state=self._unit_state, dest_move=self._dest_move,
+            water_cover=self._water_cover,
         )
         n_hexes = self.board_height * self.board_width
         dims = [n_hexes]
@@ -696,16 +712,21 @@ class MegaMekSimEnv(gymnasium.Env):
         self._hex_move_lookup = build_hex_move_lookup(
             legal_moves, self._game.rl_unit.walk_mp, self._jump_mode)
         obs, self._pred_hex_by_dest = self._spatial_obs(self._game, obs_dict, legal_moves,
-                                                        self._no_contact_rounds)
+                                                        self._no_contact_rounds,
+                                                        lookup=self._hex_move_lookup)
         return obs
 
     def _spatial_obs(self, game: Game, obs_dict: dict, legal_moves: list,
-                     contact_rounds: int = 0) -> tuple[np.ndarray, dict]:
+                     contact_rounds: int = 0, lookup: dict | None = None) -> tuple[np.ndarray, dict]:
         """The spatial observation of ``game`` plus, with the predicted-reply
         channels on, the predictor's enemy hex per destination (empty when the
         enemy's hex was known).  Reads the game only; *contact_rounds* is the
-        contact counter the plane carries under ``contact_counter_channel``."""
+        contact counter the plane carries under ``contact_counter_channel``;
+        *lookup* the decision's (hex, facing) -> move map, which the
+        destination-move block reads (built here when None)."""
         enemy_moves = None
+        if (self._dest_move or self._water_cover) and lookup is None:
+            lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
         if self._enemy_reach or self._predictor is not None or self._known_reply:
             from megamek_gym.sim.pred_reply import enemy_legal_moves
             enemy_moves = enemy_legal_moves(game)
@@ -726,9 +747,16 @@ class MegaMekSimEnv(gymnasium.Env):
             predicted_reply=self._reply_block,
             pred_reply_conf=self._reply_block_conf,
             contact_counter=self._contact_counter,
+            unit_state=self._unit_state,
+            dest_move=self._dest_move,
+            dest_move_lookup=lookup if self._dest_move else None,
+            water_cover=self._water_cover,
+            water_cover_hexes=(obs_los.water_cover_hexes(game, legal_moves, lookup)
+                               if self._water_cover else None),
         )
         if self._contact_counter:
-            write_contact_plane(obs, self.board_width, self.board_height, contact_rounds)
+            write_contact_plane(obs, self.board_width, self.board_height, contact_rounds,
+                                channel=self._contact_ch)
         pred_hex: dict = {}
         if self._known_reply:
             from megamek_gym.sim.pred_reply import compute_known_replies
@@ -813,7 +841,7 @@ class MegaMekSimEnv(gymnasium.Env):
         lookup = build_hex_move_lookup(legal_moves, game.rl_unit.walk_mp, self._jump_mode)
         # The contact counter is env state, not game state: a search clone sees
         # the live decision's count (rollouts do not advance it; TODO.md T-706)
-        obs, _ = self._spatial_obs(game, obs_dict, legal_moves, self._no_contact_rounds)
+        obs, _ = self._spatial_obs(game, obs_dict, legal_moves, self._no_contact_rounds, lookup=lookup)
         return EncodedState(obs=obs, masks=self._spatial_masks_for(lookup, game), lookup=lookup)
 
     def move_index_for(self, lookup: dict, action) -> tuple[int, int | None]:

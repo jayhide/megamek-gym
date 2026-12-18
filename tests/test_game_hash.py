@@ -106,7 +106,23 @@ def _replay(cell, reference, n):
     return got
 
 
-#: Recorded whole on branch t880-deploy-facings, megamek_gym last changed in
+#: Recorded whole on branch t934-prone-arms (sim 510c0cc6, on master 26ea915):
+#: a prone mek's arm weapon after an earlier declared one in the other arm is
+#: impossible, rolls its 2d6 and spends its ammunition (T-934); 30 / 320
+#: default and 6 / 88 long games changed, every one a game with such an attack
+#: (instrumented replay; none with a shot impossible by to-hit), every other
+#: game identical (docs/experiments/2026-12-17-prone-arm-fire.md).
+#: Before that spliced on branch t760-step-search-all (sim fa798ed), header left alone
+#: (it still names the whole record below): the twelve Downtown cells
+#: re-recorded for T-760 / T-764 -- the enemy reach / reply / predicted-reply
+#: lists and Princess's jumps from her own elevation -- 62 / 320 default games
+#: (hbk, jenner, jenner_sprint, preta, treb, urbie, urbie_rlphys 8 each,
+#: locust 6) and 31 / 88 long ones (hbk 7, locust, urbie, urbie_rlphys 8); one
+#: reward digest (jenner_downtown_sprint seed 1006, 31 -> 25 steps). With the
+#: readers back on the default search and ``_own_elevation_jumps`` off both
+#: references are IDENTICAL; every other cell identical
+#: (docs/experiments/2026-12-17-t760-step-search-readers.md).
+#: Before that recorded whole on branch t880-deploy-facings, megamek_gym last changed in
 #: 56c2767: Java's deployment facings and deployment initiative roll (T-880);
 #: every game moves (the extra dice); with the roll on a side stream exactly
 #: the 181 / 320 and 52 / 88 games whose start facings changed differ.
@@ -187,7 +203,13 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "56c2767"
+#: 6d64673b: t023-obs-cover merged (observation LOS / cover on Java's divided-line
+#: side, on by default): 221 / 320 and 61 / 88 games changed against 510c0cc6, the
+#: observation bytes only (no reward hash, step count or enum_calls moved); the
+#: header's "+" removed by hand (the only untracked file was an editor swap file)
+#: e0526dfd: t950-roof-standup merged (a stood-up mek finishes its move over roofs):
+#: jenner_downtown_sprint seed 1006 and locust_downtown_long seed 1001 changed
+REFERENCE_SIM = "e0526dfd"
 
 
 def test_reference_covers_the_cells(reference):

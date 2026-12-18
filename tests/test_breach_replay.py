@@ -62,6 +62,7 @@ from megamek_gym.sim.game_psr import PsrMixin
 from megamek_gym.sim.unit import Unit
 from tests.sim_validation import breach_replay as BR
 from tests.sim_validation import corpus as C
+from tests.sim_validation import java_falls as JF
 
 FIXTURE = Path(__file__).parent / "data" / "breach_episodes.json.gz"
 N_CHUNKS = 8
@@ -398,6 +399,28 @@ class TestMoveReplay:
         monkeypatch.setattr(Unit, "apply_damage_marks", lambda self: None)
         bad = [ep for ep in eps if BR.replay_move(ep, C.board_for(ep["board"]))]
         assert len(bad) == 6 and all(_move_kind(ep) == "get-up fall" for ep in bad)
+
+    def test_move_facing_before_the_fall(self):
+        """Seeded error on the move's identification (``own_move``, the side
+        rule of ``java_falls``): the 185 move episodes that fall at their end
+        hex (a jump's landing or water roll, running with damage, an actuator
+        roll at the end of the phase) replayed with the move's facing taken
+        to be Java's facing after the fall, as a harness that matches the end
+        state would (``test_buildings_inside.inside_move`` before 2026-12-17):
+        every fall on a side other than the front (150) differs, the 35 on
+        the front are the same move. Exact with the facing ``own_move``
+        picks (``test_moves_exact``)."""
+        eps = [ep for ep in _with_move() if ep["move"].get("fall_in_place")]
+        n = Counter()
+        for ep in eps:
+            f = next(r for k, r in ep["recs"] if k == "psrs" and not r["passed"]
+                     and r["fall_facing"] >= 0)
+            side = next((r["side"] for k, r in ep["recs"] if k == "hit_locations"), None)
+            assert JF.facing_fits(ep["move"]["facing"], f["fall_facing"], side), _known_key(ep)
+            bad = copy.deepcopy(ep)
+            bad["move"]["facing"] = f["fall_facing"]
+            n[(side == "front", bool(BR.replay_move(bad, C.board_for(ep["board"]))))] += 1
+        assert n == {(False, True): 150, (True, False): 35}, n
 
     def test_doomed_state_at_the_observation(self, monkeypatch):
         """Seeded errors on the state Java's observation shows before
