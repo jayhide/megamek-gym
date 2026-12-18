@@ -254,10 +254,13 @@ class CombatPhaseMixin:
             if opp.entity_id in getattr(self, "_spotters", ()) and not self.rl_unit.destroyed:
                 opp.spotting = True
 
-        # Compute expected melee damage per opponent (for ExpectedDamageReward)
+        # Compute expected melee damage per opponent (for ExpectedDamageReward).
+        # A scripted opponent (dual-bot: an RLBotClient, whose physical turn is
+        # empty) declares no physical attack (``_resolve_physical``): 0.0
         report["opp_melee_expected"] = []
         for i, opp in enumerate(self.opp_units):
-            if opp.destroyed or opp.prone or opp.shutdown:
+            if (opp.destroyed or opp.prone or opp.shutdown
+                    or not self.princess_controls_opponents):
                 report["opp_melee_expected"].append(0.0)
                 continue
             # Determine which arms will fire (can't punch with those)

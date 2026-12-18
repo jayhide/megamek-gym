@@ -343,6 +343,51 @@ class TestSpotInsteadOfTrivialFire:
         assert spotted < plain
         assert report["opp_melee_expected"] == [spotted]
 
+    @pytest.mark.parametrize("source", ["princess", "legal"])
+    def test_scripted_opponent_fires_its_trivial_plan(self, source):
+        """Only Princess spots instead of the 0.83 plan; a scripted opponent
+        (``opponent_move_source = "legal"``: Java's dual-bot client, firing
+        through PrincessFireProxy.computeFiringActions, PrincessFireProxy.java:
+        107-133, which never spots) fires it. The switch is who controls the
+        opponent, not ``opponent_aims`` (left at its default here)
+        (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
+        g = self._game(TBT, LCT)
+        g.opponent_move_source = source
+        assert g.opponent_aims
+        locust = g.opp_units[0]
+        _, opp_res = g._resolve_firing()
+        if source == "princess":
+            assert not opp_res[0].get("hits") and locust.spotting
+        else:
+            assert opp_res[0].get("hits") and not locust.spotting
+            assert not g._spotters
+
+    @staticmethod
+    def _adjacent_melee_report(source):
+        import random
+
+        from megamek_gym.sim.game import Game
+        g = Game(rl_unit_name=TBT, opponent_unit_names=LCT, rng=random.Random(1))
+        g.opponent_move_source = source
+        g.reset()
+        rl, loc = g.rl_unit, g.opp_units[0]
+        loc.x, loc.y, loc.facing = 8, 8, 0
+        rl.x, rl.y, rl.facing = 8, 7, 3
+        for u in (rl, loc):
+            u.prone, u.heat, u.movement_type, u.moved_hexes = False, 0, "walk", 3
+        g._fire_plans, g._spotters = {}, set()
+        return g._build_firing_report()
+
+    def test_scripted_opponent_has_no_melee_term(self):
+        """The firing report's ``opp_melee_expected`` (ExpectedDamageReward)
+        is Princess's kick / punch after the firing phase; a scripted opponent
+        declares none (RLBotClient.calculatePhysicalTurn returns null,
+        ``Game._resolve_physical``), so its term is 0.0. Same adjacent state,
+        Princess: her attack's expected damage, positive."""
+        princess = self._adjacent_melee_report("princess")["opp_melee_expected"]
+        assert len(princess) == 1 and princess[0] > 0
+        assert self._adjacent_melee_report("legal")["opp_melee_expected"] == [0.0]
+
     def test_rl_unit_fires_its_trivial_plan(self):
         g = self._game(LCT, TBT)
         rl_res, _ = g._resolve_firing()

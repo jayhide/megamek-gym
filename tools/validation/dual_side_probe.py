@@ -10,8 +10,10 @@ to-hit number, damage dealt, the side's own move (type, hexes, its TMM) and
 heat at the phase. Prints means per side (and per side x first mover).
 
 ``--no-opp-spot``: the scripted opponent never spots instead of firing
-(``Game.princess_controls_opponents`` False: Java's dual opponent is an RL
-client whose fire is PrincessFireProxy's, which never spots).
+(Java's dual opponent is an RL client whose fire is PrincessFireProxy's, which
+never spots). A no-op since the T-1000 fix: the sim's ``_fire_plan`` spots
+only when ``Game.princess_controls_opponents``, False in the dual arm; kept to
+reproduce the entry's commands.
 
 Usage:
   python tools/validation/dual_side_probe.py UNIT BOARD RLX RLY OPPX OPPY \\
