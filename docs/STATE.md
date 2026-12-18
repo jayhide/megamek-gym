@@ -2,7 +2,7 @@
 
 The handoff note: read this first. It says where things stand **now** and is overwritten, never appended to (keep it under ~40 lines; history is in git). To-dos are in [TODO.md](TODO.md), experiment directions in [experiments/DIRECTIONS.md](experiments/DIRECTIONS.md), past user decisions in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-18.
 
 ## Box
 
@@ -40,4 +40,4 @@ Last updated: 2026-12-17.
 Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
 
 7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
-10. Leftover worktrees / branches (`integ/usertry`, `roof-exposure`, `outcome-parity-measure`, `salvage/*`) and stray `runs/calibrate*` dirs: none deleted.
+10. Stray `runs/calibrate*` dirs (a few KB each) and the unmerged branch `roof-exposure` (a Princess LOS-table exposure tool, never merged): kept. All merged worktrees and branches were removed 2026-12-18 (cleanup is the director's, no need to ask).
