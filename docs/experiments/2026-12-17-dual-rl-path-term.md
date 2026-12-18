@@ -1,10 +1,10 @@
 # T-1000 / T-1001: the RL-path term of the sim's dual arm
 
-> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `in-progress`
+> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `confirmed`
 > **Q:** In the parity harness's dual arm, which per-round quantity makes the sim's RL-path unit fare differently from the same scripted policy on the opponent path?
-> **A:** The sim's scripted dual opponent spots instead of trivial fire (Princess's rule); Java's never does. Without it the term is gone (UrbanMech +3.5 -> +0.2, Locust -6.8 -> -1.1 pts); a Locust (0,0) residual needs Java.
+> **A:** The scripted dual opponent spotted instead of trivial fire (Princess's rule); Java's never does. Fixed: term gone (UrbanMech +3.5 -> +0.2, Locust -6.8 -> -1.1); Locust's residual is a (0,0) corner term in Java (z 2.2).
 
-Date: 2026-12-17 · Status: in-progress (part 2: the fix and the swapped Java cell)
+Date: 2026-12-17 · Status: concluded
 Git: megamek-gym `t1000-rl-path` (from master `95d3a623`); megamek `6463b6e96d` (read-only; no JVM used)
 
 ## Why
@@ -151,7 +151,7 @@ With A = Java's stored RL-path L-W with the RL unit in the corner (+10.5 ± 4.7,
 (RL unit south), the corner-hex term H = (A - B) / 2 and the client term C = (A + B) / 2, SE about 3.3 each:
 
 - **Corner-hex term the sim lacks**: |H| >= 2 SE and |C| < 2 SE (the corner unit loses more whichever client plays
-  it); compared to the sim's H (-0.65 ± 0.65 on the fixed tree): a sim rule at the corner, followed down by start
+  it); compared to the sim's H (-0.65 ± 0.65 on the fixed tree; the SE is 0.9, corrected in the results): a sim rule at the corner, followed down by start
   hex and round.
 - **Java client asymmetry**: |C| >= 2 SE and |H| < 2 SE (the RL client loses more from either hex): a harness / bridge
   term on the Java side (which client is asked first, the RL client's observation), not a sim rule.
@@ -166,9 +166,55 @@ change what the accepted table measures; it is a diagnostic of Java's symmetry. 
 Prediction: corner-hex term (the sim's swap shows the sim treating both hexes alike; a Java client asymmetry would
 show in every dual cell, and UrbanMech Woodland's sides match Java).
 
+### Part 2 results (measured)
+
+**Checklist on `3a71fe23`** (= the fix `f24e4d38` + docs): `game_hash.py check` IDENTICAL on `game_hashes.json`
+(320 games) and `game_hashes_long.json` (88), compiled pathfinder; `behaviour_diff.py --base master`: 1,083 states,
+0 changed in every family, "no unexpected change" (no `--expect` needed: its grid plays Princess opponents). The
+fixed tree's dual games equal the probe's no-opp-spot arm (500 of 500 Locust (7,16) games identical), so the
+5,000-game numbers above are the fixed tree's.
+
+**Gate** (`outcome_parity.py gate --workers 4 --verbose`, no `--record`, reference `84c1cd0e`; output, sim records
+and JSON in `runs/outcome_parity/t1000-gate-3a71fe2/`; 33,600 sim games, 999 s): **no group MOVED or BRANCH**, one
+KNOWN (dual Locust BF2: WIN +5.8*, move +0.2; LOSS -2.5, move +2.9), dual UrbanMech Woodland ok (LOSS +5.1, move
++0.2). At the gate's 800 sim games a pair the fix's expected moves (UrbanMech LOSS -3.2, Locust WIN -2.4, from the
+5,000-game samples) are 1-1.5 SE of the gate's own sample: the gate's seeds 0-799 happen to land near the old
+values (UrbanMech LOSS 28.9 -> 29.1 %, Locust WIN 44.8 -> 45.0 %), while its sides are now symmetric (UrbanMech ammo
+used RL / opp 9.13 / 8.65 before, 9.13 / 9.14 after; damage taken 47.0 / 44.8 before, 45.4 / 44.4 after). Every
+other group moved under 3 points.
+
+**T-1001: the swapped Java cell** (`runs/outcome_parity/javaref-6463b6e96d-nowake-t1001/`, 00:24-00:46, 4 JVMs,
+1,109 games/h): 400 / 400 games, seeds 0-399, 0 failed, every record `backend` java, auto-wake off, Total Warfare
+and no Princess in every JVM check, `reported_outcome` = `outcome` in all 400.
+
+| | Java | sim (fixed, 5,000) |
+|---|---|---|
+| A: RL corner (0,0), L-W (stored, 400) | +10.5 ± 4.7 | -1.7 ± 1.3 |
+| B: RL south (7,16), opponent corner, L-W | **-4.5 ± 4.7** | -0.4 ± 1.3 |
+| corner-hex term H = (A - B) / 2 | **+7.5 ± 3.3 (z 2.24)** | -0.65 ± 0.9 |
+| client term C = (A + B) / 2 | +3.0 ± 3.3 (z 0.90) | -1.05 ± 0.9 |
+| damage taken, corner / south unit, A | 37.8 / 33.9 | 36.2 / 35.9 |
+| damage taken, corner / south unit, B | 35.5 / 33.9 | 36.2 / 35.3 |
+
+The swapped cell alone sits on the sim (WIN -1.5, z -0.58; LOSS +2.6, z 1.02; DRAW -1.1). **Rule branch: corner-hex
+term** (|H| 2.24 SE, |C| 0.9 SE), at the rule's edge: Java's corner unit does worse whichever client plays it, by
+~7.5 points of L-W, the sim's by none (difference 8.1 ± 3.4, z 2.4). In both Java cells the corner unit's excess
+damage is early: hp lost by round 3 2.8 vs 2.3 (A) and 2.6 vs 2.1 (B), round 8 13.9 vs 12.8 and 14.0 vs 12.4; the sim
+2.2 / 2.2 at round 3. So the Locust BF2 residual is a sim-vs-Java difference at the (0,0) corner start in the first
+rounds, not an asymmetry of Java's clients. Not followed further (stopping point); first suspects: the corner unit's
+deployment facing (sim faces 2; no stored Java facing at (0,0): `tests/data/java_deploy_facings.json` has no such
+start) and its first moves' MP / TMM out of the corner.
+
+Prediction (corner-hex term): right, at z 2.24 only.
+
 ## Next steps
 
-1. T-1000: the one-line fix, the xfail test flipped to a plain test, the two dual groups through the gate (expect
-   UrbanMech ok, Locust still flagged at WIN ~+5), `--record --causes` after review.
-2. T-1001: Locust BF2 rl (7,16) / opp (0,0) in Java, 400 games (~15 min at 4 JVMs): a corner-hex term (Java's swap
-   shows the corner unit losing more on the opponent path too) or a Java client asymmetry (it follows the RL client).
+1. Review of the fix, then `--record --causes` on the integrated tree (proposed cause below).
+2. T-1001: the (0,0) corner term: Java's deployment facing at (0,0) (one Java game's first observation, or a corpus
+   game from that start) against the sim's 2, then the first two rounds' moves of the corner unit (MP, TMM) on
+   both backends; S. If the facing differs, it is a deploy-facing port (T-880's rule) and the cell is re-read.
+3. T-1010: `fire_exchange.py`'s dual-bot replays still let the opponent spot.
+
+Proposed causes text for `--record --causes` (dual Locust BF2 stays KNOWN): `{"dual__locust_v_locust__battleforce2":
+{"cause": "the (0,0) corner start: Java's corner unit does ~7.5 points of L-W worse from either client (swapped Java
+cell), the sim's not; early rounds; RL-path term fixed", "ref": "docs/TODO.md T-1001"}}`.
