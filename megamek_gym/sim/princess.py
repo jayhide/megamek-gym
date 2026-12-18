@@ -33,7 +33,7 @@ from megamek_gym.reward import hex_bearing as _hex_bearing_math, hex_distance as
 from megamek_gym.reward import weapon_unusable
 from megamek_gym.sim.board import Board, Terrain
 from megamek_gym.sim.firing import java_hex_direction
-from megamek_gym.sim.los import LosTable, compute_los, los_in_building
+from megamek_gym.sim.los import JavaSideLos, LosTable, _degree, compute_los, java_los, los_in_building
 from megamek_gym.sim.princess_area import ConvexBoardArea, closest_range, in_my_los, java_distance
 from megamek_gym.sim.princess_hazard import hazard_context, path_hazard
 from megamek_gym.sim.princess_physical import (
@@ -364,21 +364,6 @@ def _sum_weapon_damage(unit_obs: dict, dist: int) -> float:
     return total
 
 
-def _max_damage_at_range(unit_obs: dict, from_x: int, from_y: int,
-                         from_facing: int, target_x: int, target_y: int,
-                         board: Board, los_table: LosTable) -> float:
-    """Max damage with terrain LOS check. Used by evaluateMovedEnemy path.
-
-    Checks LOS first (returns 0 if blocked), then delegates to
-    _sum_weapon_damage for the range-based damage calculation.
-    """
-    if not los_table.has_los(from_x, from_y, target_x, target_y):
-        return 0.0
-
-    dist = board.hex_distance(from_x, from_y, target_x, target_y)
-    return _sum_weapon_damage(unit_obs, dist)
-
-
 def current_height(unit_obs: dict) -> int:
     """Java ``Mek.height()`` of the unit as it stands now: 0 prone, 1
     standing (``getHeight()``, the attacker's ``attackHeight`` in
@@ -422,6 +407,18 @@ def rel_is_table(unit_obs: dict, enemy_obs: dict, board: Board) -> bool:
             and not board.water_depth(ex, ey) and not los_in_building(board, ex, ey, 1))
 
 
+def standing_table(los_table) -> JavaSideLos:
+    """Java's precomputed table for two standing meks on dry hex surfaces:
+    the sim's table with Java's side of a divided line (``los.JavaSideLos``;
+    ``LosLookupTable.standingMekLos``, LosLookupTable.java:145-157, draws
+    ``LosEffects.calculateLos``, whose ``losDivided`` takes one side whole,
+    LosEffects.java:1290-1466). The table's own value is either side's
+    (T-079, closed 2026-12-17)."""
+    if getattr(los_table, "java_side", False):
+        return los_table
+    return JavaSideLos.of(los_table)
+
+
 def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int, ty: int) -> bool:
     """Java's precomputed line-of-sight table (``LosLookupTable``, built once
     per Princess at her first ``getLosLookupTable`` call, RLPrincess.java:87-92;
@@ -430,9 +427,11 @@ def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int,
     ``hex.floor() + 1``, ``Hex.floor() = level - depth()``, the water depth;
     a basement counts only with ``depth(true)``, Hex.java:396-411), drawn
     without the water rules (no underwater combat, no land / submerged block:
-    the attack info has none of those flags). The sim's ``LosTable`` draws a
-    standing mek on the hex *surface*; the two differ only where a hex of the
-    pair is water (``compute_los`` at the floor heights, cached on the table).
+    the attack info has none of those flags), with Java's side of a divided
+    line (``LosEffects.calculateLos`` -> ``losDivided``; LosLookupTable.java:
+    145-157). On dry pairs it is ``standing_table``; where a hex of the pair
+    is water, the line at the floor heights (``compute_los`` on a straight
+    line, ``los.java_los`` on a divided one; cached on the table).
 
     Not Java's after a building / bridge collapse: Java's table is never
     rebuilt (the field is set once, RLPrincess.java:88-91), so for the rest of
@@ -443,7 +442,8 @@ def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int,
     ``has_los`` has the same caveat (``RLBotClient.getLosTable``, kept across
     resets). docs/TODO.md T-063, "Java LOS tables not rebuilt after a collapse"."""
     if not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
-        return los_table.has_los(ax, ay, tx, ty)
+        return standing_table(los_table).has_los(ax, ay, tx, ty)
+    los_table = getattr(los_table, "table", los_table)
     cache = los_table.__dict__.get("_java_floor_los")
     if cache is None:
         cache = los_table.__dict__["_java_floor_los"] = {}
@@ -451,9 +451,13 @@ def java_table_los(los_table: LosTable, board: Board, ax: int, ay: int, tx: int,
     hit = cache.get(key)
     if hit is None:
         tb = getattr(los_table, "board", board)
-        hit = cache[key] = compute_los(
-            tb, ax, ay, tx, ty, tb.elevation(ax, ay) - tb.water_depth(ax, ay) + 1,
-            tb.elevation(tx, ty) - tb.water_depth(tx, ty) + 1, False)
+        fa = tb.elevation(ax, ay) - tb.water_depth(ax, ay) + 1
+        ft = tb.elevation(tx, ty) - tb.water_depth(tx, ty) + 1
+        if (ax, ay) != (tx, ty) and _degree(ax, ay, tx, ty) % 60 == 30:
+            hit = java_los(tb, ax, ay, fa, 1, tx, ty, ft, 1, both_inside=False).has_los()
+        else:
+            hit = compute_los(tb, ax, ay, tx, ty, fa, ft, False)
+        cache[key] = hit
     return hit
 
 
@@ -494,6 +498,10 @@ def los_as_they_stand(los_table: LosTable, board: Board,
         return los_table.effects_inside(ax, ay, a_abs, a_height, tx, ty, t_abs, t_height)[0]
     if a_rel == 1 and t_rel == 1 and not (board.water_depth(ax, ay) or board.water_depth(tx, ty)):
         return True
+    if _degree(ax, ay, tx, ty) % 60 == 30:
+        # Java's side of a divided line at the units' heights (losDivided; the
+        # fire path's ``LosTable.fire_effects``, which keeps the water rules)
+        return los_table.fire_effects(ax, ay, a_abs, a_height, tx, ty, t_abs, t_height)[0]
     return los_table.los_at(ax, ay, a_abs, tx, ty, t_abs)
 
 
@@ -724,8 +732,8 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
                                       rel_is_table(unit_obs, enemy_obs, board),
                                       current_height(unit_obs), current_height(enemy_obs))
             if rel[2] and not board.water_depth(dest_x, dest_y):
-                both = (los_table.has_los(dest_x, dest_y, ex, ey),
-                        los_table.has_los(ex, ey, dest_x, dest_y))
+                tab = standing_table(los_table)
+                both = (tab.has_los(dest_x, dest_y, ex, ey), tab.has_los(ex, ey, dest_x, dest_y))
             else:
                 both = (los_as_they_stand(los_table, board, dest_x, dest_y, rel[0], ex, ey, rel[1],
                                           rel[3], rel[4]),

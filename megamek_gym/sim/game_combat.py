@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from megamek_gym.sim.firing import (
     FirePlan, assign_ams, best_firing_plan, compute_to_hit, prone_arm_blocked,
     spots_instead_of_firing,
-    declare_fire, resolve_volley, unit_los,
+    declare_fire, resolve_volley, unit_fire_los,
 )
 from megamek_gym.sim.heat import (
     apply_heat, attempt_startup, check_overheat, compute_water_heat_bonus,
@@ -155,8 +155,23 @@ class CombatPhaseMixin:
             "immobile": getattr(unit, 'immobile', False) or unit.shutdown,
         }
 
+    def _rl_can_see(self, opp: Unit) -> bool:
+        """The RL unit's fire gate: Java's line from it to *opp* as the two
+        stand (``firing.unit_fire_los``: their own heights -- prone, in water,
+        on a deck or roof, inside a building -- and Java's side of a divided
+        line). Java's fire proxy targets only an enemy it can see:
+        ``FireControl.getBestFiringPlan`` (FireControl.java:3341-3348) ->
+        ``getTargetableEnemyEntities`` (:3274-3299), ``LosEffects.calculateLOS
+        (game, shooter, entity).canSee()`` at the entities' heights
+        (LosEffects.java:478-499, 685-704; ``losDivided`` :1290-1466). The
+        indirect-fire exception there (``entityCanIndirectFireMissile``, LRMs)
+        adds an unseen enemy whose plan has no shot (no spotter in 1v1: its
+        expected damage is 0, PrincessFireProxy.java:117-119), so it fires the
+        same; 1 vs N: T-049."""
+        return bool(unit_fire_los(self.rl_unit, opp, self.board, self.los_table)[0])
+
     def _find_closest_enemy_with_los(self) -> Unit | None:
-        """Find closest non-destroyed opponent with LOS from RL unit."""
+        """Closest non-destroyed opponent the RL unit can see (``_rl_can_see``)."""
         rl_x, rl_y = self.rl_unit.x, self.rl_unit.y
         best_opp = None
         best_dist = float("inf")
@@ -164,15 +179,7 @@ class CombatPhaseMixin:
             if opp.destroyed:
                 continue
             dist = self.board.hex_distance(rl_x, rl_y, opp.x, opp.y)
-            if dist < best_dist and (
-                    self.los_table.has_los(rl_x, rl_y, opp.x, opp.y)
-                    # Java's fire proxy plans against every enemy on the real
-                    # line (FireControl.getBestFiringPlan); the standing table
-                    # does not know two units inside one building can see each
-                    # other (thruBldg, scope step B4). On boards without
-                    # buildings the table gate is kept as it was (docs/TODO.md T-007).
-                    or (self.board.has_any_building
-                        and unit_los(self.rl_unit, opp, self.board, self.los_table)[0])):
+            if dist < best_dist and self._rl_can_see(opp):
                 best_dist = dist
                 best_opp = opp
         return best_opp
@@ -366,9 +373,7 @@ class CombatPhaseMixin:
                 opp_idx = fire_target - 1  # 1-based -> 0-based
                 if (0 <= opp_idx < len(self.opp_units)
                         and not self.opp_units[opp_idx].destroyed
-                        and self.los_table.has_los(
-                            self.rl_unit.x, self.rl_unit.y,
-                            self.opp_units[opp_idx].x, self.opp_units[opp_idx].y)):
+                        and self._rl_can_see(self.opp_units[opp_idx])):
                     rl_target = self.opp_units[opp_idx]
                 else:
                     rl_target = None  # invalid target -> no fire
