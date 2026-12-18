@@ -1,7 +1,7 @@
 {
  "format": 2,
  "git": "beb27a2c",
- "sim": "9413558e+",
+ "sim": "9413558e",
  "python": "3.10.12",
  "cells": {
   "locust_bf2_long": [
