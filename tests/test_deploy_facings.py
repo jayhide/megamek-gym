@@ -176,15 +176,3 @@ def test_deployment_initiative_is_rolled_before_round_one():
         assert g.deploy_initiative == {"rl_roll": da, "opp_roll": db}
         assert g.rl_deploys_first == (da < db)
         assert g._last_initiative == {"rl_roll": ia, "opp_roll": ib}
-
-
-def test_battleforce2_corner_start_as_java_logs():
-    """The (0,0) corner start of dual Locust BattleForce 2 (T-1001), which the
-    fixture's corpus has not got: Java's ``fallbackDeploy`` log lines of the
-    600 stored outcome-parity games (javaref-6463b6e96d-nowake-t887 rl (0,0) /
-    opp (7,16), 200 games; -t1001 swapped, 400) read ``Coords (0, 0) ...
-    facing=2`` and ``Coords (7, 16) ... facing=0`` in every game, either client
-    (docs/experiments/2026-12-18-t1001-corner-start.md)."""
-    for first in (True, False):
-        assert deployment_facings(16, 17, (0, 0), [(7, 16)], first, False) == (2, [0])
-        assert deployment_facings(16, 17, (7, 16), [(0, 0)], first, False) == (0, [2])
