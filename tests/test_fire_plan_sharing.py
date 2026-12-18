@@ -1,4 +1,4 @@
-"""T-1070: ``firing.best_firing_plan`` shares work between the torso facings and arm
+"""``firing.best_firing_plan`` shares work between the torso facings and arm
 flips of one call -- each weapon's arc-free shot (``_make_base_shot``,
 ``compute_to_hit(check_arc=False)``) and the heat search's result per strike
 (``plan_memo``) -- and must give exactly what the per-facing search gave before.
@@ -9,10 +9,11 @@ Preta with double heat sinks; three boards, the attacker ghosted at every
 representative destination of the decision with its move's movement state, both
 directions): ``compute_to_hit(check_arc=False)`` is the number every committed
 facing / flip in arc gets (None out of arc); ``best_firing_plan`` equals the old
-per-facing search (the pre-T-1070 ``_best_plan_for_facing`` / ``_make_shot``, kept
+per-facing search (the earlier ``_best_plan_for_facing`` / ``_make_shot``, kept
 below as the reference) field for field, utility bit for bit; and the
 ``known_reply_channels`` planes of every decision equal the planes computed with the
 reference plan search patched in. A seeded-error control shows the comparison bites.
+Entry: docs/experiments/2026-12-18-jenner-known-reply-cost.md.
 """
 
 from __future__ import annotations
@@ -41,7 +42,7 @@ CASES = [
 ]
 
 
-# ------------------------------------------------- the pre-T-1070 search (reference)
+# ------------------------------------------- the earlier per-facing search (reference)
 
 def _ref_make_shot(attacker, target, wi, board, los_table, facing, flipped, dist, direction):
     w = attacker.template.weapons[wi]

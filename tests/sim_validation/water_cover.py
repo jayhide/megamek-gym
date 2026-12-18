@@ -140,7 +140,7 @@ def compare_plans(steps, board, los_table) -> PlanResult:
             _apply_fire_state(en, fr["opp_entity"])
             where = f"round {rnd} owner {owner} ({me.x},{me.y}) -> ({en.x},{en.y})"
             rated: dict[int, set[int]] = {}
-            make_shot = firing._make_base_shot   # the plan search rates each weapon once (T-1070)
+            make_shot = firing._make_base_shot   # the plan search rates each weapon once (tests/test_fire_plan_sharing.py)
 
             def recording(*args, **kwargs):
                 shot = make_shot(*args, **kwargs)

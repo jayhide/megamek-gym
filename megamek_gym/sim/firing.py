@@ -98,7 +98,7 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
             ``arms_flipped`` are then unused). Nothing else here reads the
             facing, so the result is the number every facing in arc gets: the
             plan search (``_best_plan_for_facing``) computes it once per weapon
-            and tests the arc per facing with ``_committed_arc_ok`` (T-1070).
+            and tests the arc per facing with ``_committed_arc_ok``.
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -704,7 +704,7 @@ def _make_base_shot(attacker: Unit, target: Unit, wi: int, board: Board,
                     los_table: LosTable, dist: int, direction: int) -> _Shot | None:
     """``_make_shot`` without the arc test: the shot every torso facing and arm
     flip that has the weapon in arc rates (``compute_to_hit(check_arc=False)``;
-    nothing after the arc test reads the facing). T-1070."""
+    nothing after the arc test reads the facing)."""
     w = attacker.template.weapons[wi]
     tn = compute_to_hit(attacker, target, w, board, los_table, check_arc=False)
     if tn is None:
@@ -767,7 +767,8 @@ def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
     index -> ``_make_base_shot``, filled here) shares the arc-free shots between
     the facings and arm flips of one ``best_firing_plan`` call, and
     ``plan_memo`` the heat search's result between the facings whose strike
-    (weapons and flip) is the same: the search reads nothing else (T-1070).
+    (weapons and flip) is the same: the search reads nothing else
+    (docs/experiments/2026-12-18-jenner-known-reply-cost.md).
     """
     if bearing is None:
         bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
