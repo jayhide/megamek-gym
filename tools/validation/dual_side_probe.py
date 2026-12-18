@@ -1,5 +1,5 @@
 """Per-round, per-side firing / movement quantities of the parity harness's dual
-arm in the sim (T-1000 / T-1001): which quantity differs between the unit on
+arm in the sim (T-1001; docs/experiments/2026-12-17-dual-rl-path-term.md): which quantity differs between the unit on
 the RL code path and the scripted opponent on the opponent code path.
 
 Plays ``outcome_parity._play_sim_game`` games of one dual cell with

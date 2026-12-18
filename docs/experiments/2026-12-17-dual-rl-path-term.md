@@ -1,10 +1,10 @@
 # T-1000 / T-1001: the RL-path term of the sim's dual arm
 
-> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `confirmed`
+> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `in-progress`
 > **Q:** In the parity harness's dual arm, which per-round quantity makes the sim's RL-path unit fare differently from the same scripted policy on the opponent path?
 > **A:** The sim's scripted dual opponent spots instead of trivial fire (Princess's rule); Java's never does. Without it the term is gone (UrbanMech +3.5 -> +0.2, Locust -6.8 -> -1.1 pts); a Locust (0,0) residual needs Java.
 
-Date: 2026-12-17 · Status: concluded
+Date: 2026-12-17 · Status: in-progress (part 2: the fix and the swapped Java cell)
 Git: megamek-gym `t1000-rl-path` (from master `95d3a623`); megamek `6463b6e96d` (read-only; no JVM used)
 
 ## Why
@@ -114,6 +114,57 @@ training game; it is left to the director (assignment: no sim-rule fixes). The P
 opponent is Princess and spots in Java too, and the RL side spots in neither backend, so this asymmetry has no
 counterpart below the detection threshold in training games. Dual Locust BF2 keeps a residual at (0,0) that needs the
 swapped Java cell.
+
+## Part 2 (2026-12-18): the fix, the audit, the swapped Java cell
+
+**Fix** (`f24e4d38`, on master `95d3a623`): `game_combat._fire_plan` spots only when `princess_controls_opponents`
+(`game_combat.py:325`); the same class of error in the physical phase: `_resolve_physical` declared Princess's kick /
+punch for every opponent (`princess_physical`, default on), while Java's dual opponent is an `RLBotClient` whose
+`calculatePhysicalTurn` returns null (`RLBotClient.java:1480-1483`): now also gated on `princess_controls_opponents`.
+Tests: `test_dual_opponent_never_spots` (now plain), `test_scripted_opponent_declares_no_physical_attack`.
+
+**Audit** of Princess-only rules on a non-Princess opponent (every `is not self.rl_unit` / opponent branch in
+`game*.py`, `firing.py`'s spot rule, the physical phase), each against Java's second `RLBotClient`:
+
+| rule | sim before | Java's dual opponent | now |
+|---|---|---|---|
+| spot instead of trivial fire (T-340) | every non-RL unit | never (`PrincessFireProxy.java:112-128`) | gated (fix) |
+| Princess's physical attack | every opponent unless `princess_physical` False | none (`calculatePhysicalTurn` null) | gated (fix) |
+| aimed shot at an immobile target | `opponent_aims` (callers set False) | never aims | unchanged: the flag |
+| morale, heat maps, posture, deployment | gated on `princess_controls_opponents` | none | unchanged |
+| move choice | `opponent_move_source "legal"` | RL legal list | unchanged |
+| fire only at a seen enemy | RL: `_rl_can_see`; opponent: no explicit gate | `getTargetableEnemyEntities` (both) | unchanged: 0 phases in 540,000 probe phases where either side had a plan without `unit_fire_los` |
+
+**Who changes** (callers with `opponent_move_source = "legal"`): `outcome_parity.py`'s dual arm (spot; its physical
+was already a no-op lambda), `tests/sim_validation/decision_state.py` (firing and physical stubbed: nothing),
+tests `test_princess_herding.py`, `test_other_unit_lists_java.py`, `test_deploy_facings.py`,
+`sim_validation/test_unit_template.py`, `test_princess_candidates.py` (move lists only). No Princess game, no
+training or eval game (`game_hash` both references IDENTICAL, `behaviour_diff` no change: below).
+`tests/sim_validation/fire_exchange.py` replays dual-bot Java fire with `opponent_aims = False` but
+`opponent_move_source` "princess", so its opponent still spots: T-1010.
+
+### T-1001 decision rule (written before the swapped cell was collected)
+
+Java cell **Locust BF2 rl (7,16) / opp (0,0)**, 400 games, policy seeds 0-399, megamek `6463b6e96d`, auto-wake and
+forced withdrawal off, `parity_recollect.py run` (driver unchanged since the T-887 sets but for a docstring), 4 JVMs.
+With A = Java's stored RL-path L-W with the RL unit in the corner (+10.5 ± 4.7, 400 games) and B = the new cell's
+(RL unit south), the corner-hex term H = (A - B) / 2 and the client term C = (A + B) / 2, SE about 3.3 each:
+
+- **Corner-hex term the sim lacks**: |H| >= 2 SE and |C| < 2 SE (the corner unit loses more whichever client plays
+  it); compared to the sim's H (-0.65 ± 0.65 on the fixed tree): a sim rule at the corner, followed down by start
+  hex and round.
+- **Java client asymmetry**: |C| >= 2 SE and |H| < 2 SE (the RL client loses more from either hex): a harness / bridge
+  term on the Java side (which client is asked first, the RL client's observation), not a sim rule.
+- **Neither** (both < 2 SE): the stored (0,0) reading was Java's sample; Locust BF2 is expected within noise of the
+  sim when the cell is read as its own pair.
+- Both >= 2 SE: reported as mixed.
+Also read per side: damage taken by round (corner vs south). The cell is **not** added to `parity_sources.json`: the
+gate's group pools its stored start pairs with equal weights, and a third pair (the swap of an existing one) would
+change what the accepted table measures; it is a diagnostic of Java's symmetry. Its records stay under
+`runs/outcome_parity/javaref-6463b6e96d-nowake-t1001/`.
+
+Prediction: corner-hex term (the sim's swap shows the sim treating both hexes alike; a Java client asymmetry would
+show in every dual cell, and UrbanMech Woodland's sides match Java).
 
 ## Next steps
 
