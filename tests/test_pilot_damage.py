@@ -79,6 +79,16 @@ class TestConsciousness:
         crew.damage_crew(u, 1, ReplayRng([]))  # a dead crew takes no more
         assert u.pilot_hits == 6
 
+    def test_hits_past_six_are_six(self):
+        """Damage past the sixth hit leaves 6 (Crew.setDead sets them,
+        Crew.java:1209-1215): Java's record of 4 hits + a failed ejection's 3 is
+        a total of 6 (melee_trace, 2026-12-18 validation run)."""
+        u = _unit()
+        u.pilot_hits = 4
+        crew.damage_crew(u, 3, ReplayRng([]), "ejection")
+        assert u.crew_dead and u.pilot_hits == 6
+        assert u.crew_log[-1]["total"] == 6 and u.crew_log[-1]["hits"] == 3
+
     def test_wake_up_in_the_end_phase_not_the_round_knocked_out(self):
         u = _unit()
         crew.damage_crew(u, 1, ReplayRng([1, 1]))

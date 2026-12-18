@@ -56,7 +56,10 @@ def damage_crew(unit: "Unit", damage: int, rng=None, source: str = "") -> None:
     """Java ``TWGameManager.damageCrew`` for a single-pilot mek.
 
     Adds ``damage`` hits (none once the crew is dead, killed with the cockpit /
-    head, or ejected). At six hits the pilot dies and the unit is destroyed.
+    head, or ejected). At six hits the pilot dies and the unit is destroyed;
+    his hits are then 6 whatever the damage took them to (``Crew.setHits`` ->
+    ``setDead``, Crew.java:1138-1146, 1209-1215: 4 hits + a failed ejection's
+    3 records a total of 6, TWGameManager.java:19102-19103).
     Otherwise the consciousness rolls of ``resolveCrewDamage``: one per new hit
     while the pilot is conscious and the unit still in the game, stopping at
     the first failure (unconscious, knocked out this round).
@@ -67,7 +70,7 @@ def damage_crew(unit: "Unit", damage: int, rng=None, source: str = "") -> None:
         return
     r = rng or random
     before = unit.pilot_hits
-    unit.pilot_hits = before + damage
+    unit.pilot_hits = min(before + damage, DEATH)
     unit.crew_log.append({"source": source, "hits": damage, "total": unit.pilot_hits})
     if unit.pilot_hits >= DEATH:
         unit.crew_dead = True
