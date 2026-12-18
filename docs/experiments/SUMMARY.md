@@ -114,7 +114,7 @@ Feature status: [../sim-status.md](../sim-status.md); below, what validation tau
 - Princess fights to the death on both backends: upstream's forced withdrawal (she leaves once crippled, a win for the agent) is off ([decisions](../DECISIONS.md)).
 - Three standing gates: a game-log hash (408 seeded games), a whole-game parity gate (17,200 stored Java games, accepted gaps named) and a Java state corpus compared both ways ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
 - Java reference cells need many games: two 150-game sets of one cell differed by 10-17 points ([reference cells](2026-11-25-java-reference-cells.md)).
-- The Java harness had defects: Princess kept state across a reused JVM's games ([reused JVM](2026-11-25-princess-reused-jvm.md)); its RL client woke knocked-out pilots (now off): both gate flags ([auto-wake](2026-12-17-auto-wake-off-parity.md)). Two dual-bot cells differed 5-7 points ([T-887](2026-12-17-t887-dual-topup-desert-cells.md)): the sim's scripted dual opponent spotted instead of trivial fire, as only Princess does; without it UrbanMech matches, a Locust (0,0) residual waits on Java ([RL-path term](2026-12-17-dual-rl-path-term.md)).
+- The Java harness had defects: Princess kept state across a reused JVM's games ([reused JVM](2026-11-25-princess-reused-jvm.md)); its RL client woke knocked-out pilots (now off): both gate flags ([auto-wake](2026-12-17-auto-wake-off-parity.md)). Two dual-bot gaps: the sim's dual opponent spotted like Princess ([RL-path](2026-12-17-dual-rl-path-term.md)).
 
 ## Tried and rejected
 
