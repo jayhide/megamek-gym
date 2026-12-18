@@ -170,7 +170,7 @@ show in every dual cell, and UrbanMech Woodland's sides match Java).
 
 **Checklist on `3a71fe23`** (= the fix `f24e4d38` + docs): `game_hash.py check` IDENTICAL on `game_hashes.json`
 (320 games) and `game_hashes_long.json` (88), compiled pathfinder; `behaviour_diff.py --base master`: 1,083 states,
-0 changed in every family, "no unexpected change" (no `--expect` needed: its grid plays Princess opponents). The
+0 changed in every family, "no unexpected change" (no `--expect` needed: its grid plays Princess opponents). Unit suite (`-n 4`): 4,917 passed, 712 s. The
 fixed tree's dual games equal the probe's no-opp-spot arm (500 of 500 Locust (7,16) games identical), so the
 5,000-game numbers above are the fixed tree's.
 
