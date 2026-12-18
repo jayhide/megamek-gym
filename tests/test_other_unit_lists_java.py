@@ -437,8 +437,8 @@ def test_reply_ghost_call():
 # of a roof step, MovePathHandler.java:4749-4773, among them) and the same end.
 # No Java record holds such an opponent move (TODO.md T-771), so it is pinned
 # against the RL unit's play, which the T-741 replays pin. The control: the
-# same moves without their elevations play otherwise on some of them, so the
-# comparison sees the elevations.
+# elevations' roof steps are played (their collapse checks), the same moves
+# without them play none, so the comparison sees the elevations.
 
 def _played(game, unit, move, enemy):
     info = game._execute_move(unit, [move], 0, (enemy.x, enemy.y))
@@ -447,17 +447,28 @@ def _played(game, unit, move, enemy):
             repr(info))
 
 
-def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
+def test_scripted_opponent_plays_its_moves_as_the_rl_unit(monkeypatch):
     """A prone scripted opponent standing up and stepping over the roofs (the
-    moves of the dual Trebuchet Downtown games where the elevations change the
-    play: 2 of 2,000 measured): played as the RL unit plays them, on several
-    dice streams."""
+    moves of the dual Trebuchet Downtown games that found the 2026-12-17 stand-up bug): played as
+    the RL unit plays them, on several dice streams. The comparison sees the
+    elevations: their play makes Java's collapse check on every roof step
+    (``Game._check_for_collapse``, MovePathHandler.java:4828-4853), the same
+    moves without them make none. (Until 2026-12-17 the elevations also changed
+    where these moves ended: the roof step stopped a unit that had just
+    stood up; since then they end alike on these moves.)"""
     from megamek_gym.sim.elevation import hex_elevation
     env, game = _downtown_game()
+    checks = []
+    check = type(game)._check_for_collapse
+
+    def spy(self, *a, **kw):
+        checks.append(a[:2])
+        return check(self, *a, **kw)
+    monkeypatch.setattr(type(game), "_check_for_collapse", spy)
     try:
         game.opponent_move_source = "legal"
         board, rl = game.board, game.rl_unit
-        n = elevations_matter = 0
+        n = roof_checks = 0
         for x in range(board.width):
             for y in range(board.height):
                 if (x, y) == (rl.x, rl.y):
@@ -473,16 +484,23 @@ def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
                     bare = {k: v for k, v in m.items() if k != "elevations"}
                     for seed in range(3):
                         a = game.clone(seed)
+                        checks.clear()
                         as_opp = _played(a, a.opp_unit, m, a.rl_unit)
+                        opp_checks = list(checks)
                         b = game.clone(seed)
                         b.rl_unit, b.opp_units = b.opp_units[0], [b.rl_unit]
+                        checks.clear()
                         assert _played(b, b.rl_unit, m, b.opp_unit) == as_opp, ((x, y), m["path"])
+                        assert checks == opp_checks, ((x, y), m["path"])
                         c = game.clone(seed)
-                        elevations_matter += _played(c, c.opp_unit, bare, c.rl_unit) != as_opp
+                        checks.clear()
+                        _played(c, c.opp_unit, bare, c.rl_unit)
+                        assert not checks
+                        roof_checks += len(opp_checks)
     finally:
         env.close()
     assert n > 100, n
-    assert elevations_matter > 0, "no move where the step elevations change the play"
+    assert roof_checks > n, "the elevations' roof steps were not played"
 
 
 # ---------------------------------------------------------------------------

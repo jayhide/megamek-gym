@@ -108,9 +108,9 @@ def set_locations_exposure(unit: Unit, depth: int, prone: bool | None = None) ->
     state: sets every location's status and checks each WET one for a breach
     by exposure (no dice).
 
-    *prone* overrides ``unit.prone`` for the call (the steps of a move the
-    sim executes with the unit's prone flag still as it was before a
-    successful get-up roll: Java's entity is up, MovePathHandler.java:2072)."""
+    *prone* overrides ``unit.prone`` for the call (the steps of a move: the
+    unit is up there, MovePathHandler.java:3135; since 2026-12-17 the sim's flag
+    says so too after a successful get-up roll, so the override is a guard)."""
     if prone is not None and prone != unit.prone:
         was = unit.prone
         unit.prone = prone
