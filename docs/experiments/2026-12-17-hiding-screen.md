@@ -656,8 +656,9 @@ user's, on one hiding cell's evidence.
 
 - **Done:** the 3M confirmation ("3M confirmation: results"): inconclusive; D-030 closed. Whether `nc` or `grace` joins
   the retrain recipe goes to the user with the case for each option listed there.
-- D-034: the Preta Desert on the new recipe, the one other cell that hid (old Princess s 19.6), `ctl` / `nc` / `grace`
-  at 3M: a second hiding cell for the choice the Hunchback could not inform.
+- D-034, done ([Preta Desert hiding check](2026-12-18-preta-desert-hiding-check.md), workstation): with the known-reply
+  block the Preta does not hide (frozen 3M `kzero` s 4.0 % on today's sim, reach 18.8 %), so it cannot break the tie;
+  no file prepared. The UrbanMech Desert stays the only hiding cell (D-035).
 - Proposed engineering line: `standoff_score.py` (or `loss_anatomy.py`) has no count of charged rounds in greedy
   games: rule step 6's "charged rounds per game" is read from the training log of the sampling policy; recording
   `no_contact_rounds` per game would grade it on the eval games (T-1040).
