@@ -132,3 +132,47 @@ def test_every_stand_up_roof_move_ends_where_it_was_priced(board):
                     bad.append(((x, y), m["path"], got, exp))
     assert n > 100, n
     assert not bad, (len(bad), bad[:3])
+
+
+def test_stand_up_inside_a_building_then_onto_the_roofs(board):
+    """The same from inside a building (``Game._inside_move_steps``, its own
+    roof-step collapse check): a prone Locust on the ground floor of every
+    Downtown building hex, every ground move of its list with a roof step,
+    every die a 6: it ends where the move was priced, standing, with its MP.
+    No stored Java decision has such a move (the inside replays of
+    ``test_buildings_inside`` walk out onto the street); of the Trebuchet,
+    Locust and UrbanMech only the Locust's list from inside has one (406
+    moves). Before 2026-12-17 every one stopped on its
+    first roof step, prone."""
+    from megamek_gym.sim.elevation import in_building
+    from megamek_gym.sim.inside import path_elevations
+    g = _game(board, "Locust LCT-1V", (0, 12, 4), (15, 0, 3))
+    n = 0
+    bad = []
+    for x in range(board.width):
+        for y in range(board.height):
+            if board._bldg_cf[x][y] <= 0 or (x, y) == (15, 0):
+                continue
+            c = g.clone(seed=0)
+            u = c.rl_unit
+            u.place(x, y, 0)
+            assert in_building(u, c.board) and u.prone
+            moves = enumerate_moves(u, c.board, c.opp_unit)
+            for i, m in enumerate(moves):
+                if m.get("is_jump") or not m.get("path"):
+                    continue
+                elevs = m.get("elevations") or path_elevations(c.board, x, y, 0, tuple(m["path"]))
+                if not any(e > 0 and e == board._bldg_elev[hx][hy] and board._bldg_cf[hx][hy] > 0
+                           for (hx, hy), e in zip(m["path"], elevs)):
+                    continue
+                n += 1
+                d = c.clone(seed=0)
+                d.rng = Dice([])
+                du = d.rl_unit
+                info = d._execute_move(du, moves, i, enemy_xy=(d.opp_unit.x, d.opp_unit.y))
+                got = ((du.x, du.y), du.facing, unit_elevation(du, board), du.prone, du.mp_used)
+                exp = ((m["dest_x"], m["dest_y"]), m["facing"], elevs[-1], False, m["mp_used"])
+                if got != exp or info["fell"]:
+                    bad.append(((x, y), m["path"], got, exp))
+    assert n == 406, n
+    assert not bad, (len(bad), bad[:3])
