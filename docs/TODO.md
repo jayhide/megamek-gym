@@ -83,6 +83,7 @@ Test gaps first (user, 2026-12-16), in this order.
 
 ### Tooling and infrastructure
 
+- **T-980** The raw Java corpus stores observations, not the action: replays name Java's move from the state after it (falls, skids, get-ups need rules; `java_falls.py`). The collectors pick the index in Python. *Next:* store the index and Java's path per decision in `java_corpus.py` collections (no bridge change); S. [entry](experiments/2026-12-17-validator-audit.md#move-identification-after-a-fall-third-session-branch-replay-move-id-audit)
 - **T-270** `pytest --megamek-dir <path>` (space form) with no test path makes pytest take `<path>` as an argument for the rootdir: rootdir = the megamek checkout, `pyproject.toml` unread, `-n auto` dropped (a unit suite ran serially, 30+ min; measured 2026-12-15). `--megamek-dir=<path>` is unaffected. *Next:* use the `=` form in CLAUDE.md / docs commands, or set `rootdir` / `-c pyproject.toml` in the plugin; ~0.5 h.
 - **T-018** Speed: measure inside.py share of a Downtown step; mirror in C if material: Locust Downtown 6.0 -> 10.6 ms/step after B3 (not a clean A/B). *Next:* Measure on the 2,660 inside probes, 1-2 h; C mirror 8-12 h if needed. [2026-12-01](experiments/2026-12-01-buildings-b3.md) [B-292](experiments/BACKLOG-archive.md#b-292)
 
@@ -259,6 +260,7 @@ Test gaps first (user, 2026-12-16), in this order.
 
 ### Validation and tests
 
+- **T-981** Two Princess harnesses match her move by (hex, facing) after it, which a fall at the end hex turns: `test_princess_behavior` (measurement, no assertion) and `princess_tie_states.attach` (no fixture). *Next:* match on the hex when she ends prone, or use the `rl.debug.paths` dump's path; S, JVM. [entry](experiments/2026-12-17-validator-audit.md#move-identification-after-a-fall-third-session-branch-replay-move-id-audit)
 - **T-932** Java's roll log records weapon hits only (a miss returns at WeaponHandler.java:1136, before `RollLog.recordWeaponAttack`) and logs hits absorbed by partial cover as hits, so `validate_weapon_heat_vs_roll_log` and `validate_damage_vs_roll_log` cannot be exact (163 of 394 weapon-only damage steps differ). *Next:* log misses and cover absorption in the bridge, then make both exact with a count floor; S. [entry](experiments/2026-12-17-validator-audit.md)
 - **T-221** Real-Princess fixture of a standing unit with a blown-off right leg: her kick guess's working-actuator read (0) is pinned by Java's own methods only. *Next:* Bridge `destroy_locations` blown-off flag + recompile, then `princess_physical_states.py` games; ~0.5 day + JVM. `tests/test_damage_timing.py`
 - **T-223** Weapon-fire replay: a blown-off limb against Java's own record: `fire_exchange.check_critical` compares with a test-side rule; the physical replay already compares lost-limb mounts with Java's weapon `destroyed`. *Next:* Same comparison in `fire_exchange._compare_state`; ~1 h + JVM.

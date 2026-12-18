@@ -38,6 +38,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves, skid_checks
 from megamek_gym.sim.princess_paths import RoundPaths, candidate_paths
 from megamek_gym.sim.unit import LOC_NAMES, Location
+from tests.sim_validation import java_falls as JF
 from tests.sim_validation.reconstruct import reconstruct_unit
 from tests.test_skid_unit import _armor, _java_crits, _JavaDice, _split, REMOVE_PUSHED
 from tools.validation.building_states import (
@@ -375,22 +376,6 @@ def _skid_targets(rec, eid) -> list:
             if p["entity_id"] == eid and p["trigger"] == SKID_TRIGGER]
 
 
-#: the side a fall lands on by its turn, the fall's d6 - 1 (TWGameManager.java:24885-24901)
-FALL_SIDES = ("front", "right", "right", "rear", "left", "left")
-
-
-
-def _makes_roll(m, trigger, me) -> bool:
-    """Whether move *m* can make the end-of-move roll *trigger*: running with
-    damage follows a run (Entity.checkRunningWithDamage, MovePathHandler.java:
-    1328), a landing roll a jump; any move for the other rolls."""
-    if trigger == "running with damaged hip actuator or gyro":
-        return not m.get("is_jump") and m["mp_used"] > me.walk_mp
-    if trigger.startswith(("landing", "jumping")):
-        return bool(m.get("is_jump"))
-    return True
-
-
 def inside_move(rec, game, me):
     """The move Java's unit made from inside, as a move of the sim's list
     (Java's list, ``test_legal_lists``), or (None, why). The raw observations
@@ -442,12 +427,10 @@ def inside_move(rec, game, me):
             cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
                      (after["x"], after["y"], after["facing"])]
         else:
-            side = next((h["side"] for h in sorted(log["hit_locations"], key=lambda h: h["seq"])
-                         if h["entity_id"] == eid and h["seq"] > fall["seq"]), None)
+            side = JF.side_after(log["hit_locations"], eid, fall["seq"])
             cands = [m for m in cands if (m["dest_x"], m["dest_y"]) == (after["x"], after["y"])
-                     and (side is None
-                          or FALL_SIDES[(fall["fall_facing"] - m["facing"]) % 6] == side)
-                     and _makes_roll(m, fall["trigger"], me)]
+                     and JF.facing_fits(m["facing"], fall["fall_facing"], side)
+                     and JF.makes_end_roll(m, fall["trigger"], me.walk_mp)]
         if rec["same_round"]:
             cands = [m for m in cands if (m["mp_used"], m["hexes_moved"]) ==
                      (after["mp_used"], after["delta_distance"])]

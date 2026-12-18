@@ -14,6 +14,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.movement import enumerate_moves
 from megamek_gym.sim.replay_rng import ReplayRng
 from megamek_gym.sim.unit import LOC_NAMES, Location
+from tests.sim_validation import java_falls as JF
 from tests.sim_validation.crew_rolls import crew_events_of, pilot_dice_after_fall
 from tests.sim_validation.reconstruct import java_armor as java_armor_of
 
@@ -95,11 +96,9 @@ class TestGetUpRoll:
         assert all(a["target_number"] == 5 for a in attempts)
         facing = before["facing"]
         total = sum(sum(v) for v in _armor(before).values())
-        side_of = ("front", "right", "right", "rear", "left", "left")
         for n, (fall, hit, turn) in enumerate(zip(falls, hits, turns), start=1):
             me = _unit(turn, entity_id)
-            offset = (fall["fall_facing"] - facing) % 6
-            assert hit["table"] == "normal" and hit["side"] == side_of[offset]
+            assert hit["table"] == "normal" and hit["side"] == JF.fall_side(facing, fall["fall_facing"])
             assert me["facing"] == fall["fall_facing"] and me["prone"]
             assert me["mp_used"] == 2 * n          # 2 MP per attempt
             total -= fall_damage                   # one location

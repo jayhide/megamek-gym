@@ -65,6 +65,7 @@ from megamek_gym.sim.game import Game
 from megamek_gym.sim.game_psr import assemble_pending_psrs
 from megamek_gym.sim.movement import jump_water_psr_modifier, water_psr_modifier
 from megamek_gym.sim.unit import AUTOMATIC_FAIL, LOC_NAMES, Location
+from tests.sim_validation import java_falls as JF
 from tests.sim_validation.reconstruct import SKID_KINDS, compared_armor, reconstruct_unit
 from tests.sim_validation.test_unit_template import _java_slot_label, _sim_slot_label
 
@@ -93,14 +94,13 @@ _ACTUATOR = ("hip actuator hit", "leg/foot actuator hit")
 #: on the pre-merge Java)
 LANDING_TRIGGER = "landing with damaged leg or gyro"
 #: Entity.checkRunningWithDamage (Entity.java:8187)
-RUN_TRIGGER = "running with damaged hip actuator or gyro"
+RUN_TRIGGER = JF.RUN_DAMAGE_TRIGGER
 #: Skip bucket of the logs with that roll in which the game ended
 #: (``extract_episodes``)
 RUN_GAME_END = "trigger: running with damaged hip actuato: the game ended in the log"
 #: Triggers only the move replay (``replay_move``) takes: an episode with one
 #: is kept when the unit's move is in the record (``own_move``).
 MOVE_ONLY_TRIGGERS: tuple = (LANDING_TRIGGER, RUN_TRIGGER)
-_SIDES = ("front", "right", "right", "rear", "left", "left")
 #: Whether the move replay sets aside the movement type of a failed get-up
 #: (``replay_move``): True while ``MovementPhaseMixin._stand_up`` reads it off
 #: the MP after the fall (branch ``hull-breach``; corrected here).
@@ -110,7 +110,6 @@ _MOVED = {"MOVE_NONE": "none", "MOVE_WALK": "walk", "MOVE_RUN": "run", "MOVE_JUM
 _UNIT_KEYS = ("id", "owner", "chassis", "model", "x", "y", "facing", "elevation", "prone", "heat",
               "shutdown", "destroyed", "mp_walk", "mp_run", "mp_jump", "crippled",
               "crew_unconscious", "delta_distance", "mp_used", "in_building")
-_SIDE_OFFSET = {"front": 0, "right": 1, "rear": 3, "left": 4}
 _SYSTEM = {"Life Support", "Sensors", "Engine", "Hip", "Upper Leg", "Lower Leg", "Foot",
            "Shoulder", "Upper Arm", "Lower Arm", "Hand"}
 
@@ -401,7 +400,7 @@ def own_move(obs: list, i: int, eid: int, recs: list[list], start: dict,
     def in_place(n: int, r: dict):
         side = next((r2["side"] for kd, r2 in recs[n:] if kd == "hit_locations"), None)
         cands = [m for m in legal if ends_there(m) and not m.get("prone")
-                 and (side is None or _SIDES[(r["fall_facing"] - m["facing"]) % 6] == side)]
+                 and JF.facing_fits(m["facing"], r["fall_facing"], side)]
         return one(cands, fall_in_place=True)
 
     if mine:
@@ -501,7 +500,7 @@ class _Dice:
                     # in the record; the die is the one of Java's table side
                     self.facing_lost = True
                     side = next((r["side"] for k, r in self.stream.q if k == "hit_locations"), None)
-                    return _SIDE_OFFSET.get(side, 0)
+                    return JF.SIDE_OFFSET.get(side, 0)
                 return (rec["fall_facing"] - self.unit.facing) % 6
             if self.fall_offset is None:
                 self.stream.errors.append(f"{self.stream.where}: a fall Java has no record of")
@@ -897,10 +896,10 @@ def replay_episode(ep: dict, board, floors: list[int] | None = None) -> list[str
         exact = (rec["fall_facing"] - unit.facing) % 6
         side = nxt["side"] if nxt else None
         if not facing_known[0]:
-            dice.fall_offset = _SIDE_OFFSET.get(side, exact)
+            dice.fall_offset = JF.SIDE_OFFSET.get(side, exact)
         else:
             dice.fall_offset = exact
-            want = ("front", "right", "right", "rear", "left", "left")[exact]
+            want = JF.FALL_SIDES[exact]
             if side is not None and side != want:
                 errors.append(f"{where}: fall facing {unit.facing} -> {rec['fall_facing']}: "
                               f"sim table {want}, Java {side}")
@@ -930,7 +929,7 @@ def replay_episode(ep: dict, board, floors: list[int] | None = None) -> list[str
                             f = next((r2 for k2, r2 in stream.q if k2 == "psrs" and not r2["passed"]), None)
                             h = next((r2 for k2, r2 in stream.q if k2 == "hit_locations"), None)
                             if f is not None:
-                                dice.fall_offset = _SIDE_OFFSET.get(
+                                dice.fall_offset = JF.SIDE_OFFSET.get(
                                     h["side"] if h else None, (f["fall_facing"] - unit.facing) % 6)
                     falls = game._resolve_pending_psrs(unit)
                     if falls:
