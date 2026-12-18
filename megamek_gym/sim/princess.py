@@ -714,7 +714,7 @@ def score_move_parts(move: dict, unit_obs: dict, enemy_obs: dict,
         # Uses actual positions, terrain LOS, discount=0.42
         discount = _QUICK_DAMAGE_DISCOUNT
 
-        # (_max_damage_at_range both ways: line of sight, then the range sum)
+        # both ways: line of sight, then the range sum (_sum_weapon_damage)
         clipped_dist = board.hex_distance(dest_x, dest_y, ex, ey)
         # line of sight at both units' current state (getCachedLos); both
         # standing on dry ground and a dry end hex: the standing table itself

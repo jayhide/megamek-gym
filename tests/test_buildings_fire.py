@@ -311,7 +311,8 @@ class TestLineRules:
         but for the divided lines where the line's cover is the worse side's
         only (``LosEffects.losDivided`` takes the cover of the side it picks;
         the sim's table takes either side's; the observation reads Java's side under
-        ``obs_divided_java``, Princess the table: T-079)."""
+        ``obs_divided_java``; Princess and the RL fire gate Java's side too,
+        ``princess.standing_table`` / ``firing.unit_fire_los``)."""
         b = _board()
         rng = random.Random(4)
         hexes = [(x, y) for x in range(b.width) for y in range(b.height) if not b.water_depth(x, y)]
