@@ -6,12 +6,12 @@ Last updated: 2026-12-17.
 
 ## Box
 
-- Running D-010 / D-011 (unit state planes) since 2026-12-18 10:06 UTC on `d59c89d1` (compiled pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image, smoke passed): `99zh-unit-state.yaml`, `runs/queue__20261218_100634`, 32 runs at 1M + 64 evals, about 8 h (Jenner Woodland runs ~4.7 h each, as its 2026-11 runs); configs without a no-contact charge, comparable to its own control only. [entry](experiments/2026-12-17-unit-state-block.md) The D-030 3M confirmation (`runs/queue__20261217_172747`, 72 / 72 succeeded, on `1b7f6a9`) is being closed out on branch `d030-closeout`.
+- Running D-010 / D-011 (unit state planes) since 2026-12-18 10:06 UTC on `d59c89d1` (compiled pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image, smoke passed): `99zh-unit-state.yaml`, `runs/queue__20261218_100634`, 32 runs at 1M + 64 evals, about 8 h (Jenner Woodland runs ~4.7 h each, as its 2026-11 runs); configs without a no-contact charge, comparable to its own control only. [entry](experiments/2026-12-17-unit-state-block.md) The D-030 3M confirmation closed 2026-12-18 inconclusive by its rule: `nc` and `grace` both end the UrbanMech stand (s 19 → 2.6 / 2.5) at no measurable cost, the Hunchback control no longer hides at 3M; recipe choice is with the user, D-034 (Preta Desert, a second hiding cell) is the tie-break.
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- Nothing prepared for the box after `99zh-unit-state.yaml`: next is the retrain or a D-030 follow-up, after the user's recipe decisions (hiding penalty, known reply).
+- Nothing prepared for the box after `99zh-unit-state.yaml`: next is D-034 (to prepare) or the retrain, after the user's recipe decisions (hiding penalty `nc` / `grace` / none, known reply).
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
