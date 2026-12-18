@@ -1,0 +1,551 @@
+# Batch scoreboard retrain (D-036, docs/experiments/2026-12-18-batch-retrain.md). Inbox name 99zj-batch-retrain.yaml.
+# Written by tools/analysis/batch_retrain_configs.py --penalty grace --planes none --split none: do not edit by hand.
+# 78 runs of 3,000,000 steps, longest first, each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 234 commands.
+# Estimate (8 lanes, measured rates): 755 lane-h, 96 h wall (+15 %: 110 h).
+runs:
+- name: br-jenner-grassew-s1
+  config: configs/batch_retrain_1218/jenner_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grassew | seed 9401
+- name: br-jenner-grassew-s2
+  config: configs/batch_retrain_1218/jenner_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grassew | seed 9402
+- name: br-jenner-grass-s1
+  config: configs/batch_retrain_1218/jenner_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grass | seed 9401
+- name: br-jenner-grass-s2
+  config: configs/batch_retrain_1218/jenner_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grass | seed 9402
+- name: br-jenner-bf2-s1
+  config: configs/batch_retrain_1218/jenner_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner bf2 | seed 9401
+- name: br-jenner-bf2-s2
+  config: configs/batch_retrain_1218/jenner_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner bf2 | seed 9402
+- name: br-locust-grassew-s1
+  config: configs/batch_retrain_1218/locust_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grassew | seed 9401
+- name: br-locust-grassew-s2
+  config: configs/batch_retrain_1218/locust_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grassew | seed 9402
+- name: br-locust-grass-s1
+  config: configs/batch_retrain_1218/locust_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grass | seed 9401
+- name: br-locust-grass-s2
+  config: configs/batch_retrain_1218/locust_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grass | seed 9402
+- name: br-jenner-woodland-s1
+  config: configs/batch_retrain_1218/jenner_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner woodland | seed 9401
+- name: br-jenner-woodland-s2
+  config: configs/batch_retrain_1218/jenner_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner woodland | seed 9402
+- name: br-preta-grassew-s1
+  config: configs/batch_retrain_1218/preta_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grassew | seed 9401
+- name: br-preta-grassew-s2
+  config: configs/batch_retrain_1218/preta_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grassew | seed 9402
+- name: br-jenner-downtown-s1
+  config: configs/batch_retrain_1218/jenner_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner downtown | seed 9401
+- name: br-jenner-downtown-s2
+  config: configs/batch_retrain_1218/jenner_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner downtown | seed 9402
+- name: br-jenner-desert-s1
+  config: configs/batch_retrain_1218/jenner_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner desert | seed 9401
+- name: br-jenner-desert-s2
+  config: configs/batch_retrain_1218/jenner_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner desert | seed 9402
+- name: br-preta-grass-s1
+  config: configs/batch_retrain_1218/preta_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grass | seed 9401
+- name: br-preta-grass-s2
+  config: configs/batch_retrain_1218/preta_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grass | seed 9402
+- name: br-locust-bf2-s1
+  config: configs/batch_retrain_1218/locust_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust bf2 | seed 9401
+- name: br-locust-bf2-s2
+  config: configs/batch_retrain_1218/locust_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust bf2 | seed 9402
+- name: br-treb-grassew-s1
+  config: configs/batch_retrain_1218/treb_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grassew | seed 9401
+- name: br-treb-grassew-s2
+  config: configs/batch_retrain_1218/treb_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grassew | seed 9402
+- name: br-treb-grass-s1
+  config: configs/batch_retrain_1218/treb_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grass | seed 9401
+- name: br-treb-grass-s2
+  config: configs/batch_retrain_1218/treb_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grass | seed 9402
+- name: br-urbie-grassew-s1
+  config: configs/batch_retrain_1218/urbie_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grassew | seed 9401
+- name: br-urbie-grassew-s2
+  config: configs/batch_retrain_1218/urbie_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grassew | seed 9402
+- name: br-urbie-grass-s1
+  config: configs/batch_retrain_1218/urbie_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grass | seed 9401
+- name: br-urbie-grass-s2
+  config: configs/batch_retrain_1218/urbie_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grass | seed 9402
+- name: br-hbk-grassew-s1
+  config: configs/batch_retrain_1218/hbk_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grassew | seed 9401
+- name: br-hbk-grassew-s2
+  config: configs/batch_retrain_1218/hbk_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grassew | seed 9402
+- name: br-locust-woodland-s1
+  config: configs/batch_retrain_1218/locust_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust woodland | seed 9401
+- name: br-locust-woodland-s2
+  config: configs/batch_retrain_1218/locust_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust woodland | seed 9402
+- name: br-preta-bf2-s1
+  config: configs/batch_retrain_1218/preta_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta bf2 | seed 9401
+- name: br-preta-bf2-s2
+  config: configs/batch_retrain_1218/preta_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta bf2 | seed 9402
+- name: br-preta-hb-s1
+  config: configs/batch_retrain_1218/preta-hb_woodland_s9501.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta vs Hunchback woodland | seed 9501
+- name: br-preta-hb-s2
+  config: configs/batch_retrain_1218/preta-hb_woodland_s9502.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta vs Hunchback woodland | seed 9502
+- name: br-preta-hb-s3
+  config: configs/batch_retrain_1218/preta-hb_woodland_s9503.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta vs Hunchback woodland | seed 9503
+- name: br-hbk-grass-s1
+  config: configs/batch_retrain_1218/hbk_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grass | seed 9401
+- name: br-hbk-grass-s2
+  config: configs/batch_retrain_1218/hbk_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grass | seed 9402
+- name: br-treb-bf2-s1
+  config: configs/batch_retrain_1218/treb_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet bf2 | seed 9401
+- name: br-treb-bf2-s2
+  config: configs/batch_retrain_1218/treb_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet bf2 | seed 9402
+- name: br-locust-desert-s1
+  config: configs/batch_retrain_1218/locust_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust desert | seed 9401
+- name: br-locust-desert-s2
+  config: configs/batch_retrain_1218/locust_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust desert | seed 9402
+- name: br-locust-downtown-s1
+  config: configs/batch_retrain_1218/locust_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust downtown | seed 9401
+- name: br-locust-downtown-s2
+  config: configs/batch_retrain_1218/locust_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust downtown | seed 9402
+- name: br-preta-woodland-s1
+  config: configs/batch_retrain_1218/preta_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta woodland | seed 9401
+- name: br-preta-woodland-s2
+  config: configs/batch_retrain_1218/preta_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta woodland | seed 9402
+- name: br-preta-desert-s1
+  config: configs/batch_retrain_1218/preta_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta desert | seed 9401
+- name: br-preta-desert-s2
+  config: configs/batch_retrain_1218/preta_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta desert | seed 9402
+- name: br-hb-preta-s1
+  config: configs/batch_retrain_1218/hb-preta_woodland_s9501.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback vs Preta woodland | seed 9501
+- name: br-hb-preta-s2
+  config: configs/batch_retrain_1218/hb-preta_woodland_s9502.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback vs Preta woodland | seed 9502
+- name: br-hb-preta-s3
+  config: configs/batch_retrain_1218/hb-preta_woodland_s9503.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback vs Preta woodland | seed 9503
+- name: br-hbk-downtown-s1
+  config: configs/batch_retrain_1218/hbk_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback downtown | seed 9401
+- name: br-hbk-downtown-s2
+  config: configs/batch_retrain_1218/hbk_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback downtown | seed 9402
+- name: br-treb-woodland-s1
+  config: configs/batch_retrain_1218/treb_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet woodland | seed 9401
+- name: br-treb-woodland-s2
+  config: configs/batch_retrain_1218/treb_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet woodland | seed 9402
+- name: br-treb-desert-s1
+  config: configs/batch_retrain_1218/treb_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet desert | seed 9401
+- name: br-treb-desert-s2
+  config: configs/batch_retrain_1218/treb_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet desert | seed 9402
+- name: br-preta-downtown-s1
+  config: configs/batch_retrain_1218/preta_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta downtown | seed 9401
+- name: br-preta-downtown-s2
+  config: configs/batch_retrain_1218/preta_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta downtown | seed 9402
+- name: br-treb-downtown-s1
+  config: configs/batch_retrain_1218/treb_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet downtown | seed 9401
+- name: br-treb-downtown-s2
+  config: configs/batch_retrain_1218/treb_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet downtown | seed 9402
+- name: br-urbie-bf2-s1
+  config: configs/batch_retrain_1218/urbie_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech bf2 | seed 9401
+- name: br-urbie-bf2-s2
+  config: configs/batch_retrain_1218/urbie_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech bf2 | seed 9402
+- name: br-hbk-woodland-s1
+  config: configs/batch_retrain_1218/hbk_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback woodland | seed 9401
+- name: br-hbk-woodland-s2
+  config: configs/batch_retrain_1218/hbk_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback woodland | seed 9402
+- name: br-hbk-desert-s1
+  config: configs/batch_retrain_1218/hbk_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback desert | seed 9401
+- name: br-hbk-desert-s2
+  config: configs/batch_retrain_1218/hbk_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback desert | seed 9402
+- name: br-hbk-bf2-s1
+  config: configs/batch_retrain_1218/hbk_bf2_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback bf2 | seed 9401
+- name: br-hbk-bf2-s2
+  config: configs/batch_retrain_1218/hbk_bf2_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback bf2 | seed 9402
+- name: br-urbie-desert-s1
+  config: configs/batch_retrain_1218/urbie_desert_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech desert | seed 9401
+- name: br-urbie-desert-s2
+  config: configs/batch_retrain_1218/urbie_desert_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech desert | seed 9402
+- name: br-urbie-downtown-s1
+  config: configs/batch_retrain_1218/urbie_downtown_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech downtown | seed 9401
+- name: br-urbie-downtown-s2
+  config: configs/batch_retrain_1218/urbie_downtown_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech downtown | seed 9402
+- name: br-urbie-woodland-s1
+  config: configs/batch_retrain_1218/urbie_woodland_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech woodland | seed 9401
+- name: br-urbie-woodland-s2
+  config: configs/batch_retrain_1218/urbie_woodland_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech woodland | seed 9402
