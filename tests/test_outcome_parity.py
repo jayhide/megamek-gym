@@ -471,10 +471,6 @@ def test_instrument_is_removed_after_the_game():
     assert (firing._apply_critical_choice, heat._apply_critical_choice) == before
 
 
-@pytest.mark.xfail(strict=True, reason="T-1000: the sim's scripted dual opponent spots instead of "
-                   "trivial fire (game_combat._fire_plan keys Princess's spot rule on "
-                   "`attacker is not self.rl_unit`); Java's dual opponent fires through "
-                   "PrincessFireProxy, which never spots")
 def test_dual_opponent_never_spots(monkeypatch):
     """Java's dual arm is two RLBotClients firing through PrincessFireProxy
     (PrincessFireProxy.java:112-128 returns the plan's action vector, no spot
@@ -496,3 +492,22 @@ def test_dual_opponent_never_spots(monkeypatch):
     for seed in (100000, 100001, 100002):
         op.play_sim_game(cell, seed)
     assert spotted == []
+
+
+@pytest.mark.parametrize("source, attacks", [("princess", True), ("legal", False)])
+def test_scripted_opponent_declares_no_physical_attack(source, attacks):
+    """Java's dual-bot opponent is an RLBotClient, whose physical turn is empty
+    (RLBotClient.calculatePhysicalTurn); only Princess kicks and punches. A
+    scripted opponent (``opponent_move_source = "legal"``) declares none
+    (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
+    from megamek_gym.sim.game import Game
+    g = Game(rl_unit_name="Hunchback HBK-4G", opponent_unit_names="Hunchback HBK-4G",
+             rl_start=(8, 8), opp_starts=((8, 9),), max_rounds=40,
+             board=op._sim_board("Map Set 6/16x17 BattleForce 2"))
+    g.opponent_move_source = source
+    g.reset(seed=1)
+    rl, opp = g.rl_unit, g.opp_unit
+    rl.x, rl.y, opp.x, opp.y, opp.facing = 8, 8, 8, 9, 0      # opp faces the RL unit, adjacent
+    g._rl_firing_this_round = {}
+    results = g._resolve_physical([{}])
+    assert bool(results) is attacks
