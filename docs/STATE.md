@@ -6,12 +6,12 @@ Last updated: 2026-12-18.
 
 ## Box
 
-- Running the batch retrain D-036, part a (16x17 boards + asymmetric pairings, 56 runs at 3M incl. D-038's two UrbanMech Woodland `us` runs; est. 49 h), dispatched 2026-12-19 ~00:00 UTC as `99zj-batch-retrain-a.yaml`. Recipe: grace penalty (D-035's rule: grace − nc +3.35 W − L, 2.5 SE; control s 27.9, nc 2.9, grace 3.2), known reply, no extra planes (D-010: unit state inconclusive, destination planes rejected). [entry](experiments/2026-12-18-batch-retrain.md)
+- Running the batch retrain D-036, part a (16x17 boards + asymmetric pairings, 56 runs at 3M incl. D-038's two UrbanMech Woodland `us` runs; est. 49 h), dispatched 2026-12-18 23:47 UTC (`runs/queue__20261218_234735`, on `e88fe4a7`, pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image, smoke passed) as `99zj-batch-retrain-a.yaml`. Recipe: grace penalty (D-035's rule: grace − nc +3.35 W − L, 2.5 SE; control s 27.9, nc 2.9, grace 3.2), known reply, no extra planes (D-010: unit state inconclusive, destination planes rejected). [entry](experiments/2026-12-18-batch-retrain.md)
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- Next box file: part b of the retrain, `configs/queue_batch_retrain_1218_b.yaml` → `99zk-batch-retrain-b.yaml` (both Grasslands layouts, 24 runs, est. 42 h): no code deploy needed if master's sim is unchanged. Then D-037 (old checkpoints evaluated on the new sim, ~20 lane-h) and the scoreboard review.
+- Part b of the retrain (`99zk-batch-retrain-b.yaml`, both Grasslands layouts, 24 runs, est. 42 h) is already in the box inbox and starts by itself after part a; the whole retrain runs on `e88fe4a7`, so **no deploy to the box until both parts finish** (about 2026-12-22 19:00 UTC). After it: D-037 (old checkpoints evaluated on the new sim, ~20 lane-h) and the scoreboard review.
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
