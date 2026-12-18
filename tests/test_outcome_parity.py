@@ -469,3 +469,30 @@ def test_instrument_is_removed_after_the_game():
             assert firing._apply_critical_choice is inside
         assert firing._apply_critical_choice is inside
     assert (firing._apply_critical_choice, heat._apply_critical_choice) == before
+
+
+@pytest.mark.xfail(strict=True, reason="T-1000: the sim's scripted dual opponent spots instead of "
+                   "trivial fire (game_combat._fire_plan keys Princess's spot rule on "
+                   "`attacker is not self.rl_unit`); Java's dual opponent fires through "
+                   "PrincessFireProxy, which never spots")
+def test_dual_opponent_never_spots(monkeypatch):
+    """Java's dual arm is two RLBotClients firing through PrincessFireProxy
+    (PrincessFireProxy.java:112-128 returns the plan's action vector, no spot
+    action); only Princess spots instead of a trivial shot (Princess.java:2050-2058).
+    So neither side of the sim's dual arm may spot
+    (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
+    from megamek_gym.sim.game import Game
+    orig = Game._resolve_firing
+    spotted = []
+
+    def wrapped(self):
+        res = orig(self)
+        spotted.extend(getattr(self, "_spotters", ()))
+        return res
+    monkeypatch.setattr(Game, "_resolve_firing", wrapped)
+    cell = {"arm": "dual", "rl_unit": "UrbanMech UM-R60", "opp_unit": "UrbanMech UM-R60",
+            "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16],
+            "max_rounds": 40, "epsilon": 0.2, "standoff": None, "policy": "engage"}
+    for seed in (100000, 100001, 100002):
+        op.play_sim_game(cell, seed)
+    assert spotted == []

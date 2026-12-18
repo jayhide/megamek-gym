@@ -1,10 +1,10 @@
 # T-1000 / T-1001: the RL-path term of the sim's dual arm
 
-> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `in-progress`
+> **Bottom line** — *Dual-arm RL-path term (UrbanMech Woodland, Locust BF2)* · kind `diagnostic` · verdict `confirmed`
 > **Q:** In the parity harness's dual arm, which per-round quantity makes the sim's RL-path unit fare differently from the same scripted policy on the opponent path?
-> **A:** Running.
+> **A:** The sim's scripted dual opponent spots instead of trivial fire (Princess's rule); Java's never does. Without it the term is gone (UrbanMech +3.5 -> +0.2, Locust -6.8 -> -1.1 pts); a Locust (0,0) residual needs Java.
 
-Date: 2026-12-17 · Status: in-progress
+Date: 2026-12-17 · Status: concluded
 Git: megamek-gym `t1000-rl-path` (from master `95d3a623`); megamek `6463b6e96d` (read-only; no JVM used)
 
 ## Why
@@ -51,8 +51,73 @@ Prediction: located on both. UrbanMech (AC/10 with 10 rounds): the RL wastes amm
 spots instead of, and runs dry first: RL takes more late. Locust: the opponent's skipped medium-laser shots at long
 range leave the RL with less damage early. Signs as observed.
 
-## Results
+## Results (all measured; sim on `f02264f4`, 5,000 games an arm, seeds 100,000-104,999)
+
+Records and logs: `runs/outcome_parity/t1000-probe-f02264f/` (`run.sh`, `run2.sh`). The probe's *base* arm reproduces
+T-887's sim samples game for game (UrbanMech (8,1): LOSS 29.3, WIN 27.8, RL / opp dmg 46.80 / 45.00, as `big5000`).
+
+**Per firing phase, base** (both units alive; RL / scripted opponent; LOS, distance, TMM, hexes moved, run / jump
+share, heat and prone equal between the sides within 0.02-0.05):
+
+| cell | plan non-empty | spots instead | shots | mean to-hit of shots | dmg dealt |
+|---|---|---|---|---|---|
+| UrbanMech Woodland (8,1) | 0.465 / 0.364 | 0 / **0.142** | 0.543 / 0.449 | 8.80 / 7.91 | 1.41 / 1.48 |
+| Locust BF2 (0,0) | 0.714 / 0.460 | 0 / **0.248** | 1.012 / 0.749 | 8.65 / 7.53 | 1.55 / 1.39 |
+| Locust BF2 (8,1) | 0.689 / 0.458 | 0 / **0.237** | 1.001 / 0.759 | 8.66 / 7.58 | 1.48 / 1.36 |
+
+The one per-side quantity that differs: the scripted opponent replaces its plan by a spot action in 14-25 % of firing
+phases, the RL never. The spotted shots are the long ones (the opponent's mean to-hit of what it does fire is ~1 lower),
+so the RL side fires at long odds the opponent passes up. The code: `megamek_gym/sim/game_combat.py:325`
+(`if attacker is not self.rl_unit and spots_instead_of_firing(plan)`), T-340's port of `Princess.java:2050-2058`. Java's
+dual opponent is the second `RLBotClient` (`RLGameRunner.java:453-464`) firing through
+`PrincessFiringStrategy.executeFiringTurn` -> `PrincessFireProxy.computeFiringActions` (`PrincessFireProxy.java:112-128`:
+`getBestFiringPlan`, then `plan.getEntityActionVector()`, no spot action). So this is a **sim rule applied to the wrong
+unit in the dual configuration** (`opponent_move_source "legal"`), not the harness: the harness configures the game as
+documented, and `Game.princess_controls_opponents` (False there) is the switch the rule should read, as the morale check
+already does (`game.py:569`). It touches no Princess-arm or training game (there the opponent is Princess, who spots).
+
+Why the sign differs by unit: UrbanMech (AC/10, few rounds): the RL spends ammunition on long shots, opponent keeps
+it (ammo used RL / opp 9.12 / 8.67; Java 8.86 / 8.81, sides equal), and the RL loses the late exchanges (the T-887
+excess from round 15). Locust (medium laser + MGs, no ammo limit that binds): the opponent's skipped shots are damage
+the RL never takes, from round 3 (RL / opp dmg 33.1 / 37.1; Java 37.8 / 33.9).
+
+**The decision rule** (RL-path term = mean over the pair and its swap of RL-path L-W minus 0, points; gap to Java's
+pooled sample, start pairs pooled with equal weights as the gate does):
+
+| | term base | term no-opp-spot | group gap base | group gap no-opp-spot |
+|---|---|---|---|---|
+| UrbanMech Woodland | +3.54 ± 0.76 (z 4.7) | **+0.21 ± 0.73** (z 0.3) | LOSS +5.3 (z 3.20), DRAW -4.7 (z -2.49) | LOSS +2.1 (z 1.27), DRAW -0.4, WIN -1.7 (z -0.99) |
+| Locust BF2 ((0,0) pair + swap) | -6.82 ± 0.94 (z -7.3) | **-1.05 ± 0.95** (z -1.1) | WIN +7.3 (z 4.05), LOSS -6.3 (z -3.44) | WIN +4.9 (z 2.76), LOSS -3.1 (z -1.69) |
+
+With no-opp-spot UrbanMech's per-side numbers sit on Java's: RL / opp dmg 43.8 / 44.2 (Java 43.5 / 44.3), ammo
+9.09 / 9.16. **UrbanMech: located** (every clause of the rule). **Locust: partial** by the rule's letter: the RL-path
+term is gone, but the group still sits at WIN +4.9 (z 2.76), nearly all of it at (0,0): fixed-sim L-W there -1.7
+(swap -0.4: the sim has no corner-hex term), Java +10.5 ± 4.7 ((8,1): sim +5.1 vs Java +9.0 ± 4.6). In Java the
+corner unit loses more hp than the south unit from round 3 on (2.8 vs 2.3 at round 3, 25.3 vs 23.7 at 16, 35.3 vs
+30.0 at 30; dmg 37.8 ± 1.1 vs 33.9 ± 1.0). Whether that is a corner-hex term the sim lacks or Java's two clients not
+being symmetric cannot be told from Java records without the swapped cell (rl (7,16) / opp (0,0)); not collected (no
+JVM in this assignment).
+
+A strict-xfail test, `tests/test_outcome_parity.py::test_dual_opponent_never_spots` (three dual UrbanMech games, no
+spotter), flips to XPASS with the one-line fix (checked locally, fix not committed).
+
+On the way: Locust ammo used is about twice Java's on both sides (sim ~57, Java 26-33): the panel's known Java count
+of bins in destroyed locations (the gate leaves ammo rows out), not followed.
 
 ## Conclusion
 
+The RL-path term of both gaps is one rule: the sim's scripted dual opponent spots instead of firing a plan with
+expected damage < 1 (Princess's rule, applied to every non-RL unit), while Java's dual opponent fires every plan.
+Taking it out removes the term on both units and brings dual UrbanMech Woodland within noise of Java. The fix is a
+one-line sim change (`and self.princess_controls_opponents` at `game_combat.py:325`) that changes no Princess or
+training game; it is left to the director (assignment: no sim-rule fixes). The Princess arm is unaffected: there the
+opponent is Princess and spots in Java too, and the RL side spots in neither backend, so this asymmetry has no
+counterpart below the detection threshold in training games. Dual Locust BF2 keeps a residual at (0,0) that needs the
+swapped Java cell.
+
 ## Next steps
+
+1. T-1000: the one-line fix, the xfail test flipped to a plain test, the two dual groups through the gate (expect
+   UrbanMech ok, Locust still flagged at WIN ~+5), `--record --causes` after review.
+2. T-1001: Locust BF2 rl (7,16) / opp (0,0) in Java, 400 games (~15 min at 4 JVMs): a corner-hex term (Java's swap
+   shows the corner unit losing more on the opponent path too) or a Java client asymmetry (it follows the RL client).
