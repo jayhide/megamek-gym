@@ -376,6 +376,7 @@ Test gaps first (user, 2026-12-16), in this order.
 - **T-139** Memo LOS walks inside the reply planes' fire-plan search: Plan search is 66-92 % of the pred step; _intervening walked 3x per to-hit call. *Next:* Per-pair memo, game-hash IDENTICAL gate; ~half a day; predicted -20-35 % step. [2026-12-05](experiments/2026-12-05-pred-reply-followups.md) [B-384](experiments/BACKLOG-archive.md#b-384)
 - **T-286** `tests/test_smoke.py` starts 11 JVMs whatever `--trace-workers` says (`min(len(SMOKE_TASKS), 11)`), and a whole `-m validation` session holds every trace (5-7 GB resident measured, 14 GB seen in another session): agents sharing the workstation cannot cap either. *Next:* Honour `--trace-workers` in the smoke fixture; free traces per module. [2026-12-16](experiments/2026-12-16-upstream-sync.md)
 - **T-706** Search clones do not advance the contact counter (`contact_counter_channel`): `MegaMekSimEnv.encode_game` gives every clone the live decision's count, so oracle / fire-variant rollouts on a grace checkpoint read a stale plane. *Next:* carry the counter with the clone if a search tool runs on such a checkpoint; ~1 h. [D-030](experiments/2026-12-17-hiding-screen.md)
+- **T-1040** `loss_anatomy.py` records no per-game count of rounds out of contact (`no_contact_rounds`), so the charged rounds per game of a no-contact arm are read from the sampling policy's training log, never from greedy eval games. *Next:* record the env's counter per game in the round series; ~1 h. [D-030](experiments/2026-12-17-hiding-screen.md)
 
 ### Docs
 
