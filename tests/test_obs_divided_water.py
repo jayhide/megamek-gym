@@ -5,14 +5,19 @@ behind both: ``tests/test_obs_cover_java.py``.
 
 Covers: config (defaults, ``LEGACY_DEFAULTS``, sim only); every observation
 reader of the line on a pair Java sees through and the table does not
-(Woodland (8,7) / (14,7)): per-move LOS, ``has_los_current`` (the CoverReward
-gate), the agent-target mask, the reach / known-reply LOS planes, with and
-without ``obs_los_rule``; ``obs_divided_java`` off = the table; Princess and the
-rules never read it (same games); the plane's layout (last of all, the prefix
-is the observation without it, the agent sized), its values against an
-independent recomputation from the TW rule on BattleForce 2 / Downtown games
-and on constructed states (prone, a bridge deck, depth 2), and seeded-error
-controls.
+(Woodland (8,7) / (14,7)), on and off, with and without ``obs_los_rule``:
+per-move LOS and ``has_los_current`` (the CoverReward gate) on the opening
+decision (RL moves first); on a constructed moves-second decision (the
+enemy's hex known, so every reader commits to a line) the reach block's LOS
+fraction / min range with LOS, the known-reply and Princess-reply LOS planes
+and the agent-target mask; the rule path's off-surface line (``obs_los.los_block``:
+a prone RL unit that cannot stand) through the reach plane;
+``obs_divided_java`` off = the table; Princess and the rules never read it
+(same games); the plane's layout (last of all, the prefix is the observation
+without it, the agent sized, the contact plane in its own channel with the
+water plane on), its values against an independent recomputation from the TW
+rule on BattleForce 2 / Downtown games and on constructed states (prone, a
+bridge deck, depth 2), and seeded-error controls.
 """
 from __future__ import annotations
 
@@ -89,10 +94,85 @@ def test_every_reader_takes_javas_side(rule):
         assert stay and all(m["has_los_per_enemy"][0] is java for m in stay)
         assert g._los_from_rl() == (java, [java])
         assert (g.obs_los_table is g.los_table) is (not java)
-        mask = env._spatial_masks_for(env._hex_move_lookup, g)
-        target = [k for k in mask if "target" in k]
-        assert target and bool(mask[target[0]][RL_HEX[1] * 16 + RL_HEX[0], 1]) is (java or g.rl_moves_first)
         env.close()
+
+
+def _moves_second(rule, java, prone=False, **kw):
+    """The pinned Woodland position as a moves-second decision: the enemy has moved (it
+    stays at (14,7)), so its hex is known to every reader. *prone*: the RL unit lies at
+    (8,7) and no roll can get it up (every move leaves it there, prone: the rule path's
+    off-surface line, ``obs_los.los_block``). Returns the env, the game, the observation
+    vector and the masks of the rebuilt decision."""
+    from megamek_gym.sim.env import build_hex_move_lookup
+    env, g, _, _ = _pinned(rule, java, **kw)
+    assert (g.rl_unit.x, g.rl_unit.y) == RL_HEX and (g.opp_unit.x, g.opp_unit.y) == EN_HEX
+    g.rl_moves_first = False
+    if prone:
+        g.rl_unit.prone = True
+        g.stand_up_target = lambda unit: 13
+    obs_dict = g._build_observation()
+    legal = obs_dict["legal_moves"]
+    lookup = build_hex_move_lookup(legal, g.rl_unit.walk_mp, env._jump_mode)
+    vec, _ = env._spatial_obs(g, obs_dict, legal, 0, lookup=lookup)
+    return env, g, vec, env._spatial_masks_for(lookup, g), lookup
+
+
+def _at(vec, ch, hx, hy):
+    from megamek_gym.observation import OBS_SIZE
+    return float(vec[OBS_SIZE + ch * HW + hy * 16 + hx])
+
+
+@pytest.mark.parametrize("rule", [False, True])
+@pytest.mark.parametrize("java", [False, True])
+def test_moves_second_readers_take_javas_side(rule, java):
+    """Enemy hex known: the reach block's LOS fraction and min range with LOS, the
+    known-reply LOS plane and the agent-target mask at (8,7) say Java's line to (14,7)
+    (``obs_divided_java``), the table's none (legacy); every destination's reach LOS
+    fraction is the observation's table read to the enemy's hex."""
+    from megamek_gym.observation import pred_reply_channel_base, reach_channel_base
+    from megamek_gym.sim.reach import DIST_SCALE
+    env, g, vec, mask, lookup = _moves_second(rule, java, enemy_reach_channels=True,
+                                              known_reply_channels=True, firing_mode="agent_target")
+    want = 1.0 if java else 0.0
+    reach = reach_channel_base(env._jump_mode, False)
+    known = pred_reply_channel_base(env._jump_mode, False, True)
+    hx, hy = RL_HEX
+    assert _at(vec, reach + 3, hx, hy) == want                         # LOS fraction
+    assert _at(vec, reach + 4, hx, hy) == pytest.approx(want * 6 / DIST_SCALE)   # min range with LOS
+    assert _at(vec, known + 1, hx, hy) == want                         # known-reply LOS
+    assert bool(mask["target_mask"][hy * 16 + hx, 1]) is java          # agent_target mask
+    view = JavaSideLos.of(g.los_table) if java else g.los_table
+    for x, y in {(k[0], k[1]) for k in lookup}:
+        if (x, y) != EN_HEX:
+            assert _at(vec, reach + 3, x, y) == float(view.has_los(x, y, *EN_HEX)), (x, y)
+    env.close()
+
+
+@pytest.mark.parametrize("java", [False, True])
+def test_moves_second_princess_reply_takes_javas_side(java):
+    """The Princess-reply block's LOS plane (a diagnostic, ``reply.predict_replies``)
+    at (8,7) with the enemy's hex known: Java's line under ``obs_divided_java``."""
+    from megamek_gym.observation import reply_channel_base
+    env, g, vec, _, _ = _moves_second(False, java, princess_reply_channels=True)
+    assert _at(vec, reply_channel_base(env._jump_mode) + 1, *RL_HEX) == (1.0 if java else 0.0)
+    env.close()
+
+
+@pytest.mark.parametrize("java", [False, True])
+def test_rule_path_off_surface_line_takes_javas_side(java):
+    """``obs_los_rule``: the RL unit prone at (8,7) (its top a level lower, off the hex
+    surface) reads its reach line through ``obs_los.los_block``'s per-pair branch. Prone
+    at (8,7) to a standing mek at (14,7) is the one Woodland pair whose Java side
+    (``fire_effects``, what fire reads: ``firing.unit_fire_los``) differs from the
+    table's either-side line at those heights (``los_at``)."""
+    from megamek_gym.observation import reach_channel_base
+    from megamek_gym.sim import firing
+    env, g, vec, _, _ = _moves_second(True, java, prone=True, enemy_reach_channels=True)
+    me = obs_los.ghost(*RL_HEX, True, g.rl_unit.elevation)
+    fire = bool(firing.unit_fire_los(me, g.opp_unit, g.board, g.los_table)[0])
+    assert fire is True                                    # Java's line, as fire draws it
+    assert _at(vec, reach_channel_base(env._jump_mode, False) + 3, *RL_HEX) == (1.0 if java else 0.0)
+    env.close()
 
 
 def test_princess_and_rules_read_the_table():
@@ -300,6 +380,31 @@ class TestConstructed:
         g, legal, lookup, lit = self._decision(DOWNTOWN, (7, 7))
         assert g.board.water_depth(7, 8) == 2 and (7, 8) not in lit
         assert (7, 7) in lit
+
+
+def test_contact_plane_keeps_its_channel_with_the_water_plane():
+    """``contact_counter_channel`` with the water plane and no unit-state / destination-move
+    block: the contact plane stays in its own channel (``contact_channel_base``), not the
+    last one, and the water plane after it keeps its 0 / 1 values (BattleForce 2, the
+    Locust standing in depth-1 water at (1,10): its hex lit)."""
+    from megamek_gym.observation import OBS_SIZE, contact_channel_base
+    from megamek_gym.sim.env import build_hex_move_lookup
+    env = _env(_cfg(BF2, "Locust LCT-1V", water_cover_channel=True, contact_counter_channel=True,
+                    randomize_start=False, rl_fixed_coords=[1, 10], opponent_fixed_coords=[8, 0]))
+    env.reset(seed=1)
+    g = env._game
+    obs_dict = g._build_observation()
+    legal = obs_dict["legal_moves"]
+    lookup = build_hex_move_lookup(legal, g.rl_unit.walk_mp, env._jump_mode)
+    vec, _ = env._spatial_obs(g, obs_dict, legal, 3, lookup=lookup)       # 3 rounds out of contact
+    ch = contact_channel_base(env._jump_mode, env._princess_reply, env._enemy_reach,
+                              env._reply_block, env._reply_block_conf)
+    assert ch + 1 == water_cover_channel_base(env._jump_mode, env._princess_reply, env._enemy_reach,
+                                              env._reply_block, env._reply_block_conf, True)
+    assert np.all(vec[OBS_SIZE + ch * HW: OBS_SIZE + (ch + 1) * HW] == np.float32(0.3))
+    lit = _plane(env, vec)
+    assert (1, 10) in lit and lit == obs_los.water_cover_hexes(g, legal, lookup)
+    env.close()
 
 
 def test_seeded_errors_are_caught(monkeypatch):

@@ -34,14 +34,16 @@ import numpy as np
 import pytest
 
 from megamek_gym.sim import firing
+from megamek_gym.sim.board import SUPPORTED_BOARDS
 from megamek_gym.sim.los import JavaSideLos, LazyLosTable, LosTable, _degree
 from megamek_gym.sim.obs_los import ghost
 
 FIXTURE = Path(__file__).parent / "data" / "obs_cover_states.json.gz"
-BOARDS = ("Map Set 6/16x17 Woodland", "Map Set 6/16x17 BattleForce 2",
-          "Map Set 6/16x17 City (Downtown)", "Map Set 3/16x17 Desert Mountain 2",
-          "Grasslands BattleMats/32x17 Grasslands C BattleMat")
-WOOD, GRASS = BOARDS[0], BOARDS[4]
+# every supported board: the fixture must cover each, and the view's shortcut (Java's side
+# read only on divided pairs whose table cover is set) is proven per board
+# (TestViewConsistency), so a board added to SUPPORTED_BOARDS is checked too
+BOARDS = tuple(SUPPORTED_BOARDS)
+WOOD, GRASS = "Map Set 6/16x17 Woodland", "Grasslands BattleMats/32x17 Grasslands C BattleMat"
 
 # (board, dest, enemy) where Java's per-move has_los is True and the legacy
 # table's False (T-079's class: Woodland (8,7) / (14,7) and (2,15) / (4,12) among them)
