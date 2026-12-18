@@ -203,7 +203,11 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "510c0cc6"
+#: 6d64673b: t023-obs-cover merged (observation LOS / cover on Java's divided-line
+#: side, on by default): 221 / 320 and 61 / 88 games changed against 510c0cc6, the
+#: observation bytes only (no reward hash, step count or enum_calls moved); the
+#: header's "+" removed by hand (the only untracked file was an editor swap file)
+REFERENCE_SIM = "6d64673b"
 
 
 def test_reference_covers_the_cells(reference):
