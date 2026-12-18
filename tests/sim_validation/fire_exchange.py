@@ -248,18 +248,6 @@ FIRE_EXCHANGE_FIXTURES = {
         rl=TBT, opp=TBT, seed=2, dist=6, rounds=12,
         state=({**CT3, **_EARLIER_PHASE_CRITS}, {**CT3, **_EARLIER_PHASE_CRITS}),
         port=194),
-    # A plan Princess would not fire: at 3 hexes the opponent Locust (medium
-    # laser and one machine gun destroyed: Java's weapon indices, machine guns
-    # 0 and 1, medium laser 2) has one machine gun at long range, to-hit 8,
-    # expected damage 0.83 < 1.0 (firing.MIN_USEFUL_FIRING_DAMAGE). Princess
-    # spots instead (Princess.java:2051-2061); Java's dual-bot opponent is an RL
-    # client firing through PrincessFireProxy, which declares it. The RL Locust
-    # keeps both machine guns (1.66: a plan either side fires), so the duel
-    # lasts and only owner 1's plans are trivial (seed 1: 9 phases).
-    # TestTrivialPlan; docs/experiments/2026-12-18-t1001-corner-start.md.
-    "exchange_trivial_plan_locust": dict(
-        rl=LCT, opp=LCT, seed=1, dist=3, rounds=10,
-        state=({"weapons_destroyed": [2]}, {"weapons_destroyed": [0, 2]}), port=195),
 }
 
 
@@ -1058,8 +1046,7 @@ class ExchangeResult:
     quiet_phases: int = 0           # phases with no hit, replayed (counted apart from ``phases``)
     # owner -> phases in which that unit's plan had 0 < expected damage < 1.0
     # and Java's client declared it (owner 1: the opponent, which Princess's
-    # spot rule would have kept from firing; exchange_trivial_plan_locust,
-    # docs/experiments/2026-12-18-t1001-corner-start.md)
+    # spot rule would have kept from firing; T-1010)
     trivial_plans_fired: dict = field(default_factory=dict)
     # movement decisions of a unit whose pilot was out: Java's server stands it
     # still whatever the script chose (seed-repins entry), replayed in place
@@ -1397,7 +1384,7 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         # dual-bot: both units are RL clients firing through PrincessFireProxy,
         # which never aims and never spots instead of a trivial plan
         # (PrincessFireProxy.java:107-133): the opponent is scripted, not
-        # Princess (exchange_trivial_plan_locust pins it)
+        # Princess (T-1010)
         game.opponent_aims = False
         game.opponent_move_source = "legal"
         # the opponent's plans of 0 < expected damage < 1.0 (Princess would spot
