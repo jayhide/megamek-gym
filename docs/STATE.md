@@ -11,7 +11,7 @@ Last updated: 2026-12-18.
 
 ## Prepared, not dispatched
 
-- Nothing prepared for the box after `99zh-unit-state.yaml`: D-034 closed by a workstation check (the Preta does not hide with known reply; UrbanMech is the only hiding cell); D-035 prepared as the next box file (`configs/queue_hiding_tiebreak_1218.yaml` → `99zi-hiding-tiebreak.yaml`, 8 runs at 3M, ~3.6 h; its configs keep `auto_wake_pilot: true` like the confirmation), then the retrain, after the user's recipe decisions (hiding penalty `nc` / `grace` / none, known reply).
+- Next box files, in order: D-035 (`configs/queue_hiding_tiebreak_1218.yaml` → `99zi-hiding-tiebreak.yaml`, 8 runs at 3M, ~3.6 h), then the batch retrain D-036 ([entry](experiments/2026-12-18-batch-retrain.md)): regenerate with `tools/analysis/batch_retrain_configs.py --penalty <D-035's pick> --planes <D-010's pick> --split board`, inbox `99zj-…-a` / `99zk-…-b`; 78 runs at 3M, 755 lane-h, about 4 days (the Jenner is 224 lane-h: known reply costs it 2.2x, T-1070 being profiled).
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
