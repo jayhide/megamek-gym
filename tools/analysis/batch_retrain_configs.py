@@ -18,8 +18,14 @@ The two recipe choices still open are one switch each, applied to every config:
 "Box time"): ``board`` = the 16x17 boards, then both Grasslands layouts; ``ew`` = all but Grasslands E/W, then E/W;
 ``seed`` = each cell's first seed, then the rest. The choices are recorded in the queue header, and ``--check`` reads them back from it.
 
+``--d038`` adds D-038's two runs (docs/experiments/2026-12-17-unit-state-block.md): the UrbanMech Woodland configs of
+seeds 9401 / 9402 with ``unit_state_channels`` on and the run name ``...-br1218us`` (``survey_table.py --suffix
+br1218`` does not read them), in ``d038/`` beside the retrain's configs, queued in the first file right after the
+retrain's own UrbanMech Woodland runs; the retrain's two are their control.
+
     batch_retrain_configs.py                                   # grace, no planes, one queue file
     batch_retrain_configs.py --penalty nc --planes us --split board
+    batch_retrain_configs.py --penalty grace --planes none --split board --d038
     batch_retrain_configs.py --check                           # exit 1 unless the files on disk are what the
                                                                #   header's choices would write
     batch_retrain_configs.py --estimate [--split ...]          # lane-hours and wall time on 8 lanes
@@ -66,6 +72,9 @@ RECIPE = {
 PENALTY = {"none": {}, "nc": hs.ARMS["nc"], "grace": hs.ARMS["grace"]}
 PLANES = {"none": usc.ARMS["ctl"], "us": usc.ARMS["us"], "dm": usc.ARMS["dm"], "both": usc.ARMS["both"]}
 DEFAULTS = {"penalty": "grace", "planes": "none", "split": "none"}
+#: D-038: (cell, board, seeds, plane switch, run-name tag); its control is the retrain's own run of the cell
+D038 = ("urbie", "woodland", (9401, 9402), "us", "br1218us")
+D038_DIR = f"{OUT_DIR}/d038"
 
 UNITS = {"locust": "Locust", "jenner": "Jenner", "preta": "Preta", "treb": "Trebuchet", "hbk": "Hunchback",
          "urbie": "UrbanMech"}
@@ -126,6 +135,24 @@ def config_path(cell: str, board: str, seed: int) -> str:
     return f"{OUT_DIR}/{cell}_{board}_s{seed}.yaml"
 
 
+def d038_runs() -> list[tuple[str, str, int]]:
+    cell, board, seeds, _, _ = D038
+    return [(cell, board, s) for s in seeds]
+
+
+def d038_config(seed: int, penalty: str) -> dict:
+    """The retrain's UrbanMech Woodland config of ``seed`` (its planes ``none``) with D-038's planes and run name."""
+    cell, board, _, planes, tag = D038
+    cfg = config(cell, board, seed, penalty, "none")
+    cfg.update(PLANES[planes])
+    cfg["exp_name"] = f"cnn-mir-{cell}-{board}-{tag}"
+    return cfg
+
+
+def d038_path(seed: int) -> str:
+    return f"{D038_DIR}/{D038[0]}_{D038[1]}_s{seed}.yaml"
+
+
 # --- box time ------------------------------------------------------------------------------------------------------
 #: Box wall hours per 1M steps, 8 lanes busy, start-up included, on the new sim with known reply (zero fill),
 #: measured (created_at -> ended_at of run.json, box runs of 2026-12-16 .. 18):
@@ -158,6 +185,10 @@ UNIT_OF = {"preta-hb": "preta", "hb-preta": "preta"}
 #: tests/test_unit_state_block.py bounds the env side at 15 %, the box runs measured 0-5 %
 PLANE_FACTOR = {"none": 1.0, "us": 1.05, "dm": 1.05, "both": 1.08}
 STARTUP_H = 0.05
+#: Estimate, not measured on the box: the fire-plan sharing merged at ee1fadeb cut the Jenner's known-on env step by
+#: 21 % (docs/experiments/2026-12-18-jenner-known-reply-cost.md, workstation timing); with the trainer's share
+#: unchanged that entry puts the Jenner's 4.9 box h per 1M at ~4.0, applied to every Jenner cell
+SPEEDUP = {"jenner": 4.0 / 4.89}
 #: one 1,000-game greedy eval, hours per (h per 1M of training): Locust Desert ~9 min at 2.6, UrbanMech ~3 min at 1.1
 EVAL_PER_RATE = 0.055
 
@@ -170,8 +201,8 @@ def unit_factor(cell: str) -> float:
 
 def rate(cell: str, board: str) -> float:
     if (cell, board) in MEASURED:
-        return MEASURED[(cell, board)]
-    return PRECEDENT[cell][board] * unit_factor(cell)
+        return MEASURED[(cell, board)] * SPEEDUP.get(cell, 1.0)
+    return PRECEDENT[cell][board] * unit_factor(cell) * SPEEDUP.get(cell, 1.0)
 
 
 def run_hours(cell: str, board: str, planes: str = "none", scale: float = 1.0) -> float:
@@ -187,17 +218,25 @@ def ordered(planes: str = "none") -> list[tuple[str, str, int]]:
     return sorted(cells(), key=lambda r: (-round(run_hours(r[0], r[1], planes), 3), r[0], r[1], r[2]))
 
 
-def parts(split: str, planes: str = "none") -> list[list[tuple[str, str, int]]]:
+def parts(split: str, planes: str = "none", d038: bool = False) -> list[list[tuple]]:
+    """The runs of each queue file; with ``d038`` its runs, as (cell, board, seed, planes), go into the first file
+    right after the retrain's own runs of the cell."""
     runs = ordered(planes)
     if split == "none":
-        return [runs]
-    if split == "board":  # a: every 16x17 board; b: the two Grasslands layouts
-        a = [r for r in runs if not r[1].startswith("grass")]
-    elif split == "ew":  # a: everything but Grasslands E/W; b: the E/W layout (can be dropped)
-        a = [r for r in runs if r[1] != "grassew"]
-    else:  # seed: a: each cell's first seed (9401 / 9501); b: the rest
-        a = [r for r in runs if r[2] in (9401, 9501)]
-    return [a, [r for r in runs if r not in a]]
+        out = [runs]
+    else:
+        if split == "board":  # a: every 16x17 board; b: the two Grasslands layouts
+            a = [r for r in runs if not r[1].startswith("grass")]
+        elif split == "ew":  # a: everything but Grasslands E/W; b: the E/W layout (can be dropped)
+            a = [r for r in runs if r[1] != "grassew"]
+        else:  # seed: a: each cell's first seed (9401 / 9501); b: the rest
+            a = [r for r in runs if r[2] in (9401, 9501)]
+        out = [a, [r for r in runs if r not in a]]
+    if d038:
+        first = out[0]
+        at = max(k for k, r in enumerate(first) if r[:2] == D038[:2]) + 1
+        out[0] = first[:at] + [r + (D038[3],) for r in d038_runs()] + first[at:]
+    return out
 
 
 def schedule(runs: list[tuple[str, str, int]], planes: str = "none", scale: float = 1.0,
@@ -215,7 +254,7 @@ def schedule(runs: list[tuple[str, str, int]], planes: str = "none", scale: floa
             else:
                 r = runs[i]
                 i += 1
-                d, kind = run_hours(r[0], r[1], planes, scale), r
+                d, kind = run_hours(r[0], r[1], r[3] if len(r) > 3 else planes, scale), r
             n += 1
             heapq.heappush(busy, (clock + d, n, kind))
             lane_h += d
@@ -235,38 +274,54 @@ def label(cell: str, board: str, seed: int) -> str:
     return f"batch retrain 2026-12 | {who} {board} | seed {seed}"
 
 
-def files(penalty: str, planes: str, split: str) -> dict[str, str]:
+def entry(run: tuple) -> dict:
+    cell, board, seed = run[:3]
+    if len(run) > 3:  # D-038
+        return {"name": f"d038-{cell}-{board}-{D038[3]}-s{seed % 100}", "config": d038_path(seed),
+                "evals": {"seeds": [1, 2], "label": f"D-038 unit-state planes | UrbanMech {board} | seed {seed}"}}
+    return {"name": f"br-{cell}-{board}-s{seed % 100}" if cell not in ASYM else f"br-{cell}-s{seed % 100}",
+            "config": config_path(cell, board, seed),
+            "evals": {"seeds": [1, 2], "label": label(cell, board, seed)}}
+
+
+def files(penalty: str, planes: str, split: str, d038: bool = False) -> dict[str, str]:
     out: dict[str, str] = {}
     for cell, board, seed in cells():
         out[config_path(cell, board, seed)] = yaml.safe_dump(config(cell, board, seed, penalty, planes),
                                                              sort_keys=False)
-    split_parts = parts(split, planes)
+    if d038:
+        for _, _, seed in d038_runs():
+            out[d038_path(seed)] = yaml.safe_dump(d038_config(seed, penalty), sort_keys=False)
+    split_parts = parts(split, planes, d038)
+    flag = " --d038" if d038 else ""
     for k, ((path, inbox), runs) in enumerate(zip(queue_paths(split), split_parts)):
-        entries = [{"name": f"br-{cell}-{board}-s{seed % 100}" if cell not in ASYM else f"br-{cell}-s{seed % 100}",
-                    "config": config_path(cell, board, seed),
-                    "evals": {"seeds": [1, 2], "label": label(cell, board, seed)}}
-                   for cell, board, seed in runs]
+        entries = [entry(r) for r in runs]
         wall, lane_h = schedule(runs, planes)
         part = "" if split == "none" else f" Part {'ab'[k]} of split '{split}'."
+        n038 = sum(len(r) > 3 for r in runs)
+        d038_line = (f"# Includes D-038's {n038} UrbanMech Woodland unit-state runs (run name ...-br1218us) right after "
+                     f"the retrain's own UrbanMech Woodland runs.\n" if n038 else "")
         head = (
             f"# Batch scoreboard retrain (D-036, docs/experiments/2026-12-18-batch-retrain.md). Inbox name {inbox}.{part}\n"
             f"# Written by tools/analysis/batch_retrain_configs.py --penalty {penalty} --planes {planes} "
-            f"--split {split}: do not edit by hand.\n"
+            f"--split {split}{flag}: do not edit by hand.\n"
+            f"{d038_line}"
             f"# {len(entries)} runs of {TOTAL_TIMESTEPS:,} steps, longest first, each with 2 x 1000 greedy evals "
             f"chained (eval seeds 1, 2): {3 * len(entries)} commands.\n"
-            f"# Estimate (8 lanes, measured rates): {lane_h:.0f} lane-h, {wall:.0f} h wall "
-            f"(+15 %: {schedule(runs, planes, 1.15)[0]:.0f} h).\n")
+            f"# Estimate (8 lanes, measured rates; the Jenner's with the estimated T-1070 speed-up): {lane_h:.0f} "
+            f"lane-h, {wall:.0f} h wall (+15 %: {schedule(runs, planes, 1.15)[0]:.0f} h).\n")
         out[path] = head + yaml.safe_dump({"runs": entries}, sort_keys=False, width=200)
     return out
 
 
-def header_choices() -> dict[str, str]:
-    """The choices named in the header of the queue file(s) on disk (the defaults if there is none)."""
+def header_choices() -> dict:
+    """The choices named in the header of the queue file(s) on disk (the defaults if there is none); ``d038`` is
+    whether the header names ``--d038``."""
     for p in sorted((ROOT / "configs").glob(Path(QUEUE_STEM).name + "*.yaml")):
-        m = re.search(r"--penalty (\w+) --planes (\w+) --split (\w+)", p.read_text())
+        m = re.search(r"--penalty (\w+) --planes (\w+) --split (\w+)( --d038)?", p.read_text())
         if m:
-            return dict(zip(("penalty", "planes", "split"), m.groups()))
-    return dict(DEFAULTS)
+            return dict(zip(("penalty", "planes", "split"), m.groups()[:3]), d038=bool(m[4]))
+    return dict(DEFAULTS, d038=False)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,20 +331,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--split", choices=sorted(INBOX), help=f"queue files (default {DEFAULTS['split']})")
     ap.add_argument("--check", action="store_true",
                     help="compare with the files on disk (choices from their header unless given), write nothing")
+    ap.add_argument("--d038", action="store_true",
+                    help="add D-038's two UrbanMech Woodland unit-state runs (with --check: also if the header names it)")
     ap.add_argument("--estimate", action="store_true", help="print lane-hours and wall time per queue file")
     args = ap.parse_args(argv)
-    base = header_choices() if args.check else dict(DEFAULTS)
+    base = header_choices() if args.check else dict(DEFAULTS, d038=False)
     ch = {k: getattr(args, k) or base[k] for k in DEFAULTS}
+    d038 = args.d038 or base["d038"]
     if args.estimate:
         for sp in ([ch["split"]] if args.split else list(INBOX)):
-            for (path, _), runs in zip(queue_paths(sp), parts(sp, ch["planes"])):
+            for (path, _), runs in zip(queue_paths(sp), parts(sp, ch["planes"], d038)):
                 (w1, l1), (w2, l2) = schedule(runs, ch["planes"]), schedule(runs, ch["planes"], 1.15)
                 print(f"split {sp:5s} {Path(path).name:38s} {len(runs):2d} runs + {2 * len(runs):3d} evals: "
                       f"{l1:6.1f} lane-h, {w1:5.1f} h wall (+15 %: {l2:6.1f} lane-h, {w2:5.1f} h)")
         return 0
-    want = files(ch["penalty"], ch["planes"], ch["split"])
+    want = files(ch["penalty"], ch["planes"], ch["split"], d038)
     queues = sorted((ROOT / "configs").glob(Path(QUEUE_STEM).name + "*.yaml"))
-    present = list((ROOT / OUT_DIR).glob("*.yaml")) + queues
+    present = list((ROOT / OUT_DIR).glob("*.yaml")) + list((ROOT / D038_DIR).glob("*.yaml")) + queues
     if args.check:
         bad = [p for p, text in want.items() if not (ROOT / p).exists() or (ROOT / p).read_text() != text]
         extra = sorted(str(p.relative_to(ROOT)) for p in present if str(p.relative_to(ROOT)) not in want)
@@ -297,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"differs: {p}")
         return 1 if bad or extra else 0
     (ROOT / OUT_DIR).mkdir(parents=True, exist_ok=True)
+    if d038:
+        (ROOT / D038_DIR).mkdir(parents=True, exist_ok=True)
     for p in present:
         if str(p.relative_to(ROOT)) not in want:
             p.unlink()
@@ -304,7 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         (ROOT / p).write_text(text)
     n_q = len(queue_paths(ch["split"]))
     print(f"wrote {len(want) - n_q} configs and {n_q} queue file(s): penalty {ch['penalty']}, planes {ch['planes']}, "
-          f"split {ch['split']}")
+          f"split {ch['split']}{', D-038 runs' if d038 else ''}")
     return 0
 
 

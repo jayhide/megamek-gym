@@ -1,11 +1,12 @@
 # nc / grace tie-break on UrbanMech Desert at 3M
 
-> **Bottom line** — *UrbanMech Desert nc / grace tie-break (D-035)* · kind `experiment` · verdict `in-progress`
+> **Bottom line** — *UrbanMech Desert nc / grace tie-break (D-035)* · kind `experiment` · verdict `decided`
 > **Q:** On the one cell that still hides, does the constant no-contact charge (nc) or the grace form win, or is it a tie decided by the secondary evidence?
-> **A:** Running.
+> **A:** Grace wins outright: pooled grace − nc +3.35 W − L, SE 1.34 (this file +4.82). Gate and both arms pass (control s 27.9; nc 2.9, grace 3.2). The retrain's no-contact charge is `grace`.
 
-Date: 2026-12-18 · Status: prepared, not dispatched (box file after `99zh-unit-state.yaml`)
-Git: megamek-gym branch `d035-prep` off master `ae58e083`; megamek unchanged (no Java).
+Date: 2026-12-18 · Status: concluded
+Git: megamek-gym branch `d035-prep` off master `ae58e083` (preparation); trained and read on the deploy head `ee1fadeb`;
+close-out branch `d035-closeout` off master `86861cb4`. megamek unchanged (no Java).
 
 ## Question
 
@@ -225,8 +226,106 @@ It runs in the `99zh` file now (`d59c89d1`), whose rates can be checked before d
 
 ## Runs
 
+Queue `runs/queue__20261218_195233` (`99zi-hiding-tiebreak.yaml`), box, 8 lanes, one wave. Run names
+`cnn-mir-urbie-desert-{ctl,nc,grace}-kzero-tb1218__<seed>__20261218_1952*`.
+
+**Validity (step 0), checked [M]:** all 8 runs `completed`, 616 / 616 updates, 2,996,224 steps; `git` `ee1fadeb`,
+`dirty: false`, branch `master`; pathfinder `compiled`, fingerprint `0d549d9e3973a716`. Saved configs: every run
+`known_reply_channels` true / `zero`, `obs_divided_java` true, `ent_coef_end` 0.005, `auto_wake_pilot` true,
+`unit_state_channels` false, its seed; `ctl` `no_contact_cost` 0, `nc` 0.1 / grace 0 / no counter plane, `grace`
+0.1 / grace 2 / `contact_counter_channel` true. All 16 evals: 1,000 episodes, `deterministic`, seeds 1 and 2, the same
+commit and fingerprint, deploy-zone hash `ba2eda63870c`. No rerun.
+
+**Box time [M]:** 3.44–3.56 h per run (created → ended), 27.9 lane-h of training; first start 19:52, last eval
+record 23:29 UTC: **3.6 h wall** against the 3.6 h estimate (28.3 lane-h).
+
+**Readings** at `ee1fadeb` from a clean detached worktree, compiled pathfinder `0d549d9e3973a716`
+(`MEGAMEK_EXPECT_COMPILED_PATHFIND=1`), `loss_anatomy.py run --arm base --num-games 1000 --seed-base 1`, the D-030
+classifier and statistics (`runs/analysis_records/d035-readers/`). Records, driver, analysis and logs:
+`runs/analysis_records/d035/` (`final.txt`, `tbwin.txt`) [M].
+
 ## Results
+
+All numbers below are measured [M], except the confirmation's (D-030 3M at `1b7f6a9`, read from
+`runs/analysis_records/d030-3m/final.txt`).
+
+**Per run** (W / L / D, s, never in sight, S-fight / S-idle and the draw classes on env seeds 1–1,000, in % of games;
+pooled W − L on those games plus the two box evals, 3,000 games):
+
+| Run | W / L / D | W − L (1k) | s (P / E) | never | S-fight / S-idle | A / A′ / B / C / D / H | B + D | evals (W, L, D) | pooled W − L |
+|---|---|---|---|---|---|---|---|---|---|
+| ctl 9407 | 45.9 / 14.2 / 39.9 | +31.7 | 27.5 (12.3 / 15.2) | 4.9 | 5.8 / 5.5 | 2.8 / 3.0 / 1.2 / 4.2 / 0.1 / 27.5 | 1.3 | 445 / 144 / 411; 460 / 140 / 400 | +31.27 |
+| ctl 9408 | 47.6 / 14.7 / 37.7 | +32.9 | 28.3 (10.9 / 17.4) | 5.6 | 4.2 / 3.6 | 2.8 / 1.4 / 0.6 / 2.3 / 0.7 / 28.3 | 1.3 | 461 / 149 / 390; 491 / 123 / 386 | +33.63 |
+| nc 9407 | 51.5 / 20.7 / 27.8 | +30.8 | 2.4 (1.6 / 0.8) | 0.0 | 15.8 / 8.7 | 15.5 / 0.3 / 1.4 / 6.6 / 0.7 / 2.4 | 2.1 | 523 / 215 / 262; 536 / 223 / 241 | +30.97 |
+| nc 9408 | 51.7 / 21.8 / 26.5 | +29.9 | 3.7 (1.8 / 1.9) | 0.0 | 15.1 / 7.1 | 15.0 / 0.1 / 1.1 / 3.9 / 2.1 / 3.7 | 3.2 | 526 / 199 / 275; 521 / 203 / 276 | +31.47 |
+| nc 9409 | 52.6 / 21.8 / 25.6 | +30.8 | 2.6 (1.8 / 0.8) | 0.0 | 14.4 / 8.1 | 14.1 / 0.3 / 1.7 / 5.1 / 1.3 / 2.6 | 3.0 | 515 / 212 / 273; 513 / 223 / 264 | +30.03 |
+| grace 9407 | 56.6 / 19.8 / 23.6 | +36.8 | 4.9 (3.4 / 1.5) | 0.0 | 11.7 / 6.0 | 10.5 / 1.2 / 1.4 / 4.1 / 0.5 / 4.9 | 1.9 | 579 / 201 / 220; 591 / 188 / 221 | +38.30 |
+| grace 9408 | 59.1 / 23.0 / 17.9 | +36.1 | 2.3 (1.2 / 1.1) | 0.0 | 9.3 / 5.5 | 8.7 / 0.6 / 1.1 / 4.0 / 0.4 / 2.3 | 1.5 | 573 / 228 / 199; 591 / 207 / 202 | +36.33 |
+| grace 9409 | 53.2 / 19.5 / 27.3 | +33.7 | 2.5 (1.2 / 1.3) | 0.0 | 19.8 / 4.5 | 17.5 / 2.3 / 0.9 / 2.1 / 1.5 / 2.5 | 2.4 | 497 / 202 / 301; 537 / 200 / 263 | +32.30 |
+
+**Per arm** (this file; Δ against its `ctl`):
+
+| Arm | s per seed (mean) | pooled W − L (mean) | Δ W − L | B + D (Δ) | C | S-idle (Δ) | cap draws |
+|---|---|---|---|---|---|---|---|
+| ctl | 27.5 / 28.3 (27.9) | +31.27 / +33.63 (+32.45) | — | 1.30 | 3.25 | 4.55 | 37.5 |
+| nc | 2.4 / 3.7 / 2.6 (2.9) | +30.97 / +31.47 / +30.03 (+30.82) | −1.63 | 2.77 (+1.47) | 5.20 | 7.97 (+3.42) | 26.0 |
+| grace | 4.9 / 2.3 / 2.5 (3.2) | +38.30 / +36.33 / +32.30 (+35.64) | +3.19 | 1.93 (+0.63) | 3.40 | 5.33 (+0.78) | 22.2 |
+
+**Training (sampling policy, event files):** draw share by window of training (0–5 / 5–10 / 10–25 / 25–50 / 50–90 /
+90–100 %), and charged rounds per game (−`reward/NoContactCostReward` / 0.1; whole run, last 10 %):
+
+| Run | draw share % | charged rounds / game |
+|---|---|---|
+| ctl 9407 / 9408 | 50.8 74.9 70.1 51.7 42.2 40.6 / 54.4 78.0 58.6 48.3 39.5 34.6 | — |
+| nc 9407 / 9408 / 9409 | last window 27.2 / 27.9 / 28.2 | 5.48, 4.03 / 6.11, 5.02 / 5.77, 3.91 |
+| grace 9407 / 9408 / 9409 | last window 21.1 / 19.3 / 27.2 | 3.90, 2.44 / 3.76, 2.30 / 3.85, 2.52 |
+
+T-1040 has not landed: no charged-round count on the greedy games.
+
+**The rule, step by step:**
+
+0. Valid (above).
+1. **Gate holds:** `ctl` mean s 27.9 ≥ 10, both seeds ≥ 5 (27.5, 28.3). The control hides more than the
+   confirmation's (18.9); that is a level and is not compared across files.
+2. **Both arms pass.**
+   - `nc`: (a) s 2.4 / 3.7 / 2.6 ≤ 5; (b) Δ −1.63 ≥ −2.5; (c) B + D +1.47 ≤ 5.
+   - `grace`: (a) s 4.9 / 2.3 / 2.5 ≤ 5 (seed 9407 at 4.9, 0.1 under the line); (b) Δ +3.19; (c) B + D +0.63.
+   - `grace` also passes (c) as D-030 wrote it (S-idle +0.78 ≤ 5), so step 4's exception could not have applied.
+3. **The contrast.** s_p = 2.114 over 8 degrees of freedom (confirmation alone 2.097). D₁ = +1.135 (confirmation),
+   D₂ = +4.822 (this file). Interaction check: |D₂ − D₁| = 3.69 ≤ 2 · s_p · √(5/3) = 5.46, so the files pool:
+   **D = (2 · 1.135 + 3 · 4.822) / 5 = +3.35, SE = s_p · √0.4 = 1.34, D / SE = 2.50.** D ≥ 2 SE (2.67) and
+   D ≥ +2.0: **`grace`.** (File 2 alone: +4.82, SE 1.73, 2.79 SE: the same branch.)
+4. Not reached.
+
+**Predictions scored:**
+
+| Quantity | Prediction | Result |
+|---|---|---|
+| step 1: `ctl` hides | yes, 75 % | yes (s 27.9) |
+| `nc` / `grace` pass step 2 | yes / yes, 80 / 75 % | yes / yes |
+| interaction check holds | yes, 85 % | yes (3.69 ≤ 5.46) |
+| \|D\| < 2 SE (tie) | yes, 80 % | **no**: 2.50 SE, grace wins outright |
+| branch | `grace` (tie or win) 65 % | `grace` (win) |
+| wall time within ±15 % of 3.6 h | yes, 70 % | yes (3.6 h) |
+
+The one miss: a tie was the likely outcome; this file's contrast (+4.8) is four times the confirmation's.
 
 ## Conclusion
 
+The rule picks **`grace`**, by step 3, not by the secondary criteria: pooled over both files the grace form leads
+the constant charge by 3.35 W − L (2.50 SE) on the one cell that still hides, and both arms remove the stand on fresh
+seeds and the current master. By the user's decision of 2026-12-18 the batch retrain's no-contact charge is
+`grace` (`no_contact_cost` 0.1, `no_contact_grace` 2, `contact_counter_channel` true), with no further question.
+
+What this does not say:
+- On this file `nc` is 1.63 below its control and `grace` 3.19 above; both within the step-2 line. The grace lead is
+  partly the constant charge's small loss, partly a gain; neither level is pooled.
+- The step-4 secondary evidence (fewer charged rounds where nothing hides; no guard breach) points the same way, so no
+  reading of the tie-break contradicts the step-3 result.
+- `grace` 9407's s of 4.9 is 0.1 under step 2's line: one seed, not decisive here, but a retrain cell reading over 5
+  on the UrbanMech Desert would not be surprising.
+
 ## Next steps
+
+- The batch retrain (D-036) takes `--penalty grace`; its UrbanMech Desert cell is the next reading of this arm on
+  the recipe (with `auto_wake_pilot` off and the water plane, so not paired with these runs).
