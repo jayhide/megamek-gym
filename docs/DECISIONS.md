@@ -4,6 +4,11 @@ Decisions the user has made that constrain future work. One dated line each, new
 
 | Date | Decision | Detail |
 |---|---|---|
+| 2026-12-18 | The batch retrain goes on the box as soon as the UrbanMech penalty tie-break (D-035) is done | [STATE](STATE.md) |
+| 2026-12-18 | The retrain's hiding penalty (`no_contact_cost` constant, with `no_contact_grace`, or none) is whatever the D-035 tie-break's committed rule picks; no further question to the user | [entry](experiments/2026-12-18-urbie-hiding-tiebreak.md) |
+| 2026-12-18 | Known reply (zero fill) is in the retrain recipe; it stays a config flag, so faster experiments can run without it (settles T-260 and the 2026-12-16 conditional line) | [entry](experiments/2026-12-16-known-reply-new-princess.md) |
+| 2026-12-18 | A prone unit's choice to stay down (T-146): measure first; the user expects to add it as an action option | [TODO](TODO.md) |
+| 2026-12-18 | Cleaning up leftover worktrees and branches is the director's: no need to ask | — |
 | 2026-12-16 | Follow Java wherever it does not cause a significant problem such as a performance hit; a difference is ported without asking, and comes to the user only with a measured cost. Settles T-012 (play the round out after a movement-phase kill) and T-361 (auto-wake off by default; the option stays, it is meant for a possible mode where AI-run mechs play without pilot mechanics) | [TODO](TODO.md) |
 | 2026-12-16 | Close known test gaps first: T-581, T-070, T-073, T-012, T-720, T-084, T-098, T-097, T-083 lead *Now* | [TODO](TODO.md#now) |
 | 2026-12-16 | A training detail that could matter is A/B tested on one or a few matchups instead of being brought as a question; short or parallel runs that explore new directions come before long ones | [D-030](experiments/DIRECTIONS.md) |

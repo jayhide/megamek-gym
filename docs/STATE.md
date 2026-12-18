@@ -33,11 +33,11 @@ Last updated: 2026-12-18.
 
 ## Retrain recipe, decided 2026-12-16
 
-- `ent_coef_end: 0.005`; known reply zero fill (D-028 agrees only in part, T-260: back to the user with the D-030 result; lean keep); one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683).
+- `ent_coef_end: 0.005`; known reply zero fill (user 2026-12-18: in, kept as a config flag); one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683); `auto_wake_pilot` off. Hiding penalty: whatever D-035's rule picks (user 2026-12-18). Unit-state / destination planes: by D-010's rule (director's call). **The retrain dispatches right after D-035** (user 2026-12-18); its queue file is being prepared.
 
 ## Waiting on the user
 
 Training questions are not listed here: one that could matter is run as an A/B on a few matchups, the rest keep today's behaviour (user, 2026-12-16). Closed that way: kill-step melee charge, `target_kl`, static weapon damage ([entry](experiments/2026-12-16-expected-weapon-damage.md)), 6M budget; to A/B: no-contact cost (D-030), enemy falls (D-027).
 
-7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md) (T-141 to T-149): RL expected-melee reward term, sprint selection in the action, a prone unit's choice to stay down, RL physical attacks in the Java bridge, and others. Also the firing-plan format.
+7. The decisions listed with their evidence under "Needs a user decision" in [TODO.md](TODO.md): T-141, T-143, T-144, T-147, T-149 (none blocks the retrain; they come up with melee / sprint). T-146 (stay prone) is being measured. T-287 (board data in CI / box) and deleting `runs/BOX_ALERT.txt` / `runs/calibrate*`: asked 2026-12-18, no answer yet.
 10. Stray `runs/calibrate*` dirs (a few KB each) and the unmerged branch `roof-exposure` (a Princess LOS-table exposure tool, never merged): kept. All merged worktrees and branches were removed 2026-12-18 (cleanup is the director's, no need to ask).
