@@ -1,0 +1,61 @@
+# D-035 nc / grace tie-break (docs/experiments/2026-12-18-urbie-hiding-tiebreak.md). Inbox name 99zi-hiding-tiebreak.yaml.
+# Written by tools/analysis/hiding_tiebreak_configs.py (reply kzero, as the D-030 files): do not edit by hand.
+# UrbanMech Desert Mountain 2 mirror: ctl x 2, nc x 3, grace x 3 = 8 runs of 3,000,000 steps,
+# each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 24 commands.
+runs:
+- name: tb1218-urbie-ctl-s7
+  config: configs/hiding_tiebreak_1218/urbie_ctl_s9407.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert ctl kzero | seed 9407
+- name: tb1218-urbie-ctl-s8
+  config: configs/hiding_tiebreak_1218/urbie_ctl_s9408.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert ctl kzero | seed 9408
+- name: tb1218-urbie-nc-s7
+  config: configs/hiding_tiebreak_1218/urbie_nc_s9407.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert nc kzero | seed 9407
+- name: tb1218-urbie-nc-s8
+  config: configs/hiding_tiebreak_1218/urbie_nc_s9408.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert nc kzero | seed 9408
+- name: tb1218-urbie-nc-s9
+  config: configs/hiding_tiebreak_1218/urbie_nc_s9409.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert nc kzero | seed 9409
+- name: tb1218-urbie-grace-s7
+  config: configs/hiding_tiebreak_1218/urbie_grace_s9407.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert grace kzero | seed 9407
+- name: tb1218-urbie-grace-s8
+  config: configs/hiding_tiebreak_1218/urbie_grace_s9408.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert grace kzero | seed 9408
+- name: tb1218-urbie-grace-s9
+  config: configs/hiding_tiebreak_1218/urbie_grace_s9409.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: hiding tie-break 2026-12 | UrbanMech desert grace kzero | seed 9409

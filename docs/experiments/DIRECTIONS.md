@@ -26,7 +26,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Standoffs and draws
 
-- **D-035** nc / grace tie-break on the one hiding cell: with known reply the Preta does not hide (s 4.0), so only the UrbanMech Desert informs it; 3M grace − nc +1.13, SE 2.9. *Next:* UrbanMech Desert `ctl` ×2, `nc` ×3, `grace` ×3 at 3M, fresh seeds; ~30 lane-h, 3.7 h on the box; likely a tie again. [2026-12-18](2026-12-18-preta-desert-hiding-check.md)
+- **D-035** nc / grace tie-break on the one hiding cell: with known reply the Preta does not hide (s 4.0), so only the UrbanMech Desert informs it; 3M grace − nc +1.13, SE 2.9. *Next:* UrbanMech Desert `ctl` ×2, `nc` ×3, `grace` ×3 at 3M; 28 lane-h, 3.6 h on the box. (prepared: `configs/queue_hiding_tiebreak_1218.yaml`, [2026-12-18](2026-12-18-urbie-hiding-tiebreak.md)) [check](2026-12-18-preta-desert-hiding-check.md)
 - **D-007** Trebuchet disengagement value with a reach-based mask: Current-hex mask cut out-of-sight rounds only 28 %; ~3-point value unresolved. *Next:* Extend disengage_value.py to mask vs enemy reach LOS, seeds 1-1000; < 1 h. [2026-12-08](2026-12-08-disengage-value.md) [B-406](BACKLOG-archive.md#b-406)
 
 ### Reply channels

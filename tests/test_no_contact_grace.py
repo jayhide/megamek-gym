@@ -518,3 +518,42 @@ def test_hiding_next_queue_configs():
         cells = [c for c, _, _ in seen]
         assert cells == sorted(cells, key=order.index)
     assert len({n for n, _ in names}) == len(names) == 32  # one name per config across the files
+
+
+def test_hiding_tiebreak_queue_configs():
+    """configs/queue_hiding_tiebreak_1218.yaml (D-035, the nc / grace tie-break on UrbanMech Desert): the files are
+    what tools/analysis/hiding_tiebreak_configs.py writes; every config is the D-030 3M config of its arm
+    (configs/hiding_next_1217/urbie_<arm>_s9405.yaml) with only the seed and the run-name tag changed, and loads
+    without a warning; ctl x 2, nc x 3, grace x 3 on seeds no earlier Desert run used, evals chained on seeds 1, 2,
+    run names unique and none of the D-030 files'."""
+    import warnings
+    proc = subprocess.run([sys.executable, str(ROOT / "tools" / "analysis" / "hiding_tiebreak_configs.py"), "--check"],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    taken = set()
+    for f in (ROOT / "configs").glob("queue_hiding_*_1217*.yaml"):
+        taken |= {r["name"] for r in yaml.safe_load(f.read_text())["runs"]}
+    q = yaml.safe_load((ROOT / "configs" / "queue_hiding_tiebreak_1218.yaml").read_text())
+    seen = []
+    for r in q["runs"]:
+        path = ROOT / r["config"]
+        assert path.parent.name == "hiding_tiebreak_1218"
+        cell, arm, s = path.stem.split("_")
+        seed = int(s[1:])
+        assert cell == "urbie" and seed in (9407, 9408, 9409)
+        y = yaml.safe_load(path.read_text())
+        ref = yaml.safe_load((ROOT / "configs" / "hiding_next_1217" / f"urbie_{arm}_s9405.yaml").read_text())
+        assert list(y) == list(ref)
+        delta = {k: v for k, v in y.items() if ref[k] != v}
+        assert delta == {"seed": seed, "exp_name": ref["exp_name"].replace("-hs3m", "-tb1218")}, (path, delta)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            cfg = MegaMekConfig.load(path)
+        assert cfg.board == DESERT and cfg.total_timesteps == 3_000_000 and cfg.rl_unit == "UrbanMech UM-R60"
+        assert cfg.obs_divided_java  # the current default: this file is compared with its own control only
+        assert r["evals"]["seeds"] == [1, 2] and "after" not in r
+        assert r["name"] not in taken
+        seen.append((arm, seed))
+    assert len(seen) == len(set(seen)) == 8
+    assert sorted(seen) == sorted([("ctl", 9407), ("ctl", 9408)] + [(a, s) for a in ("nc", "grace")
+                                                                     for s in (9407, 9408, 9409)])
