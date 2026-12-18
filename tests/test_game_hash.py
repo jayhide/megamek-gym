@@ -211,7 +211,9 @@ def _replay(cell, reference, n):
 #: jenner_downtown_sprint seed 1006 and locust_downtown_long seed 1001 changed
 #: 9413558e: t079-fire-gate merged (RL fire gate and Princess's line as Java): 27 / 320
 #: and 6 / 88 games changed, 31 of them in the round log's rl_firing only
-REFERENCE_SIM = "9413558e"
+#: 4ecba34a: val-fix-1218 (pilot hits capped at 6 as Java) and t1000-rl-path merged:
+#: 6 / 320 and 2 / 88 games changed, the eight with crew damage past six
+REFERENCE_SIM = "4ecba34a"
 
 
 def test_reference_covers_the_cells(reference):
