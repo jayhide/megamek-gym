@@ -20,13 +20,13 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-030** No-contact charge on Desert, new recipe and Princess: the 1M screen chose the constant `no_contact_cost` 0.1 (hiding cells s 49 / 19 → 3 / 2, Trebuchet −2.6); grace missed by one game, fade let hiding return. *Next:* read the running 3M confirmation (`nc` + `grace` secondary, ~17 h) by the entry's fixed rule. [2026-12-17](2026-12-17-hiding-screen.md)
 
 
 ## Candidate
 
 ### Standoffs and draws
 
+- **D-034** Preta Desert hiding on the new recipe: D-030's 3M Hunchback control no longer hid (s 7.2), leaving one hiding cell (UrbanMech) behind the `nc` / `grace` choice; the Preta hid at s 19.6 on the old Princess. *Next:* Preta Desert `ctl` / `nc` / `grace` × 2 seeds at 3M, read by D-030's confirmation rule with a step-1 gate; ~36 lane-h, ~6.5 h on the box. [2026-12-17](2026-12-17-hiding-screen.md)
 - **D-007** Trebuchet disengagement value with a reach-based mask: Current-hex mask cut out-of-sight rounds only 28 %; ~3-point value unresolved. *Next:* Extend disengage_value.py to mask vs enemy reach LOS, seeds 1-1000; < 1 h. [2026-12-08](2026-12-08-disengage-value.md) [B-406](BACKLOG-archive.md#b-406)
 
 ### Reply channels

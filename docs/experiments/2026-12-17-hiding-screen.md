@@ -1,10 +1,11 @@
 # Hiding screen: which no-contact charge stops Desert hiding on the new recipe without a fighting tax?
 
-> **Bottom line** — *Hiding screen: no-contact charge variants (D-030)* · kind `experiment` · verdict `decided`
-> **Q:** On the new recipe and Princess, does a constant, grace-period or faded no-contact charge stop Desert hiding in 1M-step runs without a W − L tax?
-> **A:** nc: the only arm with s ≤ 5 % on every hiding-cell seed (UrbanMech 49 → 3, Hunchback 19 → 2; W − L +2.0 / +3.9, Trebuchet −2.6); grace missed by one game, fade let hiding return. 3M confirmation running.
+> **Bottom line** — *Hiding screen: no-contact charge variants (D-030)* · kind `experiment` · verdict `inconclusive`
+> **Q:** On the new recipe and Princess, which no-contact charge (constant, grace, faded) stops Desert hiding without a W − L tax: 1M screen, 3M confirmation?
+> **A:** 3M: inconclusive. nc and grace end the UrbanMech stand (s 19 → 2.6 / 2.5, ΔW−L +0.2 / +1.4; Trebuchet +0.3 / −1.0), but the Hunchback control no longer hides (s 7.2), so s ≤ 5 fails both: step 5 as written.
 
-Date: 2026-12-17 · Status: screen read, the rule chose `nc`; 3M confirmation running (queue `runs/queue__20261217_172747`)
+Date: 2026-12-17 · Status: closed 2026-12-18. Screen: the rule chose `nc`. 3M confirmation (queue
+`runs/queue__20261217_172747`, `1b7f6a9`): step 5 as written, read as inconclusive ("3M confirmation: results")
 Git: megamek-gym branch `d030-hiding-screen` off master `6410690` (sim unchanged: the last commit under
 `megamek_gym/sim/` is master's; `env.py` gains only the opt-in counter); megamek unchanged (no Java).
 
@@ -350,6 +351,7 @@ Reading, fixed before the launch:
 - 2026-12-17 16:57 UTC: the queue drained, 32 runs + 64 evals, all `success` (7.43 h wall).
 - 2026-12-17 17:27 UTC: confirmation dispatched as `99zg-hiding-confirm-nc-grace.yaml` ("Confirmation file"), queue
   `runs/queue__20261217_172747`; first eight runs on master `1b7f6a9`, clean, compiled `01c7b9d41b523feb`.
+- 2026-12-18 09:40 UTC: the confirmation drained, 24 runs + 48 evals, all `success` (16.2 h wall).
 
 ## Results
 
@@ -516,6 +518,118 @@ side can shoot the other and nothing was dealt the round before) takes draws to 
 draws as a roughly even fight: melee is worth little here unless movement trains with it. The script does not trigger
 in the Small Laser fights (class A), so it says nothing about them. Records: `runs/analysis_records/d030-close/`.
 
+## 3M confirmation: results
+
+Queue `runs/queue__20261217_172747` drained 2026-12-18 09:40 UTC: 24 runs + 48 evals, all `success`. Readings
+(measured at close-out, 2026-12-18): `loss_anatomy.py run --arm base --num-games 1000` per run from a clean detached
+worktree at the deploy `1b7f6a9`, compiled pathfinder `01c7b9d41b523feb` (confirmed loaded), then `standoff_score.py`
+and `loss_anatomy.cap_class`. Pooled W − L: env seeds 1–1,000 plus the two box eval records = 3,000 games per run
+(UrbanMech, Hunchback); Trebuchet and Locust also env seeds 1,001–3,000 = 5,000. Draw classes and ammunition: the
+"UrbanMech in-sight draws" classifier on the env-seed records. Training draw share and charged rounds from the event
+files. Records: scratchpad `d030/c3m/` (`final.txt`, `ammo.txt`, `tbwin.txt`) [M].
+
+**Validity (step 0).** All 24 runs `completed`, 616 updates, 2,996,224 steps, `1b7f6a9` clean, compiled
+`01c7b9d41b523feb`; all 48 evals 1,000 episodes, deterministic, eval seeds 1 and 2, update 616, deploy-zone hash
+`ba2eda63870c`, same commit. 48 of 48 workstation readings exit 0.
+
+**Per run** (seed 9405 / 9406; env seeds 1–1,000: W/L/D %, s % (P + E), S-fight / S-idle % of games; then pooled W − L):
+
+| Cell | Arm | 9405 W/L/D · s · S-fight/S-idle | 9406 W/L/D · s · S-fight/S-idle | pooled W − L 9405 / 9406 |
+|---|---|---|---|---|
+| UrbanMech | `ctl` | 50.3/18.4/31.3 · 22.2 · 4.8/3.3 | 52.8/19.3/27.9 · 15.5 · 7.7/3.5 | +33.70 / +33.23 |
+| | `nc` | 53.1/20.3/26.6 · 2.1 · 15.7/8.0 | 55.6/22.1/22.3 · 3.1 · 13.0/5.7 | +32.30 / +35.07 |
+| | `grace` | 54.1/21.8/24.1 · 2.1 · 12.6/7.9 | 55.6/19.2/25.2 · 3.0 · 11.0/10.0 | +32.67 / +36.97 |
+| Hunchback | `ctl` | 69.4/21.5/9.1 · 5.9 · 0.3/0.0 | 68.9/20.1/11.0 · 8.4 · 0.3/0.0 | +48.03 / +46.53 |
+| | `nc` | 69.4/22.3/8.3 · 6.2 · 0.2/0.1 | 70.2/21.1/8.7 · 6.3 · 0.6/0.0 | +44.77 / +46.57 |
+| | `grace` | 70.1/24.5/5.4 · 3.7 · 0.2/0.0 | 70.9/19.8/9.3 · 6.4 · 0.9/0.0 | +47.67 / +48.63 |
+| Trebuchet | `ctl` | 86.1/10.4/3.5 · 1.3 · 0/0 | 86.6/9.5/3.9 · 1.4 · 0/0.1 | +73.88 / +72.86 (5,000) |
+| | `nc` | 86.8/9.6/3.6 · 1.1 · 0/0.1 | 84.8/11.2/4.0 · 1.3 · 0.1/0 | +75.80 / +71.60 |
+| | `grace` | 86.5/10.8/2.7 · 1.0 · 0/0.2 | 86.0/10.5/3.5 · 1.2 · 0/0 | +71.84 / +72.98 |
+| Locust | `ctl` | 78.7/16.8/4.5 · 0.2 · 3.8/0.2 | 80.2/15.7/4.1 · 0.0 · 3.8/0 | +60.88 / +64.58 (5,000) |
+| | `nc` | 78.7/18.0/3.3 · 0.0 · 2.9/0.1 | 78.2/19.0/2.8 · 0.0 · 2.3/0.3 | +60.04 / +60.26 |
+| | `grace` | 81.9/14.3/3.8 · 0.0 · 3.3/0.1 | 78.8/16.7/4.5 · 0.2 · 3.4/0.5 | +64.28 / +63.24 |
+
+Never in sight: 0.0 % in every run but UrbanMech `ctl` 9406 (0.6).
+
+**Per cell × arm** (two-seed means; Δ against the same-file `ctl`; sd = √ of step 4's variance of the two-seed mean):
+
+| Cell | `ctl` s · W − L (sd) | `nc` s · Δ (sd) · S-idle Δ | `grace` s · Δ (sd) · S-idle Δ |
+|---|---|---|---|
+| UrbanMech | 18.9 · +33.47 (1.02) | 2.6 · +0.22 (1.73) · +3.4 | 2.5 · +1.35 (2.38) · **+5.5** |
+| Hunchback | **7.2** · +47.28 (1.31) | 6.2 · −1.62 (1.41) · +0.1 | 5.1 · +0.87 (1.18) · 0.0 |
+| Trebuchet (5,000) | 1.4 · +73.37 (0.83) | 1.2 · +0.33 (2.20) | 1.1 · −0.96 (0.87) |
+| Locust (5,000) | 0.1 · +62.73 (2.00) | 0.0 · −2.58 (0.79) | 0.1 · +1.03 (0.91) |
+| mean Δ, UrbanMech / Hunchback / Trebuchet | — | −0.36 | +0.42 (grace − nc +0.78, SE 1.40) |
+
+Env-seed games only (1,000 a run), Δ W − L: UrbanMech +0.45 / +1.65, Hunchback −0.25 / 0.00, Trebuchet −1.00 / −0.80,
+Locust −3.25 / +1.65 (`nc` / `grace`). Locust at 3,000 pooled games (the hiding cells' reading): `nc` −2.03.
+
+**The reading ("Confirmation file"), step by step.**
+
+1. `nc` by the 12-09 rule: UrbanMech **solved** (s 2.1 / 3.1, Δ +0.22 ≥ −2.5; not "well", < +5); Hunchback **not
+   solved**: s 6.2 / 6.3 > 5 on both seeds, and not partial (mean 6.2 against the control's 7.2, half would be 3.6):
+   "no effect". The Trebuchet guard passes (+0.33 ≥ −2.5, pooled 5,000). An arm that does not solve both standoff
+   cells is the 12-09 rule's branch 4: **`nc` does not hold.**
+2. `grace` by the same rule: UrbanMech solved by s (2.1 / 3.0, Δ +1.35), but its S-idle exceeds the control's by 5.5
+   points (> 5: the "UrbanMech in-sight draws" supplement reports it as an in-sight stand, not solved, whatever s);
+   Hunchback not solved (s 3.7 / **6.4**, mean 5.1: no effect). Trebuchet guard passes (−0.96). **`grace` does not hold.**
+3. Neither holds: **step 5 fired** (as the rule is written).
+4. The 1M screen is not pooled in.
+
+**Why step 5 does not mean what step 5 says.** Step 5 reads "no arm removes the hiding without a trade". Here the
+cell that fails it is the Hunchback, and its own 3M control **does not hide** by the screen's step 1 line (s 5.9 / 8.4,
+mean 7.2 < 10; P 1.4 / 1.6, the rest evasion E; never in sight 0 %): both arms sit at the control's level (6.2, 5.1)
+and nothing is there to remove. The rule did not foresee a hiding cell's control falling below the line at 3M
+(the confirmation's reading named no step-1 gate; the screen's had one), so the step-5 outcome is an artefact of a
+premise that failed, not evidence against the charge. **Verdict: inconclusive.** Read the other way the rule could
+have been written (the screen's step-1 gate carried over: the Hunchback drops out, the UrbanMech alone decides),
+`nc` holds (solved, S-idle +3.4 ≤ 5, Trebuchet +0.33; the Hunchback as a guard cell −1.62) and `grace` fails only
+the S-idle supplement; if that supplement were report-only, both hold, tie (+0.78 < SE 1.40) and the tie rule
+gives `grace`. Three readings, three answers (none / `nc` / `grace`): not decidable from this file without choosing
+a rule after the results, which this entry does not do.
+
+**Not in the rule, reported.** The Locust (control does not hide, s 0.1) under `nc`: Δ −2.58 on 5,000 games
+(−2.03 on 3,000, −3.25 on the env-seed games), 0.08 past a −2.5 control guard had one applied to it; the
+confirmation file names only the Trebuchet guard, and the screen's Locust guard (−5) passes. `grace` +1.03.
+
+**The UrbanMech's remaining draws** (% of cap draws, seeds 9405 / 9406; classes as "UrbanMech in-sight draws"):
+
+| Arm | cap draws (% of games) | both AC/10 gone by r39 | A fight | A′ | B | C RL disarmed | D | H hidden |
+|---|---|---|---|---|---|---|---|---|
+| `ctl` | 30.3 / 26.7 | 30 / 37 | 10.6 / 13.1 | 5.3 / 15.7 | 4.0 / 4.1 | 5.6 / 8.2 | 1.3 / 0.7 | 73.3 / 58.1 |
+| `nc` | 25.8 / 21.8 | 93 / 91 | 60.1 / 57.8 | 0.8 / 1.8 | 4.3 / 5.5 | 21.7 / 17.4 | 5.0 / 3.2 | 8.1 / 14.2 |
+| `grace` | 22.6 / 24.0 | 92 / 90 | 53.1 / 41.2 | 2.7 / 4.6 | 8.4 / 6.7 | 22.1 / 33.3 | 4.4 / 1.7 | 9.3 / 12.5 |
+
+As at 1M, the charged arms' draws are ammunition-limited: both AC/10s spent in 90–93 % of their cap draws (control
+30–37 %). `grace`'s extra S-idle is mostly class C, the RL unit with no usable weapon left (33 % of 9406's cap
+draws, 8 % of games), not a stand out of reach of a live gun; the supplement's +5 line counts it all the same.
+
+**Charged rounds per game** (training, sampling policy, run mean / last 10 %, seeds 9405, 9406): UrbanMech `nc`
+5.46 / 4.00, 6.38 / 5.08; `grace` 3.67 / 2.06, 3.53 / 2.26. Hunchback `nc` 4.47 / 3.77, 4.75 / 4.19; `grace` 2.19 /
+1.70, 2.37 / 2.11. Trebuchet `nc` 2.25 / 1.99, 2.29 / 2.04; `grace` 0.62 / 0.47, 0.61 / 0.55. Locust `nc` 2.83 / 2.15,
+3.00 / 1.99; `grace` 0.36 / 0.18, 0.27 / 0.06. `grace` charges the Trebuchet 27 % of `nc`'s rounds; neither taxes it.
+
+**Training draw share** (5–10 % of training → last 10 %): UrbanMech `ctl` 74.2 / 78.0 → 32.2 / 30.7, `nc` 42.2 /
+42.9 → 27.6 / 23.0, `grace` 42.0 / 41.2 → 22.9 / 24.7; Hunchback `ctl` 31.5 / 26.7 → 7.7 / 9.0, `nc` and `grace`
+5–8 throughout. The controls hide early and train part of it away by 3M on this recipe; the charges prevent it
+from forming. Beside the 1M screen (different sim, seeds and length: not a measured difference) the 3M controls
+hide far less (UrbanMech s 18.9 against 48.7, Hunchback 7.2 against 18.8).
+
+**Box time.** 17:27:48 → 09:40:39 UTC: **16.2 h wall** (estimate ~17 h); **123.1 lane-h of training** (evals not
+summed; estimate ~125 with evals). Per 1M steps: Locust 2.58–2.65, Trebuchet `ctl` 2.09 / 2.25 (first in the queue,
+eight lanes busy), charged 1.56–1.66, Hunchback 1.17–1.40, UrbanMech 1.07–1.20.
+
+**The case for each option** (for the user; whether a charge joins the recipe is the user's decision):
+
+- *Neither (keep today's recipe):* at 3M the control hides on the UrbanMech only (s 18.9, 29.6 % draws) and barely
+  on the Hunchback (7.2); W − L is the same as either arm on every deciding cell (all |Δ| ≤ 1.6, within 1–2 sd).
+- *`nc` 0.1:* ends the UrbanMech hiding (s 2.6), turns its draws into wins and losses about evenly (W +2.9, L +2.3);
+  no measured tax on the Trebuchet at 5,000 games (+0.33), unlike the −3.5 on the old recipe; the Locust −2.58
+  (1.2 SE of the difference with its control); its draws left are ammunition-limited (91–93 % both AC/10s spent).
+- *`grace` 2:* the same on the UrbanMech (s 2.5, W − L +1.35) with about half `nc`'s charged rounds there (last 10 %),
+  a quarter on the Trebuchet (W − L −0.96) and a tenth on the Locust (+1.03); more of its UrbanMech draws are the disarmed-idle class C (S-idle
+  +5.5 over control, past the supplement's line); needs the contact-counter input plane (one more channel).
+
 ## Conclusion
 
 On the new recipe and Princess the hiding is still there at 1M (UrbanMech s 49 %, Hunchback 19 %; the Locust no
@@ -531,12 +645,21 @@ length. What the screen does not settle: whether the Trebuchet's −2.6 is a tax
 pooled 5,000-game guard decides it), and what the UrbanMech's remaining 30 % draws under `nc` are (in sight by the s
 definition, never-in-sight 0 %: not the stand).
 
+**At 3M** (2026-12-18) both charges end the UrbanMech stand (s 18.9 → 2.6 / 2.5) at no measured cost anywhere: W − L
+within 1.6 of the control on every deciding cell, the Trebuchet +0.33 / −0.96 on 5,000 games (the old recipe's −3.5
+tax is not there). But the Hunchback's 3M control no longer hides (s 7.2), the rule still required s ≤ 5 there, and
+both arms miss it at the control's own level (6.2 / 5.1): step 5 as written, read here as inconclusive, since the
+failing premise is the control's, not the arms'. The choice between keeping the recipe, `nc` and `grace` is the
+user's, on one hiding cell's evidence.
+
 ## Next steps
 
-- **Running:** the 3M confirmation, `nc` (rule) + `grace` (secondary) against `ctl` on the four cells × seeds 9405 /
-  9406, read as "Confirmation file" fixes (queue `runs/queue__20261217_172747`). D-030 stays open on it.
+- **Done:** the 3M confirmation ("3M confirmation: results"): inconclusive; D-030 closed. Whether `nc` or `grace` joins
+  the retrain recipe goes to the user with the case for each option listed there.
+- D-034: the Preta Desert on the new recipe, the one other cell that hid (old Princess s 19.6), `ctl` / `nc` / `grace`
+  at 3M: a second hiding cell for the choice the Hunchback could not inform.
 - Proposed engineering line: `standoff_score.py` (or `loss_anatomy.py`) has no count of charged rounds in greedy
   games: rule step 6's "charged rounds per game" is read from the training log of the sampling policy; recording
-  `no_contact_rounds` per game would grade it on the eval games.
+  `no_contact_rounds` per game would grade it on the eval games (T-1040).
 - Done: the UrbanMech's in-sight draws under `nc` are ammunition-limited, not a stand ("UrbanMech in-sight draws
   (nc)"); the 3M reading adds S-fight / S-idle beside s as fixed there.
