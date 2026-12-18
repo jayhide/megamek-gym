@@ -117,6 +117,31 @@ heat and TMM), the run-with-damage roll after the steps, and everything after.
 - Training: Downtown checkpoints played with the bug (their prone units stuck on the first roof); no
   observation feature changes shape or meaning.
 
+## Falls at the end hex: the replay harness (former T-954, T-955)
+
+The street-move replay (`tests/test_street_moves_java.py`) left two records differing from Java: a breached-leg
+Preta (`topup/downtown_preta_hbk_s2_2:36`) "walked" 3 MP where Java rolled running with a damaged hip and fell, and
+an UrbanMech's jump landing (`topup/downtown_urbie_urbie_s1_2:11`) whose fall hit LL in the sim, LT in Java.
+**Both were the harness, not the sim.** `test_buildings_inside.inside_move` identified the move by Java's facing
+after the decision, but a fall at the end of the move turns the unit: new facing = facing + d6 - 1, the same die
+choosing the hit side (front 0, right 1-2, rear 3, left 4-5; `TWGameManager.doEntityFall`, TWGameManager.java:
+24885-24901, :25124-25128; `RollLog.fall_facing` is the new facing, :25130). The Preta fell on its right side to
+facing 5, so its move ended facing 3 or 4; the facing-4 move is 4 MP, a run (walk MP 3 is Java's too: the breached
+leg's hip is a hip crit, `Mek.legHasHipCrit` / `BipedMek.getWalkMP` :123-145, TW `ceil(5 / 2)`), and it replays
+Java exactly; the harness had picked the facing-5 move (3 MP, a walk). The UrbanMech's fall was on the right side
+to facing 2: the jump ended facing 0 or 1 (both replay exactly); the harness had fed the sim the facing-2 jump, so
+the fall's direction die (read relative to the sim's facing) turned it 0, front table, roll 9 = LL.
+
+Rule now in the harness: a move with a fall (not a skid's, not a get-up's) is matched on Java's hex, on a facing
+whose turn to Java's fall facing gives the fall's hit side, and on the move making the roll (running with damage:
+a ground move over walk MP; landing / jumping into water: a jump). Stored Java records with a fall at the end of
+the move (`runs/java_corpus/6463b6e96d/raw`, every set and board, the moving unit's failed running-with-damage,
+landing or jumping-into-water roll): **248** (103 / 39 / 106; BF2 169, Grass 27, Woodland 22, Desert 19,
+Downtown 11), **200** of them on a side other than the front, where Java's facing after the move is not the move's.
+In the street fixture: 8 replayed, all exact (`FALL_MOVES`, the two former to-dos and three that the old rule left
+unidentified: `urbie_urbie_s0_4:35`, `preta_preta_s1_2:35`, `treb_treb_s1_5:13`); a seeded error (a fall that
+does not turn the unit) fails the 6 that are not on the front. No sim change; `megamek_gym/` untouched.
+
 ## Next steps
 
 - The agent reads 1.0 on prone-start moves that fall 3.6 % (BF2) of the time from Java's two unpriced rolls and

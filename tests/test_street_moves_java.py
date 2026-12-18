@@ -32,15 +32,20 @@ pinned), never by the replay's result:
 * a skid into a unit (the charge's to-hit dice are not in this replay's dice
   stream; tests/test_skid_unit.py replays them).
 
-Of the 285 prone decisions, 162 are replayed (156 identified moves, 6 skids);
-of the 3,080 standing ones, 2,326 (2,167 and 159 skids); ``EXPECTED`` pins every
+Of the 285 prone decisions, 163 are replayed (157 identified moves, 6 skids);
+of the 3,080 standing ones, 2,328 (2,169 and 159 skids); ``EXPECTED`` pins every
 class. The rest: a continued turn (73 prone), weapon fire (20 / 258), several
 moves of the sim's list ending in Java's state (11 / 423), the causes above
 and a few decisions whose end state no move of the list (or no get-up of it)
 gives.
 
 The replays that differ from Java are ``KNOWN``, each with its to-do; the
-test fails when one is fixed or a new one appears.
+test fails when one is fixed or a new one appears. A move that falls at its
+end hex (running with damage, a jump's landing) is identified by the facing
+whose turn to Java's fall facing gives the fall's hit side, and by the roll
+being one the move makes (``FALL_MOVES``; until 2026-12-17 the harness took
+Java's facing after the fall for the move's; the t950 entry, "Falls at the
+end hex").
 """
 
 from __future__ import annotations
@@ -50,19 +55,13 @@ from collections import Counter
 import pytest
 
 from megamek_gym.pytest_plugin import megamek_dir_for
-from megamek_gym.sim import game_movement
+from megamek_gym.sim import game_movement, game_psr
 from tests.test_buildings_inside import _game, check, inside_move
+from tools.validation.building_states import SKID_TRIGGER
 from tools.validation.street_move_states import FIXTURE, load_fixture
 
 #: replays that differ from Java: record id -> to-do
-KNOWN = {
-    # Preta, right leg breached, walk MP 3: a 3-MP step; Java rolls "running
-    # with damaged hip" (a run), the sim walks
-    "topup/downtown_preta_hbk_s2_2:36": "TODO.md T-954",
-    # UrbanMech's jump landing with a damaged leg falls: the fall damage
-    # lands in LL in the sim, LT in Java
-    "topup/downtown_urbie_urbie_s1_2:11": "TODO.md T-955",
-}
+KNOWN: dict = {}
 
 #: the replay is split into chunks so xdist can spread it
 CHUNKS = 3
@@ -157,7 +156,9 @@ def test_moves_replayed_on_javas_dice(fixture, k):
     assert dict(n) == EXPECTED[k], dict(n)
 
 
-#: the classes of the 3,302 decisions (2026-12-17, master 8dfce91c), chunk by chunk
+#: the classes of the 3,302 decisions (2026-12-17, master 8dfce91c; a move that
+#: falls at its end hex identified by the fall's turn, branch t954-t955: 3 more
+#: replayed), chunk by chunk
 EXPECTED: list = [
     {
         'prone: not identified, a failed get-up with no get-up listed': 3,
@@ -169,8 +170,8 @@ EXPECTED: list = [
         'prone: skipped, continued turn': 27,
         'prone: skipped, rubble roll (T-009)': 1,
         'prone: skipped, weapon fire in the same log': 10,
-        "standing: not identified, several moves end in Java's state": 136,
-        'standing: replayed': 742,
+        "standing: not identified, several moves end in Java's state": 135,
+        'standing: replayed': 743,
         'standing: skid': 24,
         'standing: skid (several paths)': 23,
         'standing: skipped, heat-phase roll in the log': 1,
@@ -179,15 +180,13 @@ EXPECTED: list = [
     },
     {
         'prone: not identified, a failed get-up with no get-up listed': 5,
-        "prone: not identified, no move of the sim's list ends in Java's state": 1,
         "prone: not identified, several moves end in Java's state": 3,
-        'prone: replayed': 58,
+        'prone: replayed': 59,
         'prone: skid (several paths)': 1,
         'prone: skipped, continued turn': 27,
         'prone: skipped, weapon fire in the same log': 6,
-        "standing: not identified, no move of the sim's list ends in Java's state": 1,
         "standing: not identified, several moves end in Java's state": 138,
-        'standing: replayed': 700,
+        'standing: replayed': 701,
         'standing: skid': 31,
         'standing: skid (several paths)': 32,
         'standing: skipped, rubble roll (T-009)': 6,
@@ -237,6 +236,22 @@ class TestSeededErrors:
                 return _orig(self, unit, *a, just_stood=just_stood, **kw)
             monkeypatch.setattr(game_movement.MovementPhaseMixin, name, steps)
         diffs = self._diffs(fixture, STAND_UP_MOVES)
+        assert all(diffs.values()), {i: d for i, d in diffs.items() if not d}
+
+    def test_fall_does_not_turn(self, fixture, monkeypatch):
+        """A fall leaves the unit facing as it was (no turn by the fall's
+        die): every fall of ``FALL_MOVES`` onto a side other than the front
+        ends on another facing than Java's."""
+        orig = game_psr.PsrMixin._fall_facing_and_damage
+
+        def no_turn(self, unit, *a, **kw):
+            facing = unit.facing
+            out = orig(self, unit, *a, **kw)
+            unit.facing = facing
+            return out
+        monkeypatch.setattr(game_psr.PsrMixin, "_fall_facing_and_damage", no_turn)
+        turned = [i for i, side in FALL_MOVES.items() if side != "front"]
+        diffs = self._diffs(fixture, turned)
         assert all(diffs.values()), {i: d for i, d in diffs.items() if not d}
 
     def test_no_run_damage_roll(self, fixture, monkeypatch):
@@ -339,3 +354,38 @@ RUN_DAMAGE_MOVES: tuple = (
     'topup/downtown_treb_treb_s1_5:20',
     'topup/downtown_treb_treb_s1_5:25',
 )
+#: identified moves that fall at their end hex (a roll after the steps: running
+#: with damage, a jump's landing), with the side the fall lands on; Java's
+#: facing after the move is the fall's (until 2026-12-17 the harness took it
+#: for the move's)
+FALL_MOVES: dict = {
+    'topup/downtown_preta_hbk_s2_2:36': 'right',      # a 4-MP run, walk MP 3
+    'topup/downtown_preta_preta_s1_2:35': 'right',
+    'topup/downtown_treb_treb_s1_5:13': 'rear',
+    'topup/downtown_treb_treb_s1_5:20': 'front',
+    'topup/downtown_treb_treb_s1_5:25': 'front',
+    'topup/downtown_urbie_urbie_s0_4:35': 'left',     # prone start, get-up passed
+    'topup/downtown_urbie_urbie_s1_2:11': 'right',    # landing with a damaged leg
+    'topup/downtown_urbie_urbie_s1_3:26': 'right',    # jumping into depth 2 water
+}
+
+
+def test_fall_moves(fixture):
+    """The identified moves of the fixture's decisions with a fall (not a
+    skid's or a get-up's; replayed, no cause to leave them out) are
+    ``FALL_MOVES``, and each replays Java's state on Java's dice. (The two
+    prone "Rubble" falls of a stand-up are not identified.)"""
+    megamek_dir, fx = fixture
+    found = {}
+    for r in fx["records"]:
+        eid = r["before"]["id"]
+        falls = [p for p in r["roll_log"]["psrs"] if p["entity_id"] == eid and not p["passed"]
+                 and p["fall_facing"] >= 0]
+        if not falls or _skip(r) or falls[0]["trigger"] in (SKID_TRIGGER, "getting up"):
+            continue
+        kind, diffs = classify(r, megamek_dir)
+        if kind.endswith("replayed"):
+            assert not diffs, (r["id"], diffs)
+            found[r["id"]] = next(h["side"] for h in r["roll_log"]["hit_locations"]
+                                  if h["entity_id"] == eid and h["seq"] > falls[0]["seq"])
+    assert found == FALL_MOVES

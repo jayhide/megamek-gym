@@ -375,12 +375,30 @@ def _skid_targets(rec, eid) -> list:
             if p["entity_id"] == eid and p["trigger"] == SKID_TRIGGER]
 
 
+#: the side a fall lands on by its turn, the fall's d6 - 1 (TWGameManager.java:24885-24901)
+FALL_SIDES = ("front", "right", "right", "rear", "left", "left")
+
+
+
+def _makes_roll(m, trigger, me) -> bool:
+    """Whether move *m* can make the end-of-move roll *trigger*: running with
+    damage follows a run (Entity.checkRunningWithDamage, MovePathHandler.java:
+    1328), a landing roll a jump; any move for the other rolls."""
+    if trigger == "running with damaged hip actuator or gyro":
+        return not m.get("is_jump") and m["mp_used"] > me.walk_mp
+    if trigger.startswith(("landing", "jumping")):
+        return bool(m.get("is_jump"))
+    return True
+
+
 def inside_move(rec, game, me):
     """The move Java's unit made from inside, as a move of the sim's list
     (Java's list, ``test_legal_lists``), or (None, why). The raw observations
     do not store the action: the move is the one of the list Java's records
     single out -- the end state (hex, facing, prone, and MP and hexes moved
-    while the round lasts) for a move that did not fall, and for every run the
+    while the round lasts) for a move that did not fall (one that fell at its
+    end hex: the facing whose turn to Java's fall facing gives the fall's hit
+    side; docs/experiments/2026-12-17-t950-standup-roof.md), and for every run the
     skid checks of its path (``movement.skid_checks``: target numbers in order,
     up to the failed one); a "getting up" roll that failed ends any get-up of
     the list in a fall in place. Several candidates whose paths differ before
@@ -415,8 +433,21 @@ def inside_move(rec, game, me):
     if not failed:
         if after is None:
             return None, "the unit is gone after the move"
-        cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
-                 (after["x"], after["y"], after["facing"])]
+        # a fall at the end of the move (running with damage, a jump's
+        # landing) turns the unit: Java's facing after it is the fall's,
+        # (move's facing + the fall's d6 - 1) % 6, and the fall's hit side
+        # names the turn (TWGameManager.java:24885-24901, :25124-25128)
+        fall = next((p for p in psrs if not p["passed"] and p["fall_facing"] >= 0), None)
+        if fall is None:
+            cands = [m for m in cands if (m["dest_x"], m["dest_y"], m["facing"]) ==
+                     (after["x"], after["y"], after["facing"])]
+        else:
+            side = next((h["side"] for h in sorted(log["hit_locations"], key=lambda h: h["seq"])
+                         if h["entity_id"] == eid and h["seq"] > fall["seq"]), None)
+            cands = [m for m in cands if (m["dest_x"], m["dest_y"]) == (after["x"], after["y"])
+                     and (side is None
+                          or FALL_SIDES[(fall["fall_facing"] - m["facing"]) % 6] == side)
+                     and _makes_roll(m, fall["trigger"], me)]
         if rec["same_round"]:
             cands = [m for m in cands if (m["mp_used"], m["hexes_moved"]) ==
                      (after["mp_used"], after["delta_distance"])]
