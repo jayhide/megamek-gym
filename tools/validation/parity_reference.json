@@ -1,6 +1,6 @@
 {
- "built": "2026-12-17 23:40:33",
- "tool_git": "c7e79a7476",
+ "built": "2026-12-18 03:40:18",
+ "tool_git": "d6f339211a",
  "sources_file": "tools/validation/parity_sources.json",
  "excluded": [
   {
@@ -48,7 +48,7 @@
   "d395ccd52c": "forcedWithdrawal runner arg, default off (and with it Princess's honor rule); includes 98da86c89a (a new Princess for every game on the persistent reset) (old fork: its sets are excluded since 2026-12-16)",
   "81194c0c13": "d395ccd52c + bridge logging / test hooks only (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
   "ce1c938d5f": "81194c0c13 + bridge logging / test hooks and the server's port 0 (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
-  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md); topped up and Desert Mountain 2 added the same day (docs/experiments/2026-12-17-t887-dual-topup-desert-cells.md: new policy seeds past the stored ones, same driver code)"
+  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md); topped up and Desert Mountain 2 added the same day (docs/experiments/2026-12-17-t887-dual-topup-desert-cells.md: new policy seeds past the stored ones, same driver code); dual Locust BF2 (0,0) topped up to 800 on 2026-12-18 (docs/experiments/2026-12-18-t1001-topup.md)"
  },
  "sim_games_rule": "2 x Java games, clamped to [300, 800]",
  "cells": {
@@ -1583,7 +1583,7 @@
    "java_seeds": [
     [
      0,
-     399
+     799
     ]
    ],
    "sources": [
@@ -1606,149 +1606,163 @@
      "auto_wake_pilot": false,
      "tool_git": "caf2131927",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t1001b/bf2/rl0-0_opp7-16/dual__locust_v_locust__battleforce2__java.jsonl",
+     "sha256": "1756eea0b4993a87",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "d6f339211a",
+     "collected": "2026-12-18"
     }
    ],
    "java": {
-    "n": 400,
+    "n": 800,
     "outcome": {
-     "WIN": 159,
-     "LOSS": 201,
-     "DRAW": 40
+     "WIN": 343,
+     "LOSS": 375,
+     "DRAW": 82
     },
-    "cap": 37,
+    "cap": 73,
     "endings": {
-     "DRAW:ammo+ammo": 2,
-     "DRAW:ct+ct": 1,
-     "DRAW:round_cap": 37,
-     "LOSS:ammo": 39,
+     "DRAW:ammo+ammo": 3,
+     "DRAW:cockpit+engine": 1,
+     "DRAW:ct+ammo": 1,
+     "DRAW:ct+ct": 3,
+     "DRAW:pushed+pushed": 1,
+     "DRAW:round_cap": 73,
+     "LOSS:ammo": 83,
      "LOSS:cockpit": 1,
-     "LOSS:ct": 89,
-     "LOSS:engine": 45,
+     "LOSS:ct": 144,
+     "LOSS:engine": 78,
      "LOSS:head": 2,
-     "LOSS:pilot": 1,
-     "LOSS:pushed": 24,
-     "WIN:ammo": 41,
-     "WIN:cockpit": 3,
-     "WIN:ct": 54,
-     "WIN:engine": 32,
-     "WIN:pilot": 2,
-     "WIN:pushed": 27
+     "LOSS:pilot": 5,
+     "LOSS:pushed": 62,
+     "WIN:ammo": 76,
+     "WIN:cockpit": 4,
+     "WIN:ct": 107,
+     "WIN:engine": 79,
+     "WIN:head": 2,
+     "WIN:pilot": 7,
+     "WIN:pushed": 68
     },
     "scalars": {
      "rounds": [
-      400,
-      19.705,
-      10.688244543823435
+      800,
+      19.215,
+      10.7101428071098
      ],
      "fire range (mean)": [
-      400,
-      4.5045622206082365,
-      1.6344063065632783
+      799,
+      4.540635702229845,
+      1.5946566461234115
      ],
      "rl dmg before last round": [
-      400,
-      33.1375,
-      19.841441498839732
+      800,
+      31.62375,
+      19.529950323465922
      ],
      "opp dmg before last round": [
-      400,
-      30.0875,
-      18.686299479044855
+      800,
+      29.615,
+      18.914385199083892
      ],
      "rl dmg/round (before last)": [
-      400,
-      2.0807726229027823,
-      1.518385321963677
+      799,
+      2.016727393816365,
+      1.449324442638929
      ],
      "opp dmg/round (before last)": [
-      400,
-      1.8958822020116881,
-      1.3868937935507342
+      799,
+      1.9191452062338208,
+      1.411453348425598
      ],
      "first dmg round (rl)": [
-      388,
-      4.652061855670103,
-      2.964051783101665
+      774,
+      4.608527131782946,
+      2.8503838104126586
      ],
      "rl falls": [
-      400,
-      0.815,
-      0.9235297873758164
+      800,
+      0.78625,
+      0.8868732252396948
      ],
      "opp falls": [
-      400,
-      0.7225,
-      0.8350070910508879
+      800,
+      0.73625,
+      0.8276727857676449
      ],
      "rl prone rounds": [
-      400,
-      2.4075,
-      5.313853247959721
+      800,
+      2.19,
+      4.938054320842804
      ],
      "opp prone rounds": [
-      400,
-      1.66,
-      3.88227770780263
+      800,
+      1.57375,
+      3.849751507674027
      ],
      "rl heat mean": [
-      400,
-      0.2701715332207881,
-      1.1396605327153104
+      800,
+      0.2980408935370357,
+      1.2164511001169325
      ],
      "opp heat mean": [
-      400,
-      0.1350684462810249,
-      0.6711217830028245
+      800,
+      0.1483762931440967,
+      0.7917487434023811
      ],
      "rl hot rounds (14+)": [
-      400,
-      0.095,
-      0.7192135777542484
+      800,
+      0.1575,
+      1.136577542730055
      ],
      "opp hot rounds (14+)": [
-      400,
-      0.0275,
-      0.2586716597714603
+      800,
+      0.0475,
+      0.41588453919017093
      ],
      "rl shutdown rounds": [
-      400,
-      0.0225,
-      0.17909197312300962
+      800,
+      0.04125,
+      0.2909540433112239
      ],
      "opp shutdown rounds": [
-      400,
-      0.0025,
-      0.049999999999999885
+      800,
+      0.005,
+      0.08651216934226869
      ],
      "rl engine hits": [
-      400,
-      0.405,
-      0.7051368981359463
+      800,
+      0.40375,
+      0.6991759408369992
      ],
      "opp engine hits": [
-      400,
-      0.3375,
-      0.6360858929090445
+      800,
+      0.32125,
+      0.6233250397115561
      ],
      "rl gyro hits": [
-      400,
-      0.3025,
-      0.6418908081004195
+      800,
+      0.27375,
+      0.619912333823928
      ],
      "opp gyro hits": [
-      400,
-      0.225,
-      0.5658404709778976
+      800,
+      0.21,
+      0.5279663204641227
      ],
      "rl legs gone": [
-      400,
-      0.1425,
-      0.39697319720384755
+      800,
+      0.14,
+      0.3912689154600126
      ],
      "opp legs gone": [
-      400,
-      0.1425,
-      0.396973197203847
+      800,
+      0.1325,
+      0.3675767141713412
      ]
     },
     "skid_stops": 0,
