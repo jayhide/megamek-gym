@@ -2,12 +2,12 @@
  "recorded": {
   "date": "2026-12-18",
   "tree": {
-   "commit": "9169728a96",
+   "commit": "196b1df4a5",
    "branch": "master",
    "sim_dirty": true,
    "pathfind": "compiled"
   },
-  "reference_sha256": "84c1cd0eede1e0cd"
+  "reference_sha256": "9c4b9521f9cfedfb"
  },
  "rule": {
   "flag": "|z| >= 2.58 and |gap| >= 3 points",
@@ -164,43 +164,41 @@
    "panel_flags": 0
   },
   "dual__locust_v_locust__battleforce2": {
-   "status": "B",
+   "status": "A",
    "quantities": {
     "WIN": {
      "sim": 45.0,
-     "java": 39.25,
-     "gap": 5.75,
-     "z": 2.7,
-     "flagged": true
+     "java": 41.5,
+     "gap": 3.5,
+     "z": 2.0,
+     "flagged": false
     },
     "LOSS": {
      "sim": 46.5,
-     "java": 49.0,
-     "gap": -2.5,
-     "z": -1.16,
+     "java": 47.88,
+     "gap": -1.38,
+     "z": -0.78,
      "flagged": false
     },
     "DRAW": {
      "sim": 8.5,
-     "java": 11.75,
-     "gap": -3.25,
-     "z": -2.43,
+     "java": 10.62,
+     "gap": -2.12,
+     "z": -2.04,
      "flagged": false
     },
     "CAP": {
      "sim": 7.94,
-     "java": 11.0,
-     "gap": -3.06,
-     "z": -2.36,
+     "java": 9.69,
+     "gap": -1.75,
+     "z": -1.74,
      "flagged": false
     }
    },
    "n_sim": 1600,
-   "n_java": 800,
+   "n_java": 1600,
    "pairs": 2,
-   "panel_flags": 0,
-   "cause": "the (0,0) corner start: Java's corner unit does ~7.5 points of L-W worse from either client (swapped Java cell, z 2.2), the sim's not; early rounds; RL-path term fixed",
-   "ref": "docs/TODO.md T-1001"
+   "panel_flags": 0
   },
   "dual__locust_v_locust__citydowntown": {
    "status": "A",

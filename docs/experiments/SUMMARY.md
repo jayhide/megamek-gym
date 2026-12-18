@@ -112,9 +112,9 @@ Feature status: [../sim-status.md](../sim-status.md); below, what validation tau
 - On a board with buildings the RL unit's legal list is Java's own step search for every start, played along its step elevations ([step search](2026-12-16-t741-step-search.md)).
 - Princess is ported decision by decision: candidate paths, tie-break, melee terms, herding, unmoved-enemy estimate, long-range pathing, water hazard, sprints. Her picks are exact on boards without water or buildings ([paths](2026-11-26-princess-candidate-paths.md), [herding](2026-11-26-princess-herding.md), [long range](2026-11-28-princess-move-to-contact.md), [unmoved](2026-11-28-princess-unmoved-estimate.md)).
 - Princess fights to the death on both backends: upstream's forced withdrawal (she leaves once crippled, a win for the agent) is off ([decisions](../DECISIONS.md)).
-- Three standing gates: a game-log hash (408 seeded games), a whole-game parity gate (17,200 stored Java games, accepted gaps named) and a Java state corpus compared both ways ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
+- Three standing gates: a game-log hash (408 seeded games), a whole-game parity gate (18,000 stored Java games) and a Java state corpus compared both ways ([pathfinding](2026-11-26-fast-pathfinding.md), [corpus](2026-11-29-java-state-corpus.md), [audit](2026-11-28-validation-gap-audit.md)).
 - Java reference cells need many games: two 150-game sets of one cell differed by 10-17 points ([reference cells](2026-11-25-java-reference-cells.md)).
-- The Java harness had defects: Princess kept state across a reused JVM's games ([reused JVM](2026-11-25-princess-reused-jvm.md)); its RL client woke knocked-out pilots (now off): both gate flags ([auto-wake](2026-12-17-auto-wake-off-parity.md)). Two dual-bot gaps: the sim's dual opponent spotted like Princess ([RL-path](2026-12-17-dual-rl-path-term.md)).
+- The Java harness had defects: Princess kept state across a reused JVM's games ([reused JVM](2026-11-25-princess-reused-jvm.md)); its RL client woke knocked-out pilots (now off): both gate flags ([auto-wake](2026-12-17-auto-wake-off-parity.md)). The sim's dual opponent spotted like Princess (fixed, [RL-path](2026-12-17-dual-rl-path-term.md)); no gate flag is left.
 
 ## Tried and rejected
 
