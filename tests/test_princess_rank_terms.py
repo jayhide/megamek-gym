@@ -98,7 +98,7 @@ def PENDING(*ids: str) -> Pending:  # noqa: N802 - reads as a status
 
 
 class Known(tuple):
-    """``KNOWN("T-079", {decision, ...})``: matches but on exactly these
+    """``KNOWN("T-471", {decision, ...})``: matches but on exactly these
     decisions, an accepted gap with its own to-do."""
 
 
@@ -119,8 +119,10 @@ SIM_ABSENT = {
 NOT_COMPARED = ("isSprinting",)
 SUBSETS = ("moved", "unmoved")
 
-# Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through, the sim
-# not (TODO.md T-079); the only moved-enemy fire estimates off
+# Woodland (10,5)/(4,5) and (14,7)/(8,7): divided lines (bearing 270) Java sees through and
+# the table's either side does not. Her moved-enemy line takes Java's side since 2026-12-17
+# (``princess.standing_table``; former T-079): these decisions are exact, kept by name here
+# as the records that exercise it (``test_divided_line_decisions``)
 _DIVIDED_MINE = {("Woodland", "Locust", 5, 2, 0), ("Woodland", "Locust", 6, 2, 0)}
 _DIVIDED_THEIRS = {("Woodland", "Trebuchet", 3, 5, 0)}
 
@@ -136,12 +138,12 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "successProbability": _both(MATCHES),
     "fallMod": _both(MATCHES),
     "damageExpectedPath": _both(MATCHES),          # the path's hazard: 0 off water (water: bf2, T-334)
-    "myAttackFiring": {"moved": KNOWN("T-079", _DIVIDED_MINE), "unmoved": MATCHES},   # T-332 ported
+    "myAttackFiring": _both(MATCHES),   # T-332 ported; divided lines Java's side
     "myAttackPhysical": _both(MATCHES),                 # T-213 ported (moved: best of kick / punches / club)
-    "rlEnemyFire": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": MATCHES},     # T-332 ported
+    "rlEnemyFire": _both(MATCHES),     # T-332 ported; divided lines Java's side
     "rlEnemyPhys": _both(MATCHES),     # T-213 ported (moved: the threat); unmoved: the flank kick (T-336 not seen)
-    "damageExpectedTotal": {"moved": KNOWN("T-079", _DIVIDED_THEIRS), "unmoved": MATCHES},
-    "braveryMod": {"moved": KNOWN("T-079", _DIVIDED_MINE | _DIVIDED_THEIRS), "unmoved": MATCHES},
+    "damageExpectedTotal": _both(MATCHES),
+    "braveryMod": _both(MATCHES),
     "closestEnemyDistance": _both(MATCHES),
     "aggressionMod": _both(MATCHES),               # T-330, ported (DEFEND in contact: 0)
     "closeRangeIncentive": _both(MATCHES),         # T-214, ported
@@ -154,8 +156,8 @@ STATUS_BY_FIELD: dict[str, dict[str, object]] = {
     "positionHoldMod": _both(MATCHES),            # T-331, ported (a zero-hex path in contact)
     "rlAerospace": _both(MATCHES),
     "rlOffBoard": _both(MATCHES),
-    # every term ported: the divided-line decisions (T-079) are the only ones off
-    "utility": {"moved": KNOWN("T-079", _DIVIDED_MINE | _DIVIDED_THEIRS), "unmoved": MATCHES},
+    # every term ported
+    "utility": _both(MATCHES),
     # inputs of the new terms (T-214's, T-330's, T-331's, T-332's, all ported)
     "rlClosePremium": _both(MATCHES),
     "rlCloseProximity": _both(MATCHES),
@@ -453,6 +455,29 @@ def test_term(name, field, subset):
     _check(_measure(name)[(field, subset)], STATUS[(field, subset)], f"{name}:{field}[{subset}]")
 
 
+def test_divided_line_decisions(monkeypatch):
+    """The stored Java decisions that exercise her line on a divided line
+    (``princess.standing_table``: Java's side, ``LosEffects.losDivided``): the
+    three named decisions are compared and exact on every kept path, and with
+    the table's either side (the reading before 2026-12-17) each has a kept
+    path whose utility is off Java's -- these records are what pins the port."""
+    named = _DIVIDED_MINE | _DIVIDED_THEIRS
+    found = {_ident(d): (d, paths) for d, _sub, paths in _paired("open")[0] if _ident(d) in named}
+    assert set(found) == named
+    for ident, (d, paths) in found.items():
+        assert all(sim["utility"] == java["utility"] for java, sim, _p in paths), ident
+    monkeypatch.setattr(princess, "standing_table", lambda t: getattr(t, "table", t))
+    for ident, (d, paths) in found.items():
+        _why, (opp, rl, g, cands, ranked) = _replay(d)
+        obs = princess_view(opp)
+        by_key: dict[int, dict] = {}
+        for m in list(ranked) + list(cands):
+            by_key.setdefault(ps.sim_path_key(m, opp, obs), m)
+        rows = [r for r in d["ranked"] if r[1] in by_key]
+        parts = _sim_parts(d, opp, rl, g, [by_key[r[1]] for r in rows], _sim_posture(d, "open") == DEFEND)
+        assert any(p["utility"] != r[2] for r, p in zip(rows, parts)), ident
+
+
 @pytest.mark.parametrize("name", list(FIXTURES))
 class TestDecisions:
     def test_every_field_has_a_status(self, name):
@@ -605,13 +630,11 @@ PORTED = {
 # Active cause sets per compared decision (the entry's separability table)
 CAUSE_SETS = {"open": Counter({
     ("T-214", "T-330", "T-332"): 186, ("T-214", "T-332"): 150, ("T-214",): 141, ("T-214", "T-330"): 99,
-    ("T-213", "T-214"): 84, ("T-213", "T-214", "T-330"): 70, ("T-214", "T-331", "T-332"): 20,
+    ("T-213", "T-214"): 84, ("T-213", "T-214", "T-330"): 73, ("T-214", "T-331", "T-332"): 20,
     ("T-214", "T-330", "T-331", "T-332"): 14, (): 13, ("T-213", "T-214", "T-331"): 13,
     ("T-214", "T-331"): 12, ("T-332",): 9, ("T-213", "T-214", "T-330", "T-331"): 8,
     ("T-213", "T-330"): 5, ("T-330", "T-332"): 5, ("T-214", "T-330", "T-331"): 4, ("T-213", "T-331"): 4,
-    ("T-330",): 4, ("T-331",): 2, ("T-213",): 2, ("T-330", "T-331"): 1,
-    # the divided-line decisions (T-079, KNOWN on braveryMod): their own cause
-    ("T-079", "T-213", "T-214", "T-330"): 3})}
+    ("T-330",): 4, ("T-331",): 2, ("T-213",): 2, ("T-330", "T-331"): 1})}
 # Accepted gaps of single-port fixtures. (BattleForce 2 Locust seed 0 round
 # 2, the unmoved RL unit's end positions at the bridge (2,6) and beside it
 # that Java's lack, former T-410, is exact: the RL unit's runs onto the deck
@@ -626,7 +649,7 @@ _BF2_ROAD_MOVED = {("BattleForce", "Preta", 3, 14, 0)}
 TERM_KNOWN = {**{("bf2", f, "moved"): KNOWN("T-471", _BF2_ROAD_MOVED)
                  for f in ("successProbability", "fallMod")}}
 # Decisions whose every active cause is ported: utility exact on every kept path
-UTILITY_EXACT = {"open": 846}
+UTILITY_EXACT = {"open": 849}     # 846 before the divided-line port (+3)
 
 
 def _causes(sub: str, paths, ident=None) -> tuple:

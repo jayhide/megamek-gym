@@ -49,23 +49,21 @@ FIXTURE = Path(__file__).parent / "data" / "princess_herding_states.json.gz"
 # MoveToContact paths of no MP (CLIMB_MODE_ON only): Java's one step, not empty
 MTC_CLIMB = 4
 # test_choice_with_the_anchor (new Java, 2026-12-16): per-path ranks of the
-# stored first 20 equal Java's (bit for bit) with the anchor in 407 of the 410
-# compared decisions, without it in 169 (none in which only no-anchor
-# matches); her pick first in all 407. The units as the rank-term replay
-# rebuilds them and her replayed posture (DEFEND in 191). The three off:
-# CHOICE_OFF. (Old Java's fixture, megamek 2af35b0971, the pre-merge rules:
+# stored first 20 equal Java's (bit for bit) with the anchor in all 410
+# compared decisions, without it in 171 (none in which only no-anchor
+# matches); her pick first in all 410. The units as the rank-term replay
+# rebuilds them and her replayed posture (DEFEND in 191). (Old Java's fixture, megamek 2af35b0971, the pre-merge rules:
 # 756 / 42 off.)
-CHOICE = {"exact": 407, "ranks: anchor False, none False": 3,
-          "ranks: anchor True, none False": 238, "ranks: anchor True, none True": 169,
-          "rank-exact UrbanMech": 90, "rank-exact Locust": 81, "rank-exact Hunchback": 51,
-          "rank-exact Jenner": 47, "rank-exact Trebuchet": 41, "rank-exact Preta": 97,
+CHOICE = {"exact": 410, "ranks: anchor True, none False": 239, "ranks: anchor True, none True": 171,
+          "rank-exact UrbanMech": 90, "rank-exact Locust": 83, "rank-exact Hunchback": 51,
+          "rank-exact Jenner": 47, "rank-exact Trebuchet": 41, "rank-exact Preta": 98,
           "not in the sim's list": 1, "DEFEND": 191}
-# Not rank-exact: her fire estimate on a divided line of sight (TODO.md T-079:
-# Locust seeds 5 / 6 round 2, test_princess_rank_terms ``_DIVIDED_MINE``; the
-# Preta's rank is off by the same 3.15). Not in the sim's list: Locust seed 3
-# round 7, Java's list found again after the RL unit's move (T-602).
-CHOICE_OFF = {("Woodland", "Locust", 5, 2, 0): "T-079", ("Woodland", "Locust", 6, 2, 0): "T-079",
-              ("Woodland", "Preta", 104, 4, 0): "T-079"}
+# Not in the sim's list: Locust seed 3 round 7, Java's list found again after
+# the RL unit's move (T-602). Her fire estimate on a divided line of sight
+# takes Java's side since 2026-12-17 (``princess.standing_table``): Woodland
+# Locust seeds 5 / 6 round 2 and Preta seed 104 round 4, off until then
+# (``ranks: anchor False, none False``: 3), are rank-exact.
+CHOICE_OFF: dict = {}
 SKIPS = {None: 1842, "fell": 22}
 _SHORT = {"Map Set 6/16x17 Woodland": "Woodland", "Map Set 3/16x17 Desert Mountain 2": "Desert"}
 
