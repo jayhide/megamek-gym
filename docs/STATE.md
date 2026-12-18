@@ -6,12 +6,12 @@ Last updated: 2026-12-18.
 
 ## Box
 
-- Running D-010 / D-011 (unit state planes) since 2026-12-18 10:06 UTC on `d59c89d1` (compiled pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image, smoke passed): `99zh-unit-state.yaml`, `runs/queue__20261218_100634`, 32 runs at 1M + 64 evals, about 8 h (Jenner Woodland runs ~4.7 h each, as its 2026-11 runs); configs without a no-contact charge, comparable to its own control only. [entry](experiments/2026-12-17-unit-state-block.md) The D-030 3M confirmation closed 2026-12-18 inconclusive by its rule: `nc` and `grace` both end the UrbanMech stand (s 19 → 2.6 / 2.5) at no measurable cost, the Hunchback control no longer hides at 3M; recipe choice is with the user, D-034 (Preta Desert, a second hiding cell) is the tie-break.
+- Running D-035 (UrbanMech Desert penalty tie-break) since 2026-12-18 19:52 UTC on `ee1fadeb` (pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image): `99zi-hiding-tiebreak.yaml`, `runs/queue__20261218_195233`, 8 runs at 3M + 16 evals, due ~23:35 UTC. [entry](experiments/2026-12-18-urbie-hiding-tiebreak.md) D-010 / D-011 closed 2026-12-18: unit-state planes inconclusive by rule (+1.7 pooled, all from UrbanMech Woodland +7.8 through fewer draws, no time cost), destination planes rejected; neither adopted, D-038 (UrbanMech `us` at 3M) rides with the retrain.
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- Next box files, in order: D-035 (`configs/queue_hiding_tiebreak_1218.yaml` → `99zi-hiding-tiebreak.yaml`, 8 runs at 3M, ~3.6 h), then the batch retrain D-036 ([entry](experiments/2026-12-18-batch-retrain.md)): regenerate with `tools/analysis/batch_retrain_configs.py --penalty <D-035's pick> --planes <D-010's pick> --split board`, inbox `99zj-…-a` / `99zk-…-b`; 78 runs at 3M, 755 lane-h, about 4 days (the Jenner is 224 lane-h: known reply costs it 2.2x, T-1070 being profiled).
+- Next box file: the batch retrain D-036 ([entry](experiments/2026-12-18-batch-retrain.md)), right after D-035 (user 2026-12-18): regenerate with `tools/analysis/batch_retrain_configs.py --penalty <D-035's pick> --planes none --split board`, inbox `99zj-…-a` / `99zk-…-b`; 78 runs at 3M, about 4 days; add D-038's two UrbanMech Woodland `us` runs to part a. The Jenner fire-plan speedup (T-1070, output identical) is merged and on the box.
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
@@ -33,7 +33,7 @@ Last updated: 2026-12-18.
 
 ## Retrain recipe, decided 2026-12-16
 
-- `ent_coef_end: 0.005`; known reply zero fill (user 2026-12-18: in, kept as a config flag); one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683); `auto_wake_pilot` off. Hiding penalty: whatever D-035's rule picks (user 2026-12-18). Unit-state / destination planes: by D-010's rule (director's call). **The retrain dispatches right after D-035** (user 2026-12-18); its queue file is being prepared.
+- `ent_coef_end: 0.005`; known reply zero fill (user 2026-12-18: in, kept as a config flag); one-sided LOS / cover (T-023); depth-1 water leg cover input (T-683); `auto_wake_pilot` off. Hiding penalty: whatever D-035's rule picks (user 2026-12-18). Unit-state / destination planes: off (D-010's rule). **The retrain dispatches right after D-035** (user 2026-12-18); its queue file is being prepared.
 
 ## Waiting on the user
 
