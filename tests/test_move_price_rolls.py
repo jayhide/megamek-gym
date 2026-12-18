@@ -92,31 +92,28 @@ def _play(g, unit_start, moves, i):
     c = g.clone(seed=0)
     rolls = []
     cls = type(c)
-    roll, wall, stand = cls._roll_psr, cls._pass_building_wall, cls._stand_up
 
-    def roll_spy(self, unit, modifier=0):
-        r = roll(self, unit, modifier)
+    def roll_spy(unit, modifier=0):
+        r = cls._roll_psr(c, unit, modifier)
         rolls.append(("psr", r[1], r[0]))
         return r
 
-    def wall_spy(self, unit, dest, backwards, distance=1):
-        r = wall(self, unit, dest, backwards, distance)
+    def wall_spy(unit, dest, backwards, distance=1):
+        r = cls._pass_building_wall(c, unit, dest, backwards, distance)
         rolls.append(("wall", r["target"], r["passed"]))
         return r
 
-    def stand_six(self, *a, **kw):
-        self.rng = SixDice()
+    def stand_six(*a, **kw):
+        c.rng = SixDice()
         try:
-            return stand(self, *a, **kw)
+            return cls._stand_up(c, *a, **kw)
         finally:
-            self.rng = OneDice()
+            c.rng = OneDice()
 
-    cls._roll_psr, cls._pass_building_wall, cls._stand_up = roll_spy, wall_spy, stand_six
-    try:
-        c.rng = OneDice()
-        info = c._execute_move(c.rl_unit, moves, i, enemy_xy=(c.opp_unit.x, c.opp_unit.y))
-    finally:
-        cls._roll_psr, cls._pass_building_wall, cls._stand_up = roll, wall, stand
+    # on the clone only (the class keeps its own methods)
+    c._roll_psr, c._pass_building_wall, c._stand_up = roll_spy, wall_spy, stand_six
+    c.rng = OneDice()
+    info = c._execute_move(c.rl_unit, moves, i, enemy_xy=(c.opp_unit.x, c.opp_unit.y))
     return c, rolls, info or {}
 
 

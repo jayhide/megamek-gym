@@ -447,7 +447,7 @@ def _played(game, unit, move, enemy):
             repr(info))
 
 
-def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
+def test_scripted_opponent_plays_its_moves_as_the_rl_unit(monkeypatch):
     """A prone scripted opponent standing up and stepping over the roofs (the
     moves of the dual Trebuchet Downtown games that found the 2026-12-17 stand-up bug): played as
     the RL unit plays them, on several dice streams. The comparison sees the
@@ -464,8 +464,8 @@ def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
     def spy(self, *a, **kw):
         checks.append(a[:2])
         return check(self, *a, **kw)
+    monkeypatch.setattr(type(game), "_check_for_collapse", spy)
     try:
-        type(game)._check_for_collapse = spy
         game.opponent_move_source = "legal"
         board, rl = game.board, game.rl_unit
         n = roof_checks = 0
@@ -498,7 +498,6 @@ def test_scripted_opponent_plays_its_moves_as_the_rl_unit():
                         assert not checks
                         roof_checks += len(opp_checks)
     finally:
-        type(game)._check_for_collapse = check
         env.close()
     assert n > 100, n
     assert roof_checks > n, "the elevations' roof steps were not played"
