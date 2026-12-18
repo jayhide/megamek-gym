@@ -20,14 +20,13 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Scoreboard
 
-- **D-036** Batch scoreboard retrain on the upstream sim (user 2026-12-18: right after D-035): 78 runs at 3M, every standing cell x 2 seeds (Downtown and the asymmetric pairings included), the decided recipe. *Next:* `batch_retrain_configs.py --penalty <D-035> --planes <D-010> --split <none|board|ew|seed>`, deploy, inbox `99zj-`; 755 lane-h, ~96 h on 8 lanes (prepared: `configs/queue_batch_retrain_1218.yaml`, [entry](2026-12-18-batch-retrain.md))
+- **D-036** Batch scoreboard retrain on the upstream sim: 78 runs at 3M, every standing cell x 2 seeds, the decided recipe with D-035's `grace` charge, no D-010 planes; D-038's two runs ride in part a. *Next:* deploy, inbox `99zj-batch-retrain-a.yaml` then `99zk-batch-retrain-b.yaml`; ~722 lane-h, ~91 h on 8 lanes (est., Jenner speed-up estimated) (prepared: `configs/queue_batch_retrain_1218_{a,b}.yaml`, [entry](2026-12-18-batch-retrain.md))
 
 
 ## Candidate
 
 ### Standoffs and draws
 
-- **D-035** nc / grace tie-break on the one hiding cell: with known reply the Preta does not hide (s 4.0), so only the UrbanMech Desert informs it; 3M grace − nc +1.13, SE 2.9. *Next:* UrbanMech Desert `ctl` ×2, `nc` ×3, `grace` ×3 at 3M; 28 lane-h, 3.6 h on the box. (prepared: `configs/queue_hiding_tiebreak_1218.yaml`, [2026-12-18](2026-12-18-urbie-hiding-tiebreak.md)) [check](2026-12-18-preta-desert-hiding-check.md)
 - **D-007** Trebuchet disengagement value with a reach-based mask: Current-hex mask cut out-of-sight rounds only 28 %; ~3-point value unresolved. *Next:* Extend disengage_value.py to mask vs enemy reach LOS, seeds 1-1000; < 1 h. [2026-12-08](2026-12-08-disengage-value.md) [B-406](BACKLOG-archive.md#b-406)
 
 ### Scoreboard
@@ -45,7 +44,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 
 ### Observation
 
-- **D-038** Unit-state planes on the UrbanMech at 3M: D-010's `us` gained +7.8 W − L on UrbanMech Woodland at 1M (both seeds, fewer draws), flat elsewhere. *Next:* `us` x two seeds at 3M on D-036's commit / recipe, its two UrbanMech Woodland runs as `ctl`; ~7 lane-h. [entry](2026-12-17-unit-state-block.md)
+- **D-038** Unit-state planes on the UrbanMech at 3M: D-010's `us` gained +7.8 W − L on UrbanMech Woodland at 1M (both seeds, fewer draws), flat elsewhere. *Next:* queued in D-036's part a (`--d038`: `cnn-mir-urbie-woodland-br1218us` 9401 / 9402, its two UrbanMech Woodland runs as `ctl`); read when part a ends; ~7 lane-h. [entry](2026-12-17-unit-state-block.md)
 - **D-033** True odds for a prone start's moves: Java's price (the agent's input) leaves out the get-up, water-entry and run-with-damage rolls a stood-up mek makes (BF2: 3.6 % of prone 1.0 moves fall on the last two). *Next:* a sim-only priced-odds switch, one arm on a damaged-hip-heavy cell x two seeds at 1M. [entry](2026-12-17-t950-standup-roof.md)
 
 ### Reward

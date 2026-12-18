@@ -1,0 +1,173 @@
+# Batch scoreboard retrain (D-036, docs/experiments/2026-12-18-batch-retrain.md). Inbox name 99zk-batch-retrain-b.yaml. Part b of split 'board'.
+# Written by tools/analysis/batch_retrain_configs.py --penalty grace --planes none --split board --d038: do not edit by hand.
+# 24 runs of 3,000,000 steps, longest first, each with 2 x 1000 greedy evals chained (eval seeds 1, 2): 72 commands.
+# Estimate (8 lanes, measured rates; the Jenner's with the estimated T-1070 speed-up): 329 lane-h, 42 h wall (+15 %: 48 h).
+runs:
+- name: br-jenner-grassew-s1
+  config: configs/batch_retrain_1218/jenner_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grassew | seed 9401
+- name: br-jenner-grassew-s2
+  config: configs/batch_retrain_1218/jenner_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grassew | seed 9402
+- name: br-jenner-grass-s1
+  config: configs/batch_retrain_1218/jenner_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grass | seed 9401
+- name: br-jenner-grass-s2
+  config: configs/batch_retrain_1218/jenner_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Jenner grass | seed 9402
+- name: br-locust-grassew-s1
+  config: configs/batch_retrain_1218/locust_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grassew | seed 9401
+- name: br-locust-grassew-s2
+  config: configs/batch_retrain_1218/locust_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grassew | seed 9402
+- name: br-locust-grass-s1
+  config: configs/batch_retrain_1218/locust_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grass | seed 9401
+- name: br-locust-grass-s2
+  config: configs/batch_retrain_1218/locust_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Locust grass | seed 9402
+- name: br-preta-grassew-s1
+  config: configs/batch_retrain_1218/preta_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grassew | seed 9401
+- name: br-preta-grassew-s2
+  config: configs/batch_retrain_1218/preta_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grassew | seed 9402
+- name: br-preta-grass-s1
+  config: configs/batch_retrain_1218/preta_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grass | seed 9401
+- name: br-preta-grass-s2
+  config: configs/batch_retrain_1218/preta_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Preta grass | seed 9402
+- name: br-treb-grassew-s1
+  config: configs/batch_retrain_1218/treb_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grassew | seed 9401
+- name: br-treb-grassew-s2
+  config: configs/batch_retrain_1218/treb_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grassew | seed 9402
+- name: br-treb-grass-s1
+  config: configs/batch_retrain_1218/treb_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grass | seed 9401
+- name: br-treb-grass-s2
+  config: configs/batch_retrain_1218/treb_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Trebuchet grass | seed 9402
+- name: br-urbie-grassew-s1
+  config: configs/batch_retrain_1218/urbie_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grassew | seed 9401
+- name: br-urbie-grassew-s2
+  config: configs/batch_retrain_1218/urbie_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grassew | seed 9402
+- name: br-urbie-grass-s1
+  config: configs/batch_retrain_1218/urbie_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grass | seed 9401
+- name: br-urbie-grass-s2
+  config: configs/batch_retrain_1218/urbie_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | UrbanMech grass | seed 9402
+- name: br-hbk-grassew-s1
+  config: configs/batch_retrain_1218/hbk_grassew_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grassew | seed 9401
+- name: br-hbk-grassew-s2
+  config: configs/batch_retrain_1218/hbk_grassew_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grassew | seed 9402
+- name: br-hbk-grass-s1
+  config: configs/batch_retrain_1218/hbk_grass_s9401.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grass | seed 9401
+- name: br-hbk-grass-s2
+  config: configs/batch_retrain_1218/hbk_grass_s9402.yaml
+  evals:
+    seeds:
+    - 1
+    - 2
+    label: batch retrain 2026-12 | Hunchback grass | seed 9402

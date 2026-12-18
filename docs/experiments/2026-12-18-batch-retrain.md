@@ -4,8 +4,9 @@
 > **Q:** What does the decided recipe score in every standing scoreboard cell on the sim and Princess of the upstream-MegaMek cut-over?
 > **A:** Running.
 
-Date: 2026-12-18 · Status: prepared, not dispatched (box file after D-035's `99zi-hiding-tiebreak.yaml`)
-Git: megamek-gym branch `retrain-prep` off master `530e13d7`; megamek unchanged (no Java). Smoke on the workstation
+Date: 2026-12-18 · Status: final files written (`--penalty grace --planes none --split board --d038`), not dispatched
+Git: megamek-gym branch `retrain-prep` off master `530e13d7`; final switches on branch `d035-closeout` off master
+`86861cb4`; megamek unchanged (no Java). Smoke on the workstation
 at that head, compiled pathfinder `0d549d9e3973a716` (the box's).
 
 ## Question
@@ -46,8 +47,10 @@ firing-rule LOS of the observation), `known_reply_flag`, `princess_reply_channel
   (`nc` = `no_contact_cost` 0.1; `grace` = that plus `no_contact_grace` 2 and `contact_counter_channel`).
 - `--planes none | us | dm | both`: D-010's rule ([unit-state block](2026-12-17-unit-state-block.md)).
 
-The committed files are the default guess, `--penalty grace --planes none`: D-035's predictions give `grace` 65 %,
-D-010's give "neither" 35 %, the largest single branch. Regenerate for any other combination:
+**Final switches (2026-12-18): `--penalty grace --planes none --split board --d038`.** D-035's committed rule
+picked `grace` at step 3 (pooled grace − nc +3.35 W − L, 2.50 SE; [tie-break](2026-12-18-urbie-hiding-tiebreak.md)),
+which by the user's decision of 2026-12-18 is the retrain's charge; D-010's rule adopted neither block. Every config
+therefore carries `no_contact_cost` 0.1, `no_contact_grace` 2 and `contact_counter_channel` true. To regenerate:
 
 ```bash
 poetry run python tools/analysis/batch_retrain_configs.py --penalty <none|nc|grace> --planes <none|us|dm|both> \
@@ -55,7 +58,7 @@ poetry run python tools/analysis/batch_retrain_configs.py --penalty <none|nc|gra
 poetry run pytest tests/test_batch_retrain_configs.py -q -n0
 ```
 
-The queue header records the three choices; `--check` reads them back and fails unless the files are what they
+The queue header records the choices (`--d038` included); `--check` reads them back and fails unless the files are what they
 write. The test pins the recipe keys on every config, that each config differs from its base only by the recipe,
 the switches, the seed and the run name, and that each switch value writes its keys and nothing else.
 
@@ -83,6 +86,18 @@ reads the column.
 - **The asymmetric pairings are in** because BASELINES.md carries them as standing rows (46 lane-h). They are the
   cheapest block to drop; dropping them is an edit to `ASYM` in the generator, not a switch.
 
+## D-038 in part a
+
+`--d038` adds two runs to part a, D-038 of [unit-state block](2026-12-17-unit-state-block.md): the retrain's
+UrbanMech Woodland configs of seeds 9401 / 9402 with `unit_state_channels: true` and nothing else changed (same
+recipe and `grace` charge, 3M, 2 x 1,000 evals), in `configs/batch_retrain_1218/d038/`, run name
+`cnn-mir-urbie-woodland-br1218us`, so `survey_table.py --suffix br1218` does not read them as the scoreboard cell.
+They are queued right after the retrain's own two UrbanMech Woodland runs (`br-urbie-woodland-s1` / `-s2`), which are
+their control, seed for seed: same commit, recipe and seeds, the planes the only difference. The question is
+whether D-010's +7.8 W − L at 1M on that cell (fewer draws) holds at 3M; D-038's own line and the unit-state entry
+carry its reading. `tests/test_batch_retrain_configs.py` pins the pair (the config delta is exactly
+`unit_state_channels` and `exp_name`, the queue position, the run name outside the column).
+
 ## Box time
 
 Estimated by `batch_retrain_configs.py --estimate`: box wall hours per 1M steps with 8 lanes busy. Measured on
@@ -103,8 +118,15 @@ asymmetric pairings take the Preta's). Downtown's `sb1125` rates are first scale
 Woodland ratio. A 1,000-game eval is 0.055 h per (h / 1M). The water-cover plane (and grace's counter) are inside
 the measured rates' noise; `--planes` adds 5–8 %.
 
-**One file: 755 lane-h, ~96 h wall (4.0 days), ~110 h (4.6 days) if every run is 15 % slower.** That is at the
-4-day line, so the generator also writes two-file splits (part a first; each line on 8 lanes):
+**The Jenner's speed-up is an estimate.** The fire-plan sharing merged at `ee1fadeb` (T-1070,
+[Jenner known-reply cost](2026-12-18-jenner-known-reply-cost.md)) cut the Jenner's known-on env step by 21 % on the
+workstation; with the trainer's share unchanged that entry puts the Jenner's box rate at ~4.0 h per 1M instead of the
+measured 4.89. The generator applies that ratio (`SPEEDUP`, 0.82) to every Jenner cell: the Jenner's 224 lane-h
+become ~183. Not measured on the box; the first Jenner runs of part a will show it.
+
+**Without the Jenner speed-up (the prepared estimate): one file 755 lane-h, ~96 h wall (4.0 days), ~110 h (4.6 days)
+if every run is 15 % slower.** That is at the 4-day line, so the generator also writes two-file splits (part a first;
+each line on 8 lanes; the table is that estimate):
 
 | `--split` | Part a | Part b | What the review has after part a |
 |---|---|---|---|
@@ -117,7 +139,11 @@ the measured rates' noise; `--planes` adds 5–8 %.
 last the two 32x17 layouts, the slowest per run and the steadiest (every Grasslands cell held within ±2.6 between
 the last two retrains). `ew` is the way to cut cost: E/W is a deployment-axis variant of Grasslands and not in the
 five-board mean; part b can be skipped for 181 lane-h. `seed` gives a full but single-seed reading early.
-Back to back, a split costs about one tail (~2 h) more than one file. The longest single runs are the Jenner's on
+Back to back, a split costs about one tail (~2 h) more than one file.
+
+**The final files, with the Jenner speed-up estimated and D-038's two runs (`--estimate --split board --d038`):**
+part a 56 runs, 393 lane-h, **49 h** wall (57 h at +15 %); part b 24 runs, 329 lane-h, **42 h** (48 h). Together
+~722 lane-h, ~91 h (3.8 days), ~105 h at +15 %. D-038's two runs add ~7 lane-h and ~0.3 h of part a's wall time. The longest single runs are the Jenner's on
 Grasslands (23–26 h): each file starts with them.
 
 **The Jenner is 30 % of the batch** (224 lane-h): known reply costs it 2.2x a reach run on the new sim (Jenner Woodland
@@ -171,19 +197,24 @@ The D-010 `us1217` runs are 1M: not comparable on level.
 
 ## Dispatch (for the director)
 
-1. When D-035 closes: `batch_retrain_configs.py --penalty <D-035's pick> --planes <D-010's pick> --split <choice>`,
-   the test, commit on this branch, review, merge.
+1. Done on branch `d035-closeout`: `batch_retrain_configs.py --penalty grace --planes none --split board --d038` and
+   the test. Review and merge.
 2. Deploy master to the box as D-035 was (rebuild the queue image, both game-hash references IDENTICAL, smoke) and
    record the head.
-3. Copy the (first) queue file under a dotted name into the inbox and rename it to `99zj-batch-retrain.yaml`
-   (split: `99zj-batch-retrain-a.yaml`, then `99zk-batch-retrain-b.yaml`; the next free prefix if taken).
+3. Copy `configs/queue_batch_retrain_1218_a.yaml` under a dotted name into the inbox and rename it to
+   `99zj-batch-retrain-a.yaml`, then `configs/queue_batch_retrain_1218_b.yaml` as `99zk-batch-retrain-b.yaml` (the
+   next free prefix if taken).
 4. Confirm pickup; the first `run.json`: deploy head, compiled, seed 9401, `...-br1218`.
 
 ## Records (preparation)
 
-- `tools/analysis/batch_retrain_configs.py` (`--penalty`, `--planes`, `--split`, `--check`, `--estimate`), 78 configs
-  in `configs/batch_retrain_1218/`, `configs/queue_batch_retrain_1218.yaml` (grace, no planes, one file).
-- `tests/test_batch_retrain_configs.py` (19 tests).
+- `tools/analysis/batch_retrain_configs.py` (`--penalty`, `--planes`, `--split`, `--d038`, `--check`, `--estimate`),
+  78 configs in `configs/batch_retrain_1218/` and D-038's 2 in `configs/batch_retrain_1218/d038/`;
+  `configs/queue_batch_retrain_1218_a.yaml` (inbox `99zj-batch-retrain-a.yaml`, 56 runs, 168 commands) and
+  `configs/queue_batch_retrain_1218_b.yaml` (inbox `99zk-batch-retrain-b.yaml`, 24 runs, 72 commands); the one-file
+  queue of the preparation is removed.
+- `tests/test_batch_retrain_configs.py` (24 tests: + D-038's pair and the option per split).
+- `train_queue.py configs/queue_batch_retrain_1218_a.yaml --parallel 8 --dry-run`: 168 commands.
 - Workstation smoke (`train_queue.py --detach`, 2 lanes, `runs/queue__20261218_103623`): UrbanMech Downtown 9401 and
   Jenner Woodland 9402 configs with 4 envs x 4 updates, both completed 4 / 4, compiled `0d549d9e3973a716`; `eval.py`
   of 4 greedy episodes on the UrbanMech checkpoint ran.
