@@ -2,12 +2,14 @@
  "recorded": {
   "date": "2026-12-17",
   "tree": {
-   "commit": "682931bbf2",
-   "branch": "parity-nowake",
-   "sim_dirty": false,
-   "pathfind": "compiled"
+   "commit": "b0eabbbf52",
+   "branch": "master",
+   "sim_dirty": true,
+   "pathfind": "compiled",
+   "elapsed_s": 502,
+   "workers": 6
   },
-  "reference_sha256": "a92ccfefd27f96d4"
+  "reference_sha256": "84c1cd0eede1e0cd"
  },
  "rule": {
   "flag": "|z| >= 2.58 and |gap| >= 3 points",
@@ -26,98 +28,98 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 45.12,
+     "sim": 45.0,
      "java": 41.25,
-     "gap": 3.88,
-     "z": 1.28,
+     "gap": 3.75,
+     "z": 1.24,
      "flagged": false
     },
     "DRAW": {
-     "sim": 8.12,
+     "sim": 8.25,
      "java": 9.0,
-     "gap": -0.88,
-     "z": -0.5,
+     "gap": -0.75,
+     "z": -0.43,
      "flagged": false
     },
     "CAP": {
-     "sim": 6.88,
+     "sim": 7.0,
      "java": 7.75,
-     "gap": -0.88,
-     "z": -0.54,
+     "gap": -0.75,
+     "z": -0.46,
      "flagged": false
     }
    },
    "n_sim": 800,
    "n_java": 400,
    "pairs": 2,
-   "panel_flags": 1
+   "panel_flags": 0
   },
   "dual__hunchback_v_hunchback__citydowntown": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 33.38,
+     "sim": 32.38,
      "java": 32.75,
-     "gap": 0.62,
-     "z": 0.22,
+     "gap": -0.38,
+     "z": -0.13,
      "flagged": false
     },
     "LOSS": {
-     "sim": 37.0,
+     "sim": 36.0,
      "java": 34.25,
-     "gap": 2.75,
-     "z": 0.94,
+     "gap": 1.75,
+     "z": 0.6,
      "flagged": false
     },
     "DRAW": {
-     "sim": 29.62,
+     "sim": 31.62,
      "java": 33.0,
-     "gap": -3.38,
-     "z": -1.19,
+     "gap": -1.38,
+     "z": -0.48,
      "flagged": false
     },
     "CAP": {
-     "sim": 28.25,
+     "sim": 30.25,
      "java": 31.25,
-     "gap": -3.0,
-     "z": -1.07,
+     "gap": -1.0,
+     "z": -0.35,
      "flagged": false
     }
    },
    "n_sim": 800,
    "n_java": 400,
    "pairs": 2,
-   "panel_flags": 1
+   "panel_flags": 0
   },
   "dual__jenner_v_jenner__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 47.0,
+     "sim": 47.38,
      "java": 48.75,
-     "gap": -1.75,
-     "z": -0.57,
+     "gap": -1.38,
+     "z": -0.45,
      "flagged": false
     },
     "LOSS": {
-     "sim": 47.5,
+     "sim": 47.38,
      "java": 46.0,
-     "gap": 1.5,
-     "z": 0.49,
+     "gap": 1.38,
+     "z": 0.45,
      "flagged": false
     },
     "DRAW": {
-     "sim": 5.5,
+     "sim": 5.25,
      "java": 5.25,
-     "gap": 0.25,
-     "z": 0.18,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "CAP": {
-     "sim": 3.88,
+     "sim": 3.75,
      "java": 3.25,
-     "gap": 0.62,
-     "z": 0.54,
+     "gap": 0.5,
+     "z": 0.44,
      "flagged": false
     }
    },
@@ -130,68 +132,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 41.88,
+     "sim": 39.62,
      "java": 42.5,
-     "gap": -0.62,
-     "z": -0.21,
+     "gap": -2.88,
+     "z": -0.95,
      "flagged": false
     },
     "LOSS": {
-     "sim": 49.25,
+     "sim": 50.88,
      "java": 47.5,
-     "gap": 1.75,
-     "z": 0.57,
+     "gap": 3.38,
+     "z": 1.1,
      "flagged": false
     },
     "DRAW": {
-     "sim": 8.88,
+     "sim": 9.5,
      "java": 10.0,
-     "gap": -1.12,
-     "z": -0.62,
+     "gap": -0.5,
+     "z": -0.27,
      "flagged": false
     },
     "CAP": {
-     "sim": 8.0,
+     "sim": 8.62,
      "java": 9.5,
-     "gap": -1.5,
-     "z": -0.85,
-     "flagged": false
-    }
-   },
-   "n_sim": 800,
-   "n_java": 400,
-   "pairs": 2,
-   "panel_flags": 1
-  },
-  "dual__locust_v_locust__battleforce2": {
-   "status": "A",
-   "quantities": {
-    "WIN": {
-     "sim": 45.5,
-     "java": 40.25,
-     "gap": 5.25,
-     "z": 1.74,
-     "flagged": false
-    },
-    "LOSS": {
-     "sim": 41.5,
-     "java": 48.25,
-     "gap": -6.75,
-     "z": -2.22,
-     "flagged": false
-    },
-    "DRAW": {
-     "sim": 13.0,
-     "java": 11.5,
-     "gap": 1.5,
-     "z": 0.75,
-     "flagged": false
-    },
-    "CAP": {
-     "sim": 12.25,
-     "java": 10.75,
-     "gap": 1.5,
-     "z": 0.77,
+     "gap": -0.88,
+     "z": -0.49,
      "flagged": false
     }
    },
@@ -200,42 +165,81 @@
    "pairs": 2,
    "panel_flags": 0
   },
+  "dual__locust_v_locust__battleforce2": {
+   "status": "B",
+   "quantities": {
+    "WIN": {
+     "sim": 44.75,
+     "java": 39.25,
+     "gap": 5.5,
+     "z": 2.59,
+     "flagged": true
+    },
+    "LOSS": {
+     "sim": 43.56,
+     "java": 49.0,
+     "gap": -5.44,
+     "z": -2.52,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 11.69,
+     "java": 11.75,
+     "gap": -0.06,
+     "z": -0.04,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 11.0,
+     "java": 11.0,
+     "gap": 0.0,
+     "z": 0.0,
+     "flagged": false
+    }
+   },
+   "n_sim": 1600,
+   "n_java": 800,
+   "pairs": 2,
+   "panel_flags": 0,
+   "cause": "RL-path vs scripted-opponent term of the sim's dual arm (sim RL path loses ~7 points less than the scripted opponent from either start; Java's two clients symmetric by construction)",
+   "ref": "docs/TODO.md T-1001"
+  },
   "dual__locust_v_locust__citydowntown": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 39.08,
+     "sim": 40.58,
      "java": 41.0,
-     "gap": -1.92,
-     "z": -0.68,
+     "gap": -0.42,
+     "z": -0.15,
      "flagged": false
     },
     "LOSS": {
-     "sim": 42.83,
+     "sim": 41.92,
      "java": 42.5,
-     "gap": 0.33,
-     "z": 0.12,
+     "gap": -0.58,
+     "z": -0.2,
      "flagged": false
     },
     "DRAW": {
-     "sim": 18.08,
+     "sim": 17.5,
      "java": 16.5,
-     "gap": 1.58,
-     "z": 0.73,
+     "gap": 1.0,
+     "z": 0.46,
      "flagged": false
     },
     "CAP": {
-     "sim": 17.25,
+     "sim": 16.92,
      "java": 16.25,
-     "gap": 1.0,
-     "z": 0.47,
+     "gap": 0.67,
+     "z": 0.31,
      "flagged": false
     }
    },
    "n_sim": 1200,
    "n_java": 400,
    "pairs": 4,
-   "panel_flags": 2
+   "panel_flags": 0
   },
   "dual__preta_v_preta__battleforce2": {
    "status": "A",
@@ -272,7 +276,7 @@
    "n_sim": 800,
    "n_java": 400,
    "pairs": 2,
-   "panel_flags": 1
+   "panel_flags": 0
   },
   "dual__preta_v_preta__citydowntown": {
    "status": "A",
@@ -285,61 +289,61 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 42.38,
+     "sim": 42.88,
      "java": 42.75,
-     "gap": -0.38,
-     "z": -0.12,
+     "gap": 0.12,
+     "z": 0.04,
      "flagged": false
     },
     "DRAW": {
-     "sim": 25.62,
+     "sim": 25.12,
      "java": 23.25,
-     "gap": 2.38,
-     "z": 0.91,
+     "gap": 1.88,
+     "z": 0.72,
      "flagged": false
     },
     "CAP": {
-     "sim": 24.5,
+     "sim": 24.38,
      "java": 23.0,
-     "gap": 1.5,
-     "z": 0.58,
+     "gap": 1.38,
+     "z": 0.53,
      "flagged": false
     }
    },
    "n_sim": 800,
    "n_java": 400,
    "pairs": 2,
-   "panel_flags": 2
+   "panel_flags": 0
   },
   "dual__trebuchet_v_trebuchet__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 46.12,
+     "sim": 45.5,
      "java": 42.0,
-     "gap": 4.12,
-     "z": 1.36,
+     "gap": 3.5,
+     "z": 1.16,
      "flagged": false
     },
     "LOSS": {
-     "sim": 49.12,
+     "sim": 49.62,
      "java": 51.5,
-     "gap": -2.38,
-     "z": -0.78,
+     "gap": -1.88,
+     "z": -0.61,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.75,
+     "sim": 4.88,
      "java": 6.5,
-     "gap": -1.75,
-     "z": -1.2,
+     "gap": -1.62,
+     "z": -1.11,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.88,
+     "sim": 2.0,
      "java": 3.25,
-     "gap": -1.38,
-     "z": -1.32,
+     "gap": -1.25,
+     "z": -1.19,
      "flagged": false
     }
    },
@@ -352,54 +356,54 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 32.12,
-     "java": 38.0,
-     "gap": -5.88,
-     "z": -2.0,
+     "sim": 35.25,
+     "java": 35.25,
+     "gap": 0.0,
+     "z": 0.0,
      "flagged": false
     },
     "LOSS": {
-     "sim": 43.25,
-     "java": 36.25,
-     "gap": 7.0,
-     "z": 2.36,
+     "sim": 40.38,
+     "java": 41.0,
+     "gap": -0.62,
+     "z": -0.29,
      "flagged": false
     },
     "DRAW": {
-     "sim": 24.62,
-     "java": 25.75,
-     "gap": -1.12,
-     "z": -0.42,
+     "sim": 24.38,
+     "java": 23.75,
+     "gap": 0.62,
+     "z": 0.34,
      "flagged": false
     },
     "CAP": {
-     "sim": 21.62,
-     "java": 23.25,
-     "gap": -1.62,
-     "z": -0.63,
+     "sim": 21.69,
+     "java": 21.75,
+     "gap": -0.06,
+     "z": -0.04,
      "flagged": false
     }
    },
-   "n_sim": 800,
-   "n_java": 400,
+   "n_sim": 1600,
+   "n_java": 800,
    "pairs": 2,
-   "panel_flags": 1
+   "panel_flags": 0
   },
   "dual__urbanmech_v_urbanmech__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 33.0,
+     "sim": 32.5,
      "java": 34.5,
-     "gap": -1.5,
-     "z": -0.52,
+     "gap": -2.0,
+     "z": -0.69,
      "flagged": false
     },
     "LOSS": {
-     "sim": 36.5,
+     "sim": 37.0,
      "java": 32.25,
-     "gap": 4.25,
-     "z": 1.47,
+     "gap": 4.75,
+     "z": 1.64,
      "flagged": false
     },
     "DRAW": {
@@ -426,31 +430,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 30.38,
+     "sim": 31.12,
      "java": 31.0,
-     "gap": -0.62,
-     "z": -0.22,
+     "gap": 0.12,
+     "z": 0.04,
      "flagged": false
     },
     "LOSS": {
-     "sim": 31.25,
+     "sim": 30.0,
      "java": 31.0,
-     "gap": 0.25,
-     "z": 0.09,
+     "gap": -1.0,
+     "z": -0.35,
      "flagged": false
     },
     "DRAW": {
-     "sim": 38.38,
+     "sim": 38.88,
      "java": 38.0,
-     "gap": 0.38,
-     "z": 0.13,
+     "gap": 0.88,
+     "z": 0.29,
      "flagged": false
     },
     "CAP": {
-     "sim": 37.62,
+     "sim": 38.25,
      "java": 36.75,
-     "gap": 0.88,
-     "z": 0.3,
+     "gap": 1.5,
+     "z": 0.51,
      "flagged": false
     }
    },
@@ -463,61 +467,61 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 28.75,
-     "java": 26.75,
-     "gap": 2.0,
-     "z": 0.73,
+     "sim": 28.62,
+     "java": 28.38,
+     "gap": 0.25,
+     "z": 0.11,
      "flagged": false
     },
     "LOSS": {
-     "sim": 28.75,
-     "java": 24.25,
-     "gap": 4.5,
-     "z": 1.68,
+     "sim": 28.88,
+     "java": 24.0,
+     "gap": 4.88,
+     "z": 2.21,
      "flagged": false
     },
     "DRAW": {
      "sim": 42.5,
-     "java": 49.0,
-     "gap": -6.5,
-     "z": -2.13,
+     "java": 47.62,
+     "gap": -5.12,
+     "z": -2.06,
      "flagged": false
     },
     "CAP": {
      "sim": 42.12,
-     "java": 48.75,
-     "gap": -6.62,
-     "z": -2.17,
+     "java": 47.25,
+     "gap": -5.12,
+     "z": -2.06,
      "flagged": false
     }
    },
    "n_sim": 800,
-   "n_java": 400,
+   "n_java": 800,
    "pairs": 1,
-   "panel_flags": 0
+   "panel_flags": 1
   },
   "princess__hunchback_v_hunchback__battleforce2": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 36.12,
+     "sim": 36.38,
      "java": 34.0,
-     "gap": 2.12,
-     "z": 0.73,
+     "gap": 2.38,
+     "z": 0.82,
      "flagged": false
     },
     "LOSS": {
-     "sim": 59.12,
+     "sim": 58.75,
      "java": 61.5,
-     "gap": -2.38,
-     "z": -0.8,
+     "gap": -2.75,
+     "z": -0.92,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.75,
+     "sim": 4.88,
      "java": 4.5,
-     "gap": 0.25,
-     "z": 0.19,
+     "gap": 0.38,
+     "z": 0.29,
      "flagged": false
     },
     "CAP": {
@@ -537,31 +541,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 25.0,
+     "sim": 25.88,
      "java": 28.0,
-     "gap": -3.0,
-     "z": -1.1,
+     "gap": -2.12,
+     "z": -0.78,
      "flagged": false
     },
     "LOSS": {
-     "sim": 59.38,
+     "sim": 58.25,
      "java": 55.75,
-     "gap": 3.62,
-     "z": 1.2,
+     "gap": 2.5,
+     "z": 0.83,
      "flagged": false
     },
     "DRAW": {
-     "sim": 15.62,
+     "sim": 15.88,
      "java": 16.25,
-     "gap": -0.62,
-     "z": -0.28,
+     "gap": -0.38,
+     "z": -0.17,
      "flagged": false
     },
     "CAP": {
-     "sim": 12.88,
+     "sim": 13.0,
      "java": 14.25,
-     "gap": -1.38,
-     "z": -0.65,
+     "gap": -1.25,
+     "z": -0.59,
      "flagged": false
     }
    },
@@ -570,21 +574,58 @@
    "pairs": 2,
    "panel_flags": 1
   },
+  "princess__hunchback_v_hunchback__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 38.38,
+     "java": 42.38,
+     "gap": -4.0,
+     "z": -1.63,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 50.75,
+     "java": 49.88,
+     "gap": 0.87,
+     "z": 0.35,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 10.88,
+     "java": 7.75,
+     "gap": 3.12,
+     "z": 2.15,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 8.75,
+     "java": 5.88,
+     "gap": 2.88,
+     "z": 2.2,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 800,
+   "pairs": 1,
+   "panel_flags": 1
+  },
   "princess__hunchback_v_hunchback__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 33.12,
+     "sim": 32.88,
      "java": 26.5,
-     "gap": 6.62,
-     "z": 2.4,
+     "gap": 6.38,
+     "z": 2.31,
      "flagged": false
     },
     "LOSS": {
-     "sim": 61.25,
+     "sim": 61.5,
      "java": 68.5,
-     "gap": -7.25,
-     "z": -2.51,
+     "gap": -7.0,
+     "z": -2.42,
      "flagged": false
     },
     "DRAW": {
@@ -611,24 +652,24 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 29.25,
+     "sim": 29.12,
      "java": 26.25,
-     "gap": 3.0,
-     "z": 1.1,
+     "gap": 2.88,
+     "z": 1.06,
      "flagged": false
     },
     "LOSS": {
-     "sim": 67.25,
+     "sim": 67.0,
      "java": 70.25,
-     "gap": -3.0,
-     "z": -1.06,
+     "gap": -3.25,
+     "z": -1.15,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.5,
+     "sim": 3.88,
      "java": 3.5,
-     "gap": 0.0,
-     "z": 0.0,
+     "gap": 0.38,
+     "z": 0.32,
      "flagged": false
     },
     "CAP": {
@@ -648,10 +689,10 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 67.88,
+     "sim": 68.0,
      "java": 68.25,
-     "gap": -0.38,
-     "z": -0.13,
+     "gap": -0.25,
+     "z": -0.09,
      "flagged": false
     },
     "LOSS": {
@@ -662,17 +703,17 @@
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.25,
+     "sim": 4.12,
      "java": 4.25,
-     "gap": 0.0,
-     "z": 0.0,
+     "gap": -0.12,
+     "z": -0.1,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.0,
+     "sim": 0.88,
      "java": 1.25,
-     "gap": -0.25,
-     "z": -0.36,
+     "gap": -0.37,
+     "z": -0.56,
      "flagged": false
     }
    },
@@ -685,24 +726,24 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 18.5,
+     "sim": 17.75,
      "java": 18.75,
-     "gap": -0.25,
-     "z": -0.1,
+     "gap": -1.0,
+     "z": -0.42,
      "flagged": false
     },
     "LOSS": {
-     "sim": 76.75,
+     "sim": 77.25,
      "java": 78.0,
-     "gap": -1.25,
-     "z": -0.49,
+     "gap": -0.75,
+     "z": -0.29,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.75,
+     "sim": 5.0,
      "java": 3.25,
-     "gap": 1.5,
-     "z": 1.26,
+     "gap": 1.75,
+     "z": 1.46,
      "flagged": false
     },
     "CAP": {
@@ -718,28 +759,65 @@
    "pairs": 2,
    "panel_flags": 0
   },
+  "princess__jenner_v_jenner__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 29.75,
+     "java": 27.25,
+     "gap": 2.5,
+     "z": 0.91,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 67.75,
+     "java": 71.0,
+     "gap": -3.25,
+     "z": -1.16,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 2.5,
+     "java": 1.75,
+     "gap": 0.75,
+     "z": 0.85,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 1.25,
+     "java": 1.0,
+     "gap": 0.25,
+     "z": 0.38,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 400,
+   "pairs": 1,
+   "panel_flags": 1
+  },
   "princess__jenner_v_jenner__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 25.12,
+     "sim": 24.5,
      "java": 25.25,
-     "gap": -0.13,
-     "z": -0.05,
+     "gap": -0.75,
+     "z": -0.28,
      "flagged": false
     },
     "LOSS": {
-     "sim": 72.88,
+     "sim": 73.62,
      "java": 72.75,
-     "gap": 0.12,
-     "z": 0.05,
+     "gap": 0.88,
+     "z": 0.32,
      "flagged": false
     },
     "DRAW": {
-     "sim": 2.0,
+     "sim": 1.88,
      "java": 2.0,
-     "gap": 0.0,
-     "z": 0.0,
+     "gap": -0.12,
+     "z": -0.14,
      "flagged": false
     },
     "CAP": {
@@ -759,24 +837,24 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 76.38,
+     "sim": 76.0,
      "java": 74.75,
-     "gap": 1.62,
-     "z": 0.61,
+     "gap": 1.25,
+     "z": 0.47,
      "flagged": false
     },
     "LOSS": {
-     "sim": 20.25,
+     "sim": 20.5,
      "java": 19.75,
-     "gap": 0.5,
-     "z": 0.2,
+     "gap": 0.75,
+     "z": 0.31,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.38,
+     "sim": 3.5,
      "java": 5.5,
-     "gap": -2.12,
-     "z": -1.61,
+     "gap": -2.0,
+     "z": -1.51,
      "flagged": false
     },
     "CAP": {
@@ -796,31 +874,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 16.5,
+     "sim": 16.88,
      "java": 19.75,
-     "gap": -3.25,
-     "z": -1.36,
+     "gap": -2.88,
+     "z": -1.2,
      "flagged": false
     },
     "LOSS": {
-     "sim": 79.25,
+     "sim": 79.12,
      "java": 78.75,
-     "gap": 0.5,
-     "z": 0.2,
+     "gap": 0.38,
+     "z": 0.15,
      "flagged": false
     },
     "DRAW": {
-     "sim": 4.25,
+     "sim": 4.0,
      "java": 1.5,
-     "gap": 2.75,
-     "z": 2.83,
+     "gap": 2.5,
+     "z": 2.61,
      "flagged": false
     },
     "CAP": {
-     "sim": 4.12,
+     "sim": 3.75,
      "java": 1.5,
-     "gap": 2.62,
-     "z": 2.72,
+     "gap": 2.25,
+     "z": 2.38,
      "flagged": false
     }
    },
@@ -840,24 +918,24 @@
      "flagged": false
     },
     "LOSS": {
-     "sim": 70.42,
+     "sim": 70.17,
      "java": 73.0,
-     "gap": -2.58,
-     "z": -1.0,
+     "gap": -2.83,
+     "z": -1.1,
      "flagged": false
     },
     "DRAW": {
-     "sim": 14.67,
+     "sim": 14.92,
      "java": 16.5,
-     "gap": -1.83,
-     "z": -0.86,
+     "gap": -1.58,
+     "z": -0.74,
      "flagged": false
     },
     "CAP": {
-     "sim": 14.08,
+     "sim": 14.33,
      "java": 15.5,
-     "gap": -1.42,
-     "z": -0.68,
+     "gap": -1.17,
+     "z": -0.56,
      "flagged": false
     }
    },
@@ -866,14 +944,51 @@
    "pairs": 4,
    "panel_flags": 0
   },
+  "princess__locust_v_locust__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 28.88,
+     "java": 27.75,
+     "gap": 1.12,
+     "z": 0.41,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 60.25,
+     "java": 58.5,
+     "gap": 1.75,
+     "z": 0.58,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 10.88,
+     "java": 13.75,
+     "gap": -2.88,
+     "z": -1.4,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 10.12,
+     "java": 12.25,
+     "gap": -2.12,
+     "z": -1.08,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 400,
+   "pairs": 1,
+   "panel_flags": 0
+  },
   "princess__locust_v_locust__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 11.5,
+     "sim": 11.12,
      "java": 14.5,
-     "gap": -3.0,
-     "z": -1.43,
+     "gap": -3.37,
+     "z": -1.62,
      "flagged": false
     },
     "LOSS": {
@@ -884,17 +999,17 @@
      "flagged": false
     },
     "DRAW": {
-     "sim": 1.88,
+     "sim": 2.25,
      "java": 1.5,
-     "gap": 0.38,
-     "z": 0.47,
+     "gap": 0.75,
+     "z": 0.91,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.5,
+     "sim": 1.88,
      "java": 1.25,
-     "gap": 0.25,
-     "z": 0.34,
+     "gap": 0.62,
+     "z": 0.82,
      "flagged": false
     }
    },
@@ -977,6 +1092,43 @@
    "pairs": 2,
    "panel_flags": 0
   },
+  "princess__preta_v_preta__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 35.12,
+     "java": 37.25,
+     "gap": -2.12,
+     "z": -0.72,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 43.38,
+     "java": 44.5,
+     "gap": -1.12,
+     "z": -0.37,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 21.5,
+     "java": 18.25,
+     "gap": 3.25,
+     "z": 1.34,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 20.5,
+     "java": 17.5,
+     "gap": 3.0,
+     "z": 1.26,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 400,
+   "pairs": 1,
+   "panel_flags": 0
+  },
   "princess__preta_v_preta__woodland": {
    "status": "A",
    "quantities": {
@@ -1018,31 +1170,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 41.38,
+     "sim": 41.12,
      "java": 41.5,
-     "gap": -0.12,
-     "z": -0.04,
+     "gap": -0.38,
+     "z": -0.12,
      "flagged": false
     },
     "LOSS": {
-     "sim": 55.38,
+     "sim": 55.5,
      "java": 52.75,
-     "gap": 2.62,
-     "z": 0.86,
+     "gap": 2.75,
+     "z": 0.9,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.25,
+     "sim": 3.38,
      "java": 5.75,
-     "gap": -2.5,
-     "z": -1.87,
+     "gap": -2.38,
+     "z": -1.76,
      "flagged": false
     },
     "CAP": {
-     "sim": 0.5,
+     "sim": 0.62,
      "java": 1.5,
-     "gap": -1.0,
-     "z": -1.41,
+     "gap": -0.88,
+     "z": -1.22,
      "flagged": false
     }
    },
@@ -1055,31 +1207,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 20.38,
+     "sim": 19.38,
      "java": 23.25,
-     "gap": -2.88,
-     "z": -1.13,
+     "gap": -3.88,
+     "z": -1.53,
      "flagged": false
     },
     "LOSS": {
-     "sim": 54.5,
+     "sim": 55.0,
      "java": 51.5,
-     "gap": 3.0,
-     "z": 1.0,
+     "gap": 3.5,
+     "z": 1.16,
      "flagged": false
     },
     "DRAW": {
-     "sim": 25.12,
+     "sim": 25.62,
      "java": 25.25,
-     "gap": -0.12,
-     "z": -0.05,
+     "gap": 0.38,
+     "z": 0.15,
      "flagged": false
     },
     "CAP": {
-     "sim": 22.5,
+     "sim": 22.62,
      "java": 23.75,
-     "gap": -1.25,
-     "z": -0.5,
+     "gap": -1.12,
+     "z": -0.45,
      "flagged": false
     }
    },
@@ -1088,35 +1240,72 @@
    "pairs": 2,
    "panel_flags": 0
   },
+  "princess__trebuchet_v_trebuchet__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 53.0,
+     "java": 52.75,
+     "gap": 0.25,
+     "z": 0.08,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 39.75,
+     "java": 40.25,
+     "gap": -0.5,
+     "z": -0.17,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 7.25,
+     "java": 7.0,
+     "gap": 0.25,
+     "z": 0.16,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 3.62,
+     "java": 4.0,
+     "gap": -0.38,
+     "z": -0.31,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 400,
+   "pairs": 1,
+   "panel_flags": 1
+  },
   "princess__trebuchet_v_trebuchet__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 31.25,
+     "sim": 31.5,
      "java": 33.75,
-     "gap": -2.5,
-     "z": -0.87,
+     "gap": -2.25,
+     "z": -0.78,
      "flagged": false
     },
     "LOSS": {
-     "sim": 65.25,
+     "sim": 64.88,
      "java": 63.5,
-     "gap": 1.75,
-     "z": 0.6,
+     "gap": 1.38,
+     "z": 0.47,
      "flagged": false
     },
     "DRAW": {
-     "sim": 3.5,
+     "sim": 3.62,
      "java": 2.75,
-     "gap": 0.75,
-     "z": 0.71,
+     "gap": 0.87,
+     "z": 0.82,
      "flagged": false
     },
     "CAP": {
-     "sim": 1.12,
+     "sim": 1.0,
      "java": 0.75,
-     "gap": 0.38,
-     "z": 0.62,
+     "gap": 0.25,
+     "z": 0.42,
      "flagged": false
     }
    },
@@ -1129,17 +1318,17 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 19.75,
+     "sim": 19.38,
      "java": 22.0,
-     "gap": -2.25,
-     "z": -0.9,
+     "gap": -2.62,
+     "z": -1.05,
      "flagged": false
     },
     "LOSS": {
-     "sim": 66.38,
+     "sim": 66.75,
      "java": 63.25,
-     "gap": 3.12,
-     "z": 1.07,
+     "gap": 3.5,
+     "z": 1.19,
      "flagged": false
     },
     "DRAW": {
@@ -1166,31 +1355,31 @@
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 25.12,
+     "sim": 25.38,
      "java": 24.75,
-     "gap": 0.38,
-     "z": 0.14,
+     "gap": 0.62,
+     "z": 0.24,
      "flagged": false
     },
     "LOSS": {
-     "sim": 56.0,
+     "sim": 55.12,
      "java": 56.25,
-     "gap": -0.25,
-     "z": -0.08,
+     "gap": -1.12,
+     "z": -0.37,
      "flagged": false
     },
     "DRAW": {
-     "sim": 18.88,
+     "sim": 19.5,
      "java": 19.0,
-     "gap": -0.12,
-     "z": -0.05,
+     "gap": 0.5,
+     "z": 0.21,
      "flagged": false
     },
     "CAP": {
-     "sim": 17.5,
+     "sim": 18.0,
      "java": 18.25,
-     "gap": -0.75,
-     "z": -0.32,
+     "gap": -0.25,
+     "z": -0.11,
      "flagged": false
     }
    },
@@ -1199,21 +1388,58 @@
    "pairs": 2,
    "panel_flags": 0
   },
+  "princess__urbanmech_v_urbanmech__desertmountain2": {
+   "status": "A",
+   "quantities": {
+    "WIN": {
+     "sim": 30.88,
+     "java": 28.0,
+     "gap": 2.88,
+     "z": 1.04,
+     "flagged": false
+    },
+    "LOSS": {
+     "sim": 58.75,
+     "java": 60.5,
+     "gap": -1.75,
+     "z": -0.58,
+     "flagged": false
+    },
+    "DRAW": {
+     "sim": 10.38,
+     "java": 11.5,
+     "gap": -1.12,
+     "z": -0.58,
+     "flagged": false
+    },
+    "CAP": {
+     "sim": 9.12,
+     "java": 10.75,
+     "gap": -1.62,
+     "z": -0.87,
+     "flagged": false
+    }
+   },
+   "n_sim": 800,
+   "n_java": 400,
+   "pairs": 1,
+   "panel_flags": 0
+  },
   "princess__urbanmech_v_urbanmech__woodland": {
    "status": "A",
    "quantities": {
     "WIN": {
-     "sim": 21.25,
+     "sim": 21.12,
      "java": 22.75,
-     "gap": -1.5,
-     "z": -0.59,
+     "gap": -1.62,
+     "z": -0.64,
      "flagged": false
     },
     "LOSS": {
-     "sim": 60.75,
+     "sim": 60.88,
      "java": 61.75,
-     "gap": -1.0,
-     "z": -0.34,
+     "gap": -0.88,
+     "z": -0.29,
      "flagged": false
     },
     "DRAW": {
@@ -1234,7 +1460,7 @@
    "n_sim": 800,
    "n_java": 400,
    "pairs": 1,
-   "panel_flags": 0
+   "panel_flags": 1
   }
  }
 }
