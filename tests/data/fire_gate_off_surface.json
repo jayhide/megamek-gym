@@ -1,0 +1,606 @@
+{
+ "meta": {
+  "what": "Java dual-bot hold games (opponentType rl, firingStrategy princess: both RL clients' fire is PrincessFireProxy), units placed on the server (inject_state place_on_server) and holding for 2 rounds, rngSeed 7: roof = Downtown, a Locust on the roof of (1,7) (building height 3, CF set to 90) and one in the street at (4,6); prone_divided = Woodland, a prone Locust at (2,15), one standing at (4,12) (divided line); prone_blocked = Woodland, a prone Locust at (1,5), one standing at (4,7). Every firing report (trimmed) and the stay moves' has_los (Java's LosLookupTable entry)",
+  "megamek": "6463b6e96d",
+  "collector": "scratch script of the fire-gate review follow-up (tests.sim_validation.dual_collector.collect_dual_game_trace + make_hold_action), docs/experiments/2026-12-17-fire-gate-divided-line.md"
+ },
+ "games": [
+  {
+   "case": "roof",
+   "unit": "Locust LCT-1V",
+   "board": "Map Set 6/16x17 City (Downtown)",
+   "firing_reports": [
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 7,
+      "facing": 1,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 1,
+      "elevation": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 6,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 1 (1 intervening light woods)"
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 5,
+        "location": 5
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 6,
+        "location": 4
+       }
+      ]
+     }
+    },
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 6,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 7,
+      "facing": 1,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 1,
+      "elevation": 3
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 1 (1 intervening light woods)"
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 2,
+      "target_id": 1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 5,
+        "location": 5
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 6,
+        "location": 4
+       }
+      ]
+     }
+    },
+    {
+     "round": 2,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 7,
+      "facing": 1,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 1,
+      "elevation": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 6,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 4 (long range) + 1 (1 intervening light woods)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 1 (1 intervening light woods)"
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 5,
+        "location": 5
+       },
+       {
+        "weapon_name": "Machine Gun",
+        "weapon_index": 6,
+        "location": 4
+       }
+      ]
+     }
+    }
+   ],
+   "stay_has_los": [
+    {
+     "hex": [
+      1,
+      7
+     ],
+     "has_los": false
+    },
+    {
+     "hex": [
+      4,
+      6
+     ],
+     "has_los": false
+    }
+   ]
+  },
+  {
+   "case": "prone_divided",
+   "unit": "Locust LCT-1V",
+   "board": "Map Set 6/16x17 Woodland",
+   "firing_reports": [
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 2,
+      "y": 15,
+      "facing": 0,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 0,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 12,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (attacker prone) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover) + 1 (target in light woods)"
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       }
+      ]
+     }
+    },
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 12,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 2,
+      "y": 15,
+      "facing": 0,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 0,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 2,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     }
+    },
+    {
+     "round": 2,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 2,
+      "y": 15,
+      "facing": 0,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 0,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 12,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (attacker prone) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover) + 1 (target in light woods)"
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       }
+      ]
+     }
+    }
+   ],
+   "stay_has_los": [
+    {
+     "hex": [
+      2,
+      15
+     ],
+     "has_los": true
+    },
+    {
+     "hex": [
+      4,
+      12
+     ],
+     "has_los": false
+    }
+   ]
+  },
+  {
+   "case": "prone_blocked",
+   "unit": "Locust LCT-1V",
+   "board": "Map Set 6/16x17 Woodland",
+   "firing_reports": [
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 7,
+      "facing": 5,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 5,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 5,
+      "facing": 2,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 2,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 2,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     }
+    },
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 5,
+      "facing": 2,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 2,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 7,
+      "facing": 5,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 5,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     }
+    },
+    {
+     "round": 2,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 1,
+      "y": 5,
+      "facing": 2,
+      "prone": true,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 2,
+      "elevation": 0
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 4,
+      "y": 7,
+      "facing": 5,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 5,
+      "elevation": 0
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by terrain."
+      }
+     ],
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     }
+    }
+   ],
+   "stay_has_los": [
+    {
+     "hex": [
+      1,
+      5
+     ],
+     "has_los": true
+    },
+    {
+     "hex": [
+      4,
+      7
+     ],
+     "has_los": true
+    }
+   ]
+  }
+ ]
+}

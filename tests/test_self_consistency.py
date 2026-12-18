@@ -19,11 +19,11 @@ Line of sight and cover
   ``los.los_effects`` at standing heights (the per-state path). Equal.
 * ``los_only``: ``los.los_only`` (Princess's line, ``LosTable.los_at``) against
   ``los_effects(...)[0]`` at random heights. Equal.
-* ``java_los``: ``los.java_los`` (the port fire and the observation take on divided lines)
-  against ``los_effects`` (the table's and Princess's line) at the played units' heights and
-  at random heights, lines not under water and not both inside a building: the line is
-  equal; modifier and cover differ on divided lines only (Java takes one side whole, its
-  woods with its cover; Princess's side: T-079).
+* ``java_los``: ``los.java_los`` (the port fire, the observation, the RL fire gate and
+  Princess take on divided lines) against ``los_effects`` (the table's line) at the played
+  units' heights and at random heights, lines not under water and not both inside a
+  building: the line is equal; modifier and cover differ on divided lines only (Java takes
+  one side whole, its woods with its cover; the table either side's).
 * ``rule_fire``: ``firing.unit_los`` on the observation's table (``Game.obs_los_table``: the
   observation's line under ``obs_los_rule``, Java's side under ``obs_divided_java``, the
   default) against ``firing.unit_fire_los`` (the line ``compute_to_hit`` reads), firing
@@ -32,10 +32,12 @@ Line of sight and cover
   ``has_los_current``, the cover reward's gate) against ``unit_los``, firing states: equal
   while both units stand on their hex surface, else the ``obs_los_rule`` class (off by
   default; switched on with the batch retrain).
-* ``gate_fire``: the RL fire gate (``Game._find_closest_enemy_with_los``: the table) against
-  the line fire draws (``unit_fire_los``): T-007, by why a unit is off its hex surface.
+* ``gate_fire``: the RL fire gate (``Game._find_closest_enemy_with_los``: Java's
+  ``canSee`` at the units' heights, ``unit_fire_los`` since 2026-12-17, the table before)
+  against the line fire draws (``unit_fire_los``): equal.
 * ``princess_rule``: Princess's line in her moved-enemy estimates
-  (``princess.los_as_they_stand``) against ``unit_los``: she ANDs Java's floor table
+  (``princess.los_as_they_stand``) against ``unit_fire_los`` (Java's side of a divided
+  line, as hers since 2026-12-17): she ANDs Java's floor table
   (BasicPathRanker.java:350-375), so she has no line where that table has none; else equal.
 * ``obs_fire``: per offered RL move, the observation's per-move fields (``has_los_per_enemy``,
   defensive / offensive partial cover: the table) against what fire reads after the move is
@@ -358,9 +360,9 @@ def _java_vs_effects(b, ax, ay, aa, ah, tx, ty, ta, th, out) -> None:
         return
     tw = {L.Terrain.LIGHT_WOODS: 1, L.Terrain.HEAVY_WOODS: 2}.get(b.terrain(tx, ty), 0)
     # on a divided line Java takes one side whole, its woods with its cover (los_effects, the
-    # table's and Princess's line, either side's: T-079): where the cover is on the side whose
-    # woods lose, the modifier differs too
-    why = "T-079 divided line" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
+    # table's line, either side's): where the cover is on the side whose woods lose, the
+    # modifier differs too
+    why = "divided line (table: either side)" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
     if j.light + 2 * j.heavy + j.levels + tw != ref[1]:
         out[why + ": modifier"] += 1
     elif bool(j.tcover) != bool(ref[2]):
@@ -414,8 +416,7 @@ def pair_gate_fire(S: States) -> collections.Counter:
         gate = g._find_closest_enemy_with_los() is opp
         fire = bool(firing.unit_fire_los(rl, opp, g.board, g.los_table)[0])
         if gate != fire:
-            both = _surface(rl, g.board) and _surface(opp, g.board)
-            out["other" if both else "T-007/" + _off_reason(rl, opp, g.board)] += 1
+            out["other"] += 1
     return out
 
 
@@ -428,7 +429,7 @@ def pair_princess_rule(S: States) -> collections.Counter:
             (aa, ah), (ta, th) = firing.unit_top(a, b), firing.unit_top(d, b)
             pr = princess.los_as_they_stand(t, b, a.x, a.y, aa - b.elevation(a.x, a.y),
                                             d.x, d.y, ta - b.elevation(d.x, d.y), ah, th)
-            rule = bool(firing.unit_los(a, d, b, t)[0])
+            rule = bool(firing.unit_fire_los(a, d, b, t)[0])
             if pr != rule:
                 floor = princess.java_table_los(t, b, a.x, a.y, d.x, d.y)
                 out["java floor table" if (rule and not floor) else "other"] += 1
@@ -817,10 +818,10 @@ def survey(exhaustive: bool = False) -> dict:
 
 PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
               'los_only': {'n': 1000},
-              'java_los': {'T-079 divided line: cover': 1, 'n': 1190},
+              'java_los': {'divided line (table: either side): cover': 1, 'n': 1190},
               'rule_fire': {'n': 192},
               'table_rule': {'n': 192, 'obs_los_rule/prone': 8},
-              'gate_fire': {'T-007/prone': 1, 'n': 96},
+              'gate_fire': {'n': 96},
               'princess_rule': {'n': 192},
               'obs_fire': {'n defensive cover': 845,
                            'n los': 1135,
@@ -854,7 +855,7 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
          'java_los': {'n': 1072},
          'rule_fire': {'n': 138},
          'table_rule': {'n': 138, 'obs_los_rule/prone': 8},
-         'gate_fire': {'T-007/prone': 4, 'n': 69},
+         'gate_fire': {'n': 69},
          'princess_rule': {'n': 138},
          'obs_fire': {'n defensive cover': 641,
                       'n los': 769,
@@ -893,7 +894,7 @@ DOWNTOWN: dict = {'table_standing': {'n': 1000},
                      'n': 56}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
-KNOWN_CAUSES = ("T-079 divided line", "obs_los_rule/", "T-007/", "java floor table",
+KNOWN_CAUSES = ("divided line (table: either side)", "obs_los_rule/", "java floor table",
                 "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
                 "T-008 backward elevation change",
                 "D-031 reward static damage: ", "summation order",

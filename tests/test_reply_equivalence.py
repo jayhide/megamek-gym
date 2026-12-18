@@ -17,7 +17,10 @@ re-recorded on t880-deploy-facings (T-880: Java's deployment facings and the
 deployment initiative's dice move every seeded game); ``downtown`` and
 ``woodland`` re-recorded on t934-prone-arms (T-934: a prone mek's blocked arm
 weapons roll their dice, which moves those cells' games, 92 -> 94 and 89 -> 92
-decisions; every other cell identical). A moved digest
+decisions; every other cell identical); ``woodland`` and ``woodland-sprint``
+re-recorded on t079-fire-gate (Princess's moved-enemy line takes Java's side of a
+divided line: her predicted replies move on the Woodland flip pairs, same decisions;
+both cells IDENTICAL with her old line). A moved digest
 means the oracle's output changed: a speed-up must leave it alone.
 
 Re-record (only for an intended change of the oracle's output):

@@ -420,15 +420,15 @@ STATUS_BY_SET: dict[str, dict[str, tuple]] = {
     }),
     # Sprint on (Woodland): her unit paths hold no sprint (both sides stay at
     # run MP), so the sprint terms show on her long-range list (test_long_range_list_terms).
-    # T-079: Locust seed 5 round 2's divided line, as in the open set; T-451:
-    # one unmoved end set
+    # T-451: one unmoved end set. (Locust seed 5 round 2's divided line, as in the open set:
+    # exact since her line takes Java's side, 2026-12-17)
     "sprint": _pins({
-        "myAttackFiring": (PIN(1, "T-079"), PIN(1, "T-451")),
+        "myAttackFiring": (MATCHES, PIN(1, "T-451")),
         "rlEnemyPhys": (MATCHES, PIN(1, "T-451")),
         "damageExpectedTotal": (MATCHES, PIN(1, "T-451")),
-        "braveryMod": (PIN(1, "T-079"), PIN(1, "T-451")),
+        "braveryMod": (MATCHES, PIN(1, "T-451")),
         "positionQuality": (MATCHES, PIN(1, "T-451")),
-        "utility": (PIN(1, "T-079"), PIN(1, "T-451")),
+        "utility": (MATCHES, PIN(1, "T-451")),
     }),
 }
 
@@ -444,9 +444,11 @@ FILTER: dict[str, dict] = {
     "sprint": {"compared": 551, "not Engaged": 87, "stale list": 4, "her unit already moved": 4,
                "fell (stored state is after her move)": 3, "Java path not a sim candidate": 16},
 }
-# Java's pick among the sim's best keys (decisions that differ)
+# Java's pick among the sim's best keys (decisions that differ). Sprint: Trebuchet seed 2 round 3
+# (unmoved, T-451) and Preta seed 9 round 5, whose pick (8,5) is not in the sim's ranked list
+# (T-970; its terms are exact on every compared path; it was put down to the divided line before)
 CHOICE: dict[str, object] = {"water": PIN(2, "T-453", "T-681"), "downtown": PIN(3, "T-451", "T-521", "T-541"),
-                             "sprint": PIN(2, "T-079", "T-451")}
+                             "sprint": PIN(2, "T-451", "T-970")}
 # The ranked set (validatePaths) against Java's: the candidate-path gaps of
 # water boards (T-334's forgiveness, which reaches the PSR tolerance, took
 # "Java extra" from 42 to 4; her runs onto the bridge deck off its exits
@@ -947,8 +949,8 @@ CAUSES: dict[str, dict[str, tuple]] = {
         "combatPosture": ((), _DOWN_T480),
     },
     "sprint": {
-        "myAttackFiring": (("d:ends differ",), {("Woodland", "Locust", 5, 2, 0): "T-079"}),
-        "braveryMod": (("d:ends differ",), {("Woodland", "Locust", 5, 2, 0): "T-079"}),
+        "myAttackFiring": (("d:ends differ",), {}),
+        "braveryMod": (("d:ends differ",), {}),
         "rlEnemyPhys": (("d:ends differ",), {}),
         "damageExpectedTotal": (("d:ends differ",), {}),
         "positionQuality": (("d:ends differ",), {}),

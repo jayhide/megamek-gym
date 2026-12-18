@@ -1,0 +1,446 @@
+{
+ "meta": {
+  "what": "Java dual-bot games (opponentType rl, firingStrategy princess: both RL clients' fire is PrincessFireProxy), Woodland, units fixed at (8,7) and (14,7), both standing still for 2 rounds, rngSeed 7; per-move has_los of the stay moves (Java's LosLookupTable) and every firing report",
+  "megamek": "6463b6e96d",
+  "board": "Map Set 6/16x17 Woodland",
+  "collector": "scratch script of docs/experiments/2026-12-17-fire-gate-divided-line.md (tests.sim_validation.dual_collector.collect_dual_game_trace)"
+ },
+ "games": [
+  {
+   "unit": "Locust LCT-1V",
+   "firing_reports": [
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": -1,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       }
+      ]
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      }
+     ]
+    },
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "opp_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 2
+     },
+     "fire_plan": {
+      "entity_id": 2,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      }
+     ]
+    },
+    {
+     "round": 2,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": -1,
+      "flip_arms": false,
+      "heat": 3,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 1
+       }
+      ]
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Machine Gun",
+       "can_fire": true,
+       "to_hit_desc": "Target out of range"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      }
+     ]
+    }
+   ],
+   "stay_has_los": [
+    {
+     "hex": [
+      8,
+      7
+     ],
+     "has_los": true
+    },
+    {
+     "hex": [
+      14,
+      7
+     ],
+     "has_los": false
+    }
+   ]
+  },
+  {
+   "unit": "Trebuchet TBT-5S",
+   "firing_reports": [
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "opp_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 2
+     },
+     "fire_plan": {
+      "entity_id": 2,
+      "target_id": -1,
+      "twist": 0,
+      "flip_arms": false,
+      "heat": 0,
+      "weapons": []
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      },
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "LOS blocked by intervening woods/smoke."
+      }
+     ]
+    },
+    {
+     "round": 1,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": -1,
+      "flip_arms": false,
+      "heat": 17,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 6,
+        "location": 5
+       },
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 4
+       },
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 8,
+        "location": 4
+       },
+       {
+        "weapon_name": "SRM 6",
+        "weapon_index": 5,
+        "location": 5
+       },
+       {
+        "weapon_name": "SRM 6",
+        "weapon_index": 14,
+        "location": 2
+       }
+      ]
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      }
+     ]
+    },
+    {
+     "round": 2,
+     "rl_entity": {
+      "entity_id": 1,
+      "owner": 0,
+      "x": 8,
+      "y": 7,
+      "facing": 3,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 3
+     },
+     "opp_entity": {
+      "entity_id": 2,
+      "owner": 1,
+      "x": 14,
+      "y": 7,
+      "facing": 4,
+      "prone": false,
+      "moved": "MOVE_NONE",
+      "heat": 0,
+      "secondary_facing": 4
+     },
+     "fire_plan": {
+      "entity_id": 1,
+      "target_id": 2,
+      "twist": -1,
+      "flip_arms": false,
+      "heat": 17,
+      "weapons": [
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 6,
+        "location": 5
+       },
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 7,
+        "location": 4
+       },
+       {
+        "weapon_name": "Medium Laser",
+        "weapon_index": 8,
+        "location": 4
+       },
+       {
+        "weapon_name": "SRM 6",
+        "weapon_index": 5,
+        "location": 5
+       },
+       {
+        "weapon_name": "SRM 6",
+        "weapon_index": 14,
+        "location": 2
+       }
+      ]
+     },
+     "rl_weapons": [
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "Medium Laser",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      },
+      {
+       "weapon_name": "SRM 6",
+       "can_fire": true,
+       "to_hit_desc": "4 (gunnery skill) + 2 (medium range) + 2 (2 intervening light woods) + 1 (target has partial cover)"
+      }
+     ]
+    }
+   ],
+   "stay_has_los": [
+    {
+     "hex": [
+      8,
+      7
+     ],
+     "has_los": true
+    },
+    {
+     "hex": [
+      14,
+      7
+     ],
+     "has_los": false
+    }
+   ]
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 {
  "format": 2,
- "git": "e0526dfd",
- "sim": "e0526dfd",
+ "git": "beb27a2c",
+ "sim": "9413558e",
  "python": "3.10.12",
  "cells": {
   "locust_bf2": [
@@ -37,14 +37,14 @@
     "seed": 1004,
     "steps": 29,
     "enum_calls": 88,
-    "hash": "fdb5c1755a6d03bf96828c1222c6f8d0",
+    "hash": "c7f38a5753ad133ef0348868749fd4ad",
     "reward_hash": "0fc15e8f3b63b0c3b26b3a65701e16bf"
    },
    {
     "seed": 1005,
     "steps": 8,
     "enum_calls": 25,
-    "hash": "c1870f7692fa53862fe5687ac8b34091",
+    "hash": "f0bd0200ef2456d1140af579e1846f0e",
     "reward_hash": "c4bbc6cbede19c9ba5161c82e617542f"
    },
    {
@@ -95,7 +95,7 @@
     "seed": 1004,
     "steps": 40,
     "enum_calls": 109,
-    "hash": "7eb4d1fa1255e84ae31107ce891b610b",
+    "hash": "fddd48ac176a568a900677292356e83a",
     "reward_hash": "fa363e6dfc9342404dd2069cc779a9ad"
    },
    {
@@ -109,7 +109,7 @@
     "seed": 1006,
     "steps": 16,
     "enum_calls": 48,
-    "hash": "97181a3ee55890ab2ec4183850ed37be",
+    "hash": "dc40fb3d409f1d314f96ebf1b6b7d8e7",
     "reward_hash": "6cced4a0a2422d2222901d3a66369c49"
    },
    {
@@ -262,7 +262,7 @@
     "seed": 1003,
     "steps": 28,
     "enum_calls": 84,
-    "hash": "05e72e1e1ce664ed641dcf5916c14bfc",
+    "hash": "6897f470c1e82509153270d6139c9e29",
     "reward_hash": "8700e8742376fff50f5618b7ea452075"
    },
    {
@@ -306,7 +306,7 @@
     "seed": 1001,
     "steps": 40,
     "enum_calls": 120,
-    "hash": "4aff5794605e52830e81bd892cc897f7",
+    "hash": "cf1c915ae36182ec70ab63e1be8111a7",
     "reward_hash": "df5d2bb0c29bbf9f8c5c56a9495f6aeb"
    },
    {
@@ -334,7 +334,7 @@
     "seed": 1005,
     "steps": 12,
     "enum_calls": 36,
-    "hash": "22f399eb815cc86f58dd2757e0706cb1",
+    "hash": "3e19a83f4aceb7158eec6599d8aa2c10",
     "reward_hash": "de24ddba14387db40d64d69159201931"
    },
    {
@@ -522,7 +522,7 @@
     "seed": 1007,
     "steps": 30,
     "enum_calls": 72,
-    "hash": "06ce766f3d6f69969ccac6d7b414e2df",
+    "hash": "c68eeb27d1ec9849e7193c8afc736e9e",
     "reward_hash": "8fd62e61eb7cc3562112a7252ee64765"
    }
   ],
@@ -928,7 +928,7 @@
     "seed": 1007,
     "steps": 17,
     "enum_calls": 51,
-    "hash": "6a7ea95732c58e6c04ea48b8f49a6bf2",
+    "hash": "e5cb67dcc5727505cd4695a77981c85d",
     "reward_hash": "e4a2c3292321b5078df0a046b7769a92"
    }
   ],
@@ -1123,10 +1123,10 @@
    },
    {
     "seed": 1002,
-    "steps": 7,
-    "enum_calls": 21,
-    "hash": "6c792d1d6e302c172e2517c47ea96c47",
-    "reward_hash": "a3691badb792c203675aee5c07f3e331"
+    "steps": 5,
+    "enum_calls": 16,
+    "hash": "410f7ca42edf47fbe4831d411703c597",
+    "reward_hash": "47204d92d500d9d64824ff68f68608b8"
    },
    {
     "seed": 1003,
@@ -1183,7 +1183,7 @@
     "seed": 1002,
     "steps": 12,
     "enum_calls": 37,
-    "hash": "89faee47a12979c1b1a7bd0c534af116",
+    "hash": "a60374df59709ada9b67f67ea565b22f",
     "reward_hash": "fc4cf37765f62de93e10610318052520"
    },
    {
@@ -1276,7 +1276,7 @@
     "seed": 1007,
     "steps": 17,
     "enum_calls": 21,
-    "hash": "965aa81cda1f76e560fb8d509e936b8e",
+    "hash": "90c9d1be0d6316fbf1187172f0856a44",
     "reward_hash": "ac2158c33fd1941ee57ab5b24edcd465"
    }
   ],
@@ -1350,7 +1350,7 @@
     "seed": 1001,
     "steps": 10,
     "enum_calls": 31,
-    "hash": "c6d37e006381b1adb8f0e5b254308b29",
+    "hash": "40b59be40ace4a1b6b6d328370b1729e",
     "reward_hash": "5c838c70aa0aef48baa4f79bac483c86"
    },
    {
@@ -1371,7 +1371,7 @@
     "seed": 1004,
     "steps": 19,
     "enum_calls": 48,
-    "hash": "8c27745a7c57be0dae8e1f140cf4de12",
+    "hash": "26f7c3706f8d6843fdda7a8f60e2c321",
     "reward_hash": "81db32c22a14ef541649a89da68e1da1"
    },
    {
@@ -1480,7 +1480,7 @@
     "seed": 1003,
     "steps": 13,
     "enum_calls": 39,
-    "hash": "e82f285faf2e1b61df41c1e794cc39d3",
+    "hash": "32d53032b652b0c02c237de44b541259",
     "reward_hash": "c71c378fd095a580a184db656cc7ec5a"
    },
    {
@@ -1494,7 +1494,7 @@
     "seed": 1005,
     "steps": 24,
     "enum_calls": 73,
-    "hash": "1f8fccf5e8b2fb958e3f19a39890df6a",
+    "hash": "3a200067f978d0629a4547a650dcda31",
     "reward_hash": "868deae5f4159083aa91df8d2c198546"
    },
    {
@@ -1624,7 +1624,7 @@
     "seed": 1007,
     "steps": 40,
     "enum_calls": 121,
-    "hash": "cb77ddd059afece6e951924b24678f38",
+    "hash": "08fcce2dbcbdaa34147dacdda173ab60",
     "reward_hash": "3e5f0ce79e25b532b56887ec2cf65129"
    }
   ],
@@ -1784,7 +1784,7 @@
     "seed": 1005,
     "steps": 8,
     "enum_calls": 25,
-    "hash": "9f586cf622925f30cf3e6d34d854ea6f",
+    "hash": "7ed5d0213430bae5d9d48aa8eb041505",
     "reward_hash": "114b56b826a987cdf23cd8c5424a2ada"
    },
    {
@@ -1798,7 +1798,7 @@
     "seed": 1007,
     "steps": 18,
     "enum_calls": 55,
-    "hash": "3475a9cc3c6e2a7bb2fdb57ee9f56aa5",
+    "hash": "a87d5d49c6e3b3dd7cd5936a8e95079a",
     "reward_hash": "c8c08bee759230fead596d00583204e1"
    }
   ],
@@ -1807,14 +1807,14 @@
     "seed": 1000,
     "steps": 19,
     "enum_calls": 57,
-    "hash": "1d6059eb5c3312143947aca0bd234d7b",
+    "hash": "f4dab2cd69234c92ca2b67ef77d7fc88",
     "reward_hash": "8ac10166f1876e13352a40f80fdd2341"
    },
    {
     "seed": 1001,
     "steps": 40,
     "enum_calls": 120,
-    "hash": "45926ca343ae99b867e4b83dcaee1dca",
+    "hash": "140a81139ded48b626ff7d5c24242202",
     "reward_hash": "2e44a1f8cae943ca3c0149572c3085bb"
    },
    {
@@ -1849,7 +1849,7 @@
     "seed": 1006,
     "steps": 8,
     "enum_calls": 25,
-    "hash": "0bf8a187f9315ac7c4b4efef1263b5f3",
+    "hash": "11ebaec3ab1c81c0fc25f0be42666648",
     "reward_hash": "804eb309855ed9792463ed0ded58d709"
    },
    {
@@ -1879,7 +1879,7 @@
     "seed": 1002,
     "steps": 29,
     "enum_calls": 88,
-    "hash": "f53179dc7ffa42e0b3202b1ad6c66f54",
+    "hash": "1979f4340acd150f5cea89dd8fad18a3",
     "reward_hash": "d0ccd059356f9f35b61fa0b124617d96"
    },
    {
@@ -1951,7 +1951,7 @@
     "seed": 1004,
     "steps": 6,
     "enum_calls": 18,
-    "hash": "d2c72d57c6b4464eab381e5aa8f4aa26",
+    "hash": "ea9d637b3a96fd27b64fea8064f834e5",
     "reward_hash": "21071d6b02970e46fd549d4c4ffeb1cf"
    },
    {
@@ -2046,7 +2046,7 @@
     "seed": 1001,
     "steps": 20,
     "enum_calls": 1159,
-    "hash": "a5d76d4ebe41f08d00448f52af210abc",
+    "hash": "95219da82abc56f4a5f99fe3719f1164",
     "reward_hash": "79cc72719b7ca6d4f8021320de804fb9"
    },
    {
@@ -2104,7 +2104,7 @@
     "seed": 1001,
     "steps": 40,
     "enum_calls": 2714,
-    "hash": "4f20c0aee51dbe2aa43e7df25d67c60c",
+    "hash": "78e196d499712576e891df7f8866bbaf",
     "reward_hash": "df5d2bb0c29bbf9f8c5c56a9495f6aeb"
    },
    {
@@ -2132,7 +2132,7 @@
     "seed": 1005,
     "steps": 12,
     "enum_calls": 909,
-    "hash": "e38be9643ac686d5c42ee70fbeadb9bc",
+    "hash": "082cf95d3cbea0287ea571ca9e42f4fd",
     "reward_hash": "de24ddba14387db40d64d69159201931"
    },
    {

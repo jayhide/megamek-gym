@@ -209,7 +209,9 @@ def _replay(cell, reference, n):
 #: header's "+" removed by hand (the only untracked file was an editor swap file)
 #: e0526dfd: t950-roof-standup merged (a stood-up mek finishes its move over roofs):
 #: jenner_downtown_sprint seed 1006 and locust_downtown_long seed 1001 changed
-REFERENCE_SIM = "e0526dfd"
+#: 9413558e: t079-fire-gate merged (RL fire gate and Princess's line as Java): 27 / 320
+#: and 6 / 88 games changed, 31 of them in the round log's rl_firing only
+REFERENCE_SIM = "9413558e"
 
 
 def test_reference_covers_the_cells(reference):
