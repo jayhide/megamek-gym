@@ -6,12 +6,12 @@ Last updated: 2026-12-17.
 
 ## Box
 
-- Running the D-030 confirmation since 2026-12-17 17:27 UTC on `1b7f6a9` (compiled pathfinder `01c7b9d41b523feb`, reference games IDENTICAL in the image): `99zg-hiding-confirm-nc-grace.yaml`, `runs/queue__20261217_172747`, 24 runs at 3M + 48 evals, about 17-20 h (Fri 2026-12-18 about 02:30-05:30 PST). The 1M screen (32 runs, `b08f455`) chose the constant charge `nc`; `grace` missed by one game and runs as a declared secondary arm. Reading: the [entry](experiments/2026-12-17-hiding-screen.md) "Confirmation file"; the screen is closed and merged. Also report `cap_class` S-fight / S-idle for UrbanMech and Hunchback (entry, "UrbanMech in-sight draws"); readings at `1b7f6a9`.
+- Running D-010 / D-011 (unit state planes) since 2026-12-18 10:06 UTC on `d59c89d1` (compiled pathfinder `0d549d9e3973a716`, reference games IDENTICAL in the image, smoke passed): `99zh-unit-state.yaml`, `runs/queue__20261218_100634`, 32 runs at 1M + 64 evals, about 8 h (Jenner Woodland runs ~4.7 h each, as its 2026-11 runs); configs without a no-contact charge, comparable to its own control only. [entry](experiments/2026-12-17-unit-state-block.md) The D-030 3M confirmation (`runs/queue__20261217_172747`, 72 / 72 succeeded, on `1b7f6a9`) is being closed out on branch `d030-closeout`.
 - **RAID whole** since 2026-12-17 04:41 UTC (the failed `nvme0n1` was replaced; `nvme1n1` SMART is clean). `runs/BOX_ALERT.txt` on the box is stale and can be deleted by the user.
 
 ## Prepared, not dispatched
 
-- D-010 / D-011 (missing unit state as observation planes), merged 2026-12-17 (reviewed): `99zh-unit-state.yaml`, 32 runs at 1M, about 63 lane-h, 8 h wall; next box file after the confirmation. If `nc` or `grace` joins the recipe, first run `tools/analysis/unit_state_configs.py --no-contact nc|grace` and commit; needs a deploy. [entry](experiments/2026-12-17-unit-state-block.md)
+- Nothing prepared for the box after `99zh-unit-state.yaml`: next is the retrain or a D-030 follow-up, after the user's recipe decisions (hiding penalty, known reply).
 - Otherwise nothing. D-028 (known reply, new Princess) closed 2026-12-17: holds-smaller, mean +2.5 wins at 1.31x box time, no cell hurts or gains. The split discount ([design](split-discount-design.md)) is a fallback to D-030: on stored games it pushes about 40 % as hard as the 0.1 charge.
 - D-009 (powered firing search) is paused at a partial reading: the workstation ran out of memory (27 GB) and Claude Code stopped its jobs and the box watcher. Hunchback resolved (search − base −2.4 ± 0.9), Jenner 60 of 200 games. Resume only on the user's word; its dispatch script was lost in the 2026-12-16 reboot and must be rebuilt; [entry](experiments/2026-12-15-powered-firing-search.md).
 
@@ -22,8 +22,8 @@ Last updated: 2026-12-17.
 
 ## State of master
 
-- `integ-1217a` merged 2026-12-16 (bridge runs, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells. After the 2026-12-17 merges (`parity-nowake`, Downtown lists `t760`, prone arm fire `t934`, observation cover `t023`, roof stand-up `t950`, fire gate / Princess's line `t079`, validator audits, `t083-closeout`): unit suite 4,910 passed on `b2672a52`, both game-hash references at sim `9413558e`. Trained checkpoints win as often in Java as in the sim (T-083 closed). `t887-java-games` merged: parity reference 67 cells / 17,200 Java games with the six Desert Mountain 2 mirrors (unflagged); accepted table re-recorded on it, one known gap (dual Locust BF2, T-1001; dual UrbanMech Woodland: cause found, docs/experiments/2026-12-17-dual-rl-path-term.md). To run before the retrain: validation, integration and stochastic suites on master.
-- Checkpoints trained before `66c6f3b` face a different Princess. The box runs `ff46b4e`; deploy between queues only.
+- `integ-1217a` merged 2026-12-16 (bridge runs, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells. After the 2026-12-17 merges (`parity-nowake`, Downtown lists `t760`, prone arm fire `t934`, observation cover `t023`, roof stand-up `t950`, fire gate / Princess's line `t079`, validator audits, `t083-closeout`): merged 2026-12-18: `t887-java-games` (parity reference 67 cells / 17,200 Java games, six Desert Mountain 2 mirrors unflagged), `val-fix-1218` (pilot hits capped at 6), `t1000-rl-path` + tests (a scripted opponent neither spots nor melees). On `d59c89d1`: unit suite 4,920 passed, game-hash references at sim `4ecba34a`; accepted parity table re-recorded after it, one known gap (dual Locust BF2, a (0,0) corner term, T-1001). Validation on `95d3a623`: 362 passed, 2 failed, both fixed since (reruns of the touched files pass); integration 26, stochastic 45 passed. To run before the retrain: the full validation suite once more on master.
+- Checkpoints trained before `66c6f3b` face a different Princess. The box runs `d59c89d1`; deploy between queues only.
 
 ## In flight and held branches
 
