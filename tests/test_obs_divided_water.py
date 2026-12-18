@@ -72,7 +72,7 @@ class TestConfig:
 
 # ------------------------------------------------------------ divided line in the env
 
-# Woodland (8,7) / (14,7): Java's line of sight both ways, the table's none (T-079's pair)
+# Woodland (8,7) / (14,7): Java's line of sight from (8,7) only (tests/data/fire_gate_flip_pair.json), the table's none (a flip pair)
 RL_HEX, EN_HEX = (8, 7), (14, 7)
 
 
@@ -175,9 +175,37 @@ def test_rule_path_off_surface_line_takes_javas_side(java):
     env.close()
 
 
+@pytest.mark.parametrize("java", [False, True])
+@pytest.mark.parametrize("prone", [False, True])
+def test_rl_fire_gate_takes_javas_side(java, prone):
+    """The RL fire gate (``Game._rl_can_see``: Java's ``canSee``, FireControl.java:3288-3291)
+    reads Java's line at the units' heights whatever the observation's key: standing at
+    (8,7) it sees (14,7), where the table's either side has none; prone there too (the one
+    off-surface Woodland pair of the flip, as fire draws it). Both fire gates: the closest
+    enemy (heuristic) and the ``agent_target`` choice, which the mask now offers; standing,
+    the Locust fires (prone, its plan has no shot: the gate only lets the plan be made)."""
+    from megamek_gym.sim import firing
+    env, g, _vec, mask, _ = _moves_second(False, java, prone=prone, firing_mode="agent_target")
+    assert not g.los_table.has_los(*RL_HEX, *EN_HEX)
+    assert bool(firing.unit_fire_los(g.rl_unit, g.opp_unit, g.board, g.los_table)[0])
+    assert g._rl_can_see(g.opp_unit)
+    assert g._find_closest_enemy_with_los() is g.opp_unit
+    if java and not prone:
+        assert bool(mask["target_mask"][RL_HEX[1] * 16 + RL_HEX[0], 1])
+    for target in (None, 1) if not prone else ():     # heuristic, then the agent's enemy 1
+        c = g.clone(seed=1)
+        c._fire_target = target
+        rl_result, _ = c._resolve_firing()
+        assert rl_result.get("target") == g.opp_unit.entity_id and rl_result["heat_generated"] > 0, (
+            target, rl_result)
+    env.close()
+
+
 def test_princess_and_rules_read_the_table():
     """The view exists only for the observation: the game's own table is untouched and
-    seeded games are the same game with the key on and off (actions, round logs, outcome)."""
+    seeded games are the same game with the key on and off (actions, round logs, outcome).
+    (The rules and Princess draw Java's side themselves: ``firing.unit_fire_los``,
+    ``princess.standing_table``.)"""
     for seed in (1, 4):
         runs = []
         for java in (False, True):
