@@ -165,14 +165,20 @@ and Java differ.
 2. **The RL unit's fire, off-surface disagreements**: no shot either way. The round log's `rl_firing` is `{}` instead
    of an empty volley. The firing report's `rl_weapons` is no longer heat-filtered there (the filter marked every
    weapon unable; now they read impossible). The expected-damage reward is 0 either way.
-3. **Elevated units (deck, roof)**: the gate can now see where the standing table does not. Java fires there; none
-   met in the corpus or the hash games.
+3. **Elevated units (deck, roof)**: the gate can now see where the standing table does not. Java fires there
+   (`tests/data/fire_gate_off_surface.json`, `roof`); none met in the corpus or the hash games.
 4. **Princess's move choice**: her moved-enemy fire estimates on standing flip pairs, on divided water pairs (floor
    table) and on divided off-surface lines. This also changes the Princess-reply and predicted-reply blocks' Princess
    choice, which calls the same scorer.
 5. **Observation, masks**: unchanged. The `agent_target` mask now agrees with the gate on standing pairs; under
    `obs_los_rule`, on the representative move.
-6. **Test pins moved with item 4**: `reply_digests.json` (`woodland`, `woodland-sprint`) re-recorded;
+6. **1 vs N, heuristic target**: `_find_closest_enemy_with_los` now passes over a closest enemy the table sees and the
+   line at the units' heights does not, and targets the next visible one: the RL unit fires there where it fired
+   nothing before. Java's proxy plans against every visible enemy and keeps the best plan (`getBestFiringPlan`), so
+   the closest-enemy rule stays the sim's own (T-049).
+7. **Firing report, no-shot phases**: with no visible target the report carries no `rl_target_entity_id` (read by
+   `tools/analysis/expected_damage_probe.py`) and `rl_weapons` against the first opponent without the heat filter.
+8. **Test pins moved with item 4**: `reply_digests.json` (`woodland`, `woodland-sprint`) re-recorded;
    `test_policy_inputs.py`'s Jenner Woodland case moved to episodes 8-15.
 
 ## Checks
@@ -233,3 +239,26 @@ was loaded (load 11-14):
   - `los_as_they_stand`: 0.51 %, as before apart from its divided branch.
 - The `JavaSideLos` view's per-board build (`_overrides`) is shared with the observation, which already made it.
 - So no measurable cost. No cache is needed beyond the view's own.
+
+## Addendum: review follow-up (2026-12-17)
+
+The review found three rules of the branch that no Java record pinned. Each now has one:
+
+- **The gate off the hex surface** (`tests/data/fire_gate_off_surface.json`, three dual-bot Java hold games, units
+  placed on the server; `tests/test_fire_gate_java.py`): a Locust on a Downtown roof ((1,7), height 3) and one in
+  the street at (4,6), where the standing table has no line either way, fire at each other; a prone Locust at
+  Woodland (1,5) and a standing one at (4,7), where the table sees both ways, do not. Gate and fire plan are Java's
+  on all 9 reports. A gate at standing heights (Java's side) fails 6 of them. Java fires wherever the new gate does.
+- **Princess's off-surface divided line** (`los_as_they_stand` -> `LosTable.fire_effects`): the same file's
+  `prone_divided` game (Woodland, a prone Locust at (2,15), a standing one at (4,12), bearing 30): Java's
+  `calculateLOS` at the prone height sees (it fires), either side's line does not. Her line equals Java's there;
+  with the branch removed it fails. One of the 5 Woodland prone pairs where the two differ; no stored Princess
+  decision reaches one.
+- **The floor table on divided water pairs** (`java_table_los` -> `los.java_los`):
+  `tests/data/water_divided_floor_los.json` holds Java's `has_los` of the 1,046 divided water pairs of the raw corpus
+  (BattleForce 2 1,002, Downtown 44); the floor table equals it on all. On the supported boards the two sides never
+  differ at floor heights (0 of 1,258 BattleForce 2 and 112 Downtown divided water pairs), so a synthetic Woodland
+  with (14,7) turned into depth-1 water one level up (the stored flip pair's geometry) pins the side choice.
+
+The `agent_target` mask still reads the observation's line, the gate the units' heights: with `obs_los_rule` off
+they disagree off the hex surface (T-971).
