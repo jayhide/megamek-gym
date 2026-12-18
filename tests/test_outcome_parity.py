@@ -469,3 +469,45 @@ def test_instrument_is_removed_after_the_game():
             assert firing._apply_critical_choice is inside
         assert firing._apply_critical_choice is inside
     assert (firing._apply_critical_choice, heat._apply_critical_choice) == before
+
+
+def test_dual_opponent_never_spots(monkeypatch):
+    """Java's dual arm is two RLBotClients firing through PrincessFireProxy
+    (PrincessFireProxy.java:112-128 returns the plan's action vector, no spot
+    action); only Princess spots instead of a trivial shot (Princess.java:2050-2058).
+    So neither side of the sim's dual arm may spot
+    (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
+    from megamek_gym.sim.game import Game
+    orig = Game._resolve_firing
+    spotted = []
+
+    def wrapped(self):
+        res = orig(self)
+        spotted.extend(getattr(self, "_spotters", ()))
+        return res
+    monkeypatch.setattr(Game, "_resolve_firing", wrapped)
+    cell = {"arm": "dual", "rl_unit": "UrbanMech UM-R60", "opp_unit": "UrbanMech UM-R60",
+            "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16],
+            "max_rounds": 40, "epsilon": 0.2, "standoff": None, "policy": "engage"}
+    for seed in (100000, 100001, 100002):
+        op.play_sim_game(cell, seed)
+    assert spotted == []
+
+
+@pytest.mark.parametrize("source, attacks", [("princess", True), ("legal", False)])
+def test_scripted_opponent_declares_no_physical_attack(source, attacks):
+    """Java's dual-bot opponent is an RLBotClient, whose physical turn is empty
+    (RLBotClient.calculatePhysicalTurn); only Princess kicks and punches. A
+    scripted opponent (``opponent_move_source = "legal"``) declares none
+    (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
+    from megamek_gym.sim.game import Game
+    g = Game(rl_unit_name="Hunchback HBK-4G", opponent_unit_names="Hunchback HBK-4G",
+             rl_start=(8, 8), opp_starts=((8, 9),), max_rounds=40,
+             board=op._sim_board("Map Set 6/16x17 BattleForce 2"))
+    g.opponent_move_source = source
+    g.reset(seed=1)
+    rl, opp = g.rl_unit, g.opp_unit
+    rl.x, rl.y, opp.x, opp.y, opp.facing = 8, 8, 8, 9, 0      # opp faces the RL unit, adjacent
+    g._rl_firing_this_round = {}
+    results = g._resolve_physical([{}])
+    assert bool(results) is attacks

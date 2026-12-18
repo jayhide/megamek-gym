@@ -322,11 +322,16 @@ class CombatPhaseMixin:
         plan = plans.get(key)
         if plan is None:
             plan = best_firing_plan(attacker, target, self.board, self.los_table)
-            if attacker is not self.rl_unit and spots_instead_of_firing(plan):
+            if (attacker is not self.rl_unit and self.princess_controls_opponents
+                    and spots_instead_of_firing(plan)):
                 # Princess spots instead of a trivial shot (T-340,
                 # Princess.java:2050-2058): no attacks, no twist or flip sent
                 # (the plan's action vector is left out); she is spotting
-                # from the resolution on (``_resolve_firing``)
+                # from the resolution on (``_resolve_firing``). A scripted
+                # opponent (dual-bot: an RLBotClient firing through
+                # PrincessFireProxy, PrincessFireProxy.java:112-128) fires
+                # every plan, as the RL unit does
+                # (docs/experiments/2026-12-17-dual-rl-path-term.md)
                 plan = FirePlan()
                 self.__dict__.setdefault("_spotters", set()).add(attacker.entity_id)
             plans[key] = plan
@@ -584,9 +589,11 @@ class CombatPhaseMixin:
             return results
 
         # Each opponent declares its attack on the RL unit (Princess decides on
-        # her physical turn; nothing resolves before every turn is taken)
+        # her physical turn; nothing resolves before every turn is taken). A
+        # scripted opponent (dual-bot: an RLBotClient, whose physical turn is
+        # empty, RLBotClient.calculatePhysicalTurn) declares none
         chosen = []
-        if getattr(self, "princess_physical", True):
+        if getattr(self, "princess_physical", True) and self.princess_controls_opponents:
             for i, opp in enumerate(self.opp_units):
                 if opp.destroyed or opp.prone or opp.shutdown:
                     continue
