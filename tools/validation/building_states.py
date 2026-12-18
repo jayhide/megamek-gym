@@ -45,6 +45,8 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from tests.sim_validation import java_falls as JF  # noqa: E402
+
 if TYPE_CHECKING:
     from megamek_gym.sim.board import Board
 
@@ -120,7 +122,6 @@ def _path(move: dict) -> tuple[list, int]:
             sum(1 << k for k, s in enumerate(hexes) if s["step_type"] == "BACKWARDS"))
 
 
-_SIDES = ("front", "right", "right", "rear", "left", "left")
 
 
 def identify_skid_move(board, unit: dict, legal: list[dict], psrs: list[dict], base: int,
@@ -173,7 +174,7 @@ def identify_skid_move(board, unit: dict, legal: list[dict], psrs: list[dict], b
                 break
         if not on_line:
             continue
-        if fall_side is not None and _SIDES[(fall_facing - step_facing) % 6] != fall_side:
+        if not JF.facing_fits(step_facing, fall_facing, fall_side):
             continue
         if before_java is not None and before != before_java:
             continue

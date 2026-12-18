@@ -4,8 +4,8 @@
 > **Q:** Which checks of the sim-vs-Java suite pass while comparing nothing, and which seeded sim errors does the whole suite miss?
 > **A:** Initiative and heat checks now replay the sim; the rest are named harness checks. Java comparisons catch 23 of 25 seeded errors (1 sim-only, 1 equivalent). Prone arm fire differs (T-934).
 
-Date: 2026-12-17 · Status: concluded (two time-boxed sessions; the second, below, finished the seeded errors and T-930 to T-933)
-Git: megamek-gym `validator-audit` from `t802-falls` `47cbda1`; megamek `6463b6e96d` (read-only)
+Date: 2026-12-17 · Status: concluded (three time-boxed sessions; the second, below, finished the seeded errors and T-930 to T-933; a third audited move identification after a fall)
+Git: megamek-gym `validator-audit` from `t802-falls` `47cbda1`; megamek `6463b6e96d` (read-only); third session `replay-move-id-audit` from master `892adbdd`
 
 ## Question
 
@@ -225,6 +225,41 @@ the sim's damage is compared exactly by the replays meanwhile.
 | `test_val_heat::TestHeatChecksAgainstSim` (new, validation) | — | 5 traces: 9 records, 9 target numbers + 5 automatic outcomes |
 | `test_val_heat::TestHeatWithLostSinks` (new, validation) | — | 47 traces, both units: 258 rounds, 64 with a sink lost, 11 where it binds |
 | `validate_heat_generation` in the existing heat tests | passed | passed (reads fixed: start heat, blocked prone arm, AMS) |
+
+## Move identification after a fall (third session, branch `replay-move-id-audit`)
+
+The street-move replay picked Java's move by Java's facing after it, which a fall at the end hex turns
+(new facing = facing + d6 - 1, the same die choosing the hit side; `2026-12-17-t950-standup-roof.md` "Falls at the
+end hex"). Audited: every test, validator and tool that names Java's executed move (or another Java choice)
+from the state after it. Candidates: the **248** decisions of the raw corpus (`runs/java_corpus/6463b6e96d/raw`)
+that end with the mover's failed run-with-damage (103), landing (39) or jump-into-water (106) roll, 200 of them not
+on the front. Counts measured on the branch's tree; no JVM.
+
+| Harness | How it identifies the move | Of the 248 | Verdict |
+|---|---|---|---|
+| `test_buildings_inside.inside_move` (`test_street_moves_java`, Downtown) | end hex, facing, prone, MP while the round lasts; a fall: hex, a facing whose turn gives Java's side, the move making the roll | 11: 8 replayed exact (`FALL_MOVES`), 3 pinned skips (weapon fire 2, continued turn 1) | fixed by t950; now on the shared helper |
+| `breach_replay.own_move` (`test_breach_replay`, `test_round_end`) | Java's list: end hex, facing, prone, MP / hexes from the firing report or the next observation; a fall in place: the side rule | 182 move episodes (all exact); 66 in pinned skip buckets (weapon fire 30, unit gone or game over 30, explosion 4, wake-up 2) | fine; side rule moved to the helper, seeded control added |
+| `building_states.identify_skid_move` | skid checks' targets in order, skid line through the charged hex, side from the step's facing, Java's hexes moved | 0 (skid falls, not end-of-move) | fine; helper |
+| `legal_list_states` `prone_jump_exec` (`test_legal_list_fixes`) | end hex and MP = hexes + get-up; facing only when Java's unit ends standing | 2 (landing falls; any jump to the hex is replayed) | fine for what it compares (targets, hex, MP, prone); the fall's side is not stored |
+| `prone_water_exec`, `test_val_get_up`, `test_continued_turn` | not identified (a move of the class) / the scripted action | 0 | fine |
+| `test_round_end` draw replay | `own_move` for the get-ups; the skid: the only legal move whose replay fits, pinned to index 116 | 0 | fine |
+| `test_princess_behavior` (manual, `validate_sim.py`) | Princess's (hex, facing) after the move from `prev_round_enemy_*` | not on the corpus | measurement only, no assertion: a fallen Princess reads as a facing miss (T-981) |
+| `princess_tie_states.attach` (games mode) | her logged decision lines matched by (hex, facing) after the move | not on the corpus | no fixture since 2026-12-16; a fall drops or shifts a rank line (T-981) |
+| `decision_state`, `skid_states`, `skid_unit_states`, `sprint_states`, checkpoint parity, Princess path / hazard / sprint / physical / melee states | the recorded action (`action_taken`) or Princess's dumped path | none | fine |
+
+**Shared helper.** `tests/sim_validation/java_falls.py` (`FALL_SIDES`, `SIDE_OFFSET`, `fall_side`, `facing_fits`,
+`side_after`, `makes_end_roll`) replaces four copies (`test_buildings_inside`, `breach_replay` with its dice,
+`building_states`, `test_val_get_up`). Rebuilt from the raw corpus, `breach_episodes.json.gz` and
+`building_states.json.gz` are identical to the stored fixtures. **Seeded control**
+(`test_breach_replay::TestMoveReplay::test_move_facing_before_the_fall`): the 185 fall-in-place move episodes
+replayed with the move's facing set to Java's facing after the fall. All 150 falls on a side other than the
+front then differ, and the 35 front falls are the same move. The street replay's control is
+`test_fall_does_not_turn` (t950). No real sim-vs-Java difference was found, so no known list was needed.
+
+**Recording the move.** The corpus collectors choose the action in Python (`java_corpus.py`: `action_fn`,
+`outcome_parity` lanes), and the live traces carry `action_taken`, but the raw corpus stores only observations.
+Storing the index (and Java's path) per decision needs no bridge change, and Princess's executed path is already in
+the `rl.debug.paths` dump: T-980.
 
 ## Conclusion
 
