@@ -54,7 +54,7 @@ import outcome_parity as op  # noqa: E402
 
 REFERENCE = HERE / "parity_reference.json"
 BOARD_DIR = {"Map Set 6/16x17 Woodland": "woodland", "Map Set 6/16x17 BattleForce 2": "bf2",
-             "Map Set 6/16x17 City (Downtown)": "downtown"}
+             "Map Set 6/16x17 City (Downtown)": "downtown", "Map Set 3/16x17 Desert Mountain 2": "desert"}
 
 # The 12 groups the gate flags on the integrated tree (T-581), collected first:
 # BRANCH, then MOVED (docs/experiments/2026-12-16-recollect-p4-fire-melee-sets.md).
@@ -141,6 +141,14 @@ def cmd_plan(args) -> int:
 #: 2 x Java clamped to [300, 800]). Argued in the entry.
 COUNTS = {1: 400, 2: 200, 4: 100}
 COUNTS_RULE = "400 Java games per cell in a 1-start group, 200 in a 2-start group, 100 in a 4-start group"
+
+
+def cell_seeds(c: dict) -> range:
+    """A plan cell's policy seeds: ``games`` seeds from ``seed_base`` (default
+    0). A top-up set names a base past the stored set's seeds, so that the
+    reference build adds its games instead of shadowing them (T-887)."""
+    base = int(c.get("seed_base", 0))
+    return range(base, base + c["games"])
 
 
 def games_for(cell: dict, pairs: int, counts: dict) -> int:
@@ -389,7 +397,7 @@ def cmd_run(args) -> int:
     need_total = 0
     for c in plan["cells"]:
         have = out.done_seeds(c)
-        need = [s for s in range(c["games"]) if s not in have]
+        need = [s for s in cell_seeds(c) if s not in have]
         for s in need:
             q.put((c, s))
         need_total += len(need)
@@ -485,7 +493,7 @@ def cmd_status(args) -> int:
                         r = json.loads(line)
                     except json.JSONDecodeError:
                         continue
-                    n += 1
+                    n += int(r.get("seed") in cell_seeds(c))
                     bad += int(not r.get("jvm_check", {}).get("ok", False))
         out_tot += min(n, c["games"])
         need_tot += c["games"]
