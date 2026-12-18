@@ -244,7 +244,7 @@ def compute_pred_replies(game, legal_moves: list[dict], predictor: ReplyPredicto
     if mode not in PRED_MODES:
         raise ValueError(f"predicted_reply_mode must be one of {PRED_MODES}, got {mode!r}")
     rl, opp = game.rl_unit, game.opp_unit
-    board, los = game.board, game.los_table
+    board, los = game.board, game.obs_los_table      # the observation's line (T-023)
     rule = bool(getattr(game, "obs_los_rule", False))
     if not legal_moves or opp.destroyed or not opp.deployed:
         return {}, {}

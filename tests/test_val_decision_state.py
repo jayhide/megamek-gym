@@ -12,7 +12,7 @@ and every decision-time observation is compared exactly
 import pytest
 
 from tests.conftest import load_board_for_trace
-from tests.sim_validation.decision_state import SEEN_LOS_PAIRS, java_rounds, replay_decisions
+from tests.sim_validation.decision_state import java_rounds, replay_decisions
 
 pytestmark = pytest.mark.validation
 
@@ -24,7 +24,6 @@ def _check_replay(name, trace, megamek_dir):
     move of this round."""
     board = load_board_for_trace(trace, megamek_dir)
     second = moved = java_los = 0
-    known = set()
     _LONGER.setdefault(name, [0, 0])
     for owner in sorted({u["owner"] for u in trace.steps[0].raw_obs["units"]}):
         res = replay_decisions(trace, board, rl_owner=owner)
@@ -33,7 +32,6 @@ def _check_replay(name, trace, megamek_dir):
         second += res.second
         moved += res.second_enemy_moved
         java_los += res.java_los_compared
-        known |= res.known_los_pairs
         _LONGER[name][0] += res.path_longer
         _LONGER[name][1] += res.tmm_longer
         assert res.hexes_compared >= res.moves_compared, res.summary()
@@ -41,10 +39,6 @@ def _check_replay(name, trace, megamek_dir):
     # enemy had actually left its hex in at least four of those decisions)
     assert second == len(java_rounds(trace)) and moved >= 4, (second, moved)
     assert java_los > 0
-    new = known - SEEN_LOS_PAIRS
-    if new:
-        print(f"{name}: divided-line LOS pairs accepted that were not seen before: {sorted(map(sorted, (p[1] for p in new)))}")
-    return known
 
 
 # (trace name) -> [enemy paths longer than the displacement, ... with another

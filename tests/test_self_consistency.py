@@ -19,14 +19,16 @@ Line of sight and cover
   ``los.los_effects`` at standing heights (the per-state path). Equal.
 * ``los_only``: ``los.los_only`` (Princess's line, ``LosTable.los_at``) against
   ``los_effects(...)[0]`` at random heights. Equal.
-* ``java_los``: ``los.java_los`` (the port fire takes on divided lines) against
-  ``los_effects`` at the played units' heights and at random heights, lines not under water
-  and not both inside a building: the line is equal; modifier and cover differ on divided
-  lines only (T-023: Java takes one side whole, its woods with its cover).
-* ``rule_fire``: ``firing.unit_los`` (the observation's line under ``obs_los_rule``) against
-  ``firing.unit_fire_los`` (the line ``compute_to_hit`` reads), firing states: equal but on
-  divided lines (T-023).
-* ``table_rule``: the table at the units' hexes (the default observation's
+* ``java_los``: ``los.java_los`` (the port fire and the observation take on divided lines)
+  against ``los_effects`` (the table's and Princess's line) at the played units' heights and
+  at random heights, lines not under water and not both inside a building: the line is
+  equal; modifier and cover differ on divided lines only (Java takes one side whole, its
+  woods with its cover; Princess's side: T-079).
+* ``rule_fire``: ``firing.unit_los`` on the observation's table (``Game.obs_los_table``: the
+  observation's line under ``obs_los_rule``, Java's side under ``obs_divided_java``, the
+  default) against ``firing.unit_fire_los`` (the line ``compute_to_hit`` reads), firing
+  states: equal.
+* ``table_rule``: the observation's table at the units' hexes (the default observation's
   ``has_los_current``, the cover reward's gate) against ``unit_los``, firing states: equal
   while both units stand on their hex surface, else the ``obs_los_rule`` class (off by
   default; switched on with the batch retrain).
@@ -39,7 +41,8 @@ Line of sight and cover
   defensive / offensive partial cover: the table) against what fire reads after the move is
   played with every die a 6 (``unit_fire_los``; the +1 cover = the fire line's, the short
   building's or the depth-1 water's): every difference is the ``obs_los_rule`` class (the
-  rule's value is fire's) or T-023.
+  rule's value is fire's). The states' games observe with ``obs_divided_java`` (the
+  default; before it, divided lines were a class of their own, T-023).
 
 Movement
 
@@ -180,6 +183,7 @@ def _play(board: str, rl_name: str, opp_name: str, seed: int, rounds: int,
     b = _board(board)
     rl_start, opp_start = _starts(b, seed)
     g = Game(rl_unit_name=rl_name, opponent_unit_names=[opp_name], board=b, max_rounds=40)
+    g.obs_divided_java = True       # the default observation (MegaMekConfig, T-023)
     g.reset(seed=seed, rl_start=rl_start, opp_starts=[opp_start])
     rng = random.Random(seed)
     resolve = g._resolve_firing
@@ -353,9 +357,10 @@ def _java_vs_effects(b, ax, ay, aa, ah, tx, ty, ta, th, out) -> None:
     if not ref[0]:
         return
     tw = {L.Terrain.LIGHT_WOODS: 1, L.Terrain.HEAVY_WOODS: 2}.get(b.terrain(tx, ty), 0)
-    # on a divided line Java takes one side whole, its woods with its cover (T-023): where
-    # the cover is on the side whose woods lose, the modifier differs too
-    why = "T-023 divided line" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
+    # on a divided line Java takes one side whole, its woods with its cover (los_effects, the
+    # table's and Princess's line, either side's: T-079): where the cover is on the side whose
+    # woods lose, the modifier differs too
+    why = "T-079 divided line" if L._degree(ax, ay, tx, ty) % 60 == 30 else "other"
     if j.light + 2 * j.heavy + j.levels + tw != ref[1]:
         out[why + ": modifier"] += 1
     elif bool(j.tcover) != bool(ref[2]):
@@ -379,16 +384,16 @@ def pair_rule_fire(S: States) -> collections.Counter:
     for g in S.firings:
         for a, d in _sides(g):
             out["n"] += 1
-            if _line(firing.unit_los(a, d, g.board, g.los_table)) != _line(
+            if _line(firing.unit_los(a, d, g.board, g.obs_los_table)) != _line(
                     firing.unit_fire_los(a, d, g.board, g.los_table)):
-                out["T-023 divided line" if _divided(a, d) else "other"] += 1
+                out["other"] += 1
     return out
 
 
 def pair_table_rule(S: States) -> collections.Counter:
     out = collections.Counter()
     for g in S.firings:
-        b, t = g.board, g.los_table
+        b, t = g.board, g.obs_los_table
         for a, d in _sides(g):
             out["n"] += 1
             tab = (t.has_los(a.x, a.y, d.x, d.y), t.terrain_modifier(a.x, a.y, d.x, d.y),
@@ -480,7 +485,7 @@ def _fire_cover_plus(a, d, b, t) -> bool:
 
 
 def _obs_fire_classes(m, c, s, e, out) -> None:
-    b, t = c.board, c.los_table
+    b, t = c.board, c.obs_los_table
     obs = (m["has_los_per_enemy"][0], m["defensive_partial_cover_per_enemy"][0],
            m["offensive_partial_cover_per_enemy"][0])
     line = bool(firing.unit_fire_los(s, e, b, t)[0])
@@ -496,8 +501,6 @@ def _obs_fire_classes(m, c, s, e, out) -> None:
             continue
         if rule[k] == fire[k] and not (_surface(s, b) and _surface(e, b)):
             out[f"obs_los_rule/{_off_reason(s, e, b)}: {name}"] += 1
-        elif rule[k] != fire[k] and _divided(s, e):
-            out[f"T-023 divided line: {name}"] += 1
         else:
             out[f"other: {name}"] += 1
 
@@ -814,13 +817,12 @@ def survey(exhaustive: bool = False) -> dict:
 
 PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
               'los_only': {'n': 1000},
-              'java_los': {'T-023 divided line: cover': 1, 'n': 1190},
+              'java_los': {'T-079 divided line: cover': 1, 'n': 1190},
               'rule_fire': {'n': 192},
               'table_rule': {'n': 192, 'obs_los_rule/prone': 8},
               'gate_fire': {'T-007/prone': 1, 'n': 96},
               'princess_rule': {'n': 192},
-              'obs_fire': {'T-023 divided line: defensive cover': 2,
-                           'n defensive cover': 845,
+              'obs_fire': {'n defensive cover': 845,
                            'n los': 1135,
                            'n offensive cover': 845},
               'rl_end_state': {'n': 1135},
@@ -891,7 +893,7 @@ DOWNTOWN: dict = {'table_standing': {'n': 1000},
                      'n': 56}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it
-KNOWN_CAUSES = ("T-023 divided line", "obs_los_rule/", "T-007/", "java floor table",
+KNOWN_CAUSES = ("T-079 divided line", "obs_los_rule/", "T-007/", "java floor table",
                 "get-up cannot succeed", "T-334 water forgiveness", "prone: second arm",
                 "T-008 backward elevation change",
                 "D-031 reward static damage: ", "summation order",
@@ -984,8 +986,20 @@ def _seed_fire_line(mp):
     mp.setattr(firing, "unit_fire_los", f)
 
 
+def _seed_obs_line(mp):
+    """The observation's line (``unit_los`` on ``Game.obs_los_table``) loses the line's cover:
+    the observation's side, since with ``obs_divided_java`` it reads fire's own function."""
+    orig = firing.unit_los
+
+    def f(a, d, *rest):
+        los, mod, cover = orig(a, d, *rest)
+        return (los, mod, not cover) if los else (los, mod, cover)
+    mp.setattr(firing, "unit_los", f)
+
+
 def _seed_table(mp):
     mp.setattr(L.LosTable, "has_los", _flip(L.LosTable.has_los, 3))
+    mp.setattr(L.JavaSideLos, "has_los", _flip(L.JavaSideLos.has_los, 3))   # the observation's view
 
 
 def _seed_gate(mp):
@@ -1045,7 +1059,7 @@ SEEDED = {
     "table_standing": _seed_los_effects,
     "los_only": lambda mp: mp.setattr(L, "los_only", _flip(L.los_only)),
     "java_los": _seed_java_los,
-    "rule_fire": _seed_fire_line,
+    "rule_fire": _seed_obs_line,
     "table_rule": _seed_table,
     "gate_fire": _seed_gate,
     "princess_rule": _seed_princess,

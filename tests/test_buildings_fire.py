@@ -310,7 +310,8 @@ class TestLineRules:
         units are inside (thousands of pairs), the target hex's woods aside --
         but for the divided lines where the line's cover is the worse side's
         only (``LosEffects.losDivided`` takes the cover of the side it picks;
-        the sim's table takes either side's: docs/TODO.md T-023, former backlog row)."""
+        the sim's table takes either side's; the observation reads Java's side under
+        ``obs_divided_java``, Princess the table: T-079)."""
         b = _board()
         rng = random.Random(4)
         hexes = [(x, y) for x in range(b.width) for y in range(b.height) if not b.water_depth(x, y)]

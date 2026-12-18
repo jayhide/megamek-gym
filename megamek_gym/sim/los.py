@@ -1474,7 +1474,7 @@ class LosTable:
         cover. Straight lines, and lines drawn underwater (``java_los`` does
         not model them), are ``effects``. The modifier includes the target
         hex's woods, as ``compute_terrain_modifier``. Cached by both tops and
-        heights. T-023 (fire path; the table's half stays open)."""
+        heights. The observation's side too: ``JavaSideLos`` (``obs_divided_java``)."""
         if _degree(x1, y1, x2, y2) % 60 != 30:
             return self.effects(x1, y1, a_abs, x2, y2, t_abs, t_height > 0)
         cache = self.__dict__.get("_fire_cache")
@@ -1536,6 +1536,160 @@ class LosTable:
             n = self._w * self._h
             arr = self._np_los = np.asarray(self._los, dtype=np.bool_).reshape(n, n)
         return arr[rows][:, cols]
+
+
+_DIVIDED_MASKS: dict[tuple[int, int], object] = {}
+
+
+def divided_mask(w: int, h: int):
+    """``(w*h, w*h)`` bool numpy array: the pair's line is divided (bearing an
+    odd multiple of 30 degrees, ``_degree % 60 == 30``); geometry only, one
+    per board size."""
+    m = _DIVIDED_MASKS.get((w, h))
+    if m is None:
+        import numpy as np
+        n = w * h
+        m = np.zeros((n, n), dtype=np.bool_)
+        for i in range(n):
+            x1, y1 = i % w, i // w
+            for j in range(n):
+                if i != j and _degree(x1, y1, j % w, j // w) % 60 == 30:
+                    m[i, j] = True
+        _DIVIDED_MASKS[(w, h)] = m
+    return m
+
+
+class JavaSideLos:
+    """The observation's view of a ``LosTable`` with Java's divided-line side
+    choice (``MegaMekConfig.obs_divided_java``, ``Game.obs_los_table``; T-023).
+
+    On a divided line Java takes one side whole, its woods with the target's
+    cover (``LosEffects.losDivided``, LosEffects.java:1290-1466, the
+    attacker's cover breaking a tie: ``java_los``), as the fire path already
+    reads it (``LosTable.fire_effects``); the table takes the worse woods and
+    either side's cover. Here ``has_los`` / ``has_partial_cover`` /
+    ``los_block`` are the table's for standing meks on the hex surface with
+    that side choice -- Java's ``LosLookupTable`` entry on dry hexes, and the
+    line and the "target has partial cover" of Java's to-hit between two
+    standing meks there (``tests/test_obs_cover_java.py``, stored Java
+    records). The two can differ only on a divided pair whose table cover is
+    set (the cover of a side is what makes Java take the other side, a tie
+    goes right unless the left has the attacker's cover); those pairs read
+    ``fire_effects`` at the surface heights, every other pair the table.
+
+    ``firing.unit_los`` given this view draws the line as
+    ``firing.unit_fire_los`` (Java's side at the units' heights; the
+    observation under ``obs_los_rule``). Every other attribute is the
+    table's, so the fire path reads the same values through it."""
+
+    java_side = True
+
+    def __init__(self, table: LosTable) -> None:
+        self.table = table
+        self._pairs: dict[int, tuple[bool, bool]] = {}
+        self._flips = None          # eager table: {(i, j): los} where the line flips
+        # eager table: {flat: (los, cover)} for the pairs Java's side changes, built on first use
+        self._over = None
+        self._eager = not isinstance(table, LazyLosTable)
+
+    def __getattr__(self, name):
+        if name.startswith("__") or name == "table":     # copy / pickle before __init__
+            raise AttributeError(name)
+        return getattr(self.table, name)
+
+    @classmethod
+    def of(cls, table: LosTable) -> "JavaSideLos":
+        """The view of *table* (one per table, kept with its other caches)."""
+        view = table.__dict__.get("_java_side_view")
+        if view is None:
+            view = table.__dict__["_java_side_view"] = cls(table)
+        return view
+
+    def _overrides(self) -> dict[int, tuple[bool, bool]]:
+        """An eager table's pairs whose (line, cover) Java's side changes:
+        its divided pairs with cover, read once through ``_divided_pair``."""
+        if self._over is None:
+            import numpy as np
+            t = self.table
+            w, n = t._w, t._w * t._h
+            over = {}
+            for flat in np.flatnonzero(np.asarray(t._cover, dtype=np.bool_)).tolist():
+                i, j = divmod(flat, n)
+                v = self._divided_pair(i % w, i // w, j % w, j // w)
+                if v != (t._los[flat], True):
+                    over[flat] = v
+            self._over = over
+        return self._over
+
+    def pair(self, x1: int, y1: int, x2: int, y2: int) -> tuple[bool, bool]:
+        """(line of sight, partial cover of the target at (x2, y2)) for
+        standing meks on the hex surface, Java's side on a divided line."""
+        if self._eager:
+            t = self.table
+            w = t._w
+            flat = (y1 * w + x1) * w * t._h + y2 * w + x2
+            o = (self._over if self._over is not None else self._overrides()).get(flat)
+            return o if o is not None else (t._los[flat], t._cover[flat])
+        return self._divided_pair(x1, y1, x2, y2)
+
+    def _divided_pair(self, x1: int, y1: int, x2: int, y2: int) -> tuple[bool, bool]:
+        t = self.table
+        los = t.has_los(x1, y1, x2, y2)
+        cover = t.has_partial_cover(x1, y1, x2, y2)
+        if not cover or _degree(x1, y1, x2, y2) % 60 != 30:
+            return los, cover
+        flat = (y1 * t._w + x1) * t._w * t._h + y2 * t._w + x2
+        hit = self._pairs.get(flat)
+        if hit is None:
+            b = t.board
+            fl = t.fire_effects(x1, y1, b.elevation(x1, y1) + 1, 1, x2, y2, b.elevation(x2, y2) + 1, 1)
+            hit = self._pairs[flat] = (fl[0], fl[2])
+        return hit
+
+    def has_los(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        return self.pair(x1, y1, x2, y2)[0]
+
+    def has_partial_cover(self, x1: int, y1: int, x2: int, y2: int) -> bool:
+        return self.pair(x1, y1, x2, y2)[1]
+
+    def _eager_flips(self) -> dict[tuple[int, int], bool]:
+        """Every pair of an eager table whose line of sight Java's side
+        flips, ``{(row hex, column hex): los}`` (a few per board)."""
+        if self._flips is None:
+            t = self.table
+            n = t._w * t._h
+            flips = {}
+            for flat, (los, _) in self._overrides().items():
+                if los != t._los[flat]:
+                    flips[divmod(flat, n)] = los
+            self._flips = flips
+        return self._flips
+
+    def los_block(self, rows, cols):
+        """``LosTable.los_block`` with Java's side: the table's block, then
+        the pairs whose line Java's side flips (an eager table: its few
+        flipped pairs; a ``LazyLosTable``: the block's divided pairs with
+        cover, read through ``pair``)."""
+        import numpy as np
+        t = self.table
+        L = t.los_block(rows, cols)
+        if not isinstance(t, LazyLosTable):
+            flips = self._eager_flips()
+            if flips:
+                for (i, j), v in flips.items():
+                    ri = np.flatnonzero(rows == i)
+                    if ri.size:
+                        ci = np.flatnonzero(cols == j)
+                        if ci.size:
+                            L[np.ix_(ri, ci)] = v
+            return L
+        w, n = t._w, t._wh
+        ri, ci = np.nonzero(divided_mask(t._w, t._h)[rows][:, cols])
+        for a, b in zip(ri.tolist(), ci.tolist()):
+            i, j = int(rows[a]), int(cols[b])
+            if t._cover[i * n + j]:
+                L[a, b] = self.pair(i % w, i // w, j % w, j // w)[0]
+        return L
 
 
 class LazyLosTable(LosTable):

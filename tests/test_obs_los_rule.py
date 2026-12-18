@@ -72,13 +72,13 @@ def _self_at(game, m):
 
 def _rule(game, m, e):
     s = _self_at(game, m)
-    b, t = game.board, game.los_table
+    b, t = game.board, game.obs_los_table
     return (bool(firing.unit_los(s, e, b, t)[0]), bool(firing.partial_cover_plus(e, s, b, t)),
             bool(firing.partial_cover_plus(s, e, b, t)))
 
 
 def _table(game, m, e):
-    t = game.los_table
+    t = game.obs_los_table
     dx, dy = m["dest_x"], m["dest_y"]
     return (t.has_los(dx, dy, e.x, e.y), t.has_partial_cover(e.x, e.y, dx, dy),
             t.has_partial_cover(dx, dy, e.x, e.y))
@@ -236,7 +236,7 @@ class TestConstructed:
             # a prone target has no partial cover
             assert m["offensive_partial_cover_per_enemy"][0] is False
         assert env._last_raw_obs["has_los_current_per_enemy"][0] == \
-            firing.unit_los(game.rl_unit, e, game.board, game.los_table)[0]
+            firing.unit_los(game.rl_unit, e, game.board, game.obs_los_table)[0]
 
     def test_prone_self(self):
         env, game = _find_state(DESERT, "self")
@@ -249,7 +249,7 @@ class TestConstructed:
         for m in moves:
             assert _fields(m) == _rule(game, m, e), m
         s = _ghost(rl.x, rl.y, True, unit_elevation(rl, game.board))
-        assert stay[0]["has_los_per_enemy"][0] == firing.unit_los(s, e, game.board, game.los_table)[0]
+        assert stay[0]["has_los_per_enemy"][0] == firing.unit_los(s, e, game.board, game.obs_los_table)[0]
         # standing again on every other move, also in its own hex
         for m in up:
             assert not _self_at(game, m).prone
@@ -283,10 +283,10 @@ class TestConstructed:
             if (x, y) == (e.x, e.y):
                 continue
             water_cover = firing.water_partial_cover(s, board)
-            line_cover = firing.unit_los(e, s, board, game.los_table)[2]
+            line_cover = firing.unit_los(e, s, board, game.obs_los_table)[2]
             if water_cover and not line_cover:
                 seen += 1
-                assert firing.partial_cover_plus(e, s, board, game.los_table)
+                assert firing.partial_cover_plus(e, s, board, game.obs_los_table)
         assert seen > 0
         # and on the moves the game offers: the field is Java's +1 exactly
         for m in game._cached_rl_moves:
@@ -403,10 +403,10 @@ class TestReplyBlocks:
             differs = 0
             for (hx, hy), rep in feats.items():
                 s = _self_at(game, reps[(hx, hy)])
-                rule = bool(firing.unit_los(s, e, game.board, game.los_table)[0])
+                rule = bool(firing.unit_los(s, e, game.board, game.obs_los_table)[0])
                 assert rep.los == rule
                 assert vec[base + 1 * hw + hy * W + hx] == float(rule)
-                differs += rule != game.los_table.has_los(hx, hy, e.x, e.y)
+                differs += rule != game.obs_los_table.has_los(hx, hy, e.x, e.y)
             if differs:
                 return
         raise AssertionError("no moves-second state with a difference")
@@ -417,7 +417,7 @@ class TestReplyBlocks:
         def _ghost_of(unit, m):
             return reply_ghost(unit, m["dest_x"], m["dest_y"], m["facing"], m)
         env, game = _find_state(WOODLAND, "enemy")
-        e, rl, board, table = game.opp_unit, game.rl_unit, game.board, game.los_table
+        e, rl, board, table = game.opp_unit, game.rl_unit, game.board, game.obs_los_table
         n = 0
         for m in game._cached_rl_moves:
             s = _ghost_of(rl, m)
@@ -435,7 +435,7 @@ class TestReplyBlocks:
         from megamek_gym.sim.pred_reply import compute_pred_replies
         from megamek_gym.sim.reply import representative_moves
         env, game = _find_state(WOODLAND, "enemy")
-        e, board, table = game.opp_unit, game.board, game.los_table
+        e, board, table = game.opp_unit, game.board, game.obs_los_table
         W = board.width
         moves = game._cached_rl_moves
         reps = representative_moves(moves, board, e.x, e.y)
@@ -560,7 +560,7 @@ def _check_played(env, stats):
     from megamek_gym.sim.reach import DIST_SCALE, enemy_reachable_hexes
     game = env._game
     vec, obs = _rebuild(env)
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     rl, e = game.rl_unit, game.opp_unit
     moves = game._cached_rl_moves
     assert moves
@@ -789,10 +789,10 @@ class TestPlayedMoves:
                     up = copy.copy(s)
                     up.prone = False
                     stats["value_matters"] += (
-                        bool(firing.unit_los(s, e, b, game.los_table)[0])
-                        != bool(firing.unit_los(up, e, b, game.los_table)[0]))
+                        bool(firing.unit_los(s, e, b, game.obs_los_table)[0])
+                        != bool(firing.unit_los(up, e, b, game.obs_los_table)[0]))
                     assert m["has_los_per_enemy"][0] == bool(
-                        firing.unit_los(s, e, b, game.los_table)[0])
+                        firing.unit_los(s, e, b, game.obs_los_table)[0])
         assert stats["sprint"] == stats["sprint_down"] > 0, stats
         assert stats["walk_run"] and stats["walk_run_down"] == 0, stats
         assert stats["sprint_in_place"], stats
@@ -920,7 +920,7 @@ class TestReplyGhostPlayed:
                 assert g.prone == cu.prone, (mv, g.prone, cu.prone)
                 rep = feats[(hx, hy)]
                 if (c.rl_unit.x, c.rl_unit.y) == (hx, hy):
-                    assert rep.los == bool(firing.unit_los(c.rl_unit, cu, b, game.los_table)[0])
+                    assert rep.los == bool(firing.unit_los(c.rl_unit, cu, b, game.obs_los_table)[0])
                     stats["los_checked"] += 1
         assert stats["ghosts"] and stats["her_prone_paths"] and stats["los_checked"], stats
 

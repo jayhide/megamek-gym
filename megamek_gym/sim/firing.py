@@ -1096,10 +1096,9 @@ def unit_fire_los(attacker: Unit, target: Unit, board: Board,
     """``unit_los`` as Java's to-hit reads the line: on a divided line the
     side Java takes whole, its woods and its cover together
     (``LosTable.fire_effects``, ``LosEffects.losDivided``). Read by
-    ``compute_to_hit`` and the hit table (``target_has_partial_cover``);
-    ``unit_los`` stays the observation's line (``obs_los_rule``,
-    ``partial_cover_plus``), which takes either side's cover (T-023; changing it
-    is the user's decision, docs/experiments/2026-12-16-jumped-target-tohit.md)."""
+    ``compute_to_hit`` and the hit table (``target_has_partial_cover``), and
+    by the observation under ``obs_los_rule`` + ``obs_divided_java``
+    (``unit_los`` given a ``los.JavaSideLos``)."""
     a_abs, a_h = unit_top(attacker, board)
     t_abs, t_h = unit_top(target, board)
     ax, ay, tx, ty = attacker.x, attacker.y, target.x, target.y
@@ -1115,7 +1114,12 @@ def unit_los(attacker: Unit, target: Unit, board: Board,
     """(line of sight, intervening-terrain modifier, line partial cover) from
     ``attacker`` to ``target`` at their own heights (``unit_top``: prone one
     level lower, in water at the bottom, on a bridge deck, on a roof, inside
-    a building; ``unit_los_full``)."""
+    a building; ``unit_los_full``). Given the observation's
+    ``los.JavaSideLos`` view (``Game.obs_los_table`` under
+    ``obs_divided_java``) the line is ``unit_fire_los``': on a divided line
+    the side Java takes whole (T-023); given a table, either side's cover."""
+    if getattr(los_table, "java_side", False):
+        return unit_fire_los(attacker, target, board, los_table.table)
     return unit_los_full(attacker, target, board, los_table)[:3]
 
 
@@ -1194,9 +1198,9 @@ def partial_cover_plus(attacker: Unit, target: Unit, board: Board, los_table: Lo
     line's cover, the short building the target stands in, or the depth-1
     water it stands in (``water_cover_plus``; with no *weapon*, none
     submerged). The observation's value (``obs_los_rule``): the line is
-    ``unit_los``', so on a divided line it is either side's cover where
-    ``compute_to_hit`` takes the side Java takes (``unit_fire_los``; left
-    as it was pending the user's decision, T-023)."""
+    ``unit_los``', so on a divided line it is Java's side given the
+    observation's ``los.JavaSideLos`` (``obs_divided_java``, as
+    ``compute_to_hit``), either side's cover given the table (legacy)."""
     if unit_los(attacker, target, board, los_table)[2]:
         return True
     if board.has_any_building and short_building_cover(target, board):

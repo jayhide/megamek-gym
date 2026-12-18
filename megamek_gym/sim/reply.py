@@ -288,7 +288,7 @@ def predict_replies(game, legal_moves: list[dict], ghost: bool = False) -> dict[
         else:
             opp_g = _ghost(opp, opp.x, opp.y, opp.facing, None) if game.rl_moves_first else opp
         rl_g = posed(_ghost(rl, hx, hy, facing, move), rl, move, rule, game)
-        out[(hx, hy)] = reply_from_ghosts(board, los, rl_g, opp_g, predict, rule)
+        out[(hx, hy)] = reply_from_ghosts(board, game.obs_los_table, rl_g, opp_g, predict, rule)  # T-023
     return out
 
 

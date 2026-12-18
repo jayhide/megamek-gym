@@ -188,11 +188,17 @@ def channel_specs(cfg: MegaMekConfig) -> list[dict]:
                   ch("best-facing move attacker mod", g,
                      "per destination, that move: walk 1, run 2, jump 3, sprint 4, / 4"),
                   ch("best-facing move fall risk", g, "per destination, that move: 1 - success probability")]
+    water_cover = bool(getattr(cfg, "water_cover_channel", False))
+    if water_cover:
+        specs.append(ch("water leg cover", "Water cover",
+                        "per destination: 1 where the move leaves the RL unit standing in depth-1 water "
+                        "(legs covered from every weapon attack)"))
     n = board_channels_for_jump_mode(
         jump, cfg.princess_reply_channels, cfg.enemy_reach_channels,
         bool(cfg.predicted_reply_channels) or known,
         (bool(cfg.predicted_reply_channels) and cfg.predicted_reply_mode == "conf")
-        or (known and bool(cfg.known_reply_flag)), contact, unit_state=unit_state, dest_move=dest_move)
+        or (known and bool(cfg.known_reply_flag)), contact, unit_state=unit_state, dest_move=dest_move,
+        water_cover=water_cover)
     assert len(specs) == n, (len(specs), n)
     return specs
 

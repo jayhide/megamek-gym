@@ -93,7 +93,7 @@ def cause(a, b, board) -> str:
         return "building"
     if _degree(a.x, a.y, b.x, b.y) % 60 == 30:
         # the rule takes one side's woods and cover (Java's losDivided), the
-        # table either side's cover (docs/TODO.md T-023)
+        # legacy table either side's cover (obs_divided_java off)
         return "divided line"
     return "other"
 
@@ -121,7 +121,7 @@ def self_at(game, x: int, y: int, move: dict | None = None):
 def decision_reading(game, chosen: tuple[int, int], reach_on: bool) -> dict | None:
     """One RL decision: differing destination hexes per feature with their causes, the chosen
     destination's verdict per feature, ``los_current`` and the reach planes."""
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     live = [o for o in game.opp_units if not o.destroyed and o.deployed]
     if not live or game.rl_unit.x < 0:
         return None
@@ -166,7 +166,7 @@ def decision_reading(game, chosen: tuple[int, int], reach_on: bool) -> dict | No
 def reach_reading(game, dests, e, chosen, reps=None) -> dict:
     """Reach channels 3 / 4 (LOS fraction, min range with LOS) per candidate hex: the table's
     (``reach.compute_reach``) vs the rule's line, enemy standing at each reachable hex."""
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     enemy = sorted(enemy_reachable_hexes(game))
     W = board.width
     egh = []
@@ -276,7 +276,7 @@ def rule_reading(env, game, vec: np.ndarray, reach_on: bool) -> dict | None:
     representatives) that did not end on their destination."""
     from megamek_gym.observation import (OBS_SIZE, _ENEMY1_CH_BASE, reach_channel_base)
     from megamek_gym.sim.reach import DIST_SCALE
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     live = [o for o in game.opp_units if not o.destroyed and o.deployed]
     if not live or game.rl_unit.x < 0 or not game._cached_rl_moves:
         return None
@@ -372,7 +372,7 @@ def fire_reading(game) -> dict | None:
     a, b = (SimpleNamespace(x=u["x"], y=u["y"], prone=bool(u.get("prone"))) for u in snap[:2])
     if min(a.x, a.y, b.x, b.y) < 0:
         return None
-    board, table = game.board, game.los_table
+    board, table = game.board, game.obs_los_table
     out = {"r": entry.get("round")}
     if board.has_building(a.x, a.y) or board.has_building(b.x, b.y):
         out["skipped_building"] = True      # no elevation in the snapshot (module docstring)
