@@ -526,7 +526,7 @@ worktree at the deploy `1b7f6a9`, compiled pathfinder `01c7b9d41b523feb` (confir
 and `loss_anatomy.cap_class`. Pooled W − L: env seeds 1–1,000 plus the two box eval records = 3,000 games per run
 (UrbanMech, Hunchback); Trebuchet and Locust also env seeds 1,001–3,000 = 5,000. Draw classes and ammunition: the
 "UrbanMech in-sight draws" classifier on the env-seed records. Training draw share and charged rounds from the event
-files. Records: scratchpad `d030/c3m/` (`final.txt`, `ammo.txt`, `tbwin.txt`) [M].
+files. Records: `runs/analysis_records/d030-3m/` (gzipped records, `final.txt`, `ammo.txt`, `tbwin.txt`, scripts) [M].
 
 **Validity (step 0).** All 24 runs `completed`, 616 updates, 2,996,224 steps, `1b7f6a9` clean, compiled
 `01c7b9d41b523feb`; all 48 evals 1,000 episodes, deterministic, eval seeds 1 and 2, update 616, deploy-zone hash
