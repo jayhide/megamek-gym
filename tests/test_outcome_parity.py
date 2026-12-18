@@ -479,13 +479,22 @@ def test_dual_opponent_never_spots(monkeypatch):
     (docs/experiments/2026-12-17-dual-rl-path-term.md)."""
     from megamek_gym.sim.game import Game
     orig = Game._resolve_firing
+    orig_reset = Game.reset
     spotted = []
 
     def wrapped(self):
         res = orig(self)
         spotted.extend(getattr(self, "_spotters", ()))
         return res
+
+    def reset_aiming(self, *args, **kwargs):
+        # the dual arm also sets opponent_aims False: put it back, so that
+        # only the opponent's controller (opponent_move_source) can keep a
+        # spot out, not the aiming flag
+        self.opponent_aims = True
+        return orig_reset(self, *args, **kwargs)
     monkeypatch.setattr(Game, "_resolve_firing", wrapped)
+    monkeypatch.setattr(Game, "reset", reset_aiming)
     cell = {"arm": "dual", "rl_unit": "UrbanMech UM-R60", "opp_unit": "UrbanMech UM-R60",
             "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16],
             "max_rounds": 40, "epsilon": 0.2, "standoff": None, "policy": "engage"}

@@ -1044,6 +1044,10 @@ class ExchangeResult:
     declared_impossible: int = 0    # Java's plan weapons its server resolves as impossible (prone, other arm)
     telemetry_checked: int = 0      # roll-log records whose to-hit number equals the telemetry's
     quiet_phases: int = 0           # phases with no hit, replayed (counted apart from ``phases``)
+    # owner -> phases in which that unit's plan had 0 < expected damage < 1.0
+    # and Java's client declared it (owner 1: the opponent, which Princess's
+    # spot rule would have kept from firing; T-1010)
+    trivial_plans_fired: dict = field(default_factory=dict)
     # movement decisions of a unit whose pilot was out: Java's server stands it
     # still whatever the script chose (seed-repins entry), replayed in place
     knocked_out_holds: int = 0
@@ -1075,7 +1079,8 @@ class ExchangeResult:
                 f"{self.ams_phases} ({self.multi_salvo_ams} multi-salvo), limbs blown off "
                 f"{self.blown_off} ({self.blown_off_checked} outcomes compared), critical transfers {len(self.crit_transfers)}, order checked {self.order_checked}, cover leg hits "
                 f"{self.cover_leg_hits}, explosions {self.explosions} ({self.nested_rolls} "
-                f"rolls inside), tables {dict(sorted(self.sides.items()))}; "
+                f"rolls inside), trivial plans fired {dict(sorted(self.trivial_plans_fired.items()))}, "
+                f"tables {dict(sorted(self.sides.items()))}; "
                 f"{len(self.errors)} errors")
 
 
@@ -1376,7 +1381,19 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
             game._los_table = LazyLosTable(game.board)
         game.rl_unit, game.opp_units = units[0], [units[1]]
         game.rl_moves_first = first_owner == 0
-        game.opponent_aims = False      # dual-bot: both fire through PrincessFireProxy
+        # dual-bot: both units are RL clients firing through PrincessFireProxy,
+        # which never aims and never spots instead of a trivial plan
+        # (PrincessFireProxy.java:107-133): the opponent is scripted, not
+        # Princess (T-1010)
+        game.opponent_aims = False
+        game.opponent_move_source = "legal"
+        # the opponent's plans of 0 < expected damage < 1.0 (Princess would spot
+        # instead, Princess.java:2051-2061): compared like any declaration
+        # below (_compare_declared), counted for the coverage tests
+        trivial = {o: firing.best_firing_plan(units[o], units[1 - o], game.board, game.los_table)
+                   for o in (0, 1)}
+        trivial = {o: p for o, p in trivial.items()
+                   if p.weapons and 0 < p.expected_damage < firing.MIN_USEFUL_FIRING_DAMAGE}
         dice = _Dice(res.errors, where)
         game.rng = dice
         # falls are not weapon fire: the roll loop is stubbed, and the queue it
@@ -1389,6 +1406,12 @@ def validate_fire_exchange_trace(trace, board, buildings: bool = False) -> Excha
         results = {0: rl_result, 1: opp_results[0]}
         _compare_phase_psrs(res, where, units, roll_log)
         _compare_declared(res, where, decl_reports, id_of, phase, roll_log)
+        for o in trivial:
+            # Java's client declared the trivial plan (its firing report's plan
+            # has a weapon): a phase that pins "fires, does not spot"
+            fr = decl_reports.get(o)
+            if fr is not None and (fr.get("fire_plan") or {}).get("weapons"):
+                res.trivial_plans_fired[o] = res.trivial_plans_fired.get(o, 0) + 1
         if not n_hits:
             # every shot missed (or none was fired): the declarations and the
             # state after the phase (ammunition spent) are compared, the hit
