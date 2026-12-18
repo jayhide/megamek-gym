@@ -1,7 +1,7 @@
 {
  "format": 2,
- "git": "6d64673b",
- "sim": "6d64673b",
+ "git": "e0526dfd",
+ "sim": "e0526dfd",
  "python": "3.10.12",
  "cells": {
   "locust_bf2_long": [
@@ -420,10 +420,10 @@
    },
    {
     "seed": 1001,
-    "steps": 30,
-    "enum_calls": 87,
-    "hash": "5dc9bd9477c015d3e85484eb99516637",
-    "reward_hash": "95b1b1da9a679aca780f37381ec95f81"
+    "steps": 40,
+    "enum_calls": 120,
+    "hash": "9c85f17d75b37c730d9a3fa729fbea6c",
+    "reward_hash": "26c4189270f55fb0808337ba8128a01a"
    },
    {
     "seed": 1002,

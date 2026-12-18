@@ -119,7 +119,7 @@ heat and TMM), the run-with-damage roll after the steps, and everything after.
 
 ## Next steps
 
-- The agent reads 1.0 on prone-start moves that fall 3.4 % (BF2) of the time from Java's two unpriced rolls and
+- The agent reads 1.0 on prone-start moves that fall 3.6 % (BF2) of the time from Java's two unpriced rolls and
   23 % of them (BF2) from the get-up itself: a sim-side "true odds" input (the get-up, water and run-damage rolls priced) is a
   rules fact, not an opponent model. Candidate direction D-033.
 - The standing test covers ground moves only (jump landing rolls are not intercepted): T-951.

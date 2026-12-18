@@ -43,7 +43,7 @@ Rules: at most three lines per direction (ID, question, why, cheapest next step 
 - **D-010** Unit-state and destination-move planes (`unit_state_channels`, `dest_move_channels`): obs hides dry weapons, immobile, the enemy's finished move and each destination's best TMM over its facings. *Next:* dispatch the prepared 2 x 2 factorial `configs/queue_unit_state_1217.yaml` (32 x 1M, ~63 lane-h) after merging `d010-state-block`. [entry](2026-12-17-unit-state-block.md)
 - **D-011** Pilot hits and unconscious per unit in the observation: built as part of D-010's `unit_state_channels` (pilot hits / 6, immobile). *Next:* read with D-010's factorial; close with it. [entry](2026-12-17-unit-state-block.md)
 - **D-032** Per-facing destination planes: `dest_move_channels` shows each hex's best TMM over its facings (facings disagree on 5-57 % of hexes) and nothing tells the facing head which facing gets it. *Next:* if D-010 adopts or mixes `dm`, one per-facing arm on Jenner Woodland x two seeds at 1M (~6 lane-h). [entry](2026-12-17-unit-state-block.md)
-- **D-033** True odds for a prone start's moves: Java's price (the agent's input) leaves out the get-up, water-entry and run-with-damage rolls a stood-up mek makes (BF2: 3.4 % of prone 1.0 moves fall on the last two). *Next:* a sim-only priced-odds switch, one arm on a damaged-hip-heavy cell x two seeds at 1M. [entry](2026-12-17-t950-standup-roof.md)
+- **D-033** True odds for a prone start's moves: Java's price (the agent's input) leaves out the get-up, water-entry and run-with-damage rolls a stood-up mek makes (BF2: 3.6 % of prone 1.0 moves fall on the last two). *Next:* a sim-only priced-odds switch, one arm on a damaged-hip-heavy cell x two seeds at 1M. [entry](2026-12-17-t950-standup-roof.md)
 
 ### Reward
 

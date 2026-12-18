@@ -207,7 +207,9 @@ def _replay(cell, reference, n):
 #: side, on by default): 221 / 320 and 61 / 88 games changed against 510c0cc6, the
 #: observation bytes only (no reward hash, step count or enum_calls moved); the
 #: header's "+" removed by hand (the only untracked file was an editor swap file)
-REFERENCE_SIM = "6d64673b"
+#: e0526dfd: t950-roof-standup merged (a stood-up mek finishes its move over roofs):
+#: jenner_downtown_sprint seed 1006 and locust_downtown_long seed 1001 changed
+REFERENCE_SIM = "e0526dfd"
 
 
 def test_reference_covers_the_cells(reference):
