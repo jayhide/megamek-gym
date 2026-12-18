@@ -44,8 +44,9 @@ KNOWN_VALUE_GAPS = {"arms": ("T-883", lambda want, have: all(
     w[:4] == h[:4] and (w[4] == h[4] or (not w[4] and h[4])) for w, h in zip(want, have)))}
 # decisions (unit views) on which a known gap shows in these games; since T-880
 # (Java's deployment facings and initiative roll: other games) T-511 0 (3
-# before), T-883 4 (new: the first games with a hand actuator lost)
-KNOWN_GAP_COUNT = 0
+# before), T-883 4 (new: the first games with a hand actuator lost); since
+# T-934 (a prone mek's blocked arm weapons roll their dice: other games) T-511 4
+KNOWN_GAP_COUNT = 4
 KNOWN_HAND_GAP_COUNT = 4
 
 

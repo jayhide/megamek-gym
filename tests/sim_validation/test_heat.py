@@ -197,10 +197,9 @@ def _prone_braced_arm_heat(firing_report: dict, entity: dict) -> int:
     declared (RLBotClient ``executeFiringTurn``), these weapons included
     (T-930: ``psr_bare_trebuchet``, ``legged_prone_trace``,
     ``psr_ct3_trebuchet_gyro`` owner 1 round 8: LA, RA, RA, LA declared, the
-    left arm's second weapon impossible as well). The sim's rule differs on
-    such a plan: ``firing.declare_fire`` "Prone arm restriction" keeps every
-    weapon of the first arm that fires (T-934); heat is fed to the sim's heat
-    rules from this read, so the heat check is unaffected."""
+    left arm's second weapon impossible as well). The sim follows the same
+    rule (``firing.prone_arm_blocked``, T-934); heat is fed to the sim's heat
+    rules from this read."""
     plan = firing_report.get("fire_plan") or {}
     if not entity.get("prone") or not plan.get("weapons"):
         return 0

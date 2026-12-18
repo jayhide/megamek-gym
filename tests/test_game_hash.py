@@ -106,7 +106,13 @@ def _replay(cell, reference, n):
     return got
 
 
-#: Spliced on branch t760-step-search-all (sim fa798ed), header left alone
+#: Recorded whole on branch t934-prone-arms (sim 510c0cc6, on master 26ea915):
+#: a prone mek's arm weapon after an earlier declared one in the other arm is
+#: impossible, rolls its 2d6 and spends its ammunition (T-934); 30 / 320
+#: default and 6 / 88 long games changed, every one a game with such an attack
+#: (instrumented replay; none with a shot impossible by to-hit), every other
+#: game identical (docs/experiments/2026-12-17-prone-arm-fire.md).
+#: Before that spliced on branch t760-step-search-all (sim fa798ed), header left alone
 #: (it still names the whole record below): the twelve Downtown cells
 #: re-recorded for T-760 / T-764 -- the enemy reach / reply / predicted-reply
 #: lists and Princess's jumps from her own elevation -- 62 / 320 default games
@@ -197,7 +203,7 @@ def _replay(cell, reference, n):
 #: T-234); 62 / 320 and 15 / 88 games changed against a41bc7e, BattleForce 2
 #: and Downtown cells plus locust_grassew seed 1002; before, sim-integ-1215b
 #: a51d051 with t234, and t011-ammo-explosion a41bc7e)
-REFERENCE_SIM = "56c2767"
+REFERENCE_SIM = "510c0cc6"
 
 
 def test_reference_covers_the_cells(reference):
