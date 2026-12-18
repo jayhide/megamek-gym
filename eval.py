@@ -10,6 +10,7 @@ for _var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
 import argparse
 from megamek_gym.argutil import strtobool
 import random
+import warnings
 
 import numpy as np
 import torch
@@ -145,6 +146,23 @@ def override_predictor(cfg: MegaMekConfig, path: str) -> dict:
             "same_as_own": sha == own_sha}
 
 
+# Config keys that change what the policy observes (values, not only the layout): an eval's
+# --config that differs from the checkpoint's own saved config on one feeds the policy inputs
+# it was not trained on (a YAML gets the current defaults, a checkpoint LEGACY_DEFAULTS).
+OBS_KEYS = ("obs_divided_java", "obs_los_rule", "water_cover_channel", "enemy_reach_channels",
+            "known_reply_channels", "known_reply_fill", "known_reply_flag", "princess_reply_channels",
+            "predicted_reply_channels", "predicted_reply_mode", "contact_counter_channel",
+            "unit_state_channels", "dest_move_channels", "jump_mode")
+
+
+def observation_mismatch(cfg: MegaMekConfig, ckpt_config: dict) -> list[str]:
+    """``OBS_KEYS`` on which *cfg* (an eval's --config) differs from the checkpoint's saved
+    config (``from_saved``: a key saved before it existed reads its legacy value)."""
+    saved = MegaMekConfig.from_saved(ckpt_config)
+    return [f"{k}: --config {getattr(cfg, k)!r}, checkpoint {getattr(saved, k)!r}"
+            for k in OBS_KEYS if getattr(cfg, k) != getattr(saved, k)]
+
+
 def _facing_toward_enemy(dest_x, dest_y, enemy_x, enemy_y, facing_mask_for_dest):
     """Pick the legal facing closest to pointing at the enemy."""
     bearing = hex_bearing(dest_x, dest_y, enemy_x, enemy_y)
@@ -242,6 +260,11 @@ if __name__ == "__main__":
     # Create environment
     if args.config:
         cfg = MegaMekConfig.load(args.config)
+        if args.checkpoint and not args.random:
+            diff = observation_mismatch(cfg, load_config_from_checkpoint(args.checkpoint))
+            if diff:
+                warnings.warn("--config observes differently from the checkpoint's own config "
+                              "(the policy sees inputs it was not trained on): " + "; ".join(diff))
     elif args.checkpoint and not args.random:
         # Reconstruct config from checkpoint so env matches the trained agent
         ckpt_config = load_config_from_checkpoint(args.checkpoint)
