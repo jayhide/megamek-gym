@@ -79,7 +79,8 @@ def target_movement_type_modifier(movement_type: str) -> int:
 def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
                    board: Board, los_table: LosTable,
                    twisted_facing: int | None = None,
-                   arms_flipped: bool = False) -> int | None:
+                   arms_flipped: bool = False,
+                   check_arc: bool = True) -> int | None:
     """Compute the to-hit target number (2d6 >=).
 
     Returns None if the shot is impossible.
@@ -93,6 +94,11 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         arms_flipped: With ``twisted_facing``: the arms are flipped, so arm
             weapons fire into the rear arc of the torso facing instead of their
             own arc (Java Mek.getWeaponArc with getArmsFlipped()).
+        check_arc: False skips the firing-arc test (``twisted_facing`` /
+            ``arms_flipped`` are then unused). Nothing else here reads the
+            facing, so the result is the number every facing in arc gets: the
+            plan search (``_best_plan_for_facing``) computes it once per weapon
+            and tests the arc per facing with ``_committed_arc_ok`` (T-1070).
     """
     if attacker.destroyed or target.destroyed:
         return None
@@ -119,14 +125,14 @@ def compute_to_hit(attacker: Unit, target: Unit, weapon: WeaponData,
         return None
 
     # Firing arc check (with torso twist and arm flip)
-    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
-    if twisted_facing is not None:
-        # Committed twist: leg weapons use primary facing, others use twist
-        arc_facing = (attacker.facing if weapon.location in (Location.RL, Location.LL)
-                      else twisted_facing)
-        if not _in_weapon_arc(arc_facing, weapon.location, bearing, arms_flipped):
+    if not check_arc:
+        pass
+    elif twisted_facing is not None:
+        bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
+        if not _committed_arc_ok(attacker, weapon, bearing, twisted_facing, arms_flipped):
             return None
     else:
+        bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
         if not in_firing_arc_with_twist(attacker.facing, int(weapon.location), bearing,
                                          max_twist=max_torso_twist(attacker)):
             if not (weapon.location in (Location.RA, Location.LA)
@@ -294,6 +300,15 @@ def roll_hit_location(side: str, rng: random.Random | None = None) -> tuple[Loca
     is_tac = (roll == 2)
 
     return loc, is_tac
+
+
+def _committed_arc_ok(attacker: Unit, weapon: WeaponData, bearing: float,
+                      twisted_facing: int, arms_flipped: bool) -> bool:
+    """``compute_to_hit``'s arc test for a committed twist: leg weapons fire
+    along the primary facing, the others along ``twisted_facing``."""
+    arc_facing = (attacker.facing if weapon.location in (Location.RL, Location.LL)
+                  else twisted_facing)
+    return _in_weapon_arc(arc_facing, weapon.location, bearing, arms_flipped)
 
 
 def _in_weapon_arc(facing: int, location: Location, bearing: float,
@@ -679,8 +694,19 @@ def _make_shot(attacker: Unit, target: Unit, wi: int, board: Board,
     GUESS plans use ``guessToHitModifierForWeapon`` (FireControl.java:1035-1049),
     and the harness's ranker (RLPrincess.useQuickDamageEstimate) uses none."""
     w = attacker.template.weapons[wi]
-    tn = compute_to_hit(attacker, target, w, board, los_table,
-                        twisted_facing=facing, arms_flipped=flipped)
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    if not _committed_arc_ok(attacker, w, bearing, facing, flipped):
+        return None
+    return _make_base_shot(attacker, target, wi, board, los_table, dist, direction)
+
+
+def _make_base_shot(attacker: Unit, target: Unit, wi: int, board: Board,
+                    los_table: LosTable, dist: int, direction: int) -> _Shot | None:
+    """``_make_shot`` without the arc test: the shot every torso facing and arm
+    flip that has the weapon in arc rates (``compute_to_hit(check_arc=False)``;
+    nothing after the arc test reads the facing). T-1070."""
+    w = attacker.template.weapons[wi]
+    tn = compute_to_hit(attacker, target, w, board, los_table, check_arc=False)
     if tn is None:
         return None
     prob = to_hit_probability(tn)
@@ -731,11 +757,23 @@ def _plan_utility(shots: list[_Shot], tolerance: int, potential_mult: float,
 def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
                           los_table: LosTable, facing: int, tolerance: int,
                           potential_mult: float, target_hp: int, dist: int,
-                          direction: int) -> tuple[list[_Shot], bool, float]:
+                          direction: int, bearing: float | None = None,
+                          base_shots: dict | None = None,
+                          plan_memo: dict | None = None,
+                          ) -> tuple[list[_Shot], bool, float]:
     """Java FireControl.getBestFiringPlan for one torso facing.
 
-    Returns (shots in plan order, flip_arms, utility).
+    Returns (shots in plan order, flip_arms, utility). ``base_shots`` (weapon
+    index -> ``_make_base_shot``, filled here) shares the arc-free shots between
+    the facings and arm flips of one ``best_firing_plan`` call, and
+    ``plan_memo`` the heat search's result between the facings whose strike
+    (weapons and flip) is the same: the search reads nothing else (T-1070).
     """
+    if bearing is None:
+        bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    if base_shots is None:
+        base_shots = {}
+
     def util(shots):
         return _plan_utility(shots, tolerance, potential_mult, target_hp)
 
@@ -749,8 +787,13 @@ def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
                     or attacker.weapon_breached(wi)
                     or not attacker.has_ammo_for(wi)):
                 continue
-            shot = _make_shot(attacker, target, wi, board, los_table, facing,
-                              flipped, dist, direction)
+            if not _committed_arc_ok(attacker, w, bearing, facing, flipped):
+                continue
+            if wi in base_shots:
+                shot = base_shots[wi]
+            else:
+                shot = base_shots[wi] = _make_base_shot(attacker, target, wi, board,
+                                                        los_table, dist, direction)
             if shot is not None:
                 shots.append(shot)
         return shots
@@ -761,6 +804,9 @@ def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
         beta = full_plan(True)
         if util(beta) > util(alpha):
             alpha, flip = beta, True
+    memo_key = (tuple(s.weapon for s in alpha), flip)
+    if plan_memo is not None and memo_key in plan_memo:
+        return plan_memo[memo_key]
 
     # calcFiringPlansUnderHeat: the best plan for every heat level up to the
     # alpha strike's. Each entry is (shots, weapon set, flip flag, utility); a
@@ -790,6 +836,8 @@ def _best_plan_for_facing(attacker: Unit, target: Unit, board: Board,
     for shots, _, plan_flip, u in best:
         if chosen_util < u:
             chosen, chosen_flip, chosen_util = shots, plan_flip, u
+    if plan_memo is not None:
+        plan_memo[memo_key] = (chosen, chosen_flip, chosen_util)
     return chosen, chosen_flip, chosen_util
 
 
@@ -813,11 +861,14 @@ def best_firing_plan(attacker: Unit, target: Unit,
     target_hp = sum(max(0, a[0]) + max(0, a[1]) + max(0, a[2]) for a in target.armor)
     dist = board.hex_distance(attacker.x, attacker.y, target.x, target.y)
     direction = _damage_direction(attacker, target, board)
+    bearing = board.hex_bearing(attacker.x, attacker.y, target.x, target.y)
+    base_shots: dict[int, _Shot | None] = {}
+    plan_memo: dict = {}
 
     def plan_for(twist: int):
         return _best_plan_for_facing(
             attacker, target, board, los_table, (attacker.facing + twist) % 6,
-            tolerance, potential_mult, target_hp, dist, direction)
+            tolerance, potential_mult, target_hp, dist, direction, bearing, base_shots, plan_memo)
 
     shots, flip, utility = plan_for(0)
     twist = 0

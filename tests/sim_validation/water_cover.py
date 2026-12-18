@@ -140,18 +140,18 @@ def compare_plans(steps, board, los_table) -> PlanResult:
             _apply_fire_state(en, fr["opp_entity"])
             where = f"round {rnd} owner {owner} ({me.x},{me.y}) -> ({en.x},{en.y})"
             rated: dict[int, set[int]] = {}
-            make_shot = firing._make_shot
+            make_shot = firing._make_base_shot   # the plan search rates each weapon once (T-1070)
 
             def recording(*args, **kwargs):
                 shot = make_shot(*args, **kwargs)
                 if shot is not None:
                     rated.setdefault(shot.weapon, set()).add(shot.tn)
                 return shot
-            firing._make_shot = recording
+            firing._make_base_shot = recording
             try:
                 plan = firing.best_firing_plan(me, en, board, los_table)
             finally:
-                firing._make_shot = make_shot
+                firing._make_base_shot = make_shot
             tel = {w["weapon_index"]: w for w in fr.get("rl_weapons") or []}
             sim = Counter(me.template.weapons[wi].name for wi in plan.weapons)
             java = Counter()
