@@ -72,7 +72,7 @@ class TestConfig:
 
 # ------------------------------------------------------------ divided line in the env
 
-# Woodland (8,7) / (14,7): Java's line of sight both ways, the table's none (a flip pair)
+# Woodland (8,7) / (14,7): Java's line of sight from (8,7) only (tests/data/fire_gate_flip_pair.json), the table's none (a flip pair)
 RL_HEX, EN_HEX = (8, 7), (14, 7)
 
 

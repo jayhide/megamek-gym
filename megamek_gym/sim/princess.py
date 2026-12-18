@@ -412,8 +412,7 @@ def standing_table(los_table) -> JavaSideLos:
     the sim's table with Java's side of a divided line (``los.JavaSideLos``;
     ``LosLookupTable.standingMekLos``, LosLookupTable.java:145-157, draws
     ``LosEffects.calculateLos``, whose ``losDivided`` takes one side whole,
-    LosEffects.java:1290-1466). The table's own value is either side's
-    (T-079, closed 2026-12-17)."""
+    LosEffects.java:1290-1466). The table's own value is either side's."""
     if getattr(los_table, "java_side", False):
         return los_table
     return JavaSideLos.of(los_table)

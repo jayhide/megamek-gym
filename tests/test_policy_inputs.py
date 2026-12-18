@@ -53,9 +53,10 @@ CASES = [
     ("Trebuchet TBT-5S", DESERT, "kzero", range(1, 9)),
     ("Hunchback HBK-4G", DESERT, "kzero", range(1, 9)),
     ("Preta C-PRT-O Invictus", WOODLAND, "kzero", range(1, 7)),
-    # episodes 3-10 since T-880 (Java's deployment facings and initiative roll:
-    # other dice; 1-8 no longer hit a jump jet in the opponent's phase); 1-8 before
-    ("Jenner JR7-D", WOODLAND, "reach", range(3, 11)),
+    # episodes 8-15 since t079-fire-gate (Princess's line on the Woodland flip pairs
+    # takes Java's side: 3-10 no longer hit a jump jet in the opponent's phase);
+    # 3-10 since T-880 (Java's deployment facings and initiative roll); 1-8 before
+    ("Jenner JR7-D", WOODLAND, "reach", range(8, 16)),
     ("UrbanMech UM-R60", WOODLAND, "reach", range(1, 7)),
     ("Locust LCT-1V", WOODLAND, "kzero", range(1, 5)),
 ]
