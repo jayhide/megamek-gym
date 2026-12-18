@@ -31,7 +31,7 @@ from megamek_gym.sim.firing import compute_to_hit
 from megamek_gym.sim.los import LosTable
 from megamek_gym.sim.melee import compute_kick_tn
 from megamek_gym.sim.game_psr import AUTOMATIC_PILOT_VALUE, assemble_pending_psrs
-from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE
+from megamek_gym.sim.unit import AUTOMATIC_FAIL, IMPOSSIBLE, Location
 from tests.sim_validation.crew_rolls import crew_rolls_of
 from tests.sim_validation.fire_plan import unit_name
 from tests.sim_validation.reconstruct import physical_phase_attacks
@@ -127,6 +127,47 @@ def _sim_avoid_for_java_roll(unit, psr):
     return assemble_pending_psrs(unit, batch)[1]
 
 
+def _phase_starts(log):
+    """The ``seq`` of the first record of each attack phase in one
+    observation's roll log: the firing phase's first weapon hit and the
+    physical phase's first attack (a skid's ``skid_*`` record is a movement
+    event, not one)."""
+    starts = []
+    weapons = [r["seq"] for r in log.get("weapon_attacks", [])]
+    physical = [r["seq"] for r in log.get("physical_attacks", [])
+                if not r.get("attack_type", "").startswith("skid")]
+    for seqs in (weapons, physical):
+        if seqs:
+            starts.append(min(seqs))
+    return starts
+
+
+def _apply_legs_blown_off(unit, log, eid, before_seq):
+    """The legs of *eid* blown off in this observation's log before
+    *before_seq* (a ``<LEG>_blown_off`` critical record), on the unit rebuilt
+    from the observation before it: lost, and when the loss and the roll at
+    *before_seq* are in the same phase (no phase starts between them) lost
+    *this phase* (``Unit.blown_off_this_phase``: its hip slot counts, +2, and
+    the leg is not yet bad, Java ``TWRulesPSR.legDamageModifiers``,
+    TWRulesPSR.java:104-130, ``isLocationBad`` false while the leg is doomed);
+    a leg lost in an earlier phase of the round is bad (+5). melee_trace
+    2026-12-18: Princess's kick blew the left leg off, Java's fall roll
+    5 + 2 (Left Leg Hip Actuator destroyed) + 5 (leg destroyed) = 12."""
+    starts = _phase_starts(log)
+    for c in log.get("crits", []):
+        if c["entity_id"] != eid or c["seq"] >= before_seq:
+            continue
+        for name in c["crits_applied"]:
+            if name not in ("LL_blown_off", "RL_blown_off"):
+                continue
+            loc = Location.LL if name == "LL_blown_off" else Location.RL
+            unit.loc_destroyed[loc] = True
+            unit.blown_off_locs.add(loc)
+            if not any(c["seq"] < s < before_seq for s in starts):
+                unit.locs_lost_this_phase.add(loc)
+                unit.blown_off_this_phase.add(loc)
+
+
 def _doomed(log, obs, eid, before_seq):
     """Evidence in the observation that the entity's crew was doomed before
     *before_seq*: a cockpit critical on it, or its head destroyed."""
@@ -192,7 +233,11 @@ class TestCrewRollRecords:
                             shut = False
                     elif kind == "damage":
                         if r["applied"]:
-                            assert r["total"] == h + r["hits"], (fixture, o.get("round"), r, h)
+                            # a pilot killed is at 6 hits whatever the damage took him
+                            # to (Crew.setDead; crew.damage_crew): melee_trace
+                            # 2026-12-18, 4 hits + a failed ejection's 3 = 6
+                            assert r["total"] == min(h + r["hits"], crew.DEATH), (
+                                fixture, o.get("round"), r, h)
                             added = set(range(h + 1, r["total"] + 1))
                             h = r["total"]
                             if h >= crew.DEATH:
@@ -230,6 +275,8 @@ class TestCrewRollRecords:
                             unit = reconstruct_unit(java_before, unit_name(java_before))
                             unit.unconscious = out
                             unit.shutdown = shut
+                            # a leg blown off earlier in this round (not in java_before)
+                            _apply_legs_blown_off(unit, log, eid, last_fail["seq"])
                             if "modifiers" in last_fail:
                                 # an end-of-phase roll (resolvePilotingRolls): Java's
                                 # assembled roll, its triggers fed to the sim's rule
@@ -485,3 +532,53 @@ class TestGameEndPhase:
             assert any("reactor shutdown" in p["trigger"] for p in log["psrs"]
                        if p["entity_id"] == alive[0] and p["seq"] > kill_seq), log["psrs"]
         assert term.get("game_outcome") == "WIN" and term.get("round") == 1
+
+
+# The roll log of melee_trace's round 4 (2026-12-18 validation run, entity 1):
+# Princess's kick lands on the rear left leg, its critical roll of 12 blows the
+# leg off, the automatic "leg destroyed" roll fails, the fall roll's target is
+# Java's 5 + 2 (Left Leg Hip Actuator destroyed) + 5 (leg destroyed) + 0 = 12.
+_BLOWN_OFF_KICK_LOG = {
+    "physical_attacks": [{"attacker_id": 0, "target_id": 1, "attack_type": "kick_left",
+                          "hit": True, "seq": 14}],
+    "crits": [{"entity_id": 1, "location": "LL", "roll": 12, "num_crits": 0,
+               "crits_applied": ["LL_blown_off"], "seq": 15}],
+}
+_BLOWN_OFF_KICK_PSR = {
+    "entity_id": 1, "trigger": "leg destroyed", "target_number": AUTOMATIC_FAIL, "roll": -1,
+    "passed": False, "seq": 16, "base_modifier_count": 2,
+    "modifiers": [{"value": 5, "desc": "Base piloting skill"},
+                  {"value": 2, "desc": "Left Leg Hip Actuator destroyed"},
+                  {"value": AUTOMATIC_FAIL, "desc": "leg destroyed"},
+                  {"value": 5, "desc": "leg destroyed"},
+                  {"value": 0, "desc": "was kicked"}]}
+
+
+def _intact_trebuchet():
+    from megamek_gym.sim.unit import UNIT_TEMPLATES, Unit
+    return Unit(UNIT_TEMPLATES["Trebuchet TBT-5S"], entity_id=1, owner=1)
+
+
+def test_leg_blown_off_this_phase_reaches_the_fall_roll():
+    """No JVM: the validator's rebuild of the unit before the round gets the
+    leg its log blew off in the phase of the roll, so the sim's avoid target is
+    Java's 12 (the hip's +2 of a leg lost this phase); without the rebuild 10,
+    the failure of the 2026-12-18 validation run."""
+    bare = _intact_trebuchet()
+    assert _sim_avoid_for_java_roll(bare, _BLOWN_OFF_KICK_PSR) == 10
+    unit = _intact_trebuchet()
+    _apply_legs_blown_off(unit, _BLOWN_OFF_KICK_LOG, 1, _BLOWN_OFF_KICK_PSR["seq"])
+    assert _sim_avoid_for_java_roll(unit, _BLOWN_OFF_KICK_PSR) == 12
+
+
+def test_leg_blown_off_in_an_earlier_phase_is_bad():
+    """No JVM: a leg blown off before a phase starts (here the physical
+    phase's first attack) is a destroyed leg in that phase's roll: +5 in the
+    base, no hip term (TWRulesPSR.java:104-130)."""
+    log = {"weapon_attacks": [{"attacker_id": 0, "seq": 3}],
+           "physical_attacks": [{"attack_type": "kick_left", "seq": 10}],
+           "crits": [{"entity_id": 1, "crits_applied": ["LL_blown_off"], "seq": 5}]}
+    unit = _intact_trebuchet()
+    _apply_legs_blown_off(unit, log, 1, 12)
+    assert unit.leg_bad(1) and Location.LL not in unit.blown_off_this_phase
+    assert unit.base_piloting_target() == 5 + 5

@@ -1207,7 +1207,8 @@ def _build_trace_tasks(megamek_dir, base_port, max_rounds, random_actions, rng_s
     # its right leg, owner 1 without either; Princess's fire control. Owner 0
     # stands (TN 10) and takes 20+ damage on one leg (TN 11). Seed 4 since
     # 2026-12-16 (was 1: on the new Java's dice owner 0 never rolls for 20+
-    # damage standing, and its round-4 explosion shows T-360; seed-repins entry).
+    # damage standing; its round-4 explosion took the crew past 6 hits, fixed in
+    # docs/experiments/2026-12-18-validation-fixes.md; seed-repins entry).
     tasks["legged_prone_trace"] = lambda: collect_dual_game_trace(
         megamek_dir=megamek_dir, port=base_port + 106, max_rounds=8,
         rl_unit=HBK, opponent_unit=HBK,

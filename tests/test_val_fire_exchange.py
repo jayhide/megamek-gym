@@ -111,12 +111,17 @@ class TestFireExchange:
         assert total("declared_checked") >= 407
         assert total("declared_misses") >= 139
         assert total("declared_unchecked") == 0
-        # a prone Trebuchet's plan fires both arms: the second arm's lasers are
-        # impossible when Java resolves them (Compute.java:2449-2464), the sim
-        # never declares them. psr_ct3_trebuchet_gyro round 8 (the left arm's
-        # two Medium Lasers); psr_bare_trebuchet_b (seed 3) has none on the new
-        # Java's dice (same entry)
-        assert results["psr_ct3_trebuchet_gyro"].declared_impossible == 2
+        # a prone Trebuchet's plan uses both arms: an arm weapon declared after
+        # any earlier one in the other arm is impossible when Java resolves it
+        # (Compute.getProneMods -> isFiringFromArmAlready, Compute.java:2582-2586,
+        # 2611-2631: every earlier declared attack counts, fired or not).
+        # psr_ct3_trebuchet_gyro, entity 2's round-8 plan LA Medium Laser, RA
+        # Medium Laser x2, LA SRM 6: the two right lasers and the left SRM 6
+        # (3; 2 under the validator's former first-arm rule, which fired the
+        # SRM 6: T-934, docs/experiments/2026-12-17-prone-arm-fire.md, Java's
+        # heat 0 there); psr_bare_trebuchet_b (seed 3) has none on the new
+        # Java's dice
+        assert results["psr_ct3_trebuchet_gyro"].declared_impossible == 3
         # the roll log's hits of units with a report: their numbers equal the telemetry's
         assert total("telemetry_checked") >= 253
 
