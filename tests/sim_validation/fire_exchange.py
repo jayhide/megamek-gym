@@ -935,7 +935,7 @@ def java_declared(fr: dict, roll_log: dict, errors: list[str], where: str,
     only, so an arm weapon declared after any weapon of the other arm (that
     one possible or not) is
     impossible when the server resolves it (Compute.getProneMods,
-    Compute.java:2449-2464, ``isFiringFromArmAlready`` 2491-2511, over the
+    Compute.java:2570-2586, ``isFiringFromArmAlready`` 2611-2631, over the
     actions in the order sent) and is never fired; it is left out of Java's
     shots here (``impossible`` counts them)."""
     plan = fr.get("fire_plan")
