@@ -4,7 +4,7 @@
   "d395ccd52c": "forcedWithdrawal runner arg, default off (and with it Princess's honor rule); includes 98da86c89a (a new Princess for every game on the persistent reset) (old fork: its sets are excluded since 2026-12-16)",
   "81194c0c13": "d395ccd52c + bridge logging / test hooks only (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
   "ce1c938d5f": "81194c0c13 + bridge logging / test hooks and the server's port 0 (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
-  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md)"
+  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md); topped up and Desert Mountain 2 added the same day (docs/experiments/2026-12-17-t887-dual-topup-desert-cells.md: new policy seeds past the stored ones, same driver code)"
  },
  "sets": [
   {"dir": "javaref-6463b6e96d-nowake/woodland/rl8-1_opp8-16", "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"], "auto_wake_pilot": false},
@@ -16,7 +16,14 @@
   {"dir": "javaref-6463b6e96d-nowake/downtown/rl4-1_opp3-16", "board": "Map Set 6/16x17 City (Downtown)", "rl_start": [4, 1], "opp_start": [3, 16], "arms": ["princess", "dual"], "units": ["Locust"], "auto_wake_pilot": false},
   {"dir": "javaref-6463b6e96d-nowake/downtown/rl11-1_opp10-15", "board": "Map Set 6/16x17 City (Downtown)", "rl_start": [11, 1], "opp_start": [10, 15], "arms": ["princess", "dual"], "units": ["Locust"], "auto_wake_pilot": false},
   {"dir": "javaref-6463b6e96d-nowake/bf2-park3-13/rl8-1_opp8-16", "board": "Map Set 6/16x17 BattleForce 2", "rl_start": [8, 1], "opp_start": [8, 16], "policy": "park:3,13", "arms": ["princess"], "units": ["Jenner"], "auto_wake_pilot": false},
-  {"dir": "javaref-6463b6e96d-nowake/woodland-park6-5/rl8-1_opp8-16", "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16], "policy": "park:6,5", "arms": ["princess"], "units": ["Jenner"], "auto_wake_pilot": false}
+  {"dir": "javaref-6463b6e96d-nowake/woodland-park6-5/rl8-1_opp8-16", "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16], "policy": "park:6,5", "arms": ["princess"], "units": ["Jenner"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-t887/downtown/rl8-1_opp8-16", "board": "Map Set 6/16x17 City (Downtown)", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["dual"], "units": ["Trebuchet"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-t887/downtown/rl13-0_opp5-15", "board": "Map Set 6/16x17 City (Downtown)", "rl_start": [13, 0], "opp_start": [5, 15], "arms": ["dual"], "units": ["Trebuchet"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-t887/woodland/rl8-1_opp8-16", "board": "Map Set 6/16x17 Woodland", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["dual"], "units": ["UrbanMech"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-t887/bf2/rl8-1_opp8-16", "board": "Map Set 6/16x17 BattleForce 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["dual"], "units": ["Locust"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-t887/bf2/rl0-0_opp7-16", "board": "Map Set 6/16x17 BattleForce 2", "rl_start": [0, 0], "opp_start": [7, 16], "arms": ["dual"], "units": ["Locust"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16", "board": "Map Set 3/16x17 Desert Mountain 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Trebuchet", "Hunchback", "Preta", "Jenner", "Locust", "UrbanMech"], "auto_wake_pilot": false},
+  {"dir": "javaref-6463b6e96d-nowake-desert-hbk2/desert/rl8-1_opp8-16", "board": "Map Set 3/16x17 Desert Mountain 2", "rl_start": [8, 1], "opp_start": [8, 16], "arms": ["princess"], "units": ["Hunchback"], "auto_wake_pilot": false}
  ],
  "excluded": [
   {"path": "javaref-6463b6e96d",
@@ -37,7 +44,7 @@
    "reason": "B and F repeat seeds 0-299 / 0-149 (one game per policy seed); the fresh batches were not found on disk. The R arm is copied into woodland-javaref-81194c0c13."},
   {"path": "crit-transfer-*, obsorder-*, sim-c22e637, simfire-*, skid-cells-8d67aeb sim files",
    "reason": "sim records only (no Java side)."},
-  {"path": "Desert Mountain 2, Grasslands",
+  {"path": "Grasslands",
    "reason": "no Java records collected (about 2 h of Java a board; optional per the audit)."}
  ]
 }

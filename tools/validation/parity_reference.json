@@ -1,6 +1,6 @@
 {
- "built": "2026-12-17 07:46:34",
- "tool_git": "5ec31b9a28",
+ "built": "2026-12-17 23:40:33",
+ "tool_git": "c7e79a7476",
  "sources_file": "tools/validation/parity_sources.json",
  "excluded": [
   {
@@ -40,7 +40,7 @@
    "reason": "sim records only (no Java side)."
   },
   {
-   "path": "Desert Mountain 2, Grasslands",
+   "path": "Grasslands",
    "reason": "no Java records collected (about 2 h of Java a board; optional per the audit)."
   }
  ],
@@ -48,7 +48,7 @@
   "d395ccd52c": "forcedWithdrawal runner arg, default off (and with it Princess's honor rule); includes 98da86c89a (a new Princess for every game on the persistent reset) (old fork: its sets are excluded since 2026-12-16)",
   "81194c0c13": "d395ccd52c + bridge logging / test hooks only (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
   "ce1c938d5f": "81194c0c13 + bridge logging / test hooks and the server's port 0 (no stock behaviour change) (old fork: its sets are excluded since 2026-12-16)",
-  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md)"
+  "6463b6e96d": "upstream 1ead294a6b (v0.51.02.1-29) merged with the RL bridge, Total Warfare pinned by the harness, forcedWithdrawal default off (docs/java-bridge.md \"Fork base\"); the re-collection of 2026-12-16 (docs/experiments/2026-12-16-recollect-parity-reference.md), collected again on 2026-12-17 with autoWakePilot off (docs/experiments/2026-12-17-parity-nowake-gate.md); topped up and Desert Mountain 2 added the same day (docs/experiments/2026-12-17-t887-dual-topup-desert-cells.md: new policy seeds past the stored ones, same driver code)"
  },
  "sim_games_rule": "2 x Java games, clamped to [300, 800]",
  "cells": {
@@ -1578,12 +1578,12 @@
     "standoff": null,
     "policy": "engage"
    },
-   "sim_games": 400,
+   "sim_games": 800,
    "merge_crew": false,
    "java_seeds": [
     [
      0,
-     199
+     399
     ]
    ],
    "sources": [
@@ -1596,147 +1596,159 @@
      "auto_wake_pilot": false,
      "tool_git": "021c382",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t887/bf2/rl0-0_opp7-16/dual__locust_v_locust__battleforce2__java.jsonl",
+     "sha256": "6812de679e442385",
+     "games": 200,
+     "used": 200,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
     }
    ],
    "java": {
-    "n": 200,
+    "n": 400,
     "outcome": {
-     "WIN": 84,
-     "LOSS": 100,
-     "DRAW": 16
+     "WIN": 159,
+     "LOSS": 201,
+     "DRAW": 40
     },
-    "cap": 15,
+    "cap": 37,
     "endings": {
-     "DRAW:ammo+ammo": 1,
-     "DRAW:round_cap": 15,
-     "LOSS:ammo": 15,
-     "LOSS:ct": 38,
-     "LOSS:engine": 24,
+     "DRAW:ammo+ammo": 2,
+     "DRAW:ct+ct": 1,
+     "DRAW:round_cap": 37,
+     "LOSS:ammo": 39,
+     "LOSS:cockpit": 1,
+     "LOSS:ct": 89,
+     "LOSS:engine": 45,
      "LOSS:head": 2,
      "LOSS:pilot": 1,
-     "LOSS:pushed": 20,
-     "WIN:ammo": 22,
-     "WIN:cockpit": 1,
-     "WIN:ct": 33,
-     "WIN:engine": 15,
-     "WIN:pilot": 1,
-     "WIN:pushed": 12
+     "LOSS:pushed": 24,
+     "WIN:ammo": 41,
+     "WIN:cockpit": 3,
+     "WIN:ct": 54,
+     "WIN:engine": 32,
+     "WIN:pilot": 2,
+     "WIN:pushed": 27
     },
     "scalars": {
      "rounds": [
-      200,
-      18.96,
-      10.188100261318267
+      400,
+      19.705,
+      10.688244543823435
      ],
      "fire range (mean)": [
-      200,
-      4.410801806051655,
-      1.6845460531041951
+      400,
+      4.5045622206082365,
+      1.6344063065632783
      ],
      "rl dmg before last round": [
-      200,
-      33.33,
-      20.402263644239223
+      400,
+      33.1375,
+      19.841441498839732
      ],
      "opp dmg before last round": [
-      200,
-      30.92,
-      19.579334814002078
+      400,
+      30.0875,
+      18.686299479044855
      ],
      "rl dmg/round (before last)": [
-      200,
-      2.1534146424833067,
-      1.6152675117517492
+      400,
+      2.0807726229027823,
+      1.518385321963677
      ],
      "opp dmg/round (before last)": [
-      200,
-      1.8883729796312867,
-      1.3052407477297239
+      400,
+      1.8958822020116881,
+      1.3868937935507342
      ],
      "first dmg round (rl)": [
-      192,
-      4.546875,
-      2.9830043229227674
+      388,
+      4.652061855670103,
+      2.964051783101665
      ],
      "rl falls": [
-      200,
-      0.855,
-      0.9584194484650129
+      400,
+      0.815,
+      0.9235297873758164
      ],
      "opp falls": [
-      200,
-      0.675,
-      0.7696341230851743
+      400,
+      0.7225,
+      0.8350070910508879
      ],
      "rl prone rounds": [
-      200,
-      2.31,
-      5.076688272791185
+      400,
+      2.4075,
+      5.313853247959721
      ],
      "opp prone rounds": [
-      200,
-      1.52,
-      3.3833170367044056
+      400,
+      1.66,
+      3.88227770780263
      ],
      "rl heat mean": [
-      200,
-      0.2578365935481063,
-      1.159390451807511
+      400,
+      0.2701715332207881,
+      1.1396605327153104
      ],
      "opp heat mean": [
-      200,
-      0.10971227036883487,
-      0.6267115339477971
+      400,
+      0.1350684462810249,
+      0.6711217830028245
      ],
      "rl hot rounds (14+)": [
-      200,
-      0.07,
-      0.5063416924841747
+      400,
+      0.095,
+      0.7192135777542484
      ],
      "opp hot rounds (14+)": [
-      200,
-      0.02,
-      0.22326944759898584
+      400,
+      0.0275,
+      0.2586716597714603
      ],
      "rl shutdown rounds": [
-      200,
-      0.015,
-      0.12185748327926262
+      400,
+      0.0225,
+      0.17909197312300962
      ],
      "opp shutdown rounds": [
-      200,
-      0.005,
-      0.07071067811865497
+      400,
+      0.0025,
+      0.049999999999999885
      ],
      "rl engine hits": [
-      200,
-      0.37,
-      0.6748161856551083
+      400,
+      0.405,
+      0.7051368981359463
      ],
      "opp engine hits": [
-      200,
-      0.36,
-      0.6576950768177849
+      400,
+      0.3375,
+      0.6360858929090445
      ],
      "rl gyro hits": [
-      200,
-      0.335,
-      0.6670832032063159
+      400,
+      0.3025,
+      0.6418908081004195
      ],
      "opp gyro hits": [
-      200,
-      0.2,
-      0.53047811941293
+      400,
+      0.225,
+      0.5658404709778976
      ],
      "rl legs gone": [
-      200,
-      0.145,
-      0.3933811684849615
+      400,
+      0.1425,
+      0.39697319720384755
      ],
      "opp legs gone": [
-      200,
-      0.15,
-      0.43409931012992503
+      400,
+      0.1425,
+      0.396973197203847
      ]
     },
     "skid_stops": 0,
@@ -1766,12 +1778,12 @@
     "standoff": null,
     "policy": "engage"
    },
-   "sim_games": 400,
+   "sim_games": 800,
    "merge_crew": false,
    "java_seeds": [
     [
      0,
-     199
+     399
     ]
    ],
    "sources": [
@@ -1784,146 +1796,158 @@
      "auto_wake_pilot": false,
      "tool_git": "021c382",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t887/bf2/rl8-1_opp8-16/dual__locust_v_locust__battleforce2__java.jsonl",
+     "sha256": "37159d652b302f5d",
+     "games": 200,
+     "used": 200,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
     }
    ],
    "java": {
-    "n": 200,
+    "n": 400,
     "outcome": {
-     "WIN": 77,
-     "LOSS": 93,
-     "DRAW": 30
+     "WIN": 155,
+     "LOSS": 191,
+     "DRAW": 54
     },
-    "cap": 28,
+    "cap": 51,
     "endings": {
      "DRAW:ammo+ct": 2,
-     "DRAW:round_cap": 28,
-     "LOSS:ammo": 30,
+     "DRAW:ct+ammo": 1,
+     "DRAW:round_cap": 51,
+     "LOSS:ammo": 54,
      "LOSS:cockpit": 2,
-     "LOSS:ct": 28,
-     "LOSS:engine": 17,
-     "LOSS:pilot": 1,
-     "LOSS:pushed": 15,
-     "WIN:ammo": 15,
-     "WIN:ct": 36,
-     "WIN:engine": 13,
-     "WIN:pilot": 2,
-     "WIN:pushed": 11
+     "LOSS:ct": 55,
+     "LOSS:engine": 35,
+     "LOSS:pilot": 2,
+     "LOSS:pushed": 43,
+     "WIN:ammo": 39,
+     "WIN:cockpit": 2,
+     "WIN:ct": 61,
+     "WIN:engine": 25,
+     "WIN:pilot": 3,
+     "WIN:pushed": 25
     },
     "scalars": {
      "rounds": [
-      200,
-      18.985,
-      11.954468687818807
+      400,
+      19.2875,
+      11.764175845903258
      ],
      "fire range (mean)": [
-      196,
-      4.226125454936499,
-      1.809829434842482
+      388,
+      4.358216718525596,
+      1.7913042631939624
      ],
      "rl dmg before last round": [
-      200,
-      30.925,
-      19.37955652369981
+      400,
+      29.9275,
+      20.015714221318056
      ],
      "opp dmg before last round": [
-      200,
-      29.575,
-      21.346727827578704
+      400,
+      28.48,
+      20.304192932164682
      ],
      "rl dmg/round (before last)": [
-      196,
-      2.1611065965200513,
-      1.7103564951686598
+      388,
+      1.993272256602288,
+      1.556238044576443
      ],
      "opp dmg/round (before last)": [
-      196,
-      2.0353286171048697,
-      1.6942951388397975
+      388,
+      1.9216825055325957,
+      1.5930715035234562
      ],
      "first dmg round (rl)": [
-      194,
-      4.561855670103093,
-      3.641839292148705
+      390,
+      4.666666666666667,
+      3.538501660549817
      ],
      "rl falls": [
-      200,
-      0.78,
-      0.8092430857655178
+      400,
+      0.815,
+      0.8559243636506225
      ],
      "opp falls": [
-      200,
-      0.655,
-      0.7475084241806939
+      400,
+      0.705,
+      0.7870983480631955
      ],
      "rl prone rounds": [
-      200,
-      2.995,
-      7.3289523612565475
+      400,
+      2.72,
+      6.553164113598055
      ],
      "opp prone rounds": [
-      200,
-      2.095,
-      5.077883367849978
+      400,
+      2.1275,
+      5.2200926397833
      ],
      "rl heat mean": [
-      200,
-      0.23823621457045369,
-      0.9173575895300221
+      400,
+      0.3032025652236175,
+      1.1957710746942116
      ],
      "opp heat mean": [
-      200,
-      0.22461568183545,
-      1.1138255572321567
+      400,
+      0.19907253227878796,
+      1.0119892886099882
      ],
      "rl hot rounds (14+)": [
-      200,
-      0.06,
-      0.40894520525924005
+      400,
+      0.15,
+      0.8362105717465861
      ],
      "opp hot rounds (14+)": [
-      200,
-      0.055,
-      0.4157393365799047
+      400,
+      0.0625,
+      0.509157985930292
      ],
      "rl shutdown rounds": [
-      200,
-      0.015,
-      0.12185748327926262
+      400,
+      0.035,
+      0.20948678187286326
      ],
      "opp shutdown rounds": [
-      200,
-      0.01,
-      0.09974842727441165
+      400,
+      0.015,
+      0.1217046838670889
      ],
      "rl engine hits": [
-      200,
-      0.35,
-      0.6554755839892368
+      400,
+      0.355,
+      0.659592796080736
      ],
      "opp engine hits": [
-      200,
-      0.355,
-      0.6332297367444826
+      400,
+      0.33,
+      0.62214762651073
      ],
      "rl gyro hits": [
-      200,
-      0.225,
-      0.5439248765746815
+      400,
+      0.22,
+      0.5360207978608194
      ],
      "opp gyro hits": [
-      200,
+      400,
       0.225,
-      0.5530863608995112
+      0.5569114614908258
      ],
      "rl legs gone": [
-      200,
-      0.105,
-      0.3232607112489638
+      400,
+      0.135,
+      0.37700175837061656
      ],
      "opp legs gone": [
-      200,
-      0.11,
-      0.3136749269530403
+      400,
+      0.1075,
+      0.34093157061146273
      ]
     },
     "skid_stops": 0,
@@ -3817,12 +3841,12 @@
     "standoff": null,
     "policy": "engage"
    },
-   "sim_games": 400,
+   "sim_games": 800,
    "merge_crew": false,
    "java_seeds": [
     [
      0,
-     199
+     399
     ]
    ],
    "sources": [
@@ -3835,145 +3859,157 @@
      "auto_wake_pilot": false,
      "tool_git": "021c382",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t887/downtown/rl13-0_opp5-15/dual__trebuchet_v_trebuchet__citydowntown__java.jsonl",
+     "sha256": "19b685349ce410d4",
+     "games": 200,
+     "used": 200,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
     }
    ],
    "java": {
-    "n": 200,
+    "n": 400,
     "outcome": {
-     "WIN": 82,
-     "LOSS": 76,
-     "DRAW": 42
+     "WIN": 143,
+     "LOSS": 175,
+     "DRAW": 82
     },
-    "cap": 38,
+    "cap": 74,
     "endings": {
-     "DRAW:ammo+ammo": 4,
-     "DRAW:round_cap": 38,
-     "LOSS:ammo": 34,
-     "LOSS:ct": 6,
-     "LOSS:engine": 2,
-     "LOSS:pushed": 34,
-     "WIN:ammo": 46,
+     "DRAW:ammo+ammo": 8,
+     "DRAW:round_cap": 74,
+     "LOSS:ammo": 75,
+     "LOSS:ct": 10,
+     "LOSS:engine": 10,
+     "LOSS:pilot": 1,
+     "LOSS:pushed": 79,
+     "WIN:ammo": 84,
      "WIN:cockpit": 1,
-     "WIN:ct": 4,
-     "WIN:engine": 7,
+     "WIN:ct": 5,
+     "WIN:engine": 10,
+     "WIN:head": 2,
      "WIN:pilot": 1,
-     "WIN:pushed": 23
+     "WIN:pushed": 40
     },
     "scalars": {
      "rounds": [
-      200,
-      15.49,
-      13.855677500395812
+      400,
+      15.5225,
+      13.856569020234817
      ],
      "fire range (mean)": [
-      183,
-      5.646060068665655,
-      1.741995373868922
+      359,
+      5.62419201838583,
+      1.77655061327052
      ],
      "rl dmg before last round": [
-      200,
-      37.01,
-      34.69826722970065
+      400,
+      36.7475,
+      34.35672722355531
      ],
      "opp dmg before last round": [
-      200,
-      37.465,
-      34.429284820721044
+      400,
+      35.9075,
+      32.874546129308314
      ],
      "rl dmg/round (before last)": [
-      183,
-      4.582432841424966,
-      4.708068695455318
+      359,
+      4.595839346487946,
+      4.75393996160074
      ],
      "opp dmg/round (before last)": [
-      183,
-      4.7093319626383385,
-      5.076679713954942
+      359,
+      4.495913241840465,
+      4.8016681904293605
      ],
      "first dmg round (rl)": [
-      192,
-      4.96875,
-      4.297699676930556
+      383,
+      5.02088772845953,
+      4.592799080991552
      ],
      "rl falls": [
-      200,
-      1.07,
-      0.8768949330553188
+      400,
+      1.085,
+      0.8333734326191885
      ],
      "opp falls": [
-      200,
-      1.03,
-      0.9558600011029561
+      400,
+      0.985,
+      0.914804442446472
      ],
      "rl prone rounds": [
-      200,
-      3.255,
-      7.323808150760486
+      400,
+      3.7875,
+      8.267601031559444
      ],
      "opp prone rounds": [
-      200,
-      4.61,
-      10.091436242038885
+      400,
+      4.69,
+      10.115815553418157
      ],
      "rl heat mean": [
-      200,
-      0.24162954917765161,
-      0.46590780088462586
+      400,
+      0.268030664336859,
+      0.5348956113738761
      ],
      "opp heat mean": [
-      200,
-      0.30465321757691943,
-      0.6235033458511429
+      400,
+      0.27012691800852445,
+      0.5476338174249042
      ],
      "rl hot rounds (14+)": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "opp hot rounds (14+)": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "rl shutdown rounds": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "opp shutdown rounds": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "rl engine hits": [
-      200,
-      0.105,
-      0.36694446610628995
+      400,
+      0.15,
+      0.45609215091394933
      ],
      "opp engine hits": [
-      200,
-      0.11,
-      0.3722807607493581
+      400,
+      0.105,
+      0.37326037597188855
      ],
      "rl gyro hits": [
-      200,
-      0.08,
-      0.3524501461591948
+      400,
+      0.0825,
+      0.34784513882114676
      ],
      "opp gyro hits": [
-      200,
-      0.09,
-      0.3500179464171377
+      400,
+      0.075,
+      0.3234757973615594
      ],
      "rl legs gone": [
-      200,
-      0.04,
-      0.2205520711315173
+      400,
+      0.0325,
+      0.20383233072213763
      ],
      "opp legs gone": [
-      200,
-      0.015,
-      0.12185748327926262
+      400,
+      0.02,
+      0.14017532881009234
      ]
     },
     "skid_stops": 0,
@@ -4003,12 +4039,12 @@
     "standoff": null,
     "policy": "engage"
    },
-   "sim_games": 400,
+   "sim_games": 800,
    "merge_crew": false,
    "java_seeds": [
     [
      0,
-     199
+     399
     ]
    ],
    "sources": [
@@ -4021,149 +4057,161 @@
      "auto_wake_pilot": false,
      "tool_git": "021c382",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t887/downtown/rl8-1_opp8-16/dual__trebuchet_v_trebuchet__citydowntown__java.jsonl",
+     "sha256": "12cab862230e328f",
+     "games": 200,
+     "used": 200,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
     }
    ],
    "java": {
-    "n": 200,
+    "n": 400,
     "outcome": {
-     "WIN": 70,
-     "LOSS": 69,
-     "DRAW": 61
+     "WIN": 139,
+     "LOSS": 153,
+     "DRAW": 108
     },
-    "cap": 55,
+    "cap": 100,
     "endings": {
-     "DRAW:ammo+ammo": 4,
+     "DRAW:ammo+ammo": 6,
      "DRAW:ammo+engine": 1,
      "DRAW:pushed+pushed": 1,
-     "DRAW:round_cap": 55,
-     "LOSS:ammo": 37,
-     "LOSS:ct": 5,
-     "LOSS:engine": 4,
-     "LOSS:head": 1,
-     "LOSS:pilot": 1,
-     "LOSS:pushed": 21,
-     "WIN:ammo": 39,
-     "WIN:ct": 2,
-     "WIN:engine": 5,
+     "DRAW:round_cap": 100,
+     "LOSS:ammo": 79,
+     "LOSS:cockpit": 3,
+     "LOSS:ct": 8,
+     "LOSS:engine": 9,
+     "LOSS:head": 2,
+     "LOSS:pilot": 6,
+     "LOSS:pushed": 46,
+     "WIN:ammo": 78,
+     "WIN:cockpit": 2,
+     "WIN:ct": 5,
+     "WIN:engine": 12,
      "WIN:head": 3,
      "WIN:pilot": 1,
-     "WIN:pushed": 20
+     "WIN:pushed": 38
     },
     "scalars": {
      "rounds": [
-      200,
-      18.425,
-      14.904195726413949
+      400,
+      17.975,
+      14.28827358027422
      ],
      "fire range (mean)": [
-      200,
-      4.987371412969714,
-      1.9952561007060599
+      400,
+      5.076771881247802,
+      2.01933130100051
      ],
      "rl dmg before last round": [
-      200,
-      43.72,
-      37.62365341752995
+      400,
+      42.44,
+      35.711127278886394
      ],
      "opp dmg before last round": [
-      200,
-      40.595,
-      33.71042775905541
+      400,
+      40.9875,
+      34.66578479334269
      ],
      "rl dmg/round (before last)": [
-      200,
-      5.16834968366639,
-      5.485261247812651
+      400,
+      4.848041009449348,
+      5.345878136345785
      ],
      "opp dmg/round (before last)": [
-      200,
-      5.023610634230908,
-      5.39776052189
+      400,
+      4.779120255632189,
+      5.2183840579351495
      ],
      "first dmg round (rl)": [
-      189,
-      4.873015873015873,
-      5.810368749491374
+      379,
+      4.643799472295514,
+      5.106514391394935
      ],
      "rl falls": [
-      200,
-      0.98,
-      0.814195660062323
+      400,
+      1.005,
+      0.8256386606712329
      ],
      "opp falls": [
-      200,
-      1.005,
-      0.8825357481335633
+      400,
+      1.09,
+      0.8966101574464208
      ],
      "rl prone rounds": [
-      200,
-      6.06,
-      11.411728076345064
+      400,
+      5.2875,
+      10.426246221708443
      ],
      "opp prone rounds": [
-      200,
-      3.32,
-      7.624187904690581
+      400,
+      3.765,
+      8.055557399245036
      ],
      "rl heat mean": [
-      200,
-      0.4282029090111857,
-      0.6847686204971346
+      400,
+      0.3566365739523056,
+      0.591042770601482
      ],
      "opp heat mean": [
-      200,
-      0.43529462167831506,
-      0.7157660265061615
+      400,
+      0.38753128764215583,
+      0.6399069796963571
      ],
      "rl hot rounds (14+)": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "opp hot rounds (14+)": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "rl shutdown rounds": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "opp shutdown rounds": [
-      200,
+      400,
       0.0,
       0.0
      ],
      "rl engine hits": [
-      200,
-      0.2,
-      0.5111815065740506
+      400,
+      0.17,
+      0.4813306534961028
      ],
      "opp engine hits": [
-      200,
-      0.155,
-      0.46047277430853395
+      400,
+      0.145,
+      0.45220152093822796
      ],
      "rl gyro hits": [
-      200,
-      0.1,
-      0.3472794481039403
+      400,
+      0.0875,
+      0.35377484591758207
      ],
      "opp gyro hits": [
-      200,
-      0.13,
-      0.40486985315030505
+      400,
+      0.1225,
+      0.42182768578085006
      ],
      "rl legs gone": [
-      200,
-      0.045,
-      0.20782433633689104
+      400,
+      0.035,
+      0.18400991582740006
      ],
      "opp legs gone": [
-      200,
-      0.025,
-      0.15651673213169875
+      400,
+      0.0275,
+      0.17839088617605103
      ]
     },
     "skid_stops": 0,
@@ -4953,7 +5001,7 @@
    "java_seeds": [
     [
      0,
-     399
+     799
     ]
    ],
    "sources": [
@@ -4966,147 +5014,159 @@
      "auto_wake_pilot": false,
      "tool_git": "021c382",
      "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-t887/woodland/rl8-1_opp8-16/dual__urbanmech_v_urbanmech__woodland__java.jsonl",
+     "sha256": "2417296847813da6",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
     }
    ],
    "java": {
-    "n": 400,
+    "n": 800,
     "outcome": {
-     "WIN": 107,
-     "LOSS": 97,
-     "DRAW": 196
+     "WIN": 227,
+     "LOSS": 192,
+     "DRAW": 381
     },
-    "cap": 195,
+    "cap": 378,
     "endings": {
+     "DRAW:ammo+ct": 1,
      "DRAW:ct+ammo": 1,
-     "DRAW:round_cap": 195,
-     "LOSS:ammo": 37,
-     "LOSS:cockpit": 2,
-     "LOSS:ct": 45,
-     "LOSS:engine": 3,
-     "LOSS:head": 5,
-     "LOSS:pilot": 5,
-     "WIN:ammo": 30,
-     "WIN:cockpit": 3,
-     "WIN:ct": 55,
-     "WIN:engine": 4,
-     "WIN:head": 8,
-     "WIN:pilot": 7
+     "DRAW:ct+head": 1,
+     "DRAW:round_cap": 378,
+     "LOSS:ammo": 76,
+     "LOSS:cockpit": 4,
+     "LOSS:ct": 88,
+     "LOSS:engine": 6,
+     "LOSS:head": 10,
+     "LOSS:pilot": 8,
+     "WIN:ammo": 66,
+     "WIN:cockpit": 6,
+     "WIN:ct": 119,
+     "WIN:engine": 10,
+     "WIN:head": 11,
+     "WIN:pilot": 15
     },
     "scalars": {
      "rounds": [
-      400,
-      26.3425,
-      14.761094761106527
+      800,
+      25.88625,
+      14.866222339444791
      ],
      "fire range (mean)": [
-      399,
-      4.946654251411164,
-      1.8388332301639874
+      798,
+      4.939266316390898,
+      1.7415374762484652
      ],
      "rl dmg before last round": [
-      400,
-      36.3875,
-      23.5527955707597
+      800,
+      35.89125,
+      23.793372589052026
      ],
      "opp dmg before last round": [
-      400,
-      37.37,
-      25.2531662572248
+      800,
+      36.80625,
+      25.683326351995845
      ],
      "rl dmg/round (before last)": [
-      399,
-      2.039889494874799,
-      1.9596242801602732
+      798,
+      2.0638317089382774,
+      1.9812968382264164
      ],
      "opp dmg/round (before last)": [
-      399,
-      2.1111588716736636,
-      2.1430458848111225
+      798,
+      2.0891932004065628,
+      2.092197932742819
      ],
      "first dmg round (rl)": [
-      381,
-      5.695538057742782,
-      3.288209565088958
+      769,
+      5.624187256176853,
+      3.3056907444924026
      ],
      "rl falls": [
-      400,
-      0.2325,
-      0.5330610990668395
+      800,
+      0.24,
+      0.5769020887681303
      ],
      "opp falls": [
-      400,
-      0.2875,
-      0.6409921429458375
+      800,
+      0.2925,
+      0.6343869548711109
      ],
      "rl prone rounds": [
-      400,
-      1.615,
-      5.484247206184851
+      800,
+      1.475,
+      5.084947971202572
      ],
      "opp prone rounds": [
-      400,
-      1.635,
-      5.078508947794814
+      800,
+      1.81625,
+      5.478138227130116
      ],
      "rl heat mean": [
-      400,
-      0.16836650667580969,
-      1.0807233130135132
+      800,
+      0.21366220957368928,
+      1.2520022741446741
      ],
      "opp heat mean": [
-      400,
-      0.1777489486668464,
-      1.0945039324481698
+      800,
+      0.1956244877394315,
+      1.2440328256498896
      ],
      "rl hot rounds (14+)": [
-      400,
-      0.14,
-      1.3341100494562408
+      800,
+      0.19,
+      1.4548352766216022
      ],
      "opp hot rounds (14+)": [
-      400,
-      0.16,
-      1.4263541690403798
+      800,
+      0.20625,
+      1.8365530475242207
      ],
      "rl shutdown rounds": [
-      400,
-      0.0375,
-      0.4018675076867222
+      800,
+      0.04375,
+      0.3667479619363745
      ],
      "opp shutdown rounds": [
-      400,
-      0.035,
-      0.314678496867799
+      800,
+      0.06125,
+      0.6308691880378351
      ],
      "rl engine hits": [
-      400,
-      0.145,
-      0.4409774970247404
+      800,
+      0.15,
+      0.4530525032635749
      ],
      "opp engine hits": [
-      400,
-      0.1675,
-      0.45272081943608267
+      800,
+      0.16875,
+      0.46426594327239407
      ],
      "rl gyro hits": [
-      400,
-      0.125,
-      0.44143193743596665
+      800,
+      0.1125,
+      0.40933261718236447
      ],
      "opp gyro hits": [
-      400,
-      0.1325,
-      0.44207729055795913
+      800,
+      0.145,
+      0.44353229998096855
      ],
      "rl legs gone": [
-      400,
-      0.105,
-      0.3305270341450926
+      800,
+      0.10625,
+      0.3355617523079978
      ],
      "opp legs gone": [
-      400,
-      0.1075,
-      0.3334993321001984
+      800,
+      0.10625,
+      0.3241794300670499
      ]
     },
     "skid_stops": 0,
@@ -5859,6 +5919,210 @@
       200,
       0.04,
       0.24226734682305676
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
+  "princess__hunchback_v_hunchback__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__hunchback_v_hunchback__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "Hunchback HBK-4G",
+    "opp_unit": "Hunchback HBK-4G",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     799
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__hunchback_v_hunchback__desertmountain2__java.jsonl",
+     "sha256": "e817d037b60e4ea2",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    },
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert-hbk2/desert/rl8-1_opp8-16/princess__hunchback_v_hunchback__desertmountain2__java.jsonl",
+     "sha256": "1a19f81f9915d6ff",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "c7e79a7476",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 800,
+    "outcome": {
+     "WIN": 339,
+     "LOSS": 399,
+     "DRAW": 62
+    },
+    "cap": 47,
+    "endings": {
+     "DRAW:ammo+ammo": 4,
+     "DRAW:ammo+cockpit": 1,
+     "DRAW:ammo+ct": 1,
+     "DRAW:ct+ammo": 4,
+     "DRAW:ct+ct": 3,
+     "DRAW:ct+head": 1,
+     "DRAW:head+ammo": 1,
+     "DRAW:round_cap": 47,
+     "LOSS:ammo": 132,
+     "LOSS:cockpit": 1,
+     "LOSS:ct": 189,
+     "LOSS:engine": 8,
+     "LOSS:head": 68,
+     "LOSS:pilot": 1,
+     "WIN:ammo": 131,
+     "WIN:cockpit": 1,
+     "WIN:ct": 124,
+     "WIN:engine": 9,
+     "WIN:head": 66,
+     "WIN:pilot": 8
+    },
+    "scalars": {
+     "rounds": [
+      800,
+      11.6175,
+      9.307899332689646
+     ],
+     "fire range (mean)": [
+      800,
+      6.311864498611248,
+      1.547725407846203
+     ],
+     "rl dmg before last round": [
+      800,
+      71.4525,
+      49.897017788944886
+     ],
+     "opp dmg before last round": [
+      800,
+      66.11125,
+      47.28836125120835
+     ],
+     "rl dmg/round (before last)": [
+      800,
+      8.372028531909319,
+      5.86830955922633
+     ],
+     "opp dmg/round (before last)": [
+      800,
+      7.450167636968308,
+      5.241025219522449
+     ],
+     "first dmg round (rl)": [
+      786,
+      4.521628498727735,
+      1.7398046290205464
+     ],
+     "rl falls": [
+      800,
+      0.72,
+      0.7614622649719517
+     ],
+     "opp falls": [
+      800,
+      0.5,
+      0.6693728968922086
+     ],
+     "rl prone rounds": [
+      800,
+      1.16,
+      2.5144189942406654
+     ],
+     "opp prone rounds": [
+      800,
+      1.25375,
+      3.6094523296686187
+     ],
+     "rl heat mean": [
+      800,
+      0.9514243764008087,
+      0.9919822764569307
+     ],
+     "opp heat mean": [
+      800,
+      1.3195947158555719,
+      1.1317706833085017
+     ],
+     "rl hot rounds (14+)": [
+      800,
+      0.0125,
+      0.16546290359346974
+     ],
+     "opp hot rounds (14+)": [
+      800,
+      0.0525,
+      0.8459540755102081
+     ],
+     "rl shutdown rounds": [
+      800,
+      0.0025,
+      0.049968701092394575
+     ],
+     "opp shutdown rounds": [
+      800,
+      0.00625,
+      0.07885880349466845
+     ],
+     "rl engine hits": [
+      800,
+      0.165,
+      0.4561085877340547
+     ],
+     "opp engine hits": [
+      800,
+      0.15375,
+      0.45040483805980835
+     ],
+     "rl gyro hits": [
+      800,
+      0.10375,
+      0.3750490164043678
+     ],
+     "opp gyro hits": [
+      800,
+      0.11625,
+      0.4067465315477865
+     ],
+     "rl legs gone": [
+      800,
+      0.11625,
+      0.3541082861893139
+     ],
+     "opp legs gone": [
+      800,
+      0.105,
+      0.3265092040439378
      ]
     },
     "skid_stops": 0,
@@ -6992,6 +7256,195 @@
       200,
       0.08,
       0.28986220951085034
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
+  "princess__jenner_v_jenner__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__jenner_v_jenner__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "Jenner JR7-D",
+    "opp_unit": "Jenner JR7-D",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     399
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__jenner_v_jenner__desertmountain2__java.jsonl",
+     "sha256": "b07a476dd40e4dc0",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 400,
+    "outcome": {
+     "WIN": 109,
+     "LOSS": 284,
+     "DRAW": 7
+    },
+    "cap": 4,
+    "endings": {
+     "DRAW:ammo+ammo": 1,
+     "DRAW:ammo+ct": 1,
+     "DRAW:ct+ammo": 1,
+     "DRAW:round_cap": 4,
+     "LOSS:ammo": 100,
+     "LOSS:cockpit": 1,
+     "LOSS:ct": 152,
+     "LOSS:engine": 13,
+     "LOSS:head": 16,
+     "LOSS:pilot": 1,
+     "LOSS:pushed": 1,
+     "WIN:ammo": 59,
+     "WIN:ct": 36,
+     "WIN:engine": 8,
+     "WIN:head": 6
+    },
+    "scalars": {
+     "rounds": [
+      400,
+      9.715,
+      6.3169243967762085
+     ],
+     "fire range (mean)": [
+      400,
+      2.9402763676379937,
+      1.3623106347435217
+     ],
+     "rl dmg before last round": [
+      400,
+      51.9875,
+      25.49858404344351
+     ],
+     "opp dmg before last round": [
+      400,
+      33.39,
+      22.395016004786346
+     ],
+     "rl dmg/round (before last)": [
+      400,
+      7.7984191719602896,
+      4.924860081159301
+     ],
+     "opp dmg/round (before last)": [
+      400,
+      4.386832721681233,
+      2.826893808558153
+     ],
+     "first dmg round (rl)": [
+      399,
+      2.919799498746867,
+      1.265540169057164
+     ],
+     "rl falls": [
+      400,
+      0.8275,
+      0.6774149226608526
+     ],
+     "opp falls": [
+      400,
+      0.3075,
+      0.5372759193690272
+     ],
+     "rl prone rounds": [
+      400,
+      1.4225,
+      2.130808440833861
+     ],
+     "opp prone rounds": [
+      400,
+      0.9775,
+      3.5894573769097198
+     ],
+     "rl heat mean": [
+      400,
+      2.2344944872631216,
+      1.389354133861114
+     ],
+     "opp heat mean": [
+      400,
+      2.819639506839219,
+      1.4081485046375422
+     ],
+     "rl hot rounds (14+)": [
+      400,
+      0.0625,
+      0.379412221844807
+     ],
+     "opp hot rounds (14+)": [
+      400,
+      0.055,
+      0.23899329381013135
+     ],
+     "rl shutdown rounds": [
+      400,
+      0.0175,
+      0.14916223863157835
+     ],
+     "opp shutdown rounds": [
+      400,
+      0.0,
+      0.0
+     ],
+     "rl engine hits": [
+      400,
+      0.2725,
+      0.5823156177681851
+     ],
+     "opp engine hits": [
+      400,
+      0.1575,
+      0.4563050358195541
+     ],
+     "rl gyro hits": [
+      400,
+      0.2075,
+      0.4899427105786184
+     ],
+     "opp gyro hits": [
+      400,
+      0.13,
+      0.4729261547743746
+     ],
+     "rl legs gone": [
+      400,
+      0.6425,
+      0.6862003550846454
+     ],
+     "opp legs gone": [
+      400,
+      0.1425,
+      0.3708606126093227
      ]
     },
     "skid_stops": 0,
@@ -8489,6 +8942,194 @@
     "refused_steps": 0
    }
   },
+  "princess__locust_v_locust__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__locust_v_locust__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "Locust LCT-1V",
+    "opp_unit": "Locust LCT-1V",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     399
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__locust_v_locust__desertmountain2__java.jsonl",
+     "sha256": "eafecb386256206c",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 400,
+    "outcome": {
+     "WIN": 111,
+     "LOSS": 234,
+     "DRAW": 55
+    },
+    "cap": 49,
+    "endings": {
+     "DRAW:ct+ammo": 1,
+     "DRAW:ct+ct": 2,
+     "DRAW:ct+engine": 2,
+     "DRAW:engine+ammo": 1,
+     "DRAW:round_cap": 49,
+     "LOSS:ammo": 66,
+     "LOSS:ct": 128,
+     "LOSS:engine": 38,
+     "LOSS:pilot": 2,
+     "WIN:ammo": 30,
+     "WIN:cockpit": 1,
+     "WIN:ct": 64,
+     "WIN:engine": 9,
+     "WIN:pilot": 7
+    },
+    "scalars": {
+     "rounds": [
+      400,
+      20.6675,
+      10.287932135227548
+     ],
+     "fire range (mean)": [
+      400,
+      3.6219203971357516,
+      1.076913997933366
+     ],
+     "rl dmg before last round": [
+      400,
+      42.8275,
+      19.091200291532974
+     ],
+     "opp dmg before last round": [
+      400,
+      31.015,
+      16.809108850586853
+     ],
+     "rl dmg/round (before last)": [
+      400,
+      2.810260191997236,
+      1.85978770011308
+     ],
+     "opp dmg/round (before last)": [
+      400,
+      1.830783277684162,
+      1.1059120920134862
+     ],
+     "first dmg round (rl)": [
+      399,
+      4.87719298245614,
+      3.435325815354208
+     ],
+     "rl falls": [
+      400,
+      0.655,
+      0.7364311421087961
+     ],
+     "opp falls": [
+      400,
+      0.375,
+      0.612628176962193
+     ],
+     "rl prone rounds": [
+      400,
+      1.7,
+      3.218835543428562
+     ],
+     "opp prone rounds": [
+      400,
+      1.735,
+      4.601380963028087
+     ],
+     "rl heat mean": [
+      400,
+      0.26195533092125034,
+      0.9846089671867884
+     ],
+     "opp heat mean": [
+      400,
+      0.27551577486863865,
+      1.1790318896904968
+     ],
+     "rl hot rounds (14+)": [
+      400,
+      0.0875,
+      0.7184247248063156
+     ],
+     "opp hot rounds (14+)": [
+      400,
+      0.155,
+      0.9099698416881461
+     ],
+     "rl shutdown rounds": [
+      400,
+      0.0175,
+      0.1491622386315779
+     ],
+     "opp shutdown rounds": [
+      400,
+      0.0325,
+      0.22709619482558796
+     ],
+     "rl engine hits": [
+      400,
+      0.575,
+      0.738741733199719
+     ],
+     "opp engine hits": [
+      400,
+      0.3525,
+      0.6513866066156078
+     ],
+     "rl gyro hits": [
+      400,
+      0.36,
+      0.653043769906379
+     ],
+     "opp gyro hits": [
+      400,
+      0.2725,
+      0.607590871118607
+     ],
+     "rl legs gone": [
+      400,
+      0.405,
+      0.597383601984352
+     ],
+     "opp legs gone": [
+      400,
+      0.15,
+      0.3910015415746912
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
   "princess__locust_v_locust__woodland__rl8-1_opp8-16": {
    "group": "princess__locust_v_locust__woodland",
    "cell": {
@@ -9411,6 +10052,194 @@
       200,
       0.01,
       0.14142135623731023
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
+  "princess__preta_v_preta__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__preta_v_preta__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "Preta C-PRT-O Invictus",
+    "opp_unit": "Preta C-PRT-O Invictus",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     399
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__preta_v_preta__desertmountain2__java.jsonl",
+     "sha256": "fddd1a0c58b26450",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 400,
+    "outcome": {
+     "WIN": 149,
+     "LOSS": 178,
+     "DRAW": 73
+    },
+    "cap": 70,
+    "endings": {
+     "DRAW:ct+ct": 1,
+     "DRAW:engine+ct": 1,
+     "DRAW:engine+engine": 1,
+     "DRAW:round_cap": 70,
+     "LOSS:cockpit": 5,
+     "LOSS:ct": 84,
+     "LOSS:engine": 68,
+     "LOSS:head": 19,
+     "LOSS:pilot": 2,
+     "WIN:cockpit": 6,
+     "WIN:ct": 70,
+     "WIN:engine": 54,
+     "WIN:head": 11,
+     "WIN:pilot": 8
+    },
+    "scalars": {
+     "rounds": [
+      400,
+      20.9075,
+      12.078438036995255
+     ],
+     "fire range (mean)": [
+      400,
+      3.724037822398109,
+      1.0913491944691465
+     ],
+     "rl dmg before last round": [
+      400,
+      84.2125,
+      35.64053820664264
+     ],
+     "opp dmg before last round": [
+      400,
+      79.63,
+      37.517556124351415
+     ],
+     "rl dmg/round (before last)": [
+      400,
+      5.918614116153616,
+      3.8322614529849846
+     ],
+     "opp dmg/round (before last)": [
+      400,
+      5.656261374848549,
+      4.0391146606782815
+     ],
+     "first dmg round (rl)": [
+      399,
+      2.5388471177944862,
+      0.99388566634917
+     ],
+     "rl falls": [
+      400,
+      0.3125,
+      0.6170864925991906
+     ],
+     "opp falls": [
+      400,
+      0.21,
+      0.4317011869186457
+     ],
+     "rl prone rounds": [
+      400,
+      0.7025,
+      2.1911175779956547
+     ],
+     "opp prone rounds": [
+      400,
+      1.2,
+      4.263854022808408
+     ],
+     "rl heat mean": [
+      400,
+      0.1513293514069958,
+      0.43558267565160785
+     ],
+     "opp heat mean": [
+      400,
+      0.1501487682137799,
+      0.39028194122789645
+     ],
+     "rl hot rounds (14+)": [
+      400,
+      0.0,
+      0.0
+     ],
+     "opp hot rounds (14+)": [
+      400,
+      0.0,
+      0.0
+     ],
+     "rl shutdown rounds": [
+      400,
+      0.0,
+      0.0
+     ],
+     "opp shutdown rounds": [
+      400,
+      0.0,
+      0.0
+     ],
+     "rl engine hits": [
+      400,
+      0.75,
+      0.896945526883037
+     ],
+     "opp engine hits": [
+      400,
+      0.72,
+      0.882352744606592
+     ],
+     "rl gyro hits": [
+      400,
+      0.1325,
+      0.3877106509656128
+     ],
+     "opp gyro hits": [
+      400,
+      0.12,
+      0.3949556619892212
+     ],
+     "rl legs gone": [
+      400,
+      0.12,
+      0.34771001659299117
+     ],
+     "opp legs gone": [
+      400,
+      0.06,
+      0.2580046822057695
      ]
     },
     "skid_stops": 0,
@@ -10356,6 +11185,198 @@
     "refused_steps": 0
    }
   },
+  "princess__trebuchet_v_trebuchet__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__trebuchet_v_trebuchet__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "Trebuchet TBT-5S",
+    "opp_unit": "Trebuchet TBT-5S",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     399
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__trebuchet_v_trebuchet__desertmountain2__java.jsonl",
+     "sha256": "bbb23c020680d7fa",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 400,
+    "outcome": {
+     "WIN": 211,
+     "LOSS": 161,
+     "DRAW": 28
+    },
+    "cap": 16,
+    "endings": {
+     "DRAW:ammo+ammo": 8,
+     "DRAW:ammo+engine": 1,
+     "DRAW:cockpit+ammo": 1,
+     "DRAW:engine+ct": 1,
+     "DRAW:head+ammo": 1,
+     "DRAW:round_cap": 16,
+     "LOSS:ammo": 114,
+     "LOSS:cockpit": 1,
+     "LOSS:ct": 20,
+     "LOSS:engine": 18,
+     "LOSS:head": 5,
+     "LOSS:pilot": 3,
+     "WIN:ammo": 157,
+     "WIN:cockpit": 2,
+     "WIN:ct": 16,
+     "WIN:engine": 23,
+     "WIN:head": 8,
+     "WIN:pilot": 5
+    },
+    "scalars": {
+     "rounds": [
+      400,
+      9.845,
+      8.150893673038127
+     ],
+     "fire range (mean)": [
+      400,
+      6.689358813591965,
+      1.2123131276373704
+     ],
+     "rl dmg before last round": [
+      400,
+      58.1125,
+      34.28854187640569
+     ],
+     "opp dmg before last round": [
+      400,
+      66.635,
+      36.73500273669737
+     ],
+     "rl dmg/round (before last)": [
+      400,
+      8.439463004130056,
+      4.923228637246777
+     ],
+     "opp dmg/round (before last)": [
+      400,
+      9.361491825602101,
+      4.680731461370775
+     ],
+     "first dmg round (rl)": [
+      399,
+      3.2781954887218046,
+      0.9976357740014833
+     ],
+     "rl falls": [
+      400,
+      0.4375,
+      0.6419688934445157
+     ],
+     "opp falls": [
+      400,
+      0.41,
+      0.602334639169838
+     ],
+     "rl prone rounds": [
+      400,
+      0.8575,
+      2.936622742681142
+     ],
+     "opp prone rounds": [
+      400,
+      1.3625,
+      4.397093338167994
+     ],
+     "rl heat mean": [
+      400,
+      0.5307830384641515,
+      0.7020591333860823
+     ],
+     "opp heat mean": [
+      400,
+      0.9354923316004276,
+      0.9292914459103276
+     ],
+     "rl hot rounds (14+)": [
+      400,
+      0.0,
+      0.0
+     ],
+     "opp hot rounds (14+)": [
+      400,
+      0.0,
+      0.0
+     ],
+     "rl shutdown rounds": [
+      400,
+      0.0,
+      0.0
+     ],
+     "opp shutdown rounds": [
+      400,
+      0.0,
+      0.0
+     ],
+     "rl engine hits": [
+      400,
+      0.2425,
+      0.560785119163026
+     ],
+     "opp engine hits": [
+      400,
+      0.28,
+      0.5937012742175305
+     ],
+     "rl gyro hits": [
+      400,
+      0.1725,
+      0.493307338609324
+     ],
+     "opp gyro hits": [
+      400,
+      0.225,
+      0.5789758480122047
+     ],
+     "rl legs gone": [
+      400,
+      0.04,
+      0.1962045886351887
+     ],
+     "opp legs gone": [
+      400,
+      0.0775,
+      0.27692140339660903
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
   "princess__trebuchet_v_trebuchet__woodland__rl8-1_opp8-16": {
    "group": "princess__trebuchet_v_trebuchet__woodland",
    "cell": {
@@ -11282,6 +12303,195 @@
       200,
       0.095,
       0.2939507359675754
+     ]
+    },
+    "skid_stops": 0,
+    "skid_buildings": 0,
+    "exits": 0,
+    "bldg_attacks": 0,
+    "refused_steps": 0
+   }
+  },
+  "princess__urbanmech_v_urbanmech__desertmountain2__rl8-1_opp8-16": {
+   "group": "princess__urbanmech_v_urbanmech__desertmountain2",
+   "cell": {
+    "arm": "princess",
+    "rl_unit": "UrbanMech UM-R60",
+    "opp_unit": "UrbanMech UM-R60",
+    "board": "Map Set 3/16x17 Desert Mountain 2",
+    "rl_start": [
+     8,
+     1
+    ],
+    "opp_start": [
+     8,
+     16
+    ],
+    "max_rounds": 40,
+    "epsilon": 0.2,
+    "standoff": null,
+    "policy": "engage"
+   },
+   "sim_games": 800,
+   "merge_crew": false,
+   "java_seeds": [
+    [
+     0,
+     399
+    ]
+   ],
+   "sources": [
+    {
+     "path": "outcome_parity/javaref-6463b6e96d-nowake-desert/desert/rl8-1_opp8-16/princess__urbanmech_v_urbanmech__desertmountain2__java.jsonl",
+     "sha256": "6160973b47a3bfe8",
+     "games": 400,
+     "used": 400,
+     "megamek": "6463b6e96d",
+     "auto_wake_pilot": false,
+     "tool_git": "caf2131927",
+     "collected": "2026-12-17"
+    }
+   ],
+   "java": {
+    "n": 400,
+    "outcome": {
+     "WIN": 112,
+     "LOSS": 242,
+     "DRAW": 46
+    },
+    "cap": 43,
+    "endings": {
+     "DRAW:ammo+cockpit": 1,
+     "DRAW:ct+ammo": 1,
+     "DRAW:head+ct": 1,
+     "DRAW:round_cap": 43,
+     "LOSS:ammo": 72,
+     "LOSS:cockpit": 4,
+     "LOSS:ct": 146,
+     "LOSS:engine": 10,
+     "LOSS:head": 7,
+     "LOSS:pilot": 3,
+     "WIN:ammo": 44,
+     "WIN:cockpit": 3,
+     "WIN:ct": 61,
+     "WIN:engine": 3,
+     "WIN:head": 1
+    },
+    "scalars": {
+     "rounds": [
+      400,
+      17.415,
+      10.702295212103683
+     ],
+     "fire range (mean)": [
+      400,
+      5.733777481476461,
+      1.622086318368154
+     ],
+     "rl dmg before last round": [
+      400,
+      52.06,
+      31.643873606783753
+     ],
+     "opp dmg before last round": [
+      400,
+      39.1625,
+      25.58167604209716
+     ],
+     "rl dmg/round (before last)": [
+      400,
+      3.8474654481804604,
+      2.645774223580496
+     ],
+     "opp dmg/round (before last)": [
+      400,
+      2.768615124961979,
+      1.914369521408196
+     ],
+     "first dmg round (rl)": [
+      394,
+      6.271573604060913,
+      3.184704868612885
+     ],
+     "rl falls": [
+      400,
+      0.44,
+      0.6264031867583001
+     ],
+     "opp falls": [
+      400,
+      0.2325,
+      0.48376525511361257
+     ],
+     "rl prone rounds": [
+      400,
+      1.2775,
+      2.9011265204605015
+     ],
+     "opp prone rounds": [
+      400,
+      1.3975,
+      4.475440500014815
+     ],
+     "rl heat mean": [
+      400,
+      0.09529619638142009,
+      0.5259073360332898
+     ],
+     "opp heat mean": [
+      400,
+      0.11558521613468954,
+      0.5898618100122228
+     ],
+     "rl hot rounds (14+)": [
+      400,
+      0.0375,
+      0.43769016633260355
+     ],
+     "opp hot rounds (14+)": [
+      400,
+      0.0625,
+      0.5911576934679662
+     ],
+     "rl shutdown rounds": [
+      400,
+      0.005,
+      0.0999999999999998
+     ],
+     "opp shutdown rounds": [
+      400,
+      0.015,
+      0.18671410066856572
+     ],
+     "rl engine hits": [
+      400,
+      0.23,
+      0.512598178138174
+     ],
+     "opp engine hits": [
+      400,
+      0.2025,
+      0.49710313700685305
+     ],
+     "rl gyro hits": [
+      400,
+      0.1575,
+      0.4395187046410223
+     ],
+     "opp gyro hits": [
+      400,
+      0.12,
+      0.3754362541795629
+     ],
+     "rl legs gone": [
+      400,
+      0.28,
+      0.5121090109515213
+     ],
+     "opp legs gone": [
+      400,
+      0.1275,
+      0.3627294883301608
      ]
     },
     "skid_stops": 0,
