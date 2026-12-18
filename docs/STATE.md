@@ -22,7 +22,7 @@ Last updated: 2026-12-17.
 
 ## State of master
 
-- `integ-1217a` merged 2026-12-16 (bridge runs, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells. After the 2026-12-17 merges (`parity-nowake` included): unit 4,740, validation 361, integration 26, stochastic seeds 1-20 pass. In progress: `t083-full` (checkpoints in Java; its `failed_*` games are ejected-pilot wins, T-960), `t950-roof-standup` (a stood-up mek stopped prone on roofs; in review).
+- `integ-1217a` merged 2026-12-16 (bridge runs, collapse mass T-338, Princess's building hazard): unit suite 4,399 passed, validation 361 passed, parity gate 12 groups, all against old-Java cells. After the 2026-12-17 merges (`parity-nowake`, Downtown lists `t760`, prone arm fire `t934`, observation cover `t023`, roof stand-up `t950`, fire gate / Princess's line `t079`, validator audits, `t083-closeout`): unit suite 4,841 passed before `t950` / `t079` (their touched files pass since), parity gate "no group moved" at `8dfce91c` and on the `t079` branch, both game-hash references at sim `9413558e`. Trained checkpoints win as often in Java as in the sim (T-083 closed). In progress: `t887-java-games` (more Java games for three dual groups, Desert cells). To run before the retrain: full unit, validation, integration and stochastic suites on master, then the accepted parity table re-recorded.
 - Checkpoints trained before `66c6f3b` face a different Princess. The box runs `ff46b4e`; deploy between queues only.
 
 ## In flight and held branches
