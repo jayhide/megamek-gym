@@ -65,13 +65,13 @@ Expected damage and to-hit
   ``ExpectedDamageReward`` reads), the plan's (``_Shot.tn``) and the declared one
   (``firing.declare_fire``): equal but a prone mek's arm weapon declared after one in the other
   arm, which the plan counts and the declaration drops (Compute.java:2582-2586, 2611
-  ``isFiringFromArmAlready``; T-934), and the report counts unless the unit declared first.
+  ``isFiringFromArmAlready``; T-934), and the report counts unless it is the opponent and declared first (marked 13).
 * ``expected_damage``: ``ExpectedDamageReward`` on the firing report against the reply blocks'
   ``reply.expected_damage`` for the same attacker and target: they differ by the damage per hit
   only, the reward's static convention (D-031: the observation's ``damage``, a cluster rack
   whole, a variable-damage weapon at short range) against the reply blocks' expected damage on
   a hit (a rack's expected cluster hits x per-missile damage, the variable-damage weapon at its
-  range; T-780 fixed the reply side, which counted one missile); and on a prone unit that
+  range; T-780 fixed the reply side, which counted one missile); and on a prone opponent that
   declared first, by the arm weapons its report marks impossible (T-934: Java's report sees its
   attacks; the reply blocks value the plan, as Princess does).
 
@@ -681,18 +681,27 @@ def pair_to_hit(S: States) -> collections.Counter:
             declared = {s.weapon_index: s.tn for s in v.shots}
             report = {w["weapon_index"]: w.get("to_hit_value") for w in tele if w.get("can_fire")}
             blocked = dict(zip(plan.weapons, firing.prone_arm_blocked(a, list(plan.weapons))))
+            # the report marks a blocked weapon (13) only for the opponent when she declared
+            # first (Java builds the RL client's report before its own attacks)
+            marked = _report_marks(a, c)
             for wi in plan.weapons:
                 out["n"] += 1
                 r, p, dcl = report.get(wi), planned[wi], declared.get(wi)
                 if r == p == dcl:
                     continue
                 # T-934: impossible at resolution after an earlier declared attack in the
-                # other arm; the report marks it (13) only for a unit that declared first
-                if dcl is None and blocked[wi] and p is not None and r in (p, 13):
+                # other arm; the report marks it (13) only for the opponent who declared first
+                if dcl is None and blocked[wi] and p is not None and r == (13 if marked else p):
                     out["prone: second arm"] += 1
                 else:
                     out["other"] += 1
     return out
+
+
+def _report_marks(a, c) -> bool:
+    """Whether the firing report marks ``a``'s blocked prone arm weapons impossible
+    (``Game._build_firing_report``, T-934): ``a`` is the opponent and declared first."""
+    return a is not c.rl_unit and not c.rl_moves_first
 
 
 def pair_expected_damage(S: States) -> collections.Counter:
@@ -744,15 +753,17 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
         return s
     if total(rt.values()) != r or total(pt.values()) != p:
         return "other: recomputation"
-    # T-934: the report of a prone unit that declared first marks its arm weapons after one
-    # in the other arm impossible (Java's report sees her attacks); the reply blocks value
-    # her plan, as Princess does
-    plan = list(c._fire_plan(a, d).weapons)
-    blocked = {wi for wi, b in zip(plan, firing.prone_arm_blocked(a, plan)) if b}
-    if blocked and set(rt) == set(pt) - blocked and all(rt[w][0] == pt[w][0] for w in rt):
-        marked = "T-934 report: blocked prone arm"
-        rest = [wi for wi in rt if rt[wi][1] != pt[wi][1]]
-        return marked + (" + D-031 static damage" if rest else "")
+    # T-934: the report of the opponent who declared first marks her prone arm weapons after
+    # one in the other arm impossible (Java's report sees her attacks); the reply blocks value
+    # her plan, as Princess does. Those weapons leave the reply side; the rest are classified
+    # as any other pair's
+    marked = ""
+    if _report_marks(a, c):
+        plan = list(c._fire_plan(a, d).weapons)
+        blocked = {wi for wi, b in zip(plan, firing.prone_arm_blocked(a, plan)) if b}
+        if blocked and blocked <= set(pt) and not blocked & set(rt):
+            marked = "T-934 report: blocked prone arm"
+            pt = {wi: t for wi, t in pt.items() if wi not in blocked}
     if set(rt) != set(pt) or any(rt[w][0] != pt[w][0] for w in rt):
         return "other: weapons or to-hit"
     causes = set()
@@ -760,8 +771,9 @@ def _expected_damage_cause(a, d, c, tele, r: float, p: float) -> str:
         if rt[wi][1] != pt[wi][1]:
             causes.add("cluster rack" if weapons[wi].is_cluster else "variable damage")
     if not causes:
-        return "summation order"
-    return "D-031 reward static damage: " + " + ".join(sorted(causes))
+        return marked or "summation order"
+    cause = "D-031 reward static damage: " + " + ".join(sorted(causes))
+    return f"{marked} + {cause}" if marked else cause
 
 
 PAIRS = {
@@ -817,7 +829,7 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
               'end_states': {'n': 68},
               'to_hit': {'n': 347, 'prone: second arm': 32},
               'expected_damage': {'D-031 reward static damage: cluster rack': 28,
-                                  'T-934 report: blocked prone arm + D-031 static damage': 5,
+                                  'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 5,
                                   'n': 124}},
  'desert': {'table_standing': {'n': 1000},
             'los_only': {'n': 1000},
@@ -833,7 +845,7 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
             'end_states': {'n': 68},
             'to_hit': {'n': 245, 'prone: second arm': 34},
             'expected_damage': {'D-031 reward static damage: cluster rack': 24,
-                                'T-934 report: blocked prone arm + D-031 static damage': 3,
+                                'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 3,
                                 'n': 76}},
  'bf2': {'table_standing': {'n': 1000},
          'los_only': {'n': 1000},
@@ -852,7 +864,7 @@ PINNED: dict = {'woodland': {'table_standing': {'n': 1000},
          'end_states': {'n': 52},
          'to_hit': {'n': 277, 'prone: second arm': 35},
          'expected_damage': {'D-031 reward static damage: cluster rack': 21,
-                             'T-934 report: blocked prone arm + D-031 static damage': 4,
+                             'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 4,
                              'n': 95}}}
 
 # ---------------------------------------------------------------------------
@@ -875,7 +887,7 @@ DOWNTOWN: dict = {'table_standing': {'n': 1000},
  'end_states': {'n': 84},
  'to_hit': {'n': 151, 'prone: second arm': 16},
  'expected_damage': {'D-031 reward static damage: cluster rack': 11,
-                     'T-934 report: blocked prone arm + D-031 static damage': 1,
+                     'T-934 report: blocked prone arm + D-031 reward static damage: cluster rack': 1,
                      'n': 56}}
 
 #: the difference classes the sweep may meet (with any count); anything else fails it

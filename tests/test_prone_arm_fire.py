@@ -540,3 +540,74 @@ class TestJavaDiceStream:
 
 
 _GRASS = "Grasslands BattleMats/32x17 Grasslands C BattleMat"
+
+
+def _java_to_template(unit: Unit, telemetry: list[dict]) -> dict[int, int]:
+    """Java's equipment numbers of a weapon telemetry list -> template weapon
+    indices (the weapons of one (name, location) in equipment-number order)."""
+    slots: dict[tuple, list[int]] = {}
+    for i, w in enumerate(unit.template.weapons):
+        slots.setdefault((w.name, int(w.location)), []).append(i)
+    by_key: dict[tuple, list[int]] = {}
+    for w in telemetry:
+        by_key.setdefault((w["weapon_name"], w["location"]), []).append(w["weapon_index"])
+    return {j: t for key, javas in by_key.items() for j, t in zip(sorted(javas), slots[key])}
+
+
+class TestJavaFiringReport:
+    def test_report_marks_as_java(self):
+        """Java's own reports in the seeded duels: each unit's RL client builds
+        its report at its firing turn (RLBotClient.calculateFiringTurn), so the
+        second declarer's ``opp_weapons`` read the first declarer's attacks
+        (its arm weapons after one in the other arm: "Prone and firing from
+        other arm already."), the first declarer's read none. The sim's report
+        of the same state, with the same side first (``rl_moves_first``) and
+        its own plan for the opponent (Java's, checked), gives every weapon of
+        that plan Java's ``impossible`` flag. Weapons outside the plan are not
+        compared: the sim's heat filter reports them unable to fire
+        (``_apply_heat_filter``), where Java walks the whole list and reads an
+        undeclared arm weapon after a declared one in the other arm impossible
+        (``isFiringFromArmAlready`` never meets its own attack); the duels
+        hold no such weapon (their undeclared weapons that can fire are
+        impossible with an arm gone), so they cannot pin that case."""
+        from megamek_gym.sim.game import Game
+        errors, n = [], Counter()
+        for where, _declared, _rolls, _stretch, _d6, sims in _stream_phases():
+            board = C.board_for(_GRASS)
+            for k, ((me, en), fr) in enumerate(sims):
+                other = sims[1 - k][1]
+                g = Game(rl_unit_name=me.template.name, opponent_unit_names=[en.template.name],
+                         rl_start=(me.x, me.y), opp_starts=[(en.x, en.y)], board=board)
+                g.rl_unit, g.opp_units = me, [en]
+                g.rl_moves_first = k == 0
+                g._fire_plans, g._spotters = {}, set()
+                java_plan = _template_order(en, other["fire_plan"])
+                assert list(g._fire_plan(en, me).weapons) == java_plan, where
+                sim = {w["weapon_index"]: w for w in g._build_firing_report()["opp_weapons"][0]}
+                java = fr["opp_weapons"][0] if isinstance(fr["opp_weapons"][0], list) else fr["opp_weapons"]
+                to_t = _java_to_template(en, java)
+                for w in java:
+                    t = to_t[w["weapon_index"]]
+                    if not w.get("can_fire"):
+                        continue
+                    if t not in java_plan:
+                        n["outside the plan", bool(w.get("impossible"))] += 1
+                        continue
+                    side = "second" if k else "first"
+                    other_arm = (w.get("to_hit_desc") or "").startswith("Prone and firing from other arm")
+                    n[side, "other arm" if other_arm else
+                      ("impossible" if w.get("impossible") else "possible")] += 1
+                    s = sim[t]
+                    if not s.get("can_fire") or bool(s.get("impossible")) != bool(w.get("impossible")):
+                        errors.append(f"{where} ({side} declarer's report): {w['weapon_name']} "
+                                      f"loc {w['location']}: Java impossible {w.get('impossible')}, "
+                                      f"sim {s}")
+        assert not errors, "\n".join(errors)
+        # 20 phases: the second declarer's report reads 52 of the first's plan
+        # weapons blocked by the other arm and 42 possible, the first declarer's
+        # 82 possible; outside the plans 12 weapons impossible with an arm gone
+        # and the Trebuchet's torso SRM 6 left out of one plan (no arm weapon)
+        assert dict(n) == {
+            ("second", "other arm"): 52, ("second", "possible"): 42, ("first", "possible"): 82,
+            ("outside the plan", True): 12, ("outside the plan", False): 1,
+        }, sorted(n.items())
