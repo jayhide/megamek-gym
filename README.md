@@ -80,14 +80,14 @@ Per-seed results, wins minus losses and run names are in [docs/experiments/BASEL
 
 Measured on 2026-12-18 on an otherwise idle 8-core / 16-thread workstation, on the default matchup (Trebuchet against Trebuchet on Woodland) with random legal moves. A step is one movement decision by the agent; the rest of the round (Princess's move, both sides' fire, heat) is played inside it.
 
-| | Python sim | Java bridge today | Java bridge, March 2026 |
+| | Python sim | Java bridge today | MegaMek before we began optimizing it (March 2026) |
 |---|---|---|---|
 | One step | 6 ms | 490 ms | 530 ms |
 | Starting the next game | 5 ms | 0.6 s | 5 s (a new JVM, launched through Gradle, every game) |
 | Steps per second, one environment | 154 | 1.8 | 0.8 |
 | Steps per second, four environments | 564 | 7.2 (four JVMs) | not measured |
 
-- The sim is about 85 times as fast as the bridge, and about 180 times as fast as the bridge the first agents trained on. The bridge's own speed-ups doubled its rate, but nearly all of the gain was in starting the next game: a Java step still takes half a second, as it did in March.
+- The sim is about 85 times as fast as the bridge, and about 180 times as fast as MegaMek before we began optimizing it. Those optimizations doubled its rate, but nearly all of the gain was in starting the next game: a Java step still takes half a second, as it did in March.
 - A 3-million-step training run would take about 19 days in one Java environment, or 5.4 hours in one sim environment. Eight sim environments make about 1,000 steps a second on this machine.
 - The sim is 27,200 lines of Python (15,800 without blank lines, comments and docstrings), plus a 2,500-line C version of its pathfinder. MegaMek's main module is 987,000 lines of Java. The 94 MegaMek source files the sim cites by name come to 166,000, counted as whole files, so the real overlap is smaller. Our bridge into MegaMek is 8,700 lines of Java.
 - The tests are 105,000 lines of Python, almost four times the size of the sim: 5,606 tests, of which 4,972 are unit tests and 364 are exact sim-against-Java checks.
