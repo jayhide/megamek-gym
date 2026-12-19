@@ -17,6 +17,32 @@ poetry run python tools/bench/perf_test.py --megamek-dir ../megamek --num-envs 4
 
 Reports per-env timing breakdown (Java start, socket connect, first observation) and diagnoses bottlenecks. Connection timeout is configurable via `connection_retries` and `connection_retry_delay` in config.
 
+## Sim against Java
+
+Use `tools/bench/sim_vs_java.py` to measure environment steps per second of the sim against the Java bridge on one config (default `configs/default.yaml`), random legal actions (a random legal destination, then a random legal facing there):
+
+```bash
+poetry run python tools/bench/sim_vs_java.py --backend sim --seconds 120
+poetry run python tools/bench/sim_vs_java.py --backend java --megamek-dir ../megamek --seconds 300
+poetry run python tools/bench/sim_vs_java.py --backend sim --parallel 8 --seconds 120      # K independent envs
+poetry run python tools/bench/sim_vs_java.py --backend java --megamek-dir ../megamek --parallel 4 --set "rl_unit=Preta C-PRT-O Invictus"
+```
+
+A step is one RL movement decision (the rest of the round is played inside `env.step()`); steps per second include the resets between games and no policy forward. `--parallel K` runs K single-env processes (K JVMs) and adds up their steps; it is not a training run's vector env. JVMs lease their ports from the workstation scheduler; the tool runs as a workstation job.
+
+Measured 2026-12-18 on the idle workstation (8 cores / 16 threads), default config (Trebuchet mirror, Woodland), compiled pathfinder, megamek `6463b6e96d` ([entry](experiments/2026-12-18-sim-vs-java-speed.md)):
+
+| Backend | Envs | Steps/s | Step mean | Reset mean |
+|---|---|---|---|---|
+| sim | 1 | 154.3 | 5.9 ms | 5.0 ms |
+| sim | 4 | 564.0 | 6.5 ms | 5.6 ms |
+| sim | 8 | 1,008.2 | 7.3 ms | 6.2 ms |
+| Java | 1 | 1.81 | 491 ms | 595 ms |
+| Java | 4 JVMs | 7.15 | 498 ms | 610 ms |
+| Java, March 2026 bridge (megamek `2b2d604039`, a Gradle launch per game) | 1 | 0.84 | 527 ms | 5.06 s (launch to first observation) |
+
+Sim / Java: 85x at one env, 79x at four (Preta against Hunchback: 150.7 against 1.83, 82x).
+
 ## Memory Benchmarking
 
 Use `tools/bench/mem_benchmark.py` to measure actual memory consumption across different numbers of parallel environments:

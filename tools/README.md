@@ -42,6 +42,7 @@ What each script does. Run from the repo root as `poetry run python <path>`; eve
 - `tools/bench/mem_growth.py`: Track JVM memory growth over many games (single JVM)
 - `tools/bench/perf_test.py`: Multi-env startup timing and diagnostics
 - `tools/bench/pred_step_profile.py`: Per-piece env-step timing of a checkpoint's seeded games (greedy or `--policy random`): sim, enemy moves, reach, flatten, oracle, predictor forward, reply-plane plan search / to-hit, rest; record-only wrappers (`--check`: games identical unwrapped), plan calls vs distinct inputs per decision (docs/experiments/2026-12-05-pred-reply-followups.md B)
+- `tools/bench/sim_vs_java.py`: Env steps per second of the sim against the Java bridge on one config, random legal actions, `--parallel K` independent envs (JVMs lease their ports); docs/benchmarking.md "Sim against Java"
 
 ## tools/analysis: probes and diagnostics
 

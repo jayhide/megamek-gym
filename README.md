@@ -22,7 +22,7 @@ BattleTech is a turn-based tabletop wargame played on a hex map. Each round, uni
 This project trains an agent to play the movement phase. The work has three parts:
 
 - **A bridge to the real engine.** A headless MegaMek game runs in a JVM and talks to Python over JSON/TCP (Java side in the [rl-bridge fork](https://github.com/jayhide/rl-bridge), under `megamek/src/megamek/client/bot/rl/`).
-- **A Python reimplementation of the rules** (`megamek_gym/sim/`, about 23,000 lines, with an optional compiled pathfinder): movement, line of sight, to-hit, damage, criticals, heat, piloting rolls and falls, pavement skids, buildings, hull breaches in water, pilot damage, melee, and Princess's path enumeration, path ranking and fire control. One environment steps roughly 100 times faster than through the bridge (about 5 ms against about 500 ms on the default matchup) and needs no JVM, so all training runs on it. The Java engine stays as the oracle: the sim is cross-validated against it with exact-match assertions and seeded dice.
+- **A Python reimplementation of the rules** (`megamek_gym/sim/`, about 27,000 lines, with an optional compiled pathfinder): movement, line of sight, to-hit, damage, criticals, heat, piloting rolls and falls, pavement skids, buildings, hull breaches in water, pilot damage, melee, and Princess's path enumeration, path ranking and fire control. One environment steps about 85 times faster than through the bridge (about 6 ms against about 500 ms on the default matchup) and needs no JVM, so all training runs on it. The Java engine stays as the oracle: the sim is cross-validated against it with exact-match assertions and seeded dice.
 - **An experiment program.** More than 120 written-up experiments and diagnoses, each with its question stated before launch, judged on 2,000 seeded evaluation episodes per checkpoint.
 
 The long-term goal is a policy that plays well against any opponent. Princess is the only opponent available today, so beating it is the first milestone.
@@ -71,10 +71,26 @@ Per-seed results, wins minus losses and run names are in [docs/experiments/BASEL
 
 ## Engineering
 
-- **Validation.** About 3,500 tests: unit, integration (live JVM), deterministic sim-vs-Java cross-validation, and stochastic cross-validation with seeded combat dice. On top of the per-rule checks sit a whole-game parity gate against 25,000 stored MegaMek games, a corpus of stored MegaMek states compared with the sim in both directions, and a game-hash gate that holds speed-ups to bit-identical games. Rules coverage is tracked per feature in [docs/sim-status.md](docs/sim-status.md).
+- **Validation.** About 5,600 tests: unit, integration (live JVM), deterministic sim-vs-Java cross-validation, and stochastic cross-validation with seeded combat dice. On top of the per-rule checks sit a whole-game parity gate against 25,000 stored MegaMek games, a corpus of stored MegaMek states compared with the sim in both directions, and a game-hash gate that holds speed-ups to bit-identical games. Rules coverage is tracked per feature in [docs/sim-status.md](docs/sim-status.md).
 - **Experiment tracking.** Every run writes a `run.json` with git hashes, status and final metrics; evals persist next to the run; `experiments.py` lists, compares and exports them.
 - **Training operations.** A queue runner with parallel lanes and chained evals (`train_queue.py`), a Dockerized inbox daemon on a rented 32-thread box, lane and thread calibration (`tune_lanes.py`), and result sync and health monitoring from the workstation ([docs/remote-compute.md](docs/remote-compute.md)).
 - **Analysis tools.** A search oracle with per-decision regret, the replay viewer shown above, a training inspector that shows every observation channel and action distribution of a game, and probes that answer a question on frozen checkpoints before any training run is spent on it.
+
+## By the numbers
+
+Measured on 2026-12-18 on an otherwise idle 8-core / 16-thread workstation, on the default matchup (Trebuchet against Trebuchet on Woodland) with random legal moves. A step is one movement decision by the agent; the rest of the round (Princess's move, both sides' fire, heat) is played inside it.
+
+| | Python sim | Java bridge today | MegaMek before we began optimizing it (March 2026) |
+|---|---|---|---|
+| One step | 6 ms | 490 ms | 530 ms |
+| Starting the next game | 5 ms | 0.6 s | 5 s (a new JVM, launched through Gradle, every game) |
+| Steps per second, one environment | 154 | 1.8 | 0.8 |
+| Steps per second, four environments | 564 | 7.2 (four JVMs) | not measured |
+
+- The sim is about 85 times as fast as the bridge, and about 180 times as fast as MegaMek before we began optimizing it. Those optimizations doubled its rate, but nearly all of the gain was in starting the next game: a Java step still takes half a second, as it did in March.
+- A 3-million-step training run would take about 19 days in one Java environment, or 5.4 hours in one sim environment. Eight sim environments make about 1,000 steps a second on this machine.
+- The sim is 27,200 lines of Python (15,800 without blank lines, comments and docstrings), plus a 2,500-line C version of its pathfinder. MegaMek's main module is 987,000 lines of Java. The 94 MegaMek source files the sim cites by name come to 166,000, counted as whole files, so the real overlap is smaller. Our bridge into MegaMek is 8,700 lines of Java.
+- The tests are 105,000 lines of Python, almost four times the size of the sim: 5,606 tests, of which 4,972 are unit tests and 364 are exact sim-against-Java checks.
 
 ## Quick start
 
