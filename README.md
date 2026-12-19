@@ -83,9 +83,8 @@ Measured on 2026-12-18 on an otherwise idle 8-core / 16-thread workstation, on t
 | | Python sim | Java bridge today | MegaMek before we began optimizing it (March 2026) |
 |---|---|---|---|
 | One step | 6 ms | 490 ms | 530 ms |
-| Starting the next game | 5 ms | 0.6 s | 5 s (a new JVM, launched through Gradle, every game) |
-| Steps per second, one environment | 154 | 1.8 | 0.8 |
-| Steps per second, four environments | 564 | 7.2 (four JVMs) | not measured |
+| Starting the next game | 5 ms | 0.6 s | 5 s |
+| Steps per second | 154 | 1.8 | 0.8 |
 
 - A Java step takes about half a second, 85 times the sim's 6 ms. Before we began optimizing it, MegaMek also needed 5 seconds to start each game, which made it about 180 times slower over a whole run.
 - A 3-million-step training run would take about 19 days in one Java environment, or 5.4 hours in one sim environment. Eight sim environments make about 1,000 steps a second on this machine.
