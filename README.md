@@ -89,8 +89,7 @@ Measured on 2026-12-18 on an otherwise idle 8-core / 16-thread workstation, on t
 
 - A Java step takes about half a second, 85 times the sim's 6 ms. Before we began optimizing it, MegaMek also needed 5 seconds to start each game, which made it about 180 times slower over a whole run.
 - A 3-million-step training run would take about 19 days in one Java environment, or 5.4 hours in one sim environment. Eight sim environments make about 1,000 steps a second on this machine.
-- The sim is 27,200 lines of Python (15,800 without blank lines, comments and docstrings), plus a 2,500-line C version of its pathfinder. MegaMek's main module is 987,000 lines of Java. The 94 MegaMek source files the sim cites by name come to 166,000, counted as whole files, so the real overlap is smaller. Our bridge into MegaMek is 8,700 lines of Java.
-- The tests are 105,000 lines of Python, almost four times the size of the sim: 5,606 tests, of which 4,972 are unit tests and 364 are exact sim-against-Java checks.
+- MegaMek's main module is 987,000 lines of Java. The sim reimplements the part of it that 1v1 mech combat needs in 27,200 lines of Python, plus a 2,500-line C version of its pathfinder.
 
 ## Quick start
 
